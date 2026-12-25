@@ -12562,8 +12562,8 @@ def validate_apigw_global_hosting(stack_name):
     if csp.startswith("'"):
         # The other half of the same mis-parse: API Gateway left the *outer*
         # quotes on, so the first directive reads `'script-src` and browsers
-        # discard it. script-src then falls back to `default-src 'self'`, which
-        # blocks the Monaco loader on jsDelivr, while the header still
+        # discard it. script-src then falls back to `default-src 'self'`, so the
+        # policy in force is no longer the one written, while the header still
         # looks present.
         # Only the LEADING quote is checked: a policy legitimately ends with one
         # whenever its last source is a keyword (`frame-ancestors 'none'`).

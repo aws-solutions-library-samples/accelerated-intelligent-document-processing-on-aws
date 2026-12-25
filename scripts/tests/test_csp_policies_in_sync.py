@@ -485,13 +485,15 @@ def test_the_ui_loads_monaco_from_its_own_origin():
     ui = REPO_ROOT / "src" / "ui"
     config = (ui / "src" / "monaco-loader-config.ts").read_text()
     assert "loader.config({ paths: { vs: monacoVsUrl() } })" in config
-    assert "'../monaco/vs'" in config
+    assert "`../monaco/${MONACO_VERSION}/vs`" in config
+    assert "__IDP_MONACO_VERSION__" in config
     main = (ui / "src" / "main.tsx").read_text()
     assert "import './monaco-loader-config';" in main
     vite = (ui / "vite.config.js").read_text()
     assert "monacoAssets()" in vite
     plugin = (ui / "scripts" / "vite-plugin-monaco-assets.mjs").read_text()
-    assert "export const MONACO_OUTPUT_DIR = 'monaco/vs';" in plugin
+    assert "export const MONACO_OUTPUT_ROOT = 'monaco';" in plugin
+    assert "__IDP_MONACO_VERSION__" in plugin
 
 
 def test_the_fetch_source_rule_rejects_what_it_claims_to():
@@ -542,7 +544,7 @@ def _bad_worker_sources(sources: list[str]) -> list[str]:
 def test_worker_src_allows_the_editor_and_pdf_workers_and_nothing_else():
     """The configuration editor's code views need ``blob:`` workers.
 
-    Monaco's AMD entry, ``monaco/vs/editor/editor.main.js``, defines
+    Monaco's AMD entry, ``monaco/<version>/vs/editor/editor.main.js``, defines
     ``MonacoEnvironment.getWorker`` to wrap each language worker's URL in
     ``URL.createObjectURL(new Blob(["importScripts(<url>)"]))`` and start the worker
     from that same-origin ``blob:`` URL. With no ``worker-src`` the browser falls

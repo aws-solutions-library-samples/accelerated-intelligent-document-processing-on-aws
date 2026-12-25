@@ -1249,7 +1249,6 @@ class ConfigOperation:
         config_version = resolve_config_profile(
             config_profile, config_version, required=True
         )
-        import os
 
         name = self._client._require_stack(stack_name)
         self._configure_config_env(name)
@@ -1266,7 +1265,6 @@ class ConfigOperation:
         bda_unsent_classes: list = []
 
         try:
-            os.environ["STACK_NAME"] = name
             from idp_common.config.configuration_manager import ConfigurationManager
 
             manager = ConfigurationManager(region=self._client._region)
@@ -1315,6 +1313,9 @@ class ConfigOperation:
                         dataAutomationProjectArn=bda_project_arn,
                         region=self._client._region,
                         backend=bda_backend,
+                        # Passed, never exported: STACK_NAME in os.environ would
+                        # outlive this call and name this stack in the next one.
+                        stack_name=name,
                     )
 
                     if not bda_project_arn:
@@ -1569,21 +1570,32 @@ class ConfigOperation:
         self._configure_config_env(name)
 
         try:
-            import os
-
-            from idp_common.blueprints.profile_delete import delete_profile
+            from idp_common.blueprints.profile_delete import (
+                ProfileDeleteRefused,
+                delete_profile,
+            )
             from idp_common.config.configuration_manager import ConfigurationManager
 
-            # The blueprint names this stack's projects carry start with the
-            # stack name, which is how the shared delete recognises the blueprints
-            # this stack created.
-            os.environ["STACK_NAME"] = name
             manager = ConfigurationManager(region=self._client._region)
-            # The web UI's delete, shared: the profile, then the Blueprint mode
-            # project it owns and that project's blueprints.
-            outcome = delete_profile(
-                manager, config_version, region=self._client._region
-            )
+            # The web UI's delete, shared: refused while a prefix or attribute
+            # mapping names the profile, then the profile, the Blueprint mode
+            # project it owns and that project's blueprints. The blueprint names
+            # this stack's projects carry start with the stack name, which is how
+            # the shared delete recognises the blueprints this stack created; it
+            # is passed rather than exported, so it cannot outlive this call.
+            try:
+                outcome = delete_profile(
+                    manager,
+                    config_version,
+                    region=self._client._region,
+                    stack_name=name,
+                )
+            except ProfileDeleteRefused as refused:
+                return ConfigDeleteResult(
+                    success=False,
+                    deleted_version=config_version,
+                    error=refused.message,
+                )
 
             return ConfigDeleteResult(
                 success=True,
@@ -1725,7 +1737,6 @@ class ConfigOperation:
             ConfigSyncBdaResult with sync status and details.
         """
         config_version = resolve_config_profile(config_profile, config_version)
-        import os
 
         name = self._client._require_stack(stack_name)
         self._configure_config_env(name)
@@ -1733,7 +1744,6 @@ class ConfigOperation:
         bda_service = None
 
         try:
-            os.environ["STACK_NAME"] = name
             from idp_common.blueprints.service import (
                 BlueprintService,
                 classes_not_sent,
@@ -1798,6 +1808,8 @@ class ConfigOperation:
                 dataAutomationProjectArn=bda_project_arn,
                 region=self._client._region,
                 backend=bda_backend,
+                # Passed, never exported: see activate().
+                stack_name=name,
             )
 
             if not bda_project_arn:
