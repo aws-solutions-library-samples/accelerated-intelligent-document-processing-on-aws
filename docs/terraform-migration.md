@@ -776,7 +776,9 @@ deployment needs more from it than upstream's did:
 - **Endpoints.** Upstream created only the endpoints its own functions used. Compare
   the list from step 2 with [the endpoints VPC Secured Mode
   requires](./vpc-secured-mode.md#required-vpc-endpoints): upstream's set does not
-  include `ecr.api` or `glue`, and `bedrock-data-automation-runtime` is
+  include `ecr.api`, `cloudformation` or `glue` (the three the live run below had to
+  create; compare the lists rather than relying on this one), and
+  `bedrock-data-automation-runtime` is
   needed for Blueprint mode. Create the missing ones before `apply`, for example with
   `scripts/create_vpc_endpoints.sh`, which skips the endpoints that exist.
 - **The image bootstrap's endpoints.** The deployment builds nothing: every
@@ -829,8 +831,11 @@ aws ec2 describe-network-interfaces \
 
 Delete each with `aws ec2 delete-network-interface --network-interface-id <id>` once at
 least 25 minutes have passed since the last function using the security group was
-deleted, and the function its description names no longer exists
-(`aws lambda get-function --function-name <name>` answers `ResourceNotFoundException`).
+deleted. That wait is the check that matters here: the function the description names
+is upstream's, deleted at the old destroy, so `aws lambda get-function --function-name
+<name>` already answers `ResourceNotFoundException` and confirms nothing. A destroy of
+a module from release 0.7.1 or later waits 25 minutes before deleting its roles, so
+that time has usually passed when it returns.
 A function of another deployment on the same security group keeps an interface
 `in-use`, so the `available` filter leaves it alone.
 
@@ -1276,6 +1281,9 @@ one.
   refuses until the old setting is off, and the disable needs about an hour to settle
   before the module's setting is accepted. [Step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)
   turns it off and says how long to wait.
+- **Lambda network interfaces can be left behind** after a migration in a private
+  network, when the new deployment is deleted or moved. See [Network interfaces the
+  new deployment shares with the old one](#network-interfaces-the-new-deployment-shares-with-the-old-one).
 - **Some history does not carry over**: discovery jobs, test-set definitions,
   installed features, and the old knowledge base's index (the new knowledge base
   builds its own from the output bucket; see [step 7](#7-verify-the-new-deployment)).
