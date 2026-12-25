@@ -875,6 +875,37 @@ Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a
 change that renames one of them updates the prompt in the same change.
 
+### A result is found wherever it is in the reply
+
+The agents are told to reply with the result JSON alone (`responseType` `text`,
+`table` or `plotData`, as `common/config.py`'s `load_result_format_description`
+defines it), and sometimes write a sentence before it, put it in a code fence or
+add a remark after it. `common/response_utils.py`'s `find_agent_response_json`
+returns the last JSON object in the reply that `is_valid_agent_response` accepts
+(the type's fields are present: a string `content`, `headers` and `rows` lists, or
+a `data` object with `datasets`), ignoring the prose around it. It only parses,
+with the standard JSON decoder, and nothing in the reply is evaluated.
+
+Only a reply from an agent told to reply with the result format alone is searched:
+the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
+answers in prose, and a result-format example it quotes, such as the Code
+Intelligence agent explaining how this repository formats a table, is part of its
+answer. The orchestrator's own reply on the Document Analytics page is not searched
+either, because it writes a text answer as prose, which can relay such an example.
+Its prompt tells it to pass a table or chart through as the raw JSON, which the
+default path parses, so a multi-agent selection shows a table or chart when the
+orchestrator does that. An orchestrator reply that puts a sentence before the JSON
+is still shown as text, as before; searching it for table and chart objects only
+would let a table example quoted in a prose answer replace that answer.
+`test_response_utils.py` derives `RESULT_FORMAT_AGENT_IDS` from the agents' code, so
+an agent that starts loading the format fails there until it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+Document Analytics and Troubleshoot jobs use, returns the object found; with none,
+or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
+and any other reply is a text response holding the whole reply. The orchestrator's
+sub-agent tool does the same for each sub-agent's result, so an Analytics table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
+prose answer holding a code block is handed on whole.
+
 ### A system prompt names only tools its agent registers
 
 An agent's system prompt is the model's only guide to choosing among its tools,

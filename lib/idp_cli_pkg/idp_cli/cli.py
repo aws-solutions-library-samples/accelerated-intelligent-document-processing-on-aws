@@ -964,7 +964,9 @@ def cli():
 
     Global Options:
       --profile PROFILE    AWS profile name to use for credentials.
-                          Can be placed anywhere in the command.
+                          Can be placed anywhere in the command, as
+                          --profile NAME or --profile=NAME. Two different
+                          names on one command line are refused.
                           Example: idp-cli --profile my-profile run-inference ...
                           Example: idp-cli run-inference --profile my-profile ...
     """
@@ -6143,7 +6145,10 @@ def remove_residual_resources_from_deleted_stacks(
             dry_run=dry_run,
             auto_approve=auto_approve,
             regions=regions_list,
-            profile=profile,
+            # main() takes every --profile out of the arguments as the global
+            # option, so this command's own --profile is never set by Click;
+            # the profile main() recorded is the one it was given.
+            profile=profile or hints.invocation_profile(),
         )
         results = cleanup_result.results
 
@@ -10005,6 +10010,58 @@ _configure_terraform(TEMPLATE_URLS, _resolve_region)
 cli.add_command(_terraform_group)
 
 
+def _take_global_profile(args: List[str]) -> Tuple[Optional[str], List[str]]:
+    """Take the global ``--profile`` out of the command-line arguments.
+
+    Returns the profile (``None`` when none was given) and the arguments with
+    every ``--profile`` occurrence removed. Both spellings are accepted,
+    ``--profile NAME`` and ``--profile=NAME``, anywhere before a ``--``, which
+    ends option parsing as it does for Click, so a ``--profile`` after it is left
+    for the command as an argument.
+
+    Giving ``--profile`` more than once with the same name is accepted. Two
+    different names are refused rather than resolved by position: the profile
+    chooses the AWS account every call goes to, and a command line that names
+    two accounts is a mistake to report, not one to guess about. A ``--profile``
+    with no name, or followed by another option, is refused for the same reason,
+    since running under the default credentials instead would reach the wrong
+    account without saying so.
+    """
+    profiles: List[str] = []
+    remaining: List[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            remaining.extend(args[i:])
+            break
+        if arg == "--profile":
+            value = args[i + 1] if i + 1 < len(args) else ""
+            if not value or value.startswith("-"):
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 2
+            continue
+        if arg.startswith("--profile="):
+            value = arg[len("--profile=") :]
+            if not value:
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 1
+            continue
+        remaining.append(arg)
+        i += 1
+
+    distinct = list(dict.fromkeys(profiles))
+    if len(distinct) > 1:
+        raise click.UsageError(
+            "--profile is given more than once with different names ("
+            + ", ".join(distinct)
+            + "). Give it once, with the AWS profile to use."
+        )
+    return (distinct[0] if distinct else None), remaining
+
+
 def main():
     """Main entry point for the CLI"""
     # Pre-flight check: report the underlying ImportError rather than only
@@ -10019,26 +10076,25 @@ def main():
         print(f"Underlying import error: {_IMPORT_ERROR}", file=sys.stderr)
         sys.exit(1)
 
-    # Parse --profile from anywhere in sys.argv before Click processes arguments
-    args = sys.argv[1:]  # Skip script name
-    profile = None
-
-    # Look for --profile in arguments
-    i = 0
-    while i < len(args):
-        if args[i] == "--profile" and i + 1 < len(args):
-            profile = args[i + 1]
-            # Remove --profile and its value from sys.argv
-            sys.argv.pop(i + 1)  # Remove profile value
-            sys.argv.pop(i + 1)  # Remove --profile (index shifts after first pop)
-            break
-        i += 1
+    # --profile may appear anywhere on the command line, so it is taken out of
+    # sys.argv here, before Click parses the arguments, rather than being a
+    # Click option of the group.
+    try:
+        profile, sys.argv[1:] = _take_global_profile(sys.argv[1:])
+    except click.UsageError as error:
+        console.print(f"[red]✗ Error: {escape(error.message)}[/red]")
+        sys.exit(2)
 
     # Recorded so the commands the CLI prints name the same profile: --profile is
     # gone from the arguments by the time a command runs.
     hints.set_invocation_profile(profile)
     if profile:
+        # Both variables: botocore reads AWS_DEFAULT_PROFILE first, while the AWS
+        # CLI, SAM and Terraform processes some commands start read AWS_PROFILE,
+        # so setting only one would leave an ambient value of the other in force
+        # for part of the run.
         os.environ["AWS_DEFAULT_PROFILE"] = profile
+        os.environ["AWS_PROFILE"] = profile
         console.print(f"[green]Using AWS profile: {escape(str(profile))}[/green]")
 
     cli()

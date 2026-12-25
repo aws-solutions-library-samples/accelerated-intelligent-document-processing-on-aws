@@ -24,8 +24,8 @@ import pytest
 class TestCreateAnalyticsAgent:
     """Tests for the create_analytics_agent function."""
 
-    @patch("idp_common.agents.analytics.config.load_python_plot_generation_examples")
-    @patch("idp_common.agents.common.config.load_result_format_description")
+    @patch("idp_common.agents.analytics.agent.load_python_plot_generation_examples")
+    @patch("idp_common.agents.analytics.agent.load_result_format_description")
     @patch("idp_common.agents.analytics.agent.strands.Agent")
     @patch("boto3.Session")
     def test_create_analytics_agent_success(
@@ -56,3 +56,7 @@ class TestCreateAnalyticsAgent:
         assert result is not None
         # Verify Strands agent was called
         mock_agent_class.assert_called_once()
+        # The prompt is built from the two loaders the agent imports.
+        prompt = mock_agent_class.call_args.kwargs["system_prompt"]
+        assert "Test examples" in prompt
+        assert "Test result format" in prompt

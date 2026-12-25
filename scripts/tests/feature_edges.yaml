@@ -982,9 +982,9 @@ edges:
       Analytics and Error Analyzer agents (directly, or as Agent Chat's sub-agents)
       add tool_agent_language_instruction, which translates only the text the user
       reads. Which languages count is the set of translated UI locales recorded in
-      idp_common/ui_language/labels.json (generated from the UI's catalogs and
-      locales.ts), so adding or removing a UI locale changes what these agents accept,
-      while the two dialogs send whatever locale the UI is in and need no change, and a change to the result format or the error
+      idp_common/ui_language/labels.json, so a change to that set changes what these
+      agents accept, while the two dialogs send whatever locale the UI is in and need
+      no change, and a change to the result format or the error
       analyzer's output format has to keep the instruction's split between translated
       labels and English keys and identifiers true.
     contract:
