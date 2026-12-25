@@ -8,7 +8,9 @@ from idp_common.config.configuration_manager import ConfigurationValidationError
 from idp_common.config.hook_function_names import (
     HookFunctionNameError,
     check_hook_function_names,
+    check_new_profile_hook_function_names,
     hook_function_name_problems,
+    new_profile_hook_function_name_problems,
 )
 from idp_common.config.models import IDPConfig
 
@@ -95,3 +97,32 @@ class TestCheck:
         check_hook_function_names(
             None, _with(summarization={"model_lambda_hook_arn": GOOD})
         )
+
+
+class TestNewProfile:
+    """A save that creates a profile is checked for every function it names."""
+
+    def test_an_unchanged_value_is_named(self):
+        after = _with(summarization={"model_lambda_hook_arn": BAD})
+
+        (problem,) = new_profile_hook_function_name_problems(after)
+
+        assert problem.startswith("summarization.model_lambda_hook_arn: ")
+
+    def test_a_valid_configuration_has_none(self):
+        after = _with(summarization={"model_lambda_hook_arn": GOOD})
+
+        assert new_profile_hook_function_name_problems(after) == []
+        check_new_profile_hook_function_names("copy", after)
+
+    def test_the_refusal_names_the_profile_the_setting_and_why(self):
+        after = _with(extraction={"confidence": {"decision_model": {"endpoint": BAD}}})
+
+        with pytest.raises(HookFunctionNameError) as raised:
+            check_new_profile_hook_function_names("copy", after)
+
+        message = str(raised.value)
+        assert "'copy' was not created" in message
+        assert "copied unchanged" in message
+        assert "extraction.confidence.decision_model.endpoint" in message
+        assert "GENAIIDP-" in message

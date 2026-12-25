@@ -182,6 +182,42 @@ class TestFunctionNamesAreCheckedOnSave:
         assert "summarization.model_lambda_hook_arn" in result["error"]["message"]
         assert stack.get_configuration(CONFIG_TYPE_CONFIG, "copied") is None
 
+    @pytest.mark.parametrize("group", ["Admin", "Author"])
+    def test_save_as_profile_refuses_a_stored_name_it_copies_unchanged(
+        self, stack, group
+    ):
+        """A new profile is checked in full, so a copied value cannot spread."""
+        stored = IDPConfig()
+        stored.summarization.model_lambda_hook_arn = BAD
+        stack.save_configuration(CONFIG_TYPE_CONFIG, stored, version=PROFILE)
+        # The editor's Save as Profile sends the whole configuration and copyOf.
+        copied = stored.model_dump(mode="json")
+        copied["saveAsVersion"] = True
+        copied["copyOf"] = PROFILE
+
+        result = _save(copied, group, version="copied")
+
+        assert result["success"] is False
+        assert result["error"]["type"] == "ValidationError"
+        message = result["error"]["message"]
+        assert "summarization.model_lambda_hook_arn" in message
+        assert "copied unchanged" in message
+        assert stack.get_configuration(CONFIG_TYPE_CONFIG, "copied") is None
+
+    def test_save_as_profile_of_a_valid_copy_is_accepted(self, stack):
+        stored = IDPConfig()
+        stored.summarization.model_lambda_hook_arn = GOOD
+        stack.save_configuration(CONFIG_TYPE_CONFIG, stored, version=PROFILE)
+        copied = stored.model_dump(mode="json")
+        copied["saveAsVersion"] = True
+        copied["copyOf"] = PROFILE
+
+        result = _save(copied, "Author", version="copied")
+
+        assert result["success"] is True, result
+        copy = stack.get_configuration(CONFIG_TYPE_CONFIG, "copied")
+        assert copy.summarization.model_lambda_hook_arn == GOOD
+
     def test_a_restore_of_a_revision_holding_another_function_is_allowed(self, stack):
         """A restore is a way out of a bad profile, so it is not held to the rule."""
         stored = IDPConfig()

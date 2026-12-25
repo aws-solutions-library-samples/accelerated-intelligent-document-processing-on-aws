@@ -137,7 +137,10 @@ def _admin_settings_write_guard(is_admin, check_function_names=True):
     With ``check_function_names``, for every caller, Admin or not, it then refuses
     a save that sets or changes a LambdaHook or decision-model function to one the
     pipeline cannot invoke (``idp_common.config.hook_function_names``), rather than
-    letting the profile fail on its first document. A revision restore and a Reset
+    letting the profile fail on its first document. A save that creates a profile
+    is held to more than that by the configuration manager itself, for every
+    caller: every function the new profile names is checked, including one copied
+    unchanged from another profile. A revision restore and a Reset
     to default pass it off, as they skip the manager's other cross-field refusals:
     both compare against a configuration other than the one being edited, so the
     rule would re-check a stored value, and they are the ways out of a bad profile.

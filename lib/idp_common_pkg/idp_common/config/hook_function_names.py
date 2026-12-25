@@ -11,15 +11,21 @@ call (``bedrock.client.validate_lambda_hook_arn`` and
 profile naming one is accepted, saved, and then fails on its first document.
 
 :func:`check_hook_function_names` applies the same two rules when a profile is
-saved, so the save is refused instead, naming each setting. Only a value the
-save sets or changes is checked: a value already stored is left to the call-time
-check, so a profile saved before this rule existed stays editable. A save
-that writes somewhere new compares with what is stored there (Save as Default
-with ``default``, Save as Profile with its ``copyOf`` source or else
-``default``), so a value carried over is checked, which keeps it from
-spreading. The API applies it to every save mode except two: a revision
-restore and a Reset to default are the ways back from a bad profile and are
-not held to it.
+saved, so the save is refused instead, naming each setting. On an edit of a
+profile that already exists only a value the save sets or changes is checked: a
+value already stored is left to the call-time check, so a profile saved before
+this rule existed stays editable. Save as Default compares with the stored
+``default``, so a value it would carry into ``default`` is checked there.
+
+A save that creates a profile is checked in full instead
+(:func:`check_new_profile_hook_function_names`): every function the new profile
+names, including one copied unchanged from another profile with Save as
+Profile's ``copyOf``. That is what keeps a stored name from spreading to new
+profiles. The configuration manager applies it to every save that creates a
+profile, whoever makes it (the web UI, the SDK and the CLI); the API's write
+guard applies the changed-only rule to every save mode except two. A revision
+restore and a Reset to default are the ways back from a bad profile and are held
+to neither.
 """
 
 from __future__ import annotations
@@ -128,12 +134,43 @@ def hook_function_name_problems(
     return problems
 
 
+def new_profile_hook_function_name_problems(after: IDPConfig) -> List[str]:
+    """``"<path>: <reason>"`` for every function reference in ``after`` that the
+    pipeline could not invoke, whether or not a save changed it, sorted by path."""
+    problems = []
+    for path, (kind, ref) in sorted(_references(after).items()):
+        reason = _problem(kind, ref)
+        if reason is not None:
+            problems.append(f"{path}: {reason}")
+    return problems
+
+
 def check_hook_function_names(before: Optional[IDPConfig], after: IDPConfig) -> None:
     """Raise :class:`HookFunctionNameError` when :func:`hook_function_name_problems`
     finds any."""
     problems = hook_function_name_problems(before, after)
     if problems:
         raise HookFunctionNameError(
-            "These settings name a function the pipeline cannot invoke: "
-            + "; ".join(problems)
+            "These settings name a Lambda function the pipeline cannot invoke, "
+            "because the pipeline may invoke only functions whose name starts "
+            "with 'GENAIIDP-': " + "; ".join(problems)
+        )
+
+
+def check_new_profile_hook_function_names(profile: str, after: IDPConfig) -> None:
+    """Raise :class:`HookFunctionNameError` when the configuration a save would
+    create ``profile`` with names any function the pipeline could not invoke.
+
+    Every reference is checked, including one copied unchanged from another
+    profile, and the message says so, since the setting may be one the caller
+    did not touch.
+    """
+    problems = new_profile_hook_function_name_problems(after)
+    if problems:
+        raise HookFunctionNameError(
+            f"Configuration Profile '{profile}' was not created. A new profile is "
+            "checked for every Lambda function it names, including settings "
+            "copied unchanged from another profile, and the pipeline may invoke "
+            "only functions whose name starts with 'GENAIIDP-'. Correct these "
+            "settings before saving: " + "; ".join(problems)
         )
