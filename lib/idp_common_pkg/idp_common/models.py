@@ -632,6 +632,12 @@ def serialize_issue_list(issues: List[ProcessingIssue]) -> List[Dict[str, Any]]:
         }
         if issue.root_cause:
             issue_item["rootCause"] = issue.root_cause
+        # The GraphQL `lowerBound` field: the issue's count is "at least N" (a
+        # sharded section's multi-instance probe, #772). Lifted out of `details`
+        # because the API does not expose that blob, and the web UI's record-count
+        # badge has to say "at least" where the issue's message does.
+        if (issue.details or {}).get("lower_bound") is True:
+            issue_item["lowerBound"] = True
         if issue.details:
             issue_item["details"] = json.dumps(issue.details, default=str)
         issues_data.append(issue_item)

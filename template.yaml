@@ -381,10 +381,13 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The MeteringHour migration
-      Lambda needs kms:Decrypt/GenerateDataKey on this key to read historical metering parquet
-      files during upgrade. Leave blank if using the auto-created reporting bucket or if the
-      existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      key different from this stack's CustomerManagedEncryptionKey. The Lambdas that write the
+      bucket's Parquet files (the reporting writer, the data-mart rollup and the MeteringHour
+      migration) are granted kms:Decrypt/GenerateDataKey on this key. The analytics agent and
+      the other functions that query the bucket through Athena are not, so their queries
+      against a bucket encrypted with this key fail until the key policy grants their roles
+      kms:Decrypt and kms:GenerateDataKey. Leave blank if using the auto-created reporting
+      bucket or if the existing bucket uses SSE-S3 / a key this stack's role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -7586,7 +7589,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7665,7 +7668,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -11872,6 +11875,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # the writer reads earlier Parquet objects (GetObject, kms:Decrypt)
+            # and writes new ones under the bucket's default encryption
+            # (PutObject, kms:GenerateDataKey). Only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:CreateTable
@@ -15297,17 +15315,15 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Allow the authenticated Cognito Identity Pool role to invoke the Function
-  # URL (FunctionUrlAuthType=AWS_IAM requires both the resource permission here
-  # and the lambda:InvokeFunctionUrl grant on the caller's role).
+  # Resource permission for the Function URL. Its principal is the account,
+  # which delegates to the account's IAM, so the caller's identity policy decides
+  # (CognitoAuthorizedRole's ChatStreamInvoke, below, which grants both invoke
+  # actions). A role-ARN principal is not accepted here.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ChatStreamProcessorFunction
       Action: lambda:InvokeFunctionUrl
-      # Principal is the account: for AuthType=AWS_IAM the actual gate is the
-      # caller's IAM identity policy (CognitoAuthorizedRole's ChatStreamInvoke
-      # grant above). A role-ARN principal is not accepted here.
       Principal: !Ref AWS::AccountId
       FunctionUrlAuthType: AWS_IAM
 
@@ -17221,12 +17237,15 @@ Resources:
         # streaming Function URL (AuthType=AWS_IAM) under the httpapi transport.
         # This is the identity-side grant the SigV4-signed browser request needs.
         #
-        # NB: a Function URL invocation requires lambda:InvokeFunction - NOT
-        # lambda:InvokeFunctionUrl. The latter gates the FunctionUrlConfig, not
-        # the invoke; granting only InvokeFunctionUrl yields a 403
-        # AccessDeniedException at invoke time (verified against the live
-        # us-west-2 Function URL: InvokeFunctionUrl alone -> 403,
-        # InvokeFunction -> 200). InvokeFunctionUrl is kept for completeness.
+        # Both actions are required. The Lambda Developer Guide ("Control access
+        # to Lambda function URLs", AWS_IAM auth type) states that a function URL
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
+        # InvokeFunction is required: a live us-west-2 chat function URL returned
+        # 403 for InvokeFunctionUrl alone and 200 for InvokeFunction alone.
+        # InvokeFunctionUrl is required because the guide requires it, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. Neither may be dropped.
+        # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
             Version: 2012-10-17

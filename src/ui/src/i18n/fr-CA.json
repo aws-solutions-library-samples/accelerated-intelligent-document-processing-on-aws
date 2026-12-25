@@ -12167,6 +12167,14 @@
     "message": "Ces pages semblent contenir {count} enregistrements {className} séparés, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
     "sourceHash": "d5f4acba33e04898"
   },
+  "documents.sections.multiInstance.suspectedBodyAtLeast": {
+    "message": "Ces pages semblent contenir au moins {count} enregistrements {className} séparés, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
+    "sourceHash": "abcc3773e036dd06"
+  },
+  "documents.sections.multiInstance.suspectedBodyAtLeastNoClass": {
+    "message": "Ces pages semblent contenir au moins {count} enregistrements distincts, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
+    "sourceHash": "49b076e6a2d9d399"
+  },
   "documents.sections.multiInstance.suspectedBodyNoClass": {
     "message": "Ces pages semblent contenir {count} enregistrements distincts, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
     "sourceHash": "3120f0ee6ebb6acd"
