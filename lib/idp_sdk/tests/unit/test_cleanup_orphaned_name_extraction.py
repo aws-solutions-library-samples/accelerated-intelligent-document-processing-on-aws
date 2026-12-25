@@ -228,6 +228,11 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     (f"/aws/vendedlogs/states/{LG_DEAD}-data-mart-migration", LG_DEAD),
     (f"/aws/vendedlogs/states/{LG_DEAD}-workflows", LG_DEAD),
     (f"/aws/vendedlogs/states/{LG_DEAD_PATTERN}/workflow", LG_DEAD_PATTERN),
+    (f"/aws/vendedlogs/states/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0/workflow", LG_DEAD),
+    # The groups CodeBuild created for the build projects of releases before 0.7.
+    (f"/aws/codebuild/{LG_DEAD}-webui-build", LG_DEAD),
+    (f"/aws/codebuild/{LG_DEAD_PATTERN}-docker-build", LG_DEAD_PATTERN),
+    (f"/aws/codebuild/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0-docker-build", LG_DEAD),
     (f"aws-waf-logs-{LG_DEAD}-api", LG_DEAD),
     (f"/aws-glue/crawlers-role/{LG_DEAD}-DocumentSectionsCrawlerRole-1AB", LG_DEAD),
     (
@@ -252,6 +257,9 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     # A standalone extension stack is not an IDP stack, deleted or not.
     (f"/{LG_DEAD_EXTENSION}/lambda/PiiAnonymizerHookFunction", ""),
     # A rest that is not a shape the deleted stack's own groups have.
+    (f"/aws/codebuild/{LG_DEAD}-autotune-agent-build", ""),
+    (f"/{LG_DEAD}/api/access", ""),
+    (f"/{LG_DEAD}/lambda", ""),
     (f"/{LG_DEAD}-custom/lambda/Fn", ""),
     (f"/aws/lambda/{LG_DEAD}-myfunction", ""),
     (f"{LG_DEAD}-handmade", ""),

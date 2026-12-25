@@ -135,6 +135,17 @@ LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
 LOG_GROUP_STATE_MACHINE_SUFFIXES = frozenset(
     {"FinetuningStateMachine", "data-mart-migration", "workflows"}
 )
+# Build projects of releases before 0.7, named `<stack name>-<suffix>`, which
+# logged to `/aws/codebuild/<project name>`, a group CodeBuild created outside
+# the stack and that outlived it (the root template's UpgradeNeutraliser deletes
+# it on upgrade, see LegacyBuildProjects). The pattern stack's was
+# `<root>-PATTERNSTACK-<suffix>-docker-build`.
+LOG_GROUP_BUILD_PROJECT_SUFFIXES = frozenset(
+    {"webui-build", "main-docker-build", "docker-build"}
+)
+_NESTED_DOCKER_BUILD_REMAINDER = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-docker-build")
+# The second segment of `/<StackName>/<service>/<name>`.
+_STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs"})
 
 
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
@@ -142,13 +153,18 @@ def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
 
     The shapes are the ones the solution's templates produce, listed in
     CLAUDE.md's "AWS Access for Live Troubleshooting": ``path`` for
-    ``/<StackName>/lambda/<LogicalId>`` (and ``/apigateway/``, ``/ecs/``),
-    ``function`` for Lambda's ``/aws/lambda/<function name>``, ``generated`` for
-    CloudFormation's ``<StackName>-<LogicalId>-<suffix>``, ``states`` and
-    ``exact`` for the Step Functions and Glue crawler groups, ``waf`` for the
-    WAF log group. Anything else, including every other ``/aws/...`` group and
-    API Gateway's ``API-Gateway-Execution-Logs_<api id>/<stage>`` (which names
-    no stack), is ``None``.
+    ``/<StackName>/lambda/<LogicalId>``, ``/apigateway/`` and ``/ecs/`` (only
+    those, so a short deleted stack name such as ``dev`` does not claim
+    ``/dev/api/access``) and for a pattern stack's
+    ``/aws/vendedlogs/states/<StackName>/workflow``, ``function`` for Lambda's
+    ``/aws/lambda/<function name>``, ``generated`` for CloudFormation's
+    ``<StackName>-<LogicalId>-<suffix>``, ``states`` for the other Step
+    Functions groups, ``codebuild`` for the groups CodeBuild created for the
+    build projects of releases before 0.7, ``exact`` for the Glue crawler
+    groups and ``waf`` for the WAF log group. Anything else, including every
+    other ``/aws/...`` group and API Gateway's
+    ``API-Gateway-Execution-Logs_<api id>/<stage>`` (which names no stack), is
+    ``None``.
     """
     glue = "/aws-glue/crawlers-role/"
     if log_group_name.startswith(glue):
@@ -166,13 +182,18 @@ def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
         machine = log_group_name[len(states) :]
         if "/" in machine:
             stack, rest = machine.split("/", 1)
-            return (stack, "exact") if rest == "workflow" else None
+            return (stack, "path") if rest == "workflow" else None
         return machine, "states"
+    codebuild = "/aws/codebuild/"
+    if log_group_name.startswith(codebuild):
+        return log_group_name[len(codebuild) :], "codebuild"
     if log_group_name.startswith(("/aws/", "/aws-")):
         return None
     if log_group_name.startswith("/"):
         segments = log_group_name[1:].split("/")
-        return (segments[0], "path") if len(segments) > 1 else None
+        if len(segments) > 2 and segments[1] in _STACK_PATH_SERVICES:
+            return segments[0], "path"
+        return None
     if log_group_name.startswith("aws-waf-logs-"):
         return log_group_name[len("aws-waf-logs-") :], "waf"
     if "/" in log_group_name:
@@ -193,6 +214,10 @@ def _remainder_fits(shape: str, remainder: str) -> bool:
         )
     if shape == "states":
         return remainder in LOG_GROUP_STATE_MACHINE_SUFFIXES
+    if shape == "codebuild":
+        return remainder in LOG_GROUP_BUILD_PROJECT_SUFFIXES or bool(
+            _NESTED_DOCKER_BUILD_REMAINDER.fullmatch(remainder)
+        )
     if shape == "waf":
         return remainder == "api"
     if shape == "generated":
@@ -261,7 +286,8 @@ class OrphanedResourceCleanup:
         # recorded as live; "idp" is that live instance's verdict, or for a name
         # with only deleted instances, whether any of them was an IDP stack.
         # Log groups are attributed against it (extract_stack_name_from_log_group).
-        # A Region whose listing failed is absent, so nothing in it is attributed.
+        # A Region whose listing failed, or that was not scanned, is absent, so
+        # nothing in it is attributed; cleanup_log_groups reports that.
         self._stacks_by_region: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
@@ -1026,6 +1052,18 @@ class OrphanedResourceCleanup:
         ``get_stack_state`` answers DELETED for the stack it names.
         """
         results = {"deleted": [], "skipped": [], "errors": []}
+
+        if not self._discovery_complete:
+            self.discover_idp_stacks()
+        if self.region not in self._stacks_by_region:
+            # Without the Region's stack listing no log group can be attributed,
+            # and an empty result would read as a Region with nothing to clean.
+            results["errors"].append(
+                f"No CloudFormation stack listing for {self.region}, so no log "
+                f"group there was examined: include {self.region} in the "
+                "Regions checked for stacks (--check-stack-regions)"
+            )
+            return results
 
         try:
             paginator = self.logs.get_paginator("describe_log_groups")

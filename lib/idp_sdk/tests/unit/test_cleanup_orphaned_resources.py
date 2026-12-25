@@ -381,6 +381,31 @@ def test_every_shape_a_deleted_deployment_leaves_is_swept_and_live_ones_kept(aws
 
 
 @pytest.mark.unit
+def test_a_region_with_no_stack_listing_is_reported_not_passed_as_clean(aws):
+    """``--region`` outside the Regions checked for stacks attributes nothing.
+
+    An empty result would print "No resources found" for a Region the run
+    could not examine, so the sweep reports it as an error instead and touches
+    nothing.
+    """
+    cfn = boto3.client("cloudformation", region_name="us-east-1")
+    cfn.create_stack(StackName=DEAD_STACK, TemplateBody=IDP_TEMPLATE)
+    cfn.delete_stack(StackName=DEAD_STACK)
+    logs = boto3.client("logs", region_name="us-west-2")
+    group = f"/{DEAD_STACK}/lambda/ImageBootstrapFunction"
+    logs.create_log_group(logGroupName=group)
+
+    instance = OrphanedResourceCleanup(region="us-west-2")
+    instance.discover_idp_stacks(regions=["us-east-1"])
+    results = instance.cleanup_log_groups(auto_approve=True)
+
+    assert surviving_log_groups("us-west-2") == {group}
+    assert results["deleted"] == [] and results["skipped"] == []
+    assert len(results["errors"]) == 1
+    assert "No CloudFormation stack listing for us-west-2" in results["errors"][0]
+
+
+@pytest.mark.unit
 def test_an_unusable_logs_service_is_reported_rather_than_raised(cleanup, monkeypatch):
     monkeypatch.setattr(cleanup, "logs", Boom())
 
