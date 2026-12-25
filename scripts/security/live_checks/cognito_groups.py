@@ -31,7 +31,7 @@ TEMPLATE = REPO_ROOT / "template.yaml"
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation's short-form tags.
+    """A safe loader that tolerates CloudFormation's short-form tags.
 
     `!Ref Foo` and friends are not valid YAML tags, so each is collapsed to its
     plain scalar payload — enough to read resource types and property literals.

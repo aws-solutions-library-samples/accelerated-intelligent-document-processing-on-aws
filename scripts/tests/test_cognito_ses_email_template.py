@@ -47,7 +47,7 @@ NO_VALUE = object()
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that reads CloudFormation short-form tags as ``Fn::`` mappings."""
+    """A safe loader that reads CloudFormation short-form tags as ``Fn::`` mappings."""
 
 
 def _tag(loader: yaml.Loader, suffix: str, node: yaml.Node) -> dict:

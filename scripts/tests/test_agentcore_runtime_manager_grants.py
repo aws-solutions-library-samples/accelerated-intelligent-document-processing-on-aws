@@ -142,7 +142,7 @@ CHECKED_ON_LITERAL_STAR = {"bedrock-agentcore:CreateAgentRuntimeEndpoint"}
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag(loader: Any, suffix: str, node: yaml.Node) -> dict[str, Any]:

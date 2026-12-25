@@ -79,7 +79,7 @@ _IMAGE_TAG = re.compile(r":([a-z0-9][a-z0-9-]*?)-\$\{[^}]+\}$")
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that reads CloudFormation short-form tags as ``{"Fn::X": ...}``."""
+    """A safe loader that reads CloudFormation short-form tags as ``{"Fn::X": ...}``."""
 
 
 def _tag(loader: Any, suffix: str, node: yaml.Node) -> Any:

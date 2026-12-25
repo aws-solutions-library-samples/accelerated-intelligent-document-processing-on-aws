@@ -43,8 +43,9 @@ REPO = Path(__file__).resolve().parents[2]
 # Under yaml.Loader, FullLoader or UnsafeLoader this imports os and calls it.
 _PAYLOAD = "a: !!python/object/apply:os.system ['true']"
 
-# The base-class expressions a loader under scripts/ may name directly.
-_SAFE_BASE_TEXT = {"yaml.SafeLoader", "yaml.CSafeLoader"}
+# The base-class expression a loader under scripts/ may name directly. A bare
+# yaml.CSafeLoader is safe but fails to import where PyYAML has no libyaml.
+_SAFE_BASE_TEXT = {"yaml.SafeLoader"}
 # The one expression a name used as a loader base may be bound to.
 _SAFE_BASE_EXPR = ast.unparse(
     ast.parse('getattr(yaml, "CSafeLoader", yaml.SafeLoader)', mode="eval")
@@ -93,8 +94,8 @@ def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
 
     A class is a loader when its name, a base, or the value a base name is bound
     to mentions a loader. Each of its bases must then be ``yaml.SafeLoader``,
-    ``yaml.CSafeLoader``, another class in the same file, or a name bound only to
-    one of those or to the fallback expression.
+    another class in the same file, or a name bound only to ``yaml.SafeLoader`` or
+    to the fallback expression.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     module_bound = _bindings(tree)
@@ -104,7 +105,9 @@ def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
     scopes = [
         n
         for n in ast.walk(tree)
-        if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))
+        if isinstance(
+            n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        )
     ]
     for scope in scopes:
         local = {} if isinstance(scope, ast.Module) else _bindings(scope)
@@ -138,11 +141,16 @@ def test_every_loader_under_scripts_has_a_safe_base() -> None:
     assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
     found = []
     for path in sources:
-        for line, name, problem in _loader_bases(path):
+        try:
+            problems = _loader_bases(path)
+        except SyntaxError as exc:
+            found.append(f"{path.relative_to(REPO)}: cannot be parsed ({exc.msg})")
+            continue
+        for line, name, problem in problems:
             found.append(f"{path.relative_to(REPO)}:{line} {name}: {problem}")
     assert not found, (
-        "loader classes under scripts/ whose base is not yaml.SafeLoader, "
-        f"yaml.CSafeLoader or {_SAFE_BASE_EXPR}:\n  " + "\n  ".join(found)
+        "loader classes under scripts/ whose base is not yaml.SafeLoader or "
+        f"{_SAFE_BASE_EXPR}:\n  " + "\n  ".join(found)
     )
 
 
@@ -169,10 +177,19 @@ def test_the_check_reads_an_unsafe_base(tmp_path: Path) -> None:
         '    base = getattr(yaml, "CSafeLoader", yaml.SafeLoader)\n'
         "    class H(base):\n        pass\n"
         "    return H\n"
-        "class NotAYamlThing(dict):\n    pass\n",
+        "class NotAYamlThing(dict):\n    pass\n"
+        "class Holder:\n    class I(yaml.UnsafeLoader):\n        pass\n"
+        "class J(yaml.CSafeLoader):\n    pass\n",
         encoding="utf-8",
     )
-    assert sorted(name for _, name, _ in _loader_bases(probe)) == ["A", "B", "D", "G"]
+    assert sorted(name for _, name, _ in _loader_bases(probe)) == [
+        "A",
+        "B",
+        "D",
+        "G",
+        "I",
+        "J",
+    ]
 
 
 def test_csafeloader_constructs_with_the_safe_constructor_only() -> None:

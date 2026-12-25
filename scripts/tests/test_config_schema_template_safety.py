@@ -63,7 +63,7 @@ class _Intrinsic:
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation's short-form intrinsic tags."""
+    """A safe loader that tolerates CloudFormation's short-form intrinsic tags."""
 
 
 def _intrinsic_tag(loader: Any, tag_suffix: str, node: Any) -> _Intrinsic:  # noqa: ARG001

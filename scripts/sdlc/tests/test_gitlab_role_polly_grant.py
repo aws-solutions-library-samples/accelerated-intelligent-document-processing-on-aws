@@ -28,7 +28,7 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "cfn" / "credential-vendor.yml"
 
 
 class _TagTolerantLoader(_YamlLoaderBase):
-    """SafeLoader that reads a CloudFormation short-form tag as its plain value.
+    """A safe loader that reads a CloudFormation short-form tag as its plain value.
 
     `!Sub "arn:..."` becomes the string, `!Ref X` the name, and so on. Which
     actions a statement grants is all these tests compare, and no tag carries

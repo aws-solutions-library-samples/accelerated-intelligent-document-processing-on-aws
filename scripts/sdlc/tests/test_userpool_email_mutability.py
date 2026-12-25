@@ -50,7 +50,7 @@ FEDERATION_GROUP = "External Identity Provider (Federation)"
 
 
 class _CfnSafeLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form intrinsics.
+    """A safe loader that tolerates CloudFormation short-form intrinsics.
 
     Tagged nodes are wrapped as ``{"<tag>": value}`` so a test can tell an
     ``!If`` list apart from a literal list.

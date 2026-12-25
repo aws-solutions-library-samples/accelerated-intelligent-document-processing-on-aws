@@ -45,7 +45,7 @@ TEMPLATE = REPO_ROOT / "template.yaml"
 
 
 class _CfnSafeLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form intrinsics."""
+    """A safe loader that tolerates CloudFormation short-form intrinsics."""
 
 
 def _any_tag(loader: Any, _tag_suffix: str, node: Any) -> Any:  # noqa: ANN401

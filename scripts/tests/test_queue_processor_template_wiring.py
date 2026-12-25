@@ -58,7 +58,7 @@ STATE_MACHINE_NAME = {"Fn::GetAtt": "PATTERNSTACK.Outputs.StateMachineName"}
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag(loader, suffix, node):

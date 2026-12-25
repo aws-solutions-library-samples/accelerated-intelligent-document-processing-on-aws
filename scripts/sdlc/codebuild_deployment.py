@@ -6127,7 +6127,7 @@ def _caller_principal_arn(sts=None) -> str:
 class _CfnLongFormLoader(_YamlLoaderBase):
     """Reads a CloudFormation template with short-form intrinsics rewritten to
     long form (`!Sub x` → `{"Fn::Sub": x}`), so it can be re-emitted as JSON.
-    A SafeLoader whose one addition returns plain data."""
+    A safe loader whose one addition returns plain data."""
 
 
 def _cfn_long_form(loader, suffix, node):

@@ -120,7 +120,7 @@ MIN_XRAY_SOURCE_DIRS = 6
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form tags.
+    """A safe loader that tolerates CloudFormation short-form tags.
 
     Subclasses ``CSafeLoader``, or ``SafeLoader`` where PyYAML has no libyaml, so
     the ``python/object`` constructors that make ``yaml.load`` dangerous are never

@@ -102,7 +102,7 @@ OBJECT_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:DeleteObject")
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag(loader, suffix, node):

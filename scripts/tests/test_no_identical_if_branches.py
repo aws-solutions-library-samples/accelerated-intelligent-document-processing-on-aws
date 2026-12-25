@@ -30,7 +30,7 @@ pytestmark = pytest.mark.unit
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that keeps CloudFormation short-form tags as ``Fn::`` mappings."""
+    """A safe loader that keeps CloudFormation short-form tags as ``Fn::`` mappings."""
 
 
 def _tag(loader, suffix, node):

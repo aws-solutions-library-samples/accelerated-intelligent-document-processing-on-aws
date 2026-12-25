@@ -48,7 +48,7 @@ _PLACEHOLDER = re.compile(r"\$\{([^}!]+)\}")
 
 
 class _CfnLoader(_YamlLoaderBase):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):
