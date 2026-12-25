@@ -235,15 +235,24 @@ def _binding_classes():
 def test_every_public_method_of_a_binding_class_runs_in_its_own_context():
     import inspect
 
+    def function_of(member):
+        if isinstance(member, (staticmethod, classmethod)):
+            return member.__func__
+        return member
+
     unwrapped = [
         f"{cls.__name__}.{name}"
         for cls in _binding_classes()
         for name, member in vars(cls).items()
         if not name.startswith("_")
-        and inspect.isfunction(member)
-        and not hasattr(member, "__wrapped__")
+        and inspect.isfunction(function_of(member))
+        and not hasattr(function_of(member), "__wrapped__")
     ]
     assert not unwrapped, unwrapped
+    # Static methods included: `ConfigOperation.parse_features` is one.
+    from idp_sdk.operations.config import ConfigOperation
+
+    assert hasattr(vars(ConfigOperation)["parse_features"].__func__, "__wrapped__")
 
 
 @pytest.mark.unit
@@ -352,3 +361,25 @@ def test_stack_mode_discovery_reaches_the_stacks_region_not_the_shells(
         "table": "table-eu",
     }
     assert os.environ["AWS_REGION"] == "us-east-1"
+
+
+@pytest.mark.unit
+def test_a_public_static_or_class_method_that_binds_is_contained(ambient):
+    from idp_common import deployment_env
+    from idp_sdk._core.call_scope import isolated_calls
+
+    @isolated_calls
+    class _Binds:
+        @staticmethod
+        def static():
+            deployment_env.bind(configuration_table="static-table")
+            return deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+
+        @classmethod
+        def klass(cls):
+            deployment_env.bind(configuration_table="class-table")
+            return deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+
+    assert _Binds.static() == "static-table"
+    assert _Binds().klass() == "class-table"
+    assert deployment_env.getenv("CONFIGURATION_TABLE_NAME") == "ambient-table"

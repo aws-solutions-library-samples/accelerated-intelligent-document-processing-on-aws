@@ -40,25 +40,37 @@ def _isolated(fn: Callable[..., Any]) -> Callable[..., Any]:
 def isolated_calls(cls: _C) -> _C:
     """Class decorator: every public method of ``cls`` runs isolated.
 
-    Public means a plain function defined on the class whose name does not start
-    with ``_``. Static and class methods are left alone (they take no ``self``,
-    so they cannot reach the binding).
+    Public means a function defined on the class whose name does not start with
+    ``_``, whether a plain method, a ``staticmethod`` or a ``classmethod``: any of
+    them can bind, through ``idp_common.deployment_env`` or an operation's
+    ``_configure_config_env``, so each is wrapped (a static or class method keeps
+    its descriptor).
 
     A public generator or coroutine function is refused with ``TypeError`` when
-    the class is defined. Isolating its factory call would not contain it: the body runs later, at each ``next`` or ``await``, in whatever
-    context the consumer has, so a binding it made would escape. Such a method
-    needs its own scope (``idp_common.deployment_env.deployment_scope``) and a
-    decision here, not a silent skip.
+    the class is defined. Isolating its factory call would not contain it: the
+    body runs later, at each ``next`` or ``await``, in whatever context the
+    consumer has, so a binding it made would escape. Such a method needs its own
+    scope (``idp_common.deployment_env.deployment_scope``) and a decision here,
+    not a silent skip.
     """
     for name, member in list(vars(cls).items()):
-        if name.startswith("_") or not inspect.isfunction(member):
+        if name.startswith("_"):
             continue
-        if inspect.isgeneratorfunction(member) or inspect.iscoroutinefunction(member):
+        descriptor = (
+            type(member) if isinstance(member, (staticmethod, classmethod)) else None
+        )
+        function = member.__func__ if descriptor is not None else member
+        if not inspect.isfunction(function):
+            continue
+        if inspect.isgeneratorfunction(function) or inspect.iscoroutinefunction(
+            function
+        ):
             raise TypeError(
                 f"{cls.__name__}.{name} is a generator or coroutine function, which "
                 "isolated_calls cannot contain; make it a plain method, or bind "
                 "its stack's values with idp_common.deployment_env.deployment_scope "
                 "inside it and teach isolated_calls to leave it alone"
             )
-        setattr(cls, name, _isolated(member))
+        wrapped = _isolated(function)
+        setattr(cls, name, descriptor(wrapped) if descriptor is not None else wrapped)
     return cls
