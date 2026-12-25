@@ -46,12 +46,17 @@ The integration-test harness has the same sweep, with the same description
 pattern and bounds, in ``scripts/sdlc/teardown_sweeps.py`` (``sweep_lambda_enis``),
 which does not depend on this package; fix both copies together.
 ``test_lambda_enis_after_delete.py`` holds the pattern and the bounds equal. The
-two delete the same interfaces (each matching one that is ``available``) and
-differ in how they report. This copy reports a refused delete once rather than
-on every poll, and reports every interface still attached at the deadline in the
-same warning, since it has no later sweep to hand it to; the harness
-can hand an interface Lambda is still releasing to a later sweep, and reports
-any other separately.
+two apply the same rule (delete each matching interface that is ``available``)
+but are handed different function lists: the harness's ``record_stack`` records
+only the functions the stack still holds, while :func:`stack_functions` also
+reads the stacks' events for functions an earlier update replaced, so the
+harness copy alone does not find an interface named for one of those (its
+teardown runs ``idp-cli delete --wait`` first, which does). They also differ in
+how they report. This copy reports a refused delete once rather than on every
+poll, and reports every interface still attached at the deadline in the same
+warning, since it has no later sweep to hand it to; the harness can hand an
+interface Lambda is still releasing to a later sweep, and reports any other
+separately.
 """
 
 from __future__ import annotations
