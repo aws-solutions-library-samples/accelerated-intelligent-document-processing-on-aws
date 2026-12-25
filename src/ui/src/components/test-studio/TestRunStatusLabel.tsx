@@ -7,7 +7,7 @@
  * translated. A value this list does not know is shown as it is.
  */
 
-import React from 'react';
+import React, { useCallback } from 'react';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 const messages = defineMessages<{
@@ -63,10 +63,14 @@ const isKnownStatus = (status: string): status is keyof typeof messages => Objec
 /** The run status as display text: a known value translated, any other value as it is. */
 export const useTestRunStatusLabel = (): ((status: string | null | undefined) => string) => {
   const intl = useIntl();
-  return (status) => {
-    if (!status) return '';
-    return isKnownStatus(status) ? intl.formatMessage(messages[status]) : status;
-  };
+  // Stable per locale, so a memo that depends on it recomputes only when the language changes.
+  return useCallback(
+    (status: string | null | undefined): string => {
+      if (!status) return '';
+      return isKnownStatus(status) ? intl.formatMessage(messages[status]) : status;
+    },
+    [intl],
+  );
 };
 
 const TestRunStatusLabel = ({ status }: { status: string | null | undefined }): React.JSX.Element => {

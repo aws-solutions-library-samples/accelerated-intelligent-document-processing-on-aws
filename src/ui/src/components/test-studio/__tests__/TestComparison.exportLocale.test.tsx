@@ -18,7 +18,13 @@ import React from 'react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
+import frCA from '../../../i18n/fr-CA.json';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
+
+// The page's labels are French under fr-CA (#3061); the CSV keeps its English headings.
+const FR_CA = frCA as Record<string, { message: string }>;
+const FILES_COMPLETED = FR_CA['testStudio.comparison.row.filesCompleted'].message;
+const TOTAL_COST = FR_CA['testStudio.comparison.row.totalCost'].message;
 
 const graphql = vi.fn();
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }) }));
@@ -69,7 +75,7 @@ const renderComparison = async () => {
   });
 
   // The component pauses 500 ms after the response to show 100% progress.
-  await screen.findAllByText('Files Completed', { selector: 'td, td *' }, { timeout: 3000 });
+  await screen.findAllByText(FILES_COMPLETED, { selector: 'td, td *' }, { timeout: 3000 });
 };
 
 describe('TestComparison costs under a locale', () => {
@@ -79,7 +85,7 @@ describe('TestComparison costs under a locale', () => {
     // Awaited, as the helper's notes ask of the first assertion on a locale: the provider's
     // catalog load settles inside the wait instead of after the test body.
     await waitFor(() => {
-      const cells = rowCells('Total Cost').slice(1);
+      const cells = rowCells(TOTAL_COST).slice(1);
       expect(cells).toHaveLength(3);
       for (const cell of cells) expect(cell).toMatch(/^0,5000\sUS\$$/);
     });
