@@ -211,18 +211,22 @@ def test_a_rewritten_template_is_read_again(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.skipif(
+    not hasattr(yaml, "CSafeLoader"),
+    reason="PyYAML has no libyaml here, so there is no C parser to compare",
+)
 def test_a_template_reads_the_same_without_the_c_parser(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PyYAML built without libyaml has no ``CSafeLoader``. ``repr`` compares the types
     and the key order too, which ``==`` would let through (``True == 1``)."""
     # Otherwise the comparison below is of the Python parser with itself.
-    c_parser = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    assert issubclass(gate_premises.CfnLoader, c_parser)
+    assert issubclass(gate_premises.CfnLoader, yaml.CSafeLoader)
     (tmp_path / "template.yaml").write_text(_TEMPLATE, encoding="utf-8")
-    expected = gate_premises.load_template("template.yaml", tmp_path)
+    roots = (tmp_path, gate_premises.REPO_ROOT)  # the case above, and the main template
+    expected = [gate_premises.load_template("template.yaml", root) for root in roots]
 
-    monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    monkeypatch.delattr(yaml, "CSafeLoader")
     spec = importlib.util.spec_from_file_location(
         "_gate_premises_without_libyaml", gate_premises.__file__
     )
@@ -231,4 +235,5 @@ def test_a_template_reads_the_same_without_the_c_parser(
     spec.loader.exec_module(without)
 
     assert issubclass(without.CfnLoader, yaml.SafeLoader)
-    assert repr(without.load_template("template.yaml", tmp_path)) == repr(expected)
+    found = [without.load_template("template.yaml", root) for root in roots]
+    assert repr(found) == repr(expected)
