@@ -17,6 +17,45 @@
 # earlier release left in a bad state). `applies_if` is always, or the condition
 # under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.7.1
+    date: 2026-12-25
+    summary: >-
+      Tightens access controls on configuration settings and profile creation, on
+      document, review and discovery data, on the Analytics agent's code, on reporting
+      data and in the web UI's content security policy, and a new Terraform deployment
+      made with idp-cli keeps its state in S3 by default. Adds the web UI in Korean
+      (partially translated), section search, an opt-in correction pass and a
+      single-agent token limit for Advanced extraction, list row keys, packet schema
+      enforcement, Cognito emails through Amazon SES and a document status
+      EventBridge event.
+    action_required:
+      - text: A new idp-cli deploy --terraform deployment keeps its state in an S3 bucket by default. Pass --terraform-state local for a throwaway deployment that should keep its state in the directory, give the identity running idp-cli the state bucket permissions, and move an existing local state into S3, when wanted, with one deploy using --terraform-state s3.
+        kind: action
+        applies_if: "Terraform deployments made or updated with idp-cli deploy --terraform"
+        affects: [deployment:terraform, capability:idp-cli]
+      - text: Discovery reads only objects the caller uploaded, so a script that calls autoDetectSections or startMultiDocDiscovery on keys it did not get from uploadDiscoveryDocument or uploadMultiDocDiscoveryZip must upload those documents through the API first, and a document uploaded for discovery before this release has to be uploaded again.
+        kind: action
+        applies_if: "scripts call the discovery API directly, or discovery inputs were uploaded before 0.7.1"
+        affects: [capability:discovery, extension:downstream-integration]
+      - text: >-
+          A document class whose name contains / \ : * ? " < > | or ~ gets a new S3
+          prefix and a new reporting table, document_sections_<name>_<12 hex digits>;
+          its earlier rows stay in the earlier table, so query both, or UNION ALL them
+          in a view.
+        kind: action
+        applies_if: "a document class name contains one of those characters and its reporting section table is queried"
+        affects: [capability:reporting-database]
+      - text: If the Pricing page has ever been saved, the saved table holds the old rates and overrides the defaults; choose Restore default price on each us. and eu. Claude Opus 4.5 to Opus 5 row (and their :1m rows) and on the Claude Haiku 4.5 rows, then Save changes, or Restore default (All) if there are no other custom prices.
+        kind: action
+        applies_if: "the Pricing page has been saved at least once"
+        affects: [capability:cost-reporting]
+      - text: If the Pricing page has ever been saved, the saved table holds the old x86_64 Lambda rate and overrides the default; choose Restore default price on the lambda/duration gb_seconds row, then Save changes, or Restore default (All) if there are no other custom prices. Reporting rows written before the update keep the old rate.
+        kind: action
+        applies_if: "the Pricing page has been saved at least once"
+        affects: [capability:cost-reporting]
+    affects: [capability:web-ui, capability:section-search, capability:advanced-extraction, capability:classification, capability:configuration-profiles, capability:discovery, capability:agent-companion-chat, capability:hitl-review-queues, capability:knowledge-base, capability:reporting-database, capability:test-studio, capability:idp-cli, capability:cost-reporting, extension:json-schema-classes, extension:lambda-hook-model, extension:downstream-integration, extension:feature-platform-extension, deployment:cloudformation, deployment:terraform]
+    evidence: [CHANGELOG.md]
+
   - version: 0.7.0
     date: 2026-12-23
     summary: >-
