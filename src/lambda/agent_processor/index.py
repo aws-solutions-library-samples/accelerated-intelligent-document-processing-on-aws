@@ -190,8 +190,10 @@ def process_agent_query(
             # Multiple agents - use orchestrator
             logger.info(f"Using orchestrator with {len(agent_ids)} agents: {agent_ids}")
             # Not searched: the orchestrator writes a text answer as prose, which
-            # can relay a format example another agent quoted, and passes a table
-            # or chart through as the raw JSON, which the default path parses.
+            # can relay a format example another agent quoted. Its prompt tells
+            # it to pass a table or chart through as the raw JSON, which the
+            # default path parses; a reply that puts a sentence before that JSON
+            # is still shown as text.
             find_result_anywhere = False
 
             agent = agent_factory.create_orchestrator_agent(

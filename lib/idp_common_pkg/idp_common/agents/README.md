@@ -885,10 +885,14 @@ the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
 answers in prose, and a result-format example it quotes, such as the Code
 Intelligence agent explaining how this repository formats a table, is part of its
 answer. The orchestrator's own reply on the Document Analytics page is not searched
-either: it writes a text answer as prose, which can relay such an example, and
-passes a table or chart through as the raw JSON, which the default path parses. `test_response_utils.py` derives that set
-from the agents' code, so an agent that starts loading the format fails there until
-it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+either, because it writes a text answer as prose, which can relay such an example.
+Its prompt tells it to pass a table or chart through as the raw JSON, which the
+default path parses, so a multi-agent selection shows a table or chart when the
+orchestrator does that. An orchestrator reply that puts a sentence before the JSON
+is still shown as text, as before; searching it for table and chart objects only
+would let a table example quoted in a prose answer replace that answer.
+`test_response_utils.py` derives `RESULT_FORMAT_AGENT_IDS` from the agents' code, so
+an agent that starts loading the format fails there until it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
 Document Analytics and Troubleshoot jobs use, returns the object found; with none,
 or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
 and any other reply is a text response holding the whole reply. The orchestrator's
