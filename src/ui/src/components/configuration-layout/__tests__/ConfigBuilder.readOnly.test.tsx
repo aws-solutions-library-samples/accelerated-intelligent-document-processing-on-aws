@@ -13,12 +13,21 @@
 
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
 
 import ConfigBuilder from '../ConfigBuilder';
+
+// ConfigBuilder formats its text with react-intl, so it renders under an English provider.
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 const SCHEMA = {
   type: 'object',

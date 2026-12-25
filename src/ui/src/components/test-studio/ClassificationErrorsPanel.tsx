@@ -16,6 +16,7 @@
 import React from 'react';
 import { useCollection } from '@cloudscape-design/collection-hooks';
 import { Alert, Badge, Box, Container, Header, Link, Table } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ClassificationError, ClassificationErrors, PredictedSectionSummary } from '../../graphql/awsjson-types';
 import { testSetAnnotateHref } from '../../routes/constants';
@@ -27,10 +28,154 @@ interface ClassificationErrorsPanelProps {
   testSetId?: string | null;
 }
 
-const KIND_LABEL: Record<string, string> = {
-  class: 'Wrong class',
-  unmatched: 'No matching section',
-  order: 'Page order',
+const messages = defineMessages<{
+  kindClass: NoMessageValues;
+  kindUnmatched: NoMessageValues;
+  kindOrder: NoMessageValues;
+  unknown: NoMessageValues;
+  notRecorded: NoMessageValues;
+  noPredictedSection: NoMessageValues;
+  firstSections: { readonly shown: number; readonly count: number };
+  somePagesNotRecorded: NoMessageValues;
+  title: NoMessageValues;
+  description: NoMessageValues;
+  truncated: { readonly shown: number; readonly total: number };
+  columnIssue: NoMessageValues;
+  columnDocument: NoMessageValues;
+  columnExpected: NoMessageValues;
+  columnPredicted: NoMessageValues;
+  columnPages: NoMessageValues;
+  noMatchingSection: NoMessageValues;
+  empty: NoMessageValues;
+  footer: { readonly count: number };
+  footerAtLeast: { readonly count: number };
+}>({
+  kindClass: {
+    id: 'testStudio.classificationErrors.kind.class',
+    defaultMessage: 'Wrong class',
+    description:
+      'Badge in the Issue column of the Classification errors panel of a test run: the prediction gave a ground-truth section the wrong document class.',
+  },
+  kindUnmatched: {
+    id: 'testStudio.classificationErrors.kind.unmatched',
+    defaultMessage: 'No matching section',
+    description:
+      'Badge in the Issue column of the Classification errors panel of a test run: the evaluation paired no predicted section with a ground-truth section.',
+  },
+  kindOrder: {
+    id: 'testStudio.classificationErrors.kind.order',
+    defaultMessage: 'Page order',
+    description:
+      'Badge in the Issue column of the Classification errors panel of a test run: the prediction put the pages in another order.',
+  },
+  unknown: {
+    id: 'testStudio.classificationErrors.unknown',
+    defaultMessage: 'Unknown',
+    description:
+      'Shown in the Classification errors panel of a test run in place of an issue kind or a predicted document class the result does not name.',
+  },
+  notRecorded: {
+    id: 'testStudio.classificationErrors.notRecorded',
+    defaultMessage: 'not recorded',
+    description:
+      'Predicted class cell of the Classification errors panel when the evaluation kept no record of what the prediction put on the section’s pages. Lowercase, in italics.',
+  },
+  noPredictedSection: {
+    id: 'testStudio.classificationErrors.noPredictedSection',
+    defaultMessage: 'no predicted section on these pages',
+    description:
+      'Predicted class cell of the Classification errors panel when no predicted section covers the ground-truth section’s pages. Lowercase, in italics.',
+  },
+  firstSections: {
+    id: 'testStudio.classificationErrors.firstSections',
+    defaultMessage: 'first {shown, number} of {count, number} predicted sections',
+    description:
+      'Small note under the predicted classes of a row of the Classification errors panel when the row lists only some of the predicted sections. {shown} is how many it lists; {count} how many there are (always more than one).',
+  },
+  somePagesNotRecorded: {
+    id: 'testStudio.classificationErrors.somePagesNotRecorded',
+    defaultMessage: 'some pages not recorded',
+    description:
+      'Small note under the predicted classes of a row of the Classification errors panel when the evaluation kept no record of the prediction for some of the pages.',
+  },
+  title: {
+    id: 'testStudio.classificationErrors.title',
+    defaultMessage: 'Classification errors',
+    description:
+      'Heading of the panel on a test run’s results page that lists the ground-truth sections the prediction classified wrongly.',
+  },
+  description: {
+    id: 'testStudio.classificationErrors.description',
+    defaultMessage:
+      "Ground-truth sections the prediction got wrong. A wrong class means extraction ran the wrong schema, so that section's fields are unreliable even where they look plausible. No matching section means the evaluation paired no predicted section with those pages: the prediction split them differently or, where the row says not recorded, the evaluation has no record of what the prediction put there.",
+    description:
+      'Description under the heading of the Classification errors panel of a test run. "Wrong class", "No matching section" and "not recorded" are the texts the table shows; use the same translations.',
+  },
+  truncated: {
+    id: 'testStudio.classificationErrors.truncated',
+    defaultMessage:
+      "Showing the first {shown, number} of {total, number} — wrong-class errors first. The full detail is in each document's evaluation report.",
+    description:
+      'Notice in the Classification errors panel of a test run when the run reported more errors than the panel lists. {shown} is how many it lists; {total} how many the run reported.',
+  },
+  columnIssue: {
+    id: 'testStudio.classificationErrors.column.issue',
+    defaultMessage: 'Issue',
+    description:
+      'Column header of the Classification errors panel of a test run: the kind of error (wrong class, no matching section, page order).',
+  },
+  columnDocument: {
+    id: 'testStudio.classificationErrors.column.document',
+    defaultMessage: 'Document',
+    description: 'Column header of the Classification errors panel of a test run: the document the error is in.',
+  },
+  columnExpected: {
+    id: 'testStudio.classificationErrors.column.expected',
+    defaultMessage: 'Expected class',
+    description: 'Column header of the Classification errors panel of a test run: the document class the ground truth gives the section.',
+  },
+  columnPredicted: {
+    id: 'testStudio.classificationErrors.column.predicted',
+    defaultMessage: 'Predicted class',
+    description: 'Column header of the Classification errors panel of a test run: the document class the prediction gave the section.',
+  },
+  columnPages: {
+    id: 'testStudio.classificationErrors.column.pages',
+    defaultMessage: 'Pages (expected / predicted)',
+    description:
+      'Column header of the Classification errors panel of a test run: the section’s pages in the ground truth, then in the prediction, separated by a slash.',
+  },
+  noMatchingSection: {
+    id: 'testStudio.classificationErrors.noMatchingSection',
+    defaultMessage: 'no matching section',
+    description:
+      'Predicted class cell of the Classification errors panel when the evaluation paired no predicted section with the ground-truth section. Lowercase, in italics.',
+  },
+  empty: {
+    id: 'testStudio.classificationErrors.empty',
+    defaultMessage: 'No classification errors',
+    description: 'Shown in the table of the Classification errors panel of a test run when it has no rows.',
+  },
+  footer: {
+    id: 'testStudio.classificationErrors.footer',
+    defaultMessage:
+      '{count, plural, one {# section} other {# sections}} extracted under the wrong schema. Correct the class in the annotation queue and re-extract, then re-run to see the effect on accuracy.',
+    description:
+      'Footer of the Classification errors panel of a test run. {count} is the number of ground-truth sections the prediction gave the wrong class.',
+  },
+  footerAtLeast: {
+    id: 'testStudio.classificationErrors.footerAtLeast',
+    defaultMessage:
+      'At least {count, plural, one {# section} other {# sections}} extracted under the wrong schema. Correct the class in the annotation queue and re-extract, then re-run to see the effect on accuracy.',
+    description:
+      'Footer of the Classification errors panel of a test run when the panel lists only part of the errors, so the count is a minimum. {count} is the number of listed sections the prediction gave the wrong class.',
+  },
+});
+
+const KIND_LABEL: Record<string, (typeof messages)['kindClass']> = {
+  class: messages.kindClass,
+  unmatched: messages.kindUnmatched,
+  order: messages.kindOrder,
 };
 
 const KIND_COLOUR: Record<string, 'red' | 'severity-medium' | 'grey'> = {
@@ -68,11 +213,11 @@ const readLegacyNoMatch = (error: ClassificationError): ClassificationError =>
     ? { ...error, kind: 'unmatched', predicted_class: null }
     : error;
 
-const predictedSplit = (sections: PredictedSectionSummary[], count: number, incomplete: boolean): React.JSX.Element => {
-  if (count === 0) return <i>{incomplete ? 'not recorded' : 'no predicted section on these pages'}</i>;
+const predictedSplit = (intl: IntlShape, sections: PredictedSectionSummary[], count: number, incomplete: boolean): React.JSX.Element => {
+  if (count === 0) return <i>{intl.formatMessage(incomplete ? messages.notRecorded : messages.noPredictedSection)}</i>;
   const groups: { name: string; size: number }[] = [];
   for (const section of sections) {
-    const name = section.class ?? 'Unknown';
+    const name = section.class ?? intl.formatMessage(messages.unknown);
     const last = groups[groups.length - 1];
     if (last && last.name === name) last.size += 1;
     else groups.push({ name, size: 1 });
@@ -82,12 +227,12 @@ const predictedSplit = (sections: PredictedSectionSummary[], count: number, inco
       {groups.map(({ name, size }) => (size > 1 ? `${name} ×${size}` : name)).join(' | ')}
       {count > sections.length && (
         <Box variant="small" color="text-body-secondary" display="block">
-          first {sections.length} of {count} predicted sections
+          <FormattedMessage {...messages.firstSections} values={{ shown: sections.length, count }} />
         </Box>
       )}
       {incomplete && (
         <Box variant="small" color="text-body-secondary" display="block">
-          some pages not recorded
+          <FormattedMessage {...messages.somePagesNotRecorded} />
         </Box>
       )}
     </span>
@@ -102,6 +247,7 @@ const predictedPages = (item: ClassificationError): string => {
 };
 
 const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: ClassificationErrorsPanelProps): React.JSX.Element | null => {
+  const intl = useIntl();
   const errors = (classificationErrors?.errors ?? []).map(readLegacyNoMatch);
   const total = classificationErrors?.total ?? errors.length;
   const truncated = Boolean(classificationErrors?.truncated);
@@ -127,20 +273,15 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
   return (
     <Container
       header={
-        <Header
-          variant="h3"
-          counter={`(${total})`}
-          description="Ground-truth sections the prediction got wrong. A wrong class means extraction ran the wrong schema, so that section's fields are unreliable even where they look plausible. No matching section means the evaluation paired no predicted section with those pages: the prediction split them differently or, where the row says not recorded, the evaluation has no record of what the prediction put there."
-        >
-          Classification errors
+        <Header variant="h3" counter={`(${total})`} description={intl.formatMessage(messages.description)}>
+          <FormattedMessage {...messages.title} />
         </Header>
       }
     >
       {classificationErrors?.truncated && (
         <Box padding={{ bottom: 's' }}>
           <Alert type="info">
-            Showing the first {errors.length} of {total} — wrong-class errors first. The full detail is in each document&apos;s evaluation
-            report.
+            <FormattedMessage {...messages.truncated} values={{ shown: errors.length, total }} />
           </Alert>
         </Box>
       )}
@@ -155,15 +296,20 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
         columnDefinitions={[
           {
             id: 'kind',
-            header: 'Issue',
-            cell: (item: ClassificationError) => (
-              <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>{KIND_LABEL[item.kind ?? ''] ?? item.kind ?? 'Unknown'}</Badge>
-            ),
+            header: intl.formatMessage(messages.columnIssue),
+            cell: (item: ClassificationError) => {
+              const label = KIND_LABEL[item.kind ?? ''];
+              return (
+                <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>
+                  {label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown))}
+                </Badge>
+              );
+            },
             sortingField: 'kind',
           },
           {
             id: 'document',
-            header: 'Document',
+            header: intl.formatMessage(messages.columnDocument),
             cell: (item: ClassificationError) =>
               testSetId && item.doc_key ? (
                 // Deep link so the row is actionable: correcting the class is
@@ -182,39 +328,42 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           },
           {
             id: 'expected',
-            header: 'Expected class',
+            header: intl.formatMessage(messages.columnExpected),
             cell: (item: ClassificationError) => item.expected_class ?? '—',
             sortingField: 'expected_class',
           },
           {
             id: 'predicted',
-            header: 'Predicted class',
+            header: intl.formatMessage(messages.columnPredicted),
             cell: (item: ClassificationError) =>
               item.predicted_sections
                 ? predictedSplit(
+                    intl,
                     item.predicted_sections,
                     item.predicted_section_count ?? item.predicted_sections.length,
                     Boolean(item.predicted_sections_incomplete),
                   )
-                : (item.predicted_class ?? <i>no matching section</i>),
+                : (item.predicted_class ?? <i>{intl.formatMessage(messages.noMatchingSection)}</i>),
             sortingField: 'predicted_class',
           },
           {
             id: 'pages',
-            header: 'Pages (expected / predicted)',
+            header: intl.formatMessage(messages.columnPages),
             cell: (item: ClassificationError) =>
               item.kind === 'order'
                 ? `${formatPagesInOrder(item.expected_pages)} / ${formatPagesInOrder(item.predicted_pages)}`
                 : `${formatPages(item.expected_pages)} / ${predictedPages(item)}`,
           },
         ]}
-        empty={<Box textAlign="center">No classification errors</Box>}
+        empty={
+          <Box textAlign="center">
+            <FormattedMessage {...messages.empty} />
+          </Box>
+        }
         footer={
           classErrorCount > 0 ? (
             <Box variant="small" color="text-body-secondary">
-              {truncated ? 'At least ' : ''}
-              {classErrorCount} section{classErrorCount === 1 ? '' : 's'} extracted under the wrong schema. Correct the class in the
-              annotation queue and re-extract, then re-run to see the effect on accuracy.
+              <FormattedMessage {...(truncated ? messages.footerAtLeast : messages.footer)} values={{ count: classErrorCount }} />
             </Box>
           ) : undefined
         }

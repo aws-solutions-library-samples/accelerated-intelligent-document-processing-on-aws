@@ -227,3 +227,23 @@ docs:
   documents: 1
   tag: shape=dense
   series: null
+- id: twodocs_2x600
+  gen: bank_statement
+  pdf: benchmarks/corpus/docs/twodocs_2x600.pdf
+  truth: benchmarks/corpus/docs/twodocs_2x600.pdf.truth.json
+  out: benchmarks/corpus/docs/twodocs_2x600.pdf
+  rows: 600
+  pages: 26
+  documents: 2
+  tag: shape=twodocs
+  series: null
+- id: threedocs_3x400
+  gen: bank_statement
+  pdf: benchmarks/corpus/docs/threedocs_3x400.pdf
+  truth: benchmarks/corpus/docs/threedocs_3x400.pdf.truth.json
+  out: benchmarks/corpus/docs/threedocs_3x400.pdf
+  rows: 400
+  pages: 27
+  documents: 3
+  tag: shape=threedocs
+  series: null

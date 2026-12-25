@@ -2675,8 +2675,10 @@ async def concurrent_structured_output_async(
         carries the merge's markers, including these, which the service pops
         into section metadata: ``_shard_process_trace`` (shard count and page
         ranges), ``_shard_scalar_conflicts`` when shards disagreed on a value,
-        and ``_shard_dropped_rows`` when the merge dropped phantom list rows.
-        The collated per-shard assessment rides there too, under the
+        and ``_shard_dropped_rows`` when the merge dropped phantom list rows,
+        and ``_merged_instance_probe`` when the shards carried the multi-instance
+        detection probe (#772). The collated per-shard assessment rides there
+        too, under the
         ``_merged_assessment`` keys, and becomes ``explainability_info``.
     """
     from idp_common.extraction.runtime import InProcessRuntime
