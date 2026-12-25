@@ -120,8 +120,8 @@ DATA_PLANE_ALLOWLIST: dict[str, Path] = {
 }
 
 
-def _cfn_tag_loader() -> type[yaml.SafeLoader]:
-    """Return a SafeLoader that tolerates CloudFormation shorthand tags
+def _cfn_tag_loader() -> Any:
+    """Return a safe loader that tolerates CloudFormation shorthand tags
     (``!Ref``, ``!Sub``, ``!If``, ``!GetAtt``, …). We don't care about
     resolving them — we only inspect ``Properties.Tags`` which is plain
     scalar / mapping data.

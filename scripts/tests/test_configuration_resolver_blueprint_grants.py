@@ -76,7 +76,7 @@ class _CfnLoader(_YamlLoaderBase):
     """Reads CloudFormation's short-form tags as ``{"Fn::<tag>": value}``."""
 
 
-def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+def _tag(loader: Any, suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         value: Any = loader.construct_scalar(node)
     elif isinstance(node, yaml.SequenceNode):

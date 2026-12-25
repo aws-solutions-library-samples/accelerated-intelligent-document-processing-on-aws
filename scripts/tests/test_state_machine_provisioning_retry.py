@@ -104,12 +104,13 @@ def _load_asl_json(path: Path) -> dict[str, Any]:
 
 
 class _CfnTagLoader(_YamlLoaderBase):
-    """SafeLoader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
+    """A safe loader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
 
-    A dedicated subclass, not ``yaml.SafeLoader`` itself — ``add_constructor``
-    mutates the class it is called on, and registering on the shared base leaks
-    the constructors into every other SafeLoader user in the process (see the
-    sibling ``test_metric_namespace_alignment.py`` for the incident).
+    A dedicated subclass, not the shared ``yaml.CSafeLoader`` or ``yaml.SafeLoader``
+    — ``add_constructor`` mutates the class it is called on, and registering on
+    the shared base leaks the constructors into every other user of that base in
+    the process (see the sibling ``test_metric_namespace_alignment.py`` for the
+    incident).
     """
 
 

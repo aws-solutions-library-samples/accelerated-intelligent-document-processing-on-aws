@@ -29,7 +29,7 @@ class _Loader(_YamlLoaderBase):
     """Reads a short-form intrinsic as ``{"!Tag": value}`` so it can be compared."""
 
 
-def _tagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+def _tagged(loader: Any, suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         value: Any = loader.construct_scalar(node)
     elif isinstance(node, yaml.SequenceNode):

@@ -36,7 +36,7 @@ class _TagTolerantLoader(_YamlLoaderBase):
     """
 
 
-def _untagged(loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node) -> Any:
+def _untagged(loader: Any, tag_suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         return loader.construct_scalar(node)
     if isinstance(node, yaml.SequenceNode):

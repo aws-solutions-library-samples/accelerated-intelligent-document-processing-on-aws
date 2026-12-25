@@ -79,7 +79,7 @@ VENDORED_MODULES = ("config_scope", "review_statuses", "page_tokens")
 
 
 class _Loader(_YamlLoaderBase):
-    """SafeLoader (never the unsafe yaml.Loader) plus CFN short-form tags.
+    """A safe loader (never the unsafe yaml.Loader) plus CFN short-form tags.
 
     The intrinsic content is PRESERVED rather than nulled: this test inspects
     which layer a function references, so `!Ref IDPCommonBaseLayer` has to survive

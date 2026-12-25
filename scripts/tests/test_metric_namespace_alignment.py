@@ -41,7 +41,7 @@ _STACKNAME_REF_BY_TEMPLATE = {
 
 # The loader's base when libyaml is present (CSafeLoader) and the fallback
 # (SafeLoader): the constructors must stay off both.
-_GLOBAL_SAFE_BASES = (yaml.SafeLoader, _YamlLoaderBase)
+_GLOBAL_SAFE_BASES = tuple(dict.fromkeys((yaml.SafeLoader, _YamlLoaderBase)))
 
 
 class _CfnTagLoader(_YamlLoaderBase):

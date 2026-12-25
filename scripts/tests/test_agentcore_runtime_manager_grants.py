@@ -145,7 +145,7 @@ class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form tags."""
 
 
-def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> dict[str, Any]:
+def _tag(loader: Any, suffix: str, node: yaml.Node) -> dict[str, Any]:
     key = "Ref" if suffix == "Ref" else f"Fn::{suffix}"
     if isinstance(node, yaml.ScalarNode):
         return {key: loader.construct_scalar(node)}
