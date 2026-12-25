@@ -3546,7 +3546,8 @@ class ConfigurationManager:
         """Refuse a save that creates ``profile`` naming a function the pipeline
         cannot invoke.
 
-        Runs only when ``token`` says the profile does not exist yet, and then
+        Runs only when ``profile`` is named and ``token`` says it does not exist
+        yet (a save that names no profile does not create one), and then
         checks every LambdaHook and ``lambda``-backend decision-model function the
         new profile names, not only the ones the save changed, so a name copied
         unchanged from another profile (Save as Profile with ``copyOf``, or any
@@ -3559,11 +3560,11 @@ class ConfigurationManager:
         Raises:
             ConfigurationValidationError: naming every offending setting.
         """
-        if token.exists:
+        if not profile or token.exists:
             return
         from .hook_function_names import check_new_profile_hook_function_names
 
-        check_new_profile_hook_function_names(profile or "", config)
+        check_new_profile_hook_function_names(profile, config)
 
     @staticmethod
     def _validate_routing(
