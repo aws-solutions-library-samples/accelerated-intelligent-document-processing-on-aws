@@ -646,12 +646,13 @@ state rather than assuming them.
 
 How much of each procedure has been exercised is stated in its own section, under
 "What has been tested". The MCP procedure passed end to end against a live old
-deployment on 2026-12-23; the private-network and test-dataset procedures have not been
-run end to end. The live test has a variant for MCP
+deployment on 2026-12-23, and the private-network procedure, for upstream's
+`private_network` input, on 2026-12-25; the test-dataset procedure has not been run end
+to end. The live test has a variant for MCP
 (`make stacktest-terraform-migration VARIANT=mcp`) and one for MCP and both datasets
 (`VARIANT=mcp-datasets`), whose only run stopped at the upstream deploy because
-upstream's dataset stacks did not complete (see [Test datasets](#test-datasets)).
-Rehearse in a non-production account first.
+upstream's dataset stacks did not complete (see [Test datasets](#test-datasets)). It has
+no private-network variant. Rehearse in a non-production account first.
 
 The stack names below start with upstream's name prefix, which is the `prefix` you
 gave upstream followed by a random suffix (`<prefix>-<suffix>-api-...`); read the exact
@@ -668,6 +669,18 @@ resources for each:
   under `module.genai_idp_accelerator.module.vpc_endpoints[0]`
   (`aws_vpc_endpoint.interface["<service>"]`, and `s3_gateway[0]` and
   `dynamodb_gateway[0]` when you gave it route tables).
+
+  Upstream `v0.6.4-tf.0` and `v0.6.9-tf.0` do not deploy this way as released, so a
+  deployment of this shape differs from upstream in two places, and the migration
+  handles both. With upstream's default CodeBuild builds, every CodeBuild role in the
+  VPC attaches the managed policy `service-role/AWSCodeBuildVPCAccessExecutionRole`,
+  which AWS does not have, so the apply fails; local builds (`build = { lambda_local
+  = true, ui_local = true }` in the example) skip every one of them. And the
+  `version_check_resolver` function is placed in the VPC without any network-interface
+  permission on its role, so Lambda refuses to create it; a fix of your own, such as an
+  `aws_iam_role_policy_attachment` of `service-role/AWSLambdaVPCAccessExecutionRole`
+  to that role beside the module call, is in the old state like upstream's own
+  resources, and `plan` treats it the same way, by its type.
 - **Upstream's `examples/bedrock-llm-processor-vpc` configuration**, when you did not
   give it a `vpc`: it also creates the VPC itself in the example's root (`aws_vpc.main`,
   `aws_subnet.isolated`, `aws_route_table.isolated`,
@@ -711,6 +724,22 @@ from the old state prevents.
    jq -r '.resources[] | select(.type == "aws_vpc_endpoint") | .instances[]
      | .attributes | [.id, .service_name, .vpc_endpoint_type] | @tsv' old-idp.tfstate
    ```
+
+   With the `private_network` input the VPC, subnets and security group are not
+   resources in the old state, because upstream did not create them. Read them from
+   the functions' network settings instead, which lists each combination with the
+   number of functions using it:
+
+   ```bash
+   jq -r '.resources[] | select(.mode == "managed" and .type == "aws_lambda_function")
+     | .instances[].attributes.vpc_config[]?
+     | [.vpc_id, (.subnet_ids | sort | join(",")), (.security_group_ids | sort | join(","))]
+     | @tsv' old-idp.tfstate | sort | uniq -c
+   ```
+
+   Every function of upstream's that is in the VPC uses the same subnets and security
+   group, so expect one line. Upstream leaves its feature-platform functions and the
+   knowledge base ingestion function outside the VPC, so they are not counted.
 
 3. Remove them from the old state, saving a copy first:
 
@@ -766,12 +795,95 @@ by the identifiers from step 2. **Never run `terraform apply` in the old directo
 after step 3 above, as after the freeze: its configuration still declares the
 endpoints, and it would try to create a second set.
 
+#### Network interfaces the new deployment shares with the old one
+
+Lambda gives all the functions in an account that use the same subnets and security
+groups one network interface per subnet, and deletes it some time after the last of
+those functions is gone, with the permissions of the role of the function that created
+it (see [Deleting a deployment whose functions are in a
+VPC](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)). The new
+deployment runs on the old deployment's subnets and security group, so its functions
+use the interfaces upstream's functions created and create none of their own. Those
+interfaces are named for the upstream function that created them
+(`AWS Lambda VPC ENI-<upstream function>`), which carries neither deployment's stack
+name, and the old deployment's destroy deletes that function and its role while the new
+deployment is still using them.
+
+That does not affect the new deployment while it runs: in the live run below, the new
+deployment processed a document normally after the role was gone. It matters when the
+interfaces are no longer used, which is when the new deployment is deleted or moved to
+other subnets or another security group. Lambda then cannot delete them, and they stay
+in the subnets as orphaned interfaces (type `interface`, status `available`), keeping
+their addresses and keeping the subnets and the security group from being deleted. The
+cleanup command on the [Terraform Deployment](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)
+page selects interfaces by the new deployment's stack name, so it does not find these.
+List them by the security group instead:
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=group-id,Values=<security group> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+Delete each with `aws ec2 delete-network-interface --network-interface-id <id>` once at
+least 25 minutes have passed since the last function using the security group was
+deleted, and the function its description names no longer exists
+(`aws lambda get-function --function-name <name>` answers `ResourceNotFoundException`).
+A function of another deployment on the same security group keeps an interface
+`in-use`, so the `available` filter leaves it alone.
+
+Giving the new deployment a security group of its own would make its functions create
+their own interfaces, with their own roles, so that only the old deployment's interfaces
+would be left after its destroy. The endpoints upstream created are in upstream's
+security group, which must then accept HTTPS from the new one. That variant has not
+been tried.
+
 #### What has been tested
 
-Checked without AWS: that the old state's VPC resources are what `plan` refuses, and
-that once they are removed `plan` maps the rest of the state as it does for a
-deployment without a private network. Not measured: a live migration of an old
-deployment in a VPC, the endpoint gap, or the image bootstrap inside it.
+The procedure for upstream's `private_network` input passed end to end in a live run on
+2026-12-25 in `us-west-2`, against upstream `v0.6.9-tf.0` (`examples/unified-processor`).
+The network was a VPC created for the run, with two private subnets behind a NAT gateway
+and one security group allowing HTTPS from the VPC. Upstream was given that network
+through an override file setting `vpc_subnet_ids`, `vpc_security_group_ids` and
+`private_network` (with the private route table), and with the local builds and the
+`version_check_resolver` fix described above, because it does not deploy otherwise. It
+created 18 endpoints (16 interface endpoints with private DNS, and the S3 and DynamoDB
+gateways), and it was seeded as in the other runs: two documents processed in the VPC,
+two users, a configuration edit, an evaluation baseline and a test set.
+
+- Steps 1 to 3 above, with the commands as given, listed the 18 endpoints and nothing
+  else, and removed them from the old state, which then held no network resource.
+  `plan` with `DeployInVPC=true`, the VPC, both subnets and the security group wrote
+  them into the new configuration with the subnet list whole, and refused nothing,
+  including the `version_check_resolver` fix.
+- `scripts/create_vpc_endpoints.sh` skipped the 13 endpoints it found and created
+  `ecr.api`, `cloudformation` and `glue`.
+- The adoption plan was `22 to import, 1862 to add, 21 to change, 0 to destroy`, with
+  the agent-jobs time-to-live change accepted, and the apply took 31 minutes. All 127 of
+  the new deployment's functions ran on the kept subnets and security group, the image
+  bootstrap among them, and all 18 of upstream's endpoints were still `available`.
+- The checks of the other runs passed: both users signed in with their old passwords
+  and kept their scopes; the configuration edit and both seeded documents were there;
+  nothing in a kept bucket or table was missing; a new upload was processed once, by
+  the new deployment only; and `terraform plan` in the new directory reported no
+  changes.
+- The old deployment's destroy plan passed `check-destroy`, and the destroy removed 657
+  resources and nothing in the network: afterwards every endpoint was still `available`,
+  both users still signed in, and the seeded documents were still listed.
+- The new deployment's functions used the two interfaces upstream's
+  `idp-lookup-function` had created, and the old destroy deleted that function and its
+  role. A document uploaded after that was processed in 80 seconds. After the new
+  deployment was deleted, the interfaces stayed in use for 18 to 20 minutes, then became
+  `available`, and were still `available` 25 minutes after the delete, as described in
+  [the section above](#network-interfaces-the-new-deployment-shares-with-the-old-one).
+  They were deleted by hand, and the VPC was then deleted without error.
+
+Not measured: the `bedrock-llm-processor-vpc` example's shape (a VPC upstream created,
+with no NAT), a network without a route to the internet, a private REST API
+(`ApiGatewayVisibility=PRIVATE`), and a security group of its own for the new
+deployment.
 
 ### MCP
 
