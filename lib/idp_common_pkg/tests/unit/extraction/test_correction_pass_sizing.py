@@ -224,3 +224,16 @@ class TestAPromptThatCannotFitIsNotSent:
             "us.anthropic.claude-sonnet-5:1m", _section_text(90_000), _merged(3)
         )
         call.assert_called_once()
+
+
+def test_a_prompt_that_cannot_be_sized_is_not_sent_and_nothing_raises():
+    with patch(
+        "idp_common.bedrock.sizing.correction_pass_room",
+        side_effect=RuntimeError("limits file unreadable"),
+    ):
+        call, outcome = _run(
+            "us.anthropic.claude-sonnet-5", _section_text(1_000), _merged(1)
+        )
+    call.assert_not_called()
+    assert outcome.status == "skipped"
+    assert "could not be sized" in outcome.reason

@@ -10491,13 +10491,23 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # at the most it can really count, and a model with no limits row on the
         # fallback limits.
         size = cp.prompt_tokens(prompt)
-        fit = correction_pass_room(
-            model_id=model,
-            prompt_tokens=size,
-            targets=cp.correction_targets(extracted_fields, conflicts),
-            images=cp.MAX_PAGE_IMAGES,
-            context_buffer=self.config.extraction.context_buffer,
-        )
+        try:
+            fit = correction_pass_room(
+                model_id=model,
+                prompt_tokens=size,
+                targets=cp.correction_targets(extracted_fields, conflicts),
+                images=cp.MAX_PAGE_IMAGES,
+                context_buffer=self.config.extraction.context_buffer,
+            )
+        except Exception as e:  # noqa: BLE001 - the pass never fails the section
+            # A prompt that cannot be sized is not sent.
+            outcome.reason = (
+                f"it could not be sized ({type(e).__name__}: {str(e)[:200]})"
+            )
+            logger.warning(
+                "Correction pass skipped, the merge is kept: %s", outcome.reason
+            )
+            return extracted_fields, None
         if not fit.fits:
             outcome.reason = fit.describe()
             logger.warning(

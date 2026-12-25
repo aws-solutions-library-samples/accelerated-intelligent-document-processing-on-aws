@@ -882,7 +882,11 @@ def correction_output_reserve(model_id: str | None, targets: int) -> int:
     """Output tokens to book for a correction pass with ``targets`` to correct.
 
     ``targets`` is the number of empty paths and conflicts the prompt lists. The
-    figure is never above the model's output cap.
+    figure is never above the model's output cap. For a model with no limits row
+    that cap is the fallback 8,000, below the measured reasoning base, so such a
+    model books less for its answer than a listed one; what keeps it inside its
+    window is the fallback image rule, which prices six pages at 74,880 tokens
+    where a Claude model behind an inference profile counts at most 28,704.
     """
     _, max_out, _ = _resolve_limits(model_id)
     expected = (
