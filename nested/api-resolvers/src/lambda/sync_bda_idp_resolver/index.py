@@ -11,6 +11,7 @@ from idp_common.blueprints.service import (
     EMPTY_BLUEPRINT_WARNING,
     BlueprintService,  # type: ignore[import-untyped]
     classes_not_sent,
+    missing_profile_refusal,
 )
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.blueprints.backend import (
@@ -330,6 +331,38 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         manager = (
             ConfigurationManager(table_name=config_table) if config_table else None
         )
+
+        # The profile must exist before anything below reads its project or writes
+        # its tracking row, for every direction and every caller, Admins included.
+        # A profile that does not exist read as one with no classes: the cleanup
+        # then deleted every blueprint the stack owns, and a sync created a project
+        # and a tracking row for a name no profile has. The SDK refuses the same
+        # inputs with the same message (`missing_profile_refusal`).
+        # Without a configuration table nothing can say whether it exists, and the
+        # blueprint service reads that same table, so that is refused too.
+        if manager is None:
+            refusal_type = "CONFIGURATION_ERROR"
+            refusal = (
+                "The configuration table is not configured, so whether "
+                f"configuration profile '{versionName}' exists cannot be checked. "
+                "Nothing was changed."
+            )
+        else:
+            refusal_type = "NOT_FOUND"
+            refusal = missing_profile_refusal(manager, versionName, sync_direction)
+        if refusal:
+            logger.warning(
+                "Rejecting syncBdaIdp for versionName=%r: %s", versionName, refusal
+            )
+            return {
+                "success": False,
+                "error": {"type": refusal_type, "message": refusal},
+                "processedClasses": [],
+                "direction": sync_direction,
+            }
+
+        # `manager` is not None from here on (refused above); the `if manager` tests
+        # below predate that refusal and are kept as defence in depth.
 
         # Resolve BDA project ARN using priority chain
         bda_project_arn = None
