@@ -23,10 +23,13 @@ bound failed on a loaded runner with the code unchanged.
 - Long text of every shape is read at two sizes, and the test bounds the
   **ratio** of the CPU times. A linear reader takes about ``SCALE`` times as
   long on text ``SCALE`` times longer, a quadratic one about ``SCALE**2`` times.
-  The bound, twice the linear ratio, holds on a fast or slow machine alike,
-  because both sizes are timed on the same one, and fails on a cost that grows
-  faster than the text even where that cost is only about as large as the linear
-  part at the large size.
+  The bound, one and a half times the linear ratio, holds on a fast or slow
+  machine alike, because both sizes are timed on the same one. Writing the cost
+  at the large size as a linear part ``A`` plus a quadratic part ``B``, the
+  ratio is ``64(A+B) / (8A+B)``, so the test fails once ``B`` reaches about 0.6
+  times ``A``. The large size is also held under a generous CPU-time ceiling, so
+  a slowdown that stays linear but multiplies the cost many times over fails
+  too.
 
 The equivalence tests compare the rewritten patterns with the previous ones over
 generated text, so the rewrite changes the cost and nothing it reports.
@@ -53,10 +56,14 @@ CPU_SECONDS = 1.0
 
 #: How many times longer the large input of each shape is than the small one.
 SCALE = 8
-#: The bound on large-over-small CPU time. Linear cost measures 7.8 to 8.3, on an
+#: The bound on large-over-small CPU time. Linear cost measures 7.6 to 9.4, on an
 #: idle host, on one running five other copies and under coverage; a cost that
 #: grows with the square of the length measures about 64.
-MAX_RATIO = 2 * SCALE
+MAX_RATIO = 3 * SCALE / 2
+#: The CPU time the large input of each shape must be read within. The slowest
+#: shape needs about 0.09 s on an idle host, so this fails a linear slowdown of
+#: fifty times or more without timing the machine as closely as a tight bound.
+LONG_CPU_SECONDS = 5.0
 #: Each size is timed this many times, interleaved, and the fastest run kept, so
 #: one interruption in either measurement does not decide the ratio.
 REPEATS = 5
@@ -120,17 +127,18 @@ def _cpu_time(call: Callable[[], object]) -> float:
             gc.enable()
 
 
-def _growth(build: Callable[[int], str]) -> float:
-    """How many times longer the large input of a shape takes than the small one."""
+def _growth(build: Callable[[int], str]) -> tuple[float, float]:
+    """The large input's CPU time, and how many times the small input's it is."""
     small, large = build(LONG // SCALE), build(LONG)
     small_times, large_times = [], []
     for _ in range(REPEATS):
         small_times.append(_cpu_time(lambda: rule_triggers("rule", small)))
         large_times.append(_cpu_time(lambda: rule_triggers("rule", large)))
-    # A clock that did not advance on the small input cannot divide; one tick of
-    # the CPU clock stands in for it, which can only lower the ratio.
+    # The small input takes tens of microseconds against a clock that reads in
+    # nanoseconds, so its time is never zero; the floor only keeps a clock that
+    # did not advance from raising ZeroDivisionError instead of failing the bound.
     floor = time.get_clock_info("process_time").resolution
-    return min(large_times) / max(min(small_times), floor)
+    return min(large_times), min(large_times) / max(min(small_times), floor)
 
 
 @pytest.mark.parametrize("text", list(SLOW_BEFORE.values()), ids=list(SLOW_BEFORE))
@@ -140,7 +148,9 @@ def test_text_the_previous_patterns_were_slow_on_is_read_quickly(text):
 
 @pytest.mark.parametrize("build", list(LONG_SHAPES.values()), ids=list(LONG_SHAPES))
 def test_long_text_of_every_shape_is_read_in_linear_time(build):
-    assert _growth(build) < MAX_RATIO
+    large_seconds, ratio = _growth(build)
+    assert ratio < MAX_RATIO, ratio
+    assert large_seconds < LONG_CPU_SECONDS, large_seconds
 
 
 def test_a_whole_policy_class_of_long_rules_is_read_quickly():
