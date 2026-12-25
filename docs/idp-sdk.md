@@ -2009,6 +2009,8 @@ for bucket in buckets:
 
 Operations for building and publishing IDP CloudFormation artifacts to S3. This namespace consolidates what was historically done by the standalone `publish.py` and `scripts/generate_govcloud_template.py` scripts.
 
+A publish uses its Region for every AWS client it builds and passes it to the tools it runs (`sam`, `aws`) as `AWS_DEFAULT_REGION` in a copy of the environment, so it does not set `AWS_DEFAULT_REGION` in your process. The package mirror settings and `BUILDKIT_IMAGE` are still exported to the process environment for the tools to read (see `python_index_url` below).
+
 Accessed via `client.publish.*`.
 
 ### publish.build()
@@ -3199,6 +3201,8 @@ The [Agent Companion Chat](./agent-companion-chat.md) from Python, with the oper
 A session always includes the Analytics and Error Analyzer agents and never the Quick Start agent. The Code Intelligence Agent and the External MCP agents are included only in a session started with `enable_code_intelligence=True` or `enable_external_mcp_agents=True`. Both send their question to a service outside the deployment, so they are off unless you ask for them.
 
 The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
+The agents' tools reach the stack you chat with, in its Region, without the chat setting anything in your process environment. Each chat client looks up its stack's tables, lookup function, settings parameter, reporting database and Region once, and binds them with `idp_common.deployment_env` around each piece of agent work (building a session and each step of a turn's stream), so one process can chat with several stacks or Regions, in turn or from several threads at once, and each turn reads its own stack's values. A stack that has no reporting database or other value is given none, rather than whatever your environment or another stack names. One thing is still shared across a process: the External MCP agents are registered once, when the agent framework is first imported, from the External MCP Agents secret of the stack the process first chats with.
 
 ### Sessions with the Code Intelligence Agent or External MCP agents
 

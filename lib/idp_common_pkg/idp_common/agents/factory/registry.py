@@ -19,6 +19,8 @@ Example:
 
 import logging
 
+from idp_common import deployment_env
+
 from ...chat_session_agents import OPT_IN_CODE_INTELLIGENCE, OPT_IN_EXTERNAL_MCP
 from ..analytics.agent import create_analytics_agent
 from ..code_intelligence.agent import create_code_intelligence_agent
@@ -144,7 +146,7 @@ try:
     from ..external_mcp.config import get_external_mcp_config
 
     # Test if External MCP Agent credentials are available
-    test_session = boto3.Session()
+    test_session = boto3.Session(region_name=deployment_env.bound_region())
     test_config = get_external_mcp_config()
 
     secret_name = test_config["secret_name"]

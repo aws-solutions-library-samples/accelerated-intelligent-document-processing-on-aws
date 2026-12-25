@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any, Dict, Optional
 
+from idp_common import deployment_env
 from idp_common.regional_models import AGENT_MODEL_ID, regional_default, stack_region
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
     config = {}
 
     # Get AWS region
-    config["aws_region"] = os.getenv("AWS_REGION", "us-east-1")
+    config["aws_region"] = deployment_env.getenv("AWS_REGION", "us-east-1")
 
     # Get general logging configuration
     log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -66,7 +67,7 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
         config["log_level"] = logging.INFO
 
     # Get Strands-specific logging configuration (separate from general logging)
-    strands_log_level_str = os.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
+    strands_log_level_str = deployment_env.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
 
     try:
         config["strands_log_level"] = getattr(logging, strands_log_level_str)
@@ -80,8 +81,8 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
     if required_keys:
         missing_keys = []
         for key in required_keys:
-            value = os.getenv(key)
-            if value is None:
+            value = deployment_env.getenv(key)
+            if not value:
                 missing_keys.append(key)
             else:
                 config[key.lower()] = value
@@ -118,7 +119,9 @@ def configure_logging(log_level=None, strands_log_level=None):
 
     # Get Strands-specific log level from parameter or environment
     if strands_log_level is None:
-        strands_log_level_str = os.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
+        strands_log_level_str = deployment_env.getenv(
+            "STRANDS_LOG_LEVEL", "INFO"
+        ).upper()
         try:
             strands_log_level = getattr(logging, strands_log_level_str)
         except AttributeError:

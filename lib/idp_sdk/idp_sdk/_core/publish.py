@@ -518,10 +518,22 @@ class IDPPublisher:
                 f"[red]❌ {component} build failed (use --verbose for details)[/red]"
             )
 
+    def tool_environment(self) -> dict:
+        """The environment of a tool the publish runs, in the publish's Region.
+
+        A copy of this process's environment with ``AWS_DEFAULT_REGION`` set to
+        the publish's Region, which ``sam`` and ``aws`` resolve theirs from. The
+        process's own environment is left as it is.
+        """
+        env = dict(os.environ)
+        if self.region:
+            env["AWS_DEFAULT_REGION"] = self.region
+        return env
+
     def run_subprocess_with_logging(
         self, cmd, component_name, cwd=None, realtime=False
     ):
-        """Run subprocess with standardized logging"""
+        """Run subprocess with standardized logging, in :meth:`tool_environment`"""
         if realtime:
             # Real-time output for long-running processes like npm install
             self.console.print(f"[cyan]Running: {' '.join(cmd)}[/cyan]")
@@ -535,6 +547,7 @@ class IDPPublisher:
                     cwd=cwd,
                     bufsize=1,
                     universal_newlines=True,
+                    env=self.tool_environment(),
                 )
 
                 output_lines = []
@@ -586,7 +599,13 @@ OUTPUT:
                 return False, error_msg
         else:
             # Original behavior - capture all output
-            result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=cwd,
+                env=self.tool_environment(),
+            )
             if result.returncode != 0:
                 error_msg = f"""Command failed: {" ".join(cmd)}
 Working directory: {cwd or os.getcwd()}
@@ -1187,9 +1206,14 @@ STDERR:
             )
 
     def setup_environment(self):
-        """Set up environment variables and derived values"""
-        os.environ["AWS_DEFAULT_REGION"] = self.region
+        """Set up the publish's clients and derived values.
 
+        The Region reaches every client here as ``region_name`` and every tool
+        the publish runs through :meth:`tool_environment`; this process's own
+        environment is not changed, so one process can publish to several
+        Regions, or publish and do other work, without one Region leaking into
+        the other.
+        """
         # Initialize AWS clients
         self.s3_client = boto3.client("s3", region_name=self.region)
         self.cf_client = boto3.client("cloudformation", region_name=self.region)
@@ -1952,7 +1976,9 @@ STDERR:
             progress.add_task("[cyan]Syncing config library to S3...", total=None)
             start = time.time()
 
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, env=self.tool_environment()
+            )
             elapsed = time.time() - start
 
         if result.returncode != 0:

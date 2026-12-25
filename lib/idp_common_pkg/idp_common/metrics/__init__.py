@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
+
 logger = logging.getLogger(__name__)
 
 # Initialize clients
@@ -24,6 +26,12 @@ def get_cloudwatch_client():
         boto3 CloudWatch client
     """
     global _cloudwatch_client
+    region = deployment_env.bound_region()
+    if region:
+        # A call inside a ``deployment_env`` scope (the SDK's chat, which can
+        # serve stacks in several Regions from one process) gets a client in its
+        # bound Region; the cached client is the environment's.
+        return boto3.client("cloudwatch", region_name=region)
     with _client_lock:
         if _cloudwatch_client is None:
             _cloudwatch_client = boto3.client("cloudwatch")

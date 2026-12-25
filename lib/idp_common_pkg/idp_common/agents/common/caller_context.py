@@ -48,7 +48,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
-from idp_common import document_scope, testrun_documents
+from idp_common import deployment_env, document_scope, testrun_documents
 from idp_common.config_scope import normalize_scope
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT, ITEM_TYPE_TEST_RUN
 
@@ -159,11 +159,11 @@ def _current_config_scope(record: _RecordedCaller) -> Optional[List[str]]:
 def _dynamodb():
     import boto3
 
-    return boto3.resource("dynamodb")
+    return boto3.resource("dynamodb", region_name=deployment_env.bound_region())
 
 
 def _tracking_table():
-    name = os.environ.get("TRACKING_TABLE_NAME", "")
+    name = deployment_env.getenv("TRACKING_TABLE_NAME", "")
     if not name:
         raise RuntimeError("TRACKING_TABLE_NAME is not configured")
     return _dynamodb().Table(name)  # type: ignore[attr-defined]
@@ -325,7 +325,7 @@ class StudioRunsUnavailable(PermissionError):
 def _sfn():
     import boto3
 
-    return boto3.client("stepfunctions")
+    return boto3.client("stepfunctions", region_name=deployment_env.bound_region())
 
 
 def _assert_index_backfill_settled() -> None:

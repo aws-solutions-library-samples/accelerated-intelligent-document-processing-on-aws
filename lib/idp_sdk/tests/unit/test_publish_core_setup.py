@@ -590,13 +590,17 @@ def test_setup_environment_points_the_region_and_clients_at_the_requested_region
     monkeypatch.chdir(tmp_path)
     write(tmp_path / "VERSION", "1.0.0")
 
+    import os
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    before = dict(os.environ)
     pub, _ = make_publisher()
     pub.check_parameters(["b", "idp", "eu-west-1"])
     pub.setup_environment()
 
-    import os
-
-    assert os.environ["AWS_DEFAULT_REGION"] == "eu-west-1"
+    # The Region reaches the tools through a copy, not this process's environment.
+    assert dict(os.environ) == before
+    assert pub.tool_environment()["AWS_DEFAULT_REGION"] == "eu-west-1"
     assert pub.s3_client.meta.region_name == "eu-west-1"
     assert pub.cf_client.meta.region_name == "eu-west-1"
     assert pub.s3_client.meta.service_model.service_name == "s3"

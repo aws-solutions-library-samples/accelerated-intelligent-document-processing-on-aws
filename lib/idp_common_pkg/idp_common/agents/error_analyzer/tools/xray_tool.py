@@ -7,12 +7,13 @@ X-Ray tools for tracing analysis and performance monitoring.
 
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import boto3
 from strands import tool
+
+from idp_common import deployment_env
 
 from ...common.caller_context import authorize_document
 from ..config import (
@@ -94,7 +95,7 @@ def analyze_document_trace(document_id: str) -> Dict[str, Any]:
         # getDocument applies.
         authorize_document(document_id)
 
-        xray_client = boto3.client("xray")
+        xray_client = boto3.client("xray", region_name=deployment_env.bound_region())
 
         # Find trace ID for the document
         xray_trace_id = _find_trace_id_for_document(document_id, xray_client)
@@ -170,14 +171,14 @@ def analyze_system_performance(
     """
     del stack_name  # never the caller's choice
     try:
-        stack_name = os.environ.get("AWS_STACK_NAME", "")
+        stack_name = deployment_env.getenv("AWS_STACK_NAME", "")
         if not stack_name:
             # Without it nothing can be scoped to this deployment, and an
             # unscoped service map is the whole account's.
             return create_error_response(
                 "This deployment's stack name is not configured"
             )
-        xray_client = boto3.client("xray")
+        xray_client = boto3.client("xray", region_name=deployment_env.bound_region())
 
         hours = _bounded_hours_back(hours_back)
         end_time = datetime.now(timezone.utc)
@@ -280,12 +281,12 @@ def _get_trace_id_from_dynamodb(document_id: str) -> Optional[str]:
     """
     Get trace ID from DynamoDB tracking table.
     """
-    tracking_table_name = os.environ.get("TRACKING_TABLE_NAME")
+    tracking_table_name = deployment_env.getenv("TRACKING_TABLE_NAME")
     if not tracking_table_name:
         return None
 
     try:
-        dynamodb = boto3.resource("dynamodb")
+        dynamodb = boto3.resource("dynamodb", region_name=deployment_env.bound_region())
         tracking_table = dynamodb.Table(tracking_table_name)  # type: ignore[attr-defined]
 
         response = tracking_table.get_item(
@@ -412,7 +413,7 @@ def extract_lambda_request_ids(xray_trace_id: str) -> Dict[str, str]:
         Dict mapping Lambda function names to their CloudWatch request IDs
     """
     logger.info(f"Extracting Lambda request IDs from X-Ray trace: {xray_trace_id}")
-    xray_client = boto3.client("xray")
+    xray_client = boto3.client("xray", region_name=deployment_env.bound_region())
 
     try:
         response = xray_client.batch_get_traces(TraceIds=[xray_trace_id])
