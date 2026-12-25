@@ -419,3 +419,26 @@ def test_the_awscc_spelling_of_the_setting_is_read():
 def test_the_report_names_the_role_once_not_its_policies():
     report = tf.retained_report(STATE, [ROLE_ADDR, ATTACH_ADDR, ACCOUNT_ADDR])
     assert [r["logical_id"] for r in report["other"]] == [ROLE_ADDR, ACCOUNT_ADDR]
+
+
+def test_a_settlement_that_raises_leaves_the_cleanup_running(aws, monkeypatch, caplog):
+    """The stack is deleted either way, so a failure here is logged and the
+    cleanup finishes; it never fails the delete."""
+    # The cleanup sets these for its own retries; restore them afterwards.
+    monkeypatch.delenv("AWS_MAX_ATTEMPTS", raising=False)
+    monkeypatch.delenv("AWS_RETRY_MODE", raising=False)
+    deployer = StackDeployer(region=REGION)
+    for step in (
+        "_delete_own_retained_roles",
+        "_disable_or_delete_own_distributions",
+        "_delete_own_response_headers_policy",
+    ):
+        monkeypatch.setattr(deployer, step, lambda sid: [])
+
+    def boom(_sid):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(deployer, "_settle_api_gateway_logging_role", boom)
+    with caplog.at_level("WARNING", logger="idp_sdk._core.stack"):
+        deployer._cleanup_additional_resources(ROOT_ID)
+    assert "Failed to settle the API Gateway logging role: throttled" in caplog.text

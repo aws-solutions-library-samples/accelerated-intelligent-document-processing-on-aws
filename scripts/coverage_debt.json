@@ -784,6 +784,7 @@
       "files": {
         "idp_sdk/__init__.py": 100.0,
         "idp_sdk/_core/__init__.py": 100.0,
+        "idp_sdk/_core/apigw_logging_role.py": 100.0,
         "idp_sdk/_core/assessment_analyzer.py": 100.0,
         "idp_sdk/_core/async_utils.py": 100.0,
         "idp_sdk/_core/batch_processor.py": 100.0,
