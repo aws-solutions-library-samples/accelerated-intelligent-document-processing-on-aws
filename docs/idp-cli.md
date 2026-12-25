@@ -1175,6 +1175,25 @@ A role deployed with a [permissions boundary](./aws-services-and-roles.md#enterp
 policy, and IAM refuses to delete a policy a role still names, so delete the roles
 before the boundary policy if you are removing both.
 
+#### The API Gateway logging role
+
+A deployment with `ManageApiGatewayAccountSettings=true` (the default) at
+`LogLevel` `INFO` or `DEBUG` creates `ApiGatewayCloudWatchRole` and points the
+Region's API Gateway account setting at it. Every REST API in the Region uses the
+role that setting names for its logs, so both are retained when the deployment is
+deleted, and `delete --terraform` keeps the role's policy attachment with it.
+
+When `delete` sees the delete finish (as for the Knowledge Base roles above), and
+after every `delete --terraform`, it reads the setting with `apigateway:GetAccount`.
+While the setting names this deployment's role, the role is kept and the command
+prints a warning saying so. Once the setting names another role, or none, the role
+is deleted. If the setting names a role that no longer exists, it is pointed at this
+deployment's role (`apigateway:UpdateAccount`, which needs `iam:PassRole` on it),
+and the role is kept. The role is found by its logical id and its `DELETE_SKIPPED`
+status in the deleted `APIRESOLVERSTACK`, or from the Terraform state, never by name.
+[Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role)
+has the table of cases and how to hand the setting to another role.
+
 #### Deleting a Terraform deployment
 
 `delete --terraform` removes a Terraform deployment, keeping the resources CloudFormation would retain. See [Terraform deployments](#terraform-deployments-1) below and [Terraform Deployment](./terraform.md#deleting).
