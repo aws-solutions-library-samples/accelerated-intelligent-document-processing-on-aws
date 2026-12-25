@@ -1899,6 +1899,17 @@ class OrphanedResourceCleanup:
                         results["warnings"].append(message)
             if not gone:
                 continue
+            # Attribution is by the deleted stack's id, so only this Region's
+            # listing matters; a partial one is refused all the same, before the
+            # stack reads, which are the calls most likely to be throttled.
+            if region in self._regions_incomplete:
+                results["errors"].append(
+                    f"{len(gone)} available Lambda network interface(s) in {region} "
+                    "whose function no longer exists were not examined: the stacks "
+                    f"in {region} could not all be listed (re-run once the listing "
+                    f"succeeds): {', '.join(sorted(e.get('NetworkInterfaceId') or '' for _, e in gone))}"
+                )
+                continue
 
             # Read the deleted stacks newest first, until every interface whose
             # function is gone is attributed to one of them.
@@ -1942,15 +1953,6 @@ class OrphanedResourceCleanup:
                 instance = owner.get(function)
                 if instance is None:
                     unattributed.append(eni_id)
-                    continue
-                # Attribution is by the deleted stack's id, so only this Region's
-                # listing matters; a partial one is refused all the same.
-                if region in self._regions_incomplete:
-                    results["errors"].append(
-                        f"Not deleted {eni_id} (stack: {instance['name']}): the "
-                        f"stacks in {region} could not all be listed (re-run once "
-                        "the listing succeeds)"
-                    )
                     continue
                 stack_info = {
                     "id": instance["id"],
@@ -2057,14 +2059,15 @@ class OrphanedResourceCleanup:
                 if self._regions_incomplete:
                     console.print(
                         "[yellow]No deleted IDP stacks found in the stacks that "
-                        "could be listed. Not every stack could be listed in "
-                        f"{', '.join(sorted(self._regions_incomplete))}; re-run "
-                        "once the listing succeeds.[/yellow]"
+                        "could be listed.[/yellow]"
                     )
-                else:
-                    console.print(
-                        "[green]No deleted IDP stacks found - nothing to clean up![/green]"
-                    )
+                    # Nothing was found to clean, so this is not an error, but a
+                    # caller must still be able to tell it from a clean account.
+                    discovery = self._discovery_results()["stack_discovery"]
+                    return {"stack_discovery": {"warnings": discovery["errors"]}}
+                console.print(
+                    "[green]No deleted IDP stacks found - nothing to clean up![/green]"
+                )
                 return {}
             # Every deleted stack's name is held by a live stack again. The
             # name-matched sweeps have nothing to do, but the network interface

@@ -395,11 +395,25 @@ def test_a_later_full_listing_clears_the_region(aws, monkeypatch):
 
 @pytest.mark.unit
 def test_nothing_to_clean_is_not_an_error_even_with_a_failed_region(aws, monkeypatch):
-    """With no deleted IDP stack found the command has nothing to clean, so it
-    reports the Region but returns no error, as it did before."""
+    """With no deleted IDP stack found the command has nothing to clean, so the
+    Region is a warning rather than an error, but still in the result: a caller
+    must be able to tell it from a clean account."""
     seed_stack(REGION, LIVE)
     instance = OrphanedResourceCleanup(region=REGION)
     fail_listing_after_first_page(instance, monkeypatch, REGION, lambda s: True)
+
+    results = instance.run_cleanup(auto_approve=True, regions=[REGION])
+
+    assert list(results) == ["stack_discovery"]
+    assert "errors" not in results["stack_discovery"]
+    [warning] = results["stack_discovery"]["warnings"]
+    assert REGION in warning and "Throttling" in warning
+
+
+@pytest.mark.unit
+def test_nothing_to_clean_with_every_region_listed_is_empty(aws):
+    seed_stack(REGION, LIVE)
+    instance = OrphanedResourceCleanup(region=REGION)
 
     assert instance.run_cleanup(auto_approve=True, regions=[REGION]) == {}
 

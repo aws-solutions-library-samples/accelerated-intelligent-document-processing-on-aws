@@ -511,12 +511,11 @@ def test_no_interface_is_deleted_in_a_region_whose_stack_listing_failed_part_way
 
     assert ec2.deleted == []
     assert result["deleted"] == []
-    assert sorted(e.split()[2] for e in result["errors"]) == [
-        "eni-nested",
-        "eni-replaced",
-        "eni-root",
-    ]
-    assert all("could not all be listed" in e for e in result["errors"])
+    # Refused before any stack is read, so nothing of that Region is read.
+    assert cfn.reads == []
+    [error] = result["errors"]
+    assert "could not all be listed" in error
+    assert error.endswith("eni-nested, eni-prefix, eni-replaced, eni-root")
 
 
 def test_run_cleanup_sweeps_interfaces_when_every_deleted_name_is_live_again(
