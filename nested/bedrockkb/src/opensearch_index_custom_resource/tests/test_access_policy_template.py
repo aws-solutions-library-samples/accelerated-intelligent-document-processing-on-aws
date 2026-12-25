@@ -63,16 +63,19 @@ def test_the_policy_sets_its_own_description(resources):
     assert isinstance(description, str) and description.strip()
 
 
-def test_the_index_functions_role_cannot_change_access_policies(resources):
+def test_the_index_functions_role_holds_only_data_plane_access(resources):
+    """The handler makes only signed HTTP requests to the collection. Any
+    control-plane grant is one it never uses, and some are a way around the
+    template's policy: OpenSearch Serverless unions the data access policies that
+    match a collection, so aoss:CreateAccessPolicy could admit any principal."""
     actions = set()
     for policy in resources["OpenSearchLambdaExecutionRole"]["Properties"]["Policies"]:
         for statement in policy["PolicyDocument"]["Statement"]:
             if statement["Effect"] == "Allow":
                 granted = statement["Action"]
                 actions.update([granted] if isinstance(granted, str) else granted)
-    assert "aoss:UpdateAccessPolicy" not in actions
-    assert "aoss:GetAccessPolicy" not in actions
-    assert not {a for a in actions if a in ("aoss:*", "*")}
+    aoss = {a for a in actions if a.startswith("aoss:") or a == "*"}
+    assert aoss == {"aoss:APIAccessAll"}
 
 
 def test_the_index_resource_keeps_its_properties(resources):

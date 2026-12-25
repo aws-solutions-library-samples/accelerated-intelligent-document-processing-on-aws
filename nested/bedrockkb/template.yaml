@@ -855,26 +855,17 @@ Resources:
             - s3:DeleteObject*
             Resource:
               Fn::Sub: arn:${AWS::Partition}:s3:::*
-      - PolicyName: AOSSPermissionsPart1 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
+      # The function makes only data-plane requests to the collection (signed HTTP,
+      # which needs aoss:APIAccessAll plus the data access policy that names this
+      # role). It calls no OpenSearch Serverless control-plane API, so it holds none:
+      # with aoss:CreateAccessPolicy it could add a data access policy admitting any
+      # principal to the collection.
+      - PolicyName: AOSSPermissionsPart2 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
           - Effect: Allow
             Action:
-            - aoss:BatchGetCollection
-            - aoss:CreateSecurityPolicy
-            - aoss:CreateAccessPolicy
-            - aoss:ListCollections
-            - aoss:CreateCollection
-            Resource: '*'                      # no resource specification applicable
-      - PolicyName: AOSSPermissionsPart2
-        PolicyDocument:
-          Version: '2012-10-17'
-          Statement:
-          - Effect: Allow
-            Action:
-            - aoss:DeleteCollection
-            - aoss:UpdateCollection
             - aoss:APIAccessAll
             Resource:
               Fn::Sub: arn:${AWS::Partition}:aoss:${AWS::Region}:${AWS::AccountId}:collection/*
