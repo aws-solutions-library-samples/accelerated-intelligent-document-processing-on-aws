@@ -239,5 +239,21 @@ def test_a_column_answered_with_its_value_is_never_kept_as_its_assessment():
     rows = reconcile_assessment_to_data(assessment, data)["event_hours"]
     for row in rows:
         assert row["hour_ref"]["confidence"] is None
-        assert "instead of a confidence" in row["hour_ref"]["confidence_reason"]
+        assert "bare value" in row["hour_ref"]["confidence_reason"]
         assert row["counted"] == {"confidence": 0.9}
+
+
+@pytest.mark.unit
+def test_a_column_answered_with_null_is_marked_unscored_too():
+    from idp_common.assessment.batching import reconcile_assessment_to_data
+
+    data = {"event_hours": _event_hours(1)}
+    assessment = {
+        "event_hours": [
+            {"hour_ref": None, "counted": {"confidence": 0.9}, "credited_kw": None}
+        ]
+    }
+    row = reconcile_assessment_to_data(assessment, data)["event_hours"][0]
+    assert row["hour_ref"]["confidence"] is None
+    assert row["credited_kw"]["confidence"] is None
+    assert row["counted"] == {"confidence": 0.9}

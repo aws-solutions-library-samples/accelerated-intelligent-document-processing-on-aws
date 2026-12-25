@@ -522,13 +522,13 @@ _UNASSESSED_OMITTED_FIELD_REASON = (
 
 
 #: ``confidence_reason`` for a list-row column the confidence response answered
-#: with a bare value (``"hour_ref": "TS09-20270211-HE22"``) where a confidence
-#: object belongs. Measured on Amazon Nova Lite over 12-row batches of a key
+#: with a bare value (``"hour_ref": "TS09-20270211-HE22"``, a number, or ``null``)
+#: where a confidence object belongs. Measured on Amazon Nova Lite over 12-row batches of a key
 #: column: whole batches came back with that column echoed and the other columns
 #: scored, which read as a scored row, so no recovery rung re-asked for it.
 _UNASSESSED_VALUE_RETURNED_REASON = (
-    "Not individually assessed (the confidence response returned the extracted "
-    "value for this field instead of a confidence)."
+    "Not individually assessed (the confidence response returned a bare value "
+    "for this field where a confidence object belongs)."
 )
 
 
@@ -595,6 +595,9 @@ def reconcile_assessment_to_data(
     A populated **non-list** field the response omitted entirely gets the same
     treatment at leaf granularity: a null-confidence placeholder mirroring its
     extracted value, so it is groundable and visible rather than absent (#1474).
+    A list-row column answered with a bare value instead of a confidence object
+    becomes a null-confidence leaf too, so the row is retried rather than read as
+    scored.
     One that already carries a leaf is left alone, null confidence included. A
     field whose extracted value is absent (``None``, blank, empty container) is
     not padded — there is nothing to be confident about.
@@ -619,14 +622,19 @@ def reconcile_assessment_to_data(
         return assessment
 
     def _expand_row_to_per_column(row_assess: Any, data_row: Any) -> Any:
-        """Normalize a per-ROW confidence into per-COLUMN leaves.
+        """Normalize a per-ROW confidence into per-COLUMN leaves, and mark a
+        column answered with a bare value unscored.
 
         Some models (esp. integrated mode) emit ONE ``{"confidence", ...}`` object
         for an entire list row. Downstream (HITL, UI, grounding) index confidence
         per sub-field, so when the data row is a dict but the assessment row is a
         single confidence leaf, fan that one score out across the row's populated
-        scalar columns (preserving the model's confidence/reason on each). Rows
-        that already carry per-column leaves, or scalar row elements, pass through.
+        scalar columns (preserving the model's confidence/reason on each). A row
+        that already carries per-column leaves passes through, except that a
+        populated scalar column answered with a bare value (the extracted value, a
+        number or ``null``) instead of a confidence object is replaced with a
+        null-confidence leaf, so the recovery rungs ask for it again. Scalar row
+        elements pass through.
         """
         if (
             isinstance(row_assess, dict)
@@ -655,7 +663,6 @@ def reconcile_assessment_to_data(
                 if sv is not None
                 and not isinstance(sv, (dict, list))
                 and sub in row_assess
-                and row_assess[sub] is not None
                 and not isinstance(row_assess[sub], (dict, list))
             ]
             if echoed:
@@ -3132,7 +3139,8 @@ def assess_results_batched(
 
     # Batch by the largest list field; the other list fields ride EVERY batch
     # unsliced (which is why the sizer reserves them), and their assessments are
-    # taken from the first batch.
+    # taken from the first batch. Only lists no longer than their own batch get
+    # here; a longer one was given a scope of its own above.
     big_field = max(list_fields, key=lambda k: len(list_fields[k]))
     rows = extraction_results[big_field]
     merged_assessment: dict[str, Any] = {}
