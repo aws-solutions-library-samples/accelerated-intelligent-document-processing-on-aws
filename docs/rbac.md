@@ -1424,7 +1424,10 @@ copied unchanged from another profile. That covers Save as Profile with or witho
 profile to copy, the PII anonymizer's pairing and the Custom Models create-profile
 flow, an ordinary save to a name that does not exist yet, and a CLI or SDK upload to
 a new profile name. A stored non-prefixed value therefore cannot spread to a new
-profile. A revision restore and Reset to default are not checked, because they are
+profile, and the refusal names the profile a copied value came from. A new profile
+starts from `default`, so while `default` names a function without the prefix, a
+new profile that keeps that setting is refused; an Admin corrects it in `default`. A
+revision restore and Reset to default are not checked, because they are
 the ways back from a bad profile; for those, and for a CLI or SDK upload to an
 existing profile, the call itself still refuses such a name when a document is
 processed.

@@ -126,3 +126,15 @@ class TestNewProfile:
         assert "copied unchanged" in message
         assert "extraction.confidence.decision_model.endpoint" in message
         assert "GENAIIDP-" in message
+
+    def test_a_value_held_by_a_source_profile_names_it(self):
+        after = _with(summarization={"model_lambda_hook_arn": BAD})
+        source = _with(summarization={"model_lambda_hook_arn": BAD})
+        other = _with(summarization={"model_lambda_hook_arn": GOOD})
+
+        (problem,) = new_profile_hook_function_name_problems(
+            after, [("default", source), ("other", other), ("gone", None)]
+        )
+
+        assert "unchanged from profile 'default'" in problem
+        assert "'other'" not in problem

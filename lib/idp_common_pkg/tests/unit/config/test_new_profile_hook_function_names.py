@@ -57,8 +57,8 @@ def manager(monkeypatch):
         yield manager
 
 
-def _with_bad_hook(**extra):
-    config = IDPConfig(**extra)
+def _with_bad_hook():
+    config = IDPConfig()
     config.summarization.model_lambda_hook_arn = BAD
     return config
 
@@ -90,6 +90,7 @@ def test_a_copy_of_a_stored_value_is_refused_although_it_is_unchanged(manager):
         manager.handle_update_custom_configuration(json.dumps(body), version="copy")
 
     assert "copied unchanged" in str(raised.value)
+    assert "unchanged from profile 'source'" in str(raised.value)
     assert _stored(manager, "copy") is None
 
 
@@ -109,12 +110,27 @@ def test_a_name_default_carries_is_refused_in_a_new_profile(manager):
         CONFIG_TYPE_CONFIG, _with_bad_hook(), version=DEFAULT_VERSION
     )
 
-    with pytest.raises(ConfigurationValidationError):
+    with pytest.raises(ConfigurationValidationError) as raised:
         manager.handle_update_custom_configuration(
             {"saveAsVersion": True, "notes": "mine"}, version="fresh"
         )
 
+    # The value is not one the caller set, so the message says where it is.
+    assert "unchanged from profile 'default'" in str(raised.value)
     assert _stored(manager, "fresh") is None
+
+
+def test_save_as_default_from_a_new_profile_name_is_refused(manager):
+    """Save as Default also writes the named profile, creating it if it is new."""
+    body = _with_bad_hook().model_dump(mode="json")
+    body["saveAsDefault"] = True
+
+    with pytest.raises(ConfigurationValidationError):
+        manager.handle_update_custom_configuration(json.dumps(body), version="fresh")
+
+    assert _stored(manager, "fresh") is None
+    default = _stored(manager, DEFAULT_VERSION)
+    assert default.summarization.model_lambda_hook_arn != BAD
 
 
 def test_a_valid_new_profile_is_created(manager):
