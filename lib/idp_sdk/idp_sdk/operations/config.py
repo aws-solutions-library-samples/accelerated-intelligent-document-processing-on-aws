@@ -1634,83 +1634,78 @@ class ConfigOperation:
                 success=False, deleted_version=config_version, error=str(e)
             )
 
-    def _refuse_cleanup_without_a_real_profile(
+    def _refuse_without_a_real_profile(
         self,
         manager: "ConfigurationManager",
         config_version: Optional[str],
+        direction: str,
         mode: str,
     ) -> Optional[ConfigSyncBdaResult]:
-        """Refuse an orphaned-blueprint cleanup whose profile does not exist.
+        """Refuse a blueprint sync or cleanup whose profile does not exist.
 
         Returns a failing ``ConfigSyncBdaResult`` to return, or ``None`` to proceed.
 
-        The cleanup's main safety mechanism is the class list it reads from the named
-        profile: every blueprint the stack owns that no class accounts for, and no
-        other project uses, is deleted. `cleanup_orphaned_blueprints` turns a
-        `get_configuration` that answers `None` into `current_classes = []` and then
-        deletes everything, reporting `success=True` with a deletion count — an
-        answer no caller can tell apart from a correct one.
+        Every direction reads the named profile's classes, and `get_configuration`
+        answers `None` for a profile that does not exist, which the service used to
+        reduce to an empty class list. For the orphaned-blueprint cleanup that list
+        decides what is kept, so every blueprint the stack owns was deleted and the
+        answer was `success=True` with a deletion count, which no caller can tell
+        apart from a correct one. A sync created a blueprint project for the name and
+        a tracking row for a profile nobody has, and `bda_to_idp` in replace mode
+        wrote an empty class list into it.
 
-        Two inputs reach that state, and they need different checks.
+        A name that is not a profile -- a typo in `--config-profile`, or a
+        whitespace-only value -- finds no record. That is the likelier input and, for
+        the cleanup, the more destructive, because `--config-profile lendnig` deletes
+        `lending`'s live blueprints along with everything else. A whitespace-only name
+        needs no clause of its own: it is truthy, so it reaches the lookup, and
+        `Config#   ` names nothing.
 
-        A name that is not a profile — a typo in `--config-profile`, or a
-        whitespace-only value — finds no record. That is the likelier one and the more
-        destructive, because `--config-profile lendnig` deletes `lending`'s live
-        blueprints along with everything else. A whitespace-only name needs no clause
-        of its own: it is truthy, so it reaches the lookup, and `Config#   ` names
-        nothing. A `.strip()` test was written here and removed as redundant — no
-        input distinguished it from the lookup, and mutating it away left the suite
-        green, which is what a redundant guard looks like from outside.
-
-        `None` is not a failed lookup and so is checked separately: `_read_record`
-        builds the key as `Config#<version>` only when the version is truthy, so
-        `version=None` reads the **bare** `Config` key, which #1230 showed can hold a
-        record nothing else can see. Left to the lookup, that would *succeed* on a
-        record describing no profile. `None` reaches here when the caller named no
-        profile and the resolution above found none active. An empty *string* does not
-        reach either check — the resolution treats it as "not specified" and
-        substitutes the active profile, the same reading `config-download` gives it.
+        `None` is not a failed lookup and is checked separately
+        (`missing_profile_refusal` does both): `_read_record` builds the key as
+        `Config#<version>` only when the version is truthy, so `version=None` reads
+        the **bare** `Config` key, which #1230 showed can hold a record nothing else
+        can see. `None` reaches here when the caller named no profile and the
+        resolution above found none active. An empty *string* does not reach either
+        check -- the resolution treats it as "not specified" and substitutes the
+        active profile, the same reading `config-download` gives it.
 
         Deliberately **not** covered: a profile that exists and declares no classes.
-        That is a real instruction to keep nothing, and deleting every prefixed
-        blueprint is the right response. The distinction this method draws is between
-        "keep nothing" and "could not find out what to keep", which arrive at the
-        service identically and have opposite safe actions.
+        That is a real instruction to keep nothing. The distinction drawn here is
+        between "keep nothing" and "could not find out what to keep", which arrive at
+        the service identically and have opposite safe actions. The `syncBdaIdp`
+        resolver and the service itself refuse the same inputs with the same message.
         """
-        if not config_version:
-            return ConfigSyncBdaResult(
-                success=False,
-                direction="cleanup_orphaned",
-                mode=mode,
-                cleanup_deleted_count=0,
-                cleanup_failed_count=0,
-                error=(
-                    "Orphaned-blueprint cleanup needs a configuration profile: its "
-                    "classes are what decide which blueprints are kept, and no "
-                    "profile is active on this stack. Name one explicitly. Running "
-                    "without one would treat every blueprint carrying the stack's "
-                    "prefix as an orphan and delete it."
-                ),
-            )
+        from idp_common.blueprints.service import missing_profile_refusal
 
-        if manager.get_configuration("Config", version=config_version) is None:
-            return ConfigSyncBdaResult(
-                success=False,
-                direction="cleanup_orphaned",
-                mode=mode,
-                cleanup_deleted_count=0,
-                cleanup_failed_count=0,
-                error=(
-                    f"Configuration profile '{config_version}' does not exist on "
-                    f"this stack, so the orphaned-blueprint cleanup cannot tell "
-                    f"which blueprints to keep — it would treat every blueprint "
-                    f"carrying the stack's prefix as an orphan and delete it, "
-                    f"including the ones belonging to profiles that do exist. Run "
-                    f"`idp-cli config-list` to see the profiles that do."
-                ),
+        if not config_version and direction == "cleanup_orphaned":
+            error = (
+                "Orphaned-blueprint cleanup needs a configuration profile: its "
+                "classes are what decide which blueprints are kept, and no "
+                "profile is active on this stack. Name one explicitly. Running "
+                "without one would treat every blueprint the stack owns as an "
+                "orphan and delete it."
             )
+        elif not config_version:
+            error = (
+                "Blueprint sync needs a configuration profile, and no profile is "
+                "active on this stack. Name one explicitly."
+            )
+        else:
+            error = missing_profile_refusal(manager, config_version, direction)
+            if error is None:
+                return None
+            error += " Run `idp-cli config-list` to see the profiles on this stack."
 
-        return None
+        cleanup = direction == "cleanup_orphaned"
+        return ConfigSyncBdaResult(
+            success=False,
+            direction=direction,
+            mode=mode,
+            cleanup_deleted_count=0 if cleanup else None,
+            cleanup_failed_count=0 if cleanup else None,
+            error=error,
+        )
 
     def sync_blueprints(
         self,
@@ -1758,7 +1753,9 @@ class ConfigOperation:
             **kwargs: Additional parameters.
 
         Returns:
-            ConfigSyncBdaResult with sync status and details.
+            ConfigSyncBdaResult with sync status and details. ``success`` is False,
+            and nothing is read from or written to a project, when the profile does
+            not exist or none is named and none is active, in every direction.
         """
         config_version = resolve_config_profile(config_profile, config_version)
 
@@ -1783,8 +1780,11 @@ class ConfigOperation:
                         config_version = v.get("versionName")
                         break
 
-            # `cleanup_orphaned` is validated HERE, before the project resolution
-            # below, and the placement is the whole of the check.
+            # Every direction is validated HERE, before the project resolution
+            # below, and the placement is the whole of the check. `cleanup_orphaned`
+            # is the destructive case and is described first; a sync of a profile
+            # that does not exist created a project for the name, and `bda_to_idp`
+            # in replace mode wrote a profile record under it.
             #
             # The cleanup decides what is an orphan by building the set of expected
             # blueprint-name prefixes from the named profile's classes, and
@@ -1815,12 +1815,11 @@ class ConfigOperation:
             # `_sanitize_project_name(None)` for `None`. Validating afterwards meant
             # the useful message never arrived and a cleanup could create a project
             # on its way to refusing.
-            if direction == "cleanup_orphaned":
-                refusal = self._refuse_cleanup_without_a_real_profile(
-                    manager, config_version, mode
-                )
-                if refusal is not None:
-                    return refusal
+            refusal = self._refuse_without_a_real_profile(
+                manager, config_version, direction, mode
+            )
+            if refusal is not None:
+                return refusal
 
             # Get or create the project ARN, on the service blueprint_service selects
             from idp_common.blueprints.backend import linked_project_for_sync

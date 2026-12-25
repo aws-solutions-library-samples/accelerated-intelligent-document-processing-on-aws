@@ -95,6 +95,47 @@ describe('Cloudscape design tokens', () => {
   });
 });
 
+describe('custom properties named after a Cloudscape token', () => {
+  // Cloudscape declares each token's property only under its hashed name
+  // (`--color-border-divider-default-nr68jt`), so `var(--color-border-divider-default, #e9ebed)`
+  // never resolves and its fallback always applies, in dark mode too. Code imports the token
+  // instead; a stylesheet reads a property of its own that its component sets from the token.
+  const tokenNames = new Set(
+    Object.keys(
+      (
+        JSON.parse(readFileSync(join(packageDir('@cloudscape-design/design-tokens'), 'index-visual-refresh.json'), 'utf8')) as {
+          tokens: Record<string, unknown>;
+        }
+      ).tokens,
+    ),
+  );
+  const stylesAndCode = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) return name === '__tests__' ? [] : stylesAndCode(path);
+      return /\.(ts|tsx|css|scss)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [path] : [];
+    });
+
+  /** Each `var(--<token name>` in the text, at its line. */
+  const unhashed = (text: string): string[] =>
+    text
+      .split('\n')
+      .flatMap((line, index) =>
+        [...line.matchAll(/var\(\s*--([\w-]+)/g)].filter((match) => tokenNames.has(match[1])).map((match) => `${index + 1}: --${match[1]}`),
+      );
+
+  it('knows the token names (otherwise the check below checks nothing)', () => {
+    expect(tokenNames.has('color-border-divider-default')).toBe(true);
+    expect(unhashed("backgroundColor: 'var(--color-border-divider-default, #e9ebed)'")).toEqual(['1: --color-border-divider-default']);
+    expect(unhashed(String(tokens.colorBorderDividerDefault))).toEqual([]);
+  });
+
+  it('are never referenced unhashed in the UI source or its stylesheets', () => {
+    const found = stylesAndCode(SRC).flatMap((path) => unhashed(readFileSync(path, 'utf8')).map((hit) => `${relative(SRC, path)}:${hit}`));
+    expect(found).toEqual([]);
+  });
+});
+
 describe('the metric-group grey', () => {
   it('is a design token in every file that used the hardcoded #687078', () => {
     const hardcoded = sourceFiles(SRC)

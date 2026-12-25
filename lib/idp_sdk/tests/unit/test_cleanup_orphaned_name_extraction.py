@@ -53,8 +53,8 @@ from idp_sdk._core import cleanup_orphaned as module_under_test
 from idp_sdk._core.cleanup_orphaned import IDP_REGIONS, OrphanedResourceCleanup
 
 # A template whose Description carries the marker `discover_idp_stacks` looks
-# for. Identification by Description is the primary route in the source; the
-# `IDP-` name heuristic is a fallback and is tested separately.
+# for. Identification is by Description alone; the names an earlier `IDP-` name
+# heuristic accepted are pinned as rejected below.
 IDP_TEMPLATE = json.dumps(
     {
         "AWSTemplateFormatVersion": "2010-09-09",
@@ -537,38 +537,23 @@ def test_a_non_idp_stack_is_in_neither_set(cleanup):
 
 
 @pytest.mark.unit
-def test_the_name_heuristic_recognises_a_short_idp_name_without_the_marker(cleanup):
-    """A stack named ``IDP-*`` with few hyphens counts even with no marker.
+@pytest.mark.parametrize(
+    "name", ["IDP-dead", "IDP-demo-PATTERN2-abc-def", "IDP-x-p2-y", "IDP-a-b-c-d-e"]
+)
+def test_an_idp_like_name_without_the_marker_is_not_an_idp_stack(cleanup, name):
+    """The name is never evidence: only the template's Description is.
 
-    Deleted stacks can lose their template metadata, so the name is a fallback.
-    ``IDP-dead`` has one hyphen and qualifies; the deeply-hyphenated name does
-    not, and must stay invisible.
+    Each of these names used to qualify, or not, by a name rule (``IDP-`` with at
+    most two hyphens, or a nested-pattern fragment), so another solution's
+    stack with such a name had its leftovers swept. ListStacks keeps a deleted
+    stack's TemplateDescription, so there is no metadata gap for a name to fill.
     """
-    seed_stack("us-east-1", "IDP-dead", deleted=True, template=PLAIN_TEMPLATE)
-    seed_stack("us-east-1", "IDP-a-b-c-d-e", deleted=True, template=PLAIN_TEMPLATE)
+    seed_stack("us-east-1", name, deleted=True, template=PLAIN_TEMPLATE)
 
     result = cleanup.discover_idp_stacks(regions=["us-east-1"])
 
-    assert set(result["deleted_stacks"]) == {"IDP-dead"}
-
-
-@pytest.mark.unit
-def test_the_name_heuristic_also_accepts_a_nested_pattern_stack_name(cleanup):
-    """A long name qualifies if it carries a nested-pattern marker.
-
-    ``IDP-demo-PATTERN2-NestedStackThing`` has four hyphens, so the
-    ``count("-") <= 2`` arm rejects it; the pattern-marker arm accepts it.
-    """
-    seed_stack(
-        "us-east-1",
-        "IDP-demo-PATTERN2-abc-def",
-        deleted=True,
-        template=PLAIN_TEMPLATE,
-    )
-
-    result = cleanup.discover_idp_stacks(regions=["us-east-1"])
-
-    assert set(result["deleted_stacks"]) == {"IDP-demo-PATTERN2-abc-def"}
+    assert result["deleted_stacks"] == {}
+    assert cleanup.get_stack_state(name) == ("UNKNOWN", None)
 
 
 @pytest.mark.unit

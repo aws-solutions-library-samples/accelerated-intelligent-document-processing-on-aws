@@ -44,6 +44,7 @@ import {
   serializeRunFilter,
   type RunFilterKey,
 } from './runFilter';
+import { compareByShownText } from '../../i18n/collate';
 import { colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -971,6 +972,12 @@ const TestResultsList = ({
             header: intl.formatMessage(column('status')),
             cell: getStatusCell,
             sortingField: 'status',
+            // By the status as the column shows it, in the UI's language, not by the stored code.
+            sortingComparator: compareByShownText(
+              (item: TestRunItem) => statusLabel(item.status),
+              intl.locale,
+              (item) => item.status ?? '',
+            ),
             width: 200,
           },
           {

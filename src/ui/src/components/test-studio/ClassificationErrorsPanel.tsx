@@ -19,6 +19,7 @@ import { Alert, Badge, Box, Container, Header, Link, Table } from '@cloudscape-d
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ClassificationError, ClassificationErrors, PredictedSectionSummary } from '../../graphql/awsjson-types';
+import { compareByShownText } from '../../i18n/collate';
 import { testSetAnnotateHref } from '../../routes/constants';
 import { formatPageRanges } from '../common/classification-comparison-utils';
 
@@ -270,6 +271,12 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
   // state it as the count.
   const classErrorCount = errors.filter((e) => e.kind === 'class').length;
 
+  // The Issue column's text, which it also sorts by.
+  const kindLabel = (item: ClassificationError): string => {
+    const label = KIND_LABEL[item.kind ?? ''];
+    return label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown));
+  };
+
   return (
     <Container
       header={
@@ -297,15 +304,9 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           {
             id: 'kind',
             header: intl.formatMessage(messages.columnIssue),
-            cell: (item: ClassificationError) => {
-              const label = KIND_LABEL[item.kind ?? ''];
-              return (
-                <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>
-                  {label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown))}
-                </Badge>
-              );
-            },
+            cell: (item: ClassificationError) => <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>{kindLabel(item)}</Badge>,
             sortingField: 'kind',
+            sortingComparator: compareByShownText(kindLabel, intl.locale, (item) => item.kind ?? ''),
           },
           {
             id: 'document',
