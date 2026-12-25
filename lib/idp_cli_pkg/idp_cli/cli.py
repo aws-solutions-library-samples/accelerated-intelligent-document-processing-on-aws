@@ -917,11 +917,12 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     for arn in arns:
         console.print(f"    • {escape(str(arn))}")
     console.print(
-        "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
+        "  [yellow]When this stack created the profile's project, they are removed "
+        "by the orphaned-blueprint cleanup (otherwise delete them yourself): run "
         "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
-        "cleanup is account-wide and deletes every prefixed blueprint the profile "
-        "does not account for, so pass the same --config-profile.[/yellow]"
+        "cleanup deletes every blueprint this stack owns that the profile does "
+        "not account for, so pass the same --config-profile.[/yellow]"
     )
 
 
@@ -7246,8 +7247,8 @@ def config_delete(
     default="bidirectional",
     help=(
         "Sync direction (default: bidirectional). 'cleanup-orphaned' is not a sync: "
-        "it deletes every blueprint carrying the stack's prefix that the profile's "
-        "classes do not account for, account-wide"
+        "it deletes every blueprint this stack owns that the profile's classes do "
+        "not account for and no other project uses"
     ),
 )
 @click.option(
@@ -7267,7 +7268,7 @@ def config_delete(
     is_flag=True,
     help=(
         "Skip the confirmation prompt. Only --direction cleanup-orphaned prompts, "
-        "because only it deletes account-wide"
+        "because only it deletes blueprints outside a sync"
     ),
 )
 @click.option("--region", help="AWS region (optional)")
@@ -7304,14 +7305,14 @@ def config_sync_blueprints(
     Orphaned-blueprint cleanup:
       A replace-mode sync removes a blueprint from the BDA project before deleting
       it, so a delete that fails leaves one that no project-scoped read can see,
-      that still counts against the account's blueprint limit, and that a
-      name-prefix match can still pick up. --direction cleanup-orphaned is the only
-      thing that removes those.
-      It is DESTRUCTIVE and ACCOUNT-WIDE: it deletes every blueprint carrying the
-      stack's name prefix that the named profile's classes do not account for, not
-      just the ones a sync reported. So the profile decides what survives -- naming
-      the wrong one deletes live blueprints. It prompts for confirmation unless
-      --force is given, and --mode is not read.
+      that still counts against the account's blueprint limit. The sync records
+      those, and --direction cleanup-orphaned is the only thing that removes them.
+      It is DESTRUCTIVE: it deletes every blueprint this stack owns (its project
+      associates it, or a sync recorded it) that the named profile's classes do not
+      account for, not just the ones a sync reported, and keeps any blueprint
+      another project in the account uses. So the profile decides what survives --
+      naming the wrong one deletes live blueprints. It prompts for confirmation
+      unless --force is given, and --mode is not read.
 
     Examples:
 
@@ -7344,9 +7345,9 @@ def config_sync_blueprints(
                 f"{escape(str(stack_name))}[/bold blue]"
             )
             console.print(
-                "[bold red]⚠️  This deletes every BDA blueprint carrying this "
-                "stack's prefix that the configuration profile below does not "
-                "account for, account-wide.[/bold red]"
+                "[bold red]⚠️  This deletes every blueprint this stack owns that "
+                "the configuration profile below does not account for and no other "
+                "project uses.[/bold red]"
             )
             console.print(
                 f"Profile deciding what survives: "

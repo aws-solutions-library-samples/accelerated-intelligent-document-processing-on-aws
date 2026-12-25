@@ -15,7 +15,7 @@ Two things these tests pin that are easy to get wrong:
   hand-written list is a second copy of the contract and would keep passing if the
   option were renamed or a value dropped.
 - **The cleanup prompts, and declining must not call the SDK at all.** It deletes every
-  prefixed blueprint the named profile does not account for, account-wide, so an
+  blueprint the stack owns that the named profile does not account for, so an
   assertion that the output said "cancelled" would pass over an implementation that
   printed that *after* deleting. The assertion is on the collaborator not being called.
 
@@ -266,7 +266,7 @@ class TestTheDestructiveOperationConfirms:
             run = CliRunner().invoke(cli, CLEANUP_ARGS, input="n\n")
 
         flat = _flat(run)
-        assert "account-wide" in flat
+        assert "this stack owns" in flat
         assert "v1" in flat
 
     def test_the_prompt_says_the_active_profile_when_none_is_named(self):
