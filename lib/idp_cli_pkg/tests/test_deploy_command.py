@@ -986,6 +986,7 @@ class TestAnOperationAlreadyInProgress:
                 status="UPDATE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -1014,11 +1015,30 @@ class TestAnOperationAlreadyInProgress:
                 status="DELETE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
         assert "Important Outputs" not in result.output
         assert "https://idp.example.invalid/" not in result.output
+
+    def test_a_delete_in_progress_prints_what_its_cleanup_reported(self):
+        """The cleanup after a watched delete reports what a waited delete does
+        (a retained API Gateway logging role it kept, #3135), once."""
+        note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+        result, _client = self._run(
+            "DELETE",
+            SimpleNamespace(
+                success=True,
+                operation="DELETE",
+                status="DELETE_COMPLETE",
+                outputs={},
+                error=None,
+                warnings=[note],
+            ),
+        )
+        assert result.exit_code == 0, result.output
+        assert result.output.count(note) == 1
 
     def test_an_operation_with_no_outputs_skips_the_block_but_keeps_next_steps(self):
         result, _client = self._run(
@@ -1029,6 +1049,7 @@ class TestAnOperationAlreadyInProgress:
                 status="CREATE_COMPLETE",
                 outputs={},
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -1061,6 +1082,7 @@ class TestAnOperationAlreadyInProgress:
                 outputs={},
                 error="see events",
                 deploy_start_time=None,
+                warnings=[],
             ),
             analysis=analysis,
         )
