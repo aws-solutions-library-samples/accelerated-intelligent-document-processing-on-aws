@@ -13,10 +13,10 @@ Two call paths hit this resolver:
 2. **Processor Lambda → mutation (method in {"assistant_status",
    "assistant_stream", "assistant_final", "assistant_error"})**: passes the
    message through so the AppSync subscription fan-out delivers it to the UI.
-   The resolver does not invoke the processor again. A call carrying a user
-   identity is held to the same session-owner rule as a chat turn first, and is
-   refused for a session id the caller does not already own; it never registers
-   one.
+   The resolver does not invoke the processor again. Only an invocation with no
+   identity at all is the processor's own; any other must carry a verifiable
+   ``sub`` and is refused unless that user already owns the session id. It does
+   not create an owner record for a session nobody owns.
 
 Model choice:
   * ``modelId`` must be one of the chat models the configuration schema offers,
@@ -203,7 +203,7 @@ def _check_session_ownership(
     With ``allow_new`` (a chat turn, which stores a message), registers the id to
     the caller when nobody owns it and nothing is stored under it; without it (a
     processor-method publish, which stores nothing), an id the caller does not
-    already own is refused. An identity-less invocation is the IAM-gated backend
+    already own, by an owner record or the earlier ownership table, is refused. An identity-less invocation is the IAM-gated backend
     path and is not checked. Fails **closed**: an unconfigured table, a caller
     with no ``sub``, or a DynamoDB error refuses the turn.
     """
@@ -297,7 +297,8 @@ def handler(event, _context):  # noqa: ANN001
     # --- Processor-originated publish: pass through ----------------------
     if method in _PROCESSOR_METHODS:
         # The owner check comes first, so a publish carrying a user identity can
-        # only reach a session that caller already owns. It registers nothing.
+        # only reach a session that caller already owns. It creates no owner
+        # record for a session nobody owns.
         _check_session_ownership(session_id, event, allow_new=False)
         return _build_response(
             session_id=session_id,

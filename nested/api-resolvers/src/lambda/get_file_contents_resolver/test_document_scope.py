@@ -1643,3 +1643,18 @@ def test_a_reviewer_still_reads_a_case_result_outside_any_document(
         None,
     )
     assert result["content"] == "{}"
+
+
+@pytest.mark.unit
+def test_a_root_object_named_like_the_case_folder_is_refused(resolver, run_documents):
+    index = run_documents
+    resolver[1].put_object(Bucket=OUTPUT_BUCKET, Key="cases", Body=b"{}")
+    assert _answer(
+        index,
+        _event(
+            "getFileContents",
+            f"s3://{OUTPUT_BUCKET}/cases",
+            email=UNSCOPED_EMAIL,
+            groups=("Reviewer",),
+        ),
+    ) == ("ResourceAccessDenied", index.document_scope.REFUSAL)

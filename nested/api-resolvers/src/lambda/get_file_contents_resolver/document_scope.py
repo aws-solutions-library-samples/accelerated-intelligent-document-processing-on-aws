@@ -739,6 +739,7 @@ def assert_not_test_run_document(
         if (
             output_bucket
             and bucket == output_bucket
+            and len(candidates) > 1
             and candidates[-1] == CASE_RESULTS_FOLDER
         ):
             # A workflow case's review result is stored outside any document, and

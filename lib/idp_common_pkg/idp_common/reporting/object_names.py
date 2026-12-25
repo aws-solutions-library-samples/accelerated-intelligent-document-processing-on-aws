@@ -60,6 +60,10 @@ _LEGACY_TABLE = re.compile(r"[/\\:*?\"<>|-]")
 
 SECTION_TABLE_PREFIX = "document_sections_"
 
+# The S3 metadata key the writer records the SHA-256 of an object's document id
+# under, which the readers that delete a document's objects check.
+OWNER_METADATA_KEY = "idp-document-id-sha256"
+
 # The longest encoded file-name part kept as is. S3 keys are at most 1,024
 # bytes, and the rest of a reporting key takes well under 200.
 MAX_ENCODED_NAME = 600

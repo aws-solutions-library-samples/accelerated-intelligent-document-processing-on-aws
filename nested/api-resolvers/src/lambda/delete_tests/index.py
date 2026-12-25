@@ -49,30 +49,122 @@ def _record_date(value):
     return moment.date()
 
 
-def _delete_reporting_rows(reporting_bucket, item, document_keys):
-    """Delete the reporting objects that hold the rows of a run's documents.
+#: The async self-invocation that deletes deleted runs' reporting rows.
+_REPORTING_OPERATION = "delete_reporting_rows"
 
-    The objects are found by the names the reporting writer gives each document
-    (``idp_common.reporting.document_objects``), so another run's objects are
-    never selected. Raises on a failed delete, so the run record is kept and the
-    deletion can be retried.
-    """
-    if not reporting_bucket or not document_keys:
-        return
+#: Document keys per async invocation, which keeps each payload well inside
+#: Lambda's limit for an asynchronous invoke.
+_REPORTING_KEYS_PER_INVOKE = 500
+
+
+def _reporting_window(item):
+    """``(since, until)`` ISO dates of the partitions a run's rows can be in."""
     created = _record_date(item.get("CreatedAt") or item.get("InitialEventTime"))
-    completed = _record_date(item.get("CompletedAt"))
+    # An aborted run's CompletedAt is the abort, and documents already in flight
+    # go on writing rows after it, so its window runs to today.
+    completed = (
+        None
+        if item.get("Status") == "ABORTED"
+        else _record_date(item.get("CompletedAt"))
+    )
     today = datetime.datetime.now(datetime.timezone.utc).date()
     since = created - _REPORTING_WINDOW_MARGIN if created else None
     until = min(completed + _REPORTING_WINDOW_MARGIN, today) if completed else None
+    return (
+        since.isoformat() if since else None,
+        until.isoformat() if until else None,
+    )
+
+
+def _queue_reporting_cleanup(event, test_run_id, item, document_keys):
+    """Ask this function, asynchronously, to delete a deleted run's reporting rows.
+
+    Asynchronous because listing the reporting bucket can outlast the API's read
+    window. A failed request is logged rather than raised: the run is already
+    deleted, and ``idp-cli clean-test-run-reporting`` removes rows a deleted run
+    left behind.
+    """
+    function_name = os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    if not (os.environ.get("REPORTING_BUCKET") and function_name and document_keys):
+        return
+    since, until = _reporting_window(item)
+    for start in range(0, len(document_keys), _REPORTING_KEYS_PER_INVOKE):
+        try:
+            lambda_client.invoke(
+                FunctionName=function_name,
+                InvocationType="Event",
+                Payload=json.dumps(
+                    {
+                        "async_operation": _REPORTING_OPERATION,
+                        "identity": event.get("identity"),
+                        "testRunId": test_run_id,
+                        "documentKeys": document_keys[
+                            start : start + _REPORTING_KEYS_PER_INVOKE
+                        ],
+                        "since": since,
+                        "until": until,
+                    }
+                ),
+            )
+        except Exception as e:
+            logger.error(
+                f"Could not queue the deletion of test run {test_run_id}'s "
+                f"reporting rows: {e}"
+            )
+            return
+
+
+def _run_reporting_cleanup(event):
+    """Delete the reporting objects of a deleted run's documents.
+
+    The objects are found by the names the reporting writer gives each document
+    (``idp_common.reporting.document_objects``), so another run's objects are
+    never selected. Only for a run whose record is gone, so a request naming a
+    run that still exists deletes nothing; and only for an Admin or Author, the
+    callers ``deleteTests`` serves. A failure raises, so Lambda retries the
+    asynchronous invocation.
+    """
+    if not _caller_in_groups(event, ("Admin", "Author")):
+        raise PermissionError(
+            "Unauthorized: deleteTests requires Admin or Author group"
+        )
+    test_run_id = str(event.get("testRunId") or "")
+    reporting_bucket = os.environ.get("REPORTING_BUCKET")
+    prefix = f"{test_run_id}/"
+    keys = [
+        str(key)
+        for key in event.get("documentKeys") or []
+        if str(key).startswith(prefix) and len(str(key)) > len(prefix)
+    ]
+    if not (test_run_id and reporting_bucket and keys):
+        return {"deleted": 0}
+    table = dynamodb.Table(os.environ.get("TRACKING_TABLE_NAME"))  # type: ignore[attr-defined]
+    if "Item" in table.get_item(
+        Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
+        ProjectionExpression="PK",
+        ConsistentRead=True,
+    ):
+        logger.warning(
+            f"Not deleting the reporting rows of test run {test_run_id}: the run "
+            "still exists"
+        )
+        return {"deleted": 0}
+    since = event.get("since")
+    until = event.get("until")
     result = delete_document_objects(
-        reporting_s3, reporting_bucket, document_keys, since=since, until=until
+        reporting_s3,
+        reporting_bucket,
+        keys,
+        since=datetime.date.fromisoformat(since) if since else None,
+        until=datetime.date.fromisoformat(until) if until else None,
     )
     logger.info(
         "Deleted %d reporting objects of test run %s (%d left unverified)",
         len(result.deleted),
-        item.get("TestRunId") or item.get("PK"),
+        test_run_id,
         len(result.unverified),
     )
+    return {"deleted": len(result.deleted), "unverified": len(result.unverified)}
 
 
 def _caller_in_groups(event, allowed):
@@ -94,6 +186,8 @@ def lambda_handler(event, context):
     """
     Delete test runs by removing tracking metadata and calling document delete for all documents.
     """
+    if event.get("async_operation") == _REPORTING_OPERATION:
+        return _run_reporting_cleanup(event)
     try:
         # Defense-in-depth: deleteTests is an Admin+Author operation.
         if not _caller_in_groups(event, ("Admin", "Author")):
@@ -107,7 +201,6 @@ def lambda_handler(event, context):
         tracking_table_name = os.environ.get('TRACKING_TABLE_NAME')
         delete_document_function_name = os.environ.get('DELETE_DOCUMENT_FUNCTION_NAME')
         baseline_bucket = os.environ.get('BASELINE_BUCKET')
-        reporting_bucket = os.environ.get('REPORTING_BUCKET')
         
         tracking_table = dynamodb.Table(tracking_table_name)  # type: ignore[attr-defined]
 
@@ -147,16 +240,6 @@ def lambda_handler(event, context):
                     for file_name in (item.get('Files') or [])
                 ]
 
-                # The run's rows in the reporting database, before its record:
-                # a failure keeps the record, so the deletion can be retried.
-                try:
-                    _delete_reporting_rows(reporting_bucket, item, run_document_keys)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to delete the reporting rows of test run "
-                        f"{test_run_id}; keeping the run: {e}"
-                    )
-                    continue
                 all_document_keys.extend(run_document_keys)
                 
                 # Delete baseline bucket files for this test run
@@ -170,6 +253,10 @@ def lambda_handler(event, context):
                 
                 deleted_count += 1
                 logger.info(f"Successfully deleted test run {test_run_id} metadata")
+
+                # Its documents' rows in the reporting database, once the record
+                # is gone (the cleanup refuses a run that still exists).
+                _queue_reporting_cleanup(event, test_run_id, item, run_document_keys)
                 
             except ClientError as e:
                 logger.error(f"Failed to delete test run {test_run_id}: {e}")

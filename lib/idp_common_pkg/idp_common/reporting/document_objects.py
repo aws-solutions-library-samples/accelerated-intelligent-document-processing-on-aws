@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from idp_common.reporting.object_names import (
+    OWNER_METADATA_KEY,
     encode_name_component,
     legacy_document_name,
 )
@@ -63,8 +64,6 @@ QUERY_RESULT_FOLDERS = frozenset({"athena-results", "athena_query_results"})
 
 PARQUET_SUFFIX = ".parquet"
 
-#: Metadata key the writer records the document id's SHA-256 under.
-OWNER_METADATA_KEY = "idp-document-id-sha256"
 
 _DATE_FOLDER = re.compile(r"^date=(\d{4}-\d{2}-\d{2})$")
 _ESCAPE = re.compile(r"~([0-9A-F]{2})")
@@ -103,6 +102,9 @@ class CleanupResult:
     deleted: List[str] = field(default_factory=list)
     unverified: List[str] = field(default_factory=list)
     listed: int = 0
+    #: True when pyarrow is not installed, so no object's rows could be read and
+    #: every object that needed reading is in ``unverified``.
+    reader_missing: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -111,7 +113,17 @@ class CleanupResult:
             "listedCount": self.listed,
             "deleted": list(self.deleted),
             "unverified": list(self.unverified),
+            "readerMissing": self.reader_missing,
         }
+
+
+def parquet_reader_available() -> bool:
+    """Whether pyarrow, which reading an object's rows needs, is installed."""
+    try:
+        import pyarrow.parquet  # noqa: F401
+    except ImportError:
+        return False
+    return True
 
 
 def file_name_document_part(key: str) -> Optional[str]:
@@ -340,6 +352,7 @@ def delete_document_objects(
         if file_name_document_part(key) not in current
         and _legacy_owner_candidate(key, legacy)
     ]
+    result.reader_missing = bool(to_check) and not parquet_reader_available()
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         verdicts = list(
             pool.map(lambda key: _holds_only(s3_client, bucket, key, ids), to_check)
@@ -436,6 +449,14 @@ def delete_deleted_runs_objects(
             # Read only when a run the name could carry is gone: a name whose
             # every candidate run still exists cannot be a gone run's document.
             to_read.append(key)
+    if to_read and not parquet_reader_available():
+        logger.warning(
+            "pyarrow is not installed, so %d objects whose rows must be read to "
+            "identify their document were left",
+            len(to_read),
+        )
+        result.reader_missing = True
+        to_read, result.unverified = [], list(to_read)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         contents = list(
             pool.map(lambda key: stored_document_ids(s3_client, bucket, key), to_read)

@@ -159,3 +159,26 @@ def test_the_cli_refuses_a_malformed_date():
     )
     assert result.exit_code == 1
     assert "YYYY-MM-DD" in result.output
+
+
+def test_the_cli_says_when_pyarrow_is_missing():
+    from idp_cli.cli import cli
+
+    client = MagicMock()
+    client.testing.delete_deleted_runs_reporting_rows.return_value = {
+        "deletedCount": 0,
+        "unverifiedCount": 3,
+        "listedCount": 9,
+        "deleted": [],
+        "unverified": ["a", "b", "c"],
+        "readerMissing": True,
+        "dryRun": True,
+        "reportingBucket": BUCKET,
+    }
+    with patch("idp_sdk.IDPClient", return_value=client):
+        result = CliRunner().invoke(
+            cli, ["clean-test-run-reporting", "--stack-name", "s", "--region", REGION]
+        )
+    assert result.exit_code == 0, result.output
+    assert "pyarrow is not installed" in result.output
+    assert "lib/idp_common_pkg[reporting]" in result.output

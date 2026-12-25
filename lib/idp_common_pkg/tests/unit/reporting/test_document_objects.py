@@ -222,3 +222,21 @@ def test_query_scope_uses_the_same_run_id_pattern():
     from idp_common.agents.analytics import query_scope
 
     assert query_scope.TEST_RUN_ID_FOLDER_PATTERN == d.TEST_RUN_ID_FOLDER_PATTERN
+
+
+def test_without_pyarrow_older_names_are_left_and_the_reason_reported(s3, monkeypatch):
+    key = _legacy_key(RUN_DOCS[0])
+    _put(s3, key, [RUN_DOCS[0]])
+    current = _current_keys(RUN_DOCS[1])[0]
+    _put(s3, current, [RUN_DOCS[1]])
+    monkeypatch.setattr(d, "parquet_reader_available", lambda: False)
+    monkeypatch.setattr(d, "stored_document_ids", lambda *a: None)
+
+    result = d.delete_document_objects(s3, BUCKET, RUN_DOCS)
+    assert result.deleted == [current]
+    assert result.unverified == [key]
+    assert result.reader_missing is True
+
+    sweep = d.delete_deleted_runs_objects(s3, BUCKET, lambda run_id: False)
+    assert sweep.unverified == [key]
+    assert sweep.to_dict()["readerMissing"] is True

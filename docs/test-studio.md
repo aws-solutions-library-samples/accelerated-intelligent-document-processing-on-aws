@@ -1658,8 +1658,9 @@ metering, review and rule validation objects the reporting step wrote for each o
 the run's documents. They are found by the names the reporting step gives each
 document, so no other run's rows and no other document's are removed. The
 reporting bucket is listed from the day before the run was created to the day
-after it completed. If those rows cannot be deleted the run is kept, so the
-deletion can be tried again. The hourly and daily metering rollups combine many
+after it completed (to today for an aborted run, whose documents can finish
+after the abort). The rows are deleted just after the run, in the background;
+if that fails, `clean-test-run-reporting` below removes them. The hourly and daily metering rollups combine many
 documents in a row and are not changed.
 
 A run deleted by an earlier release left its reporting rows in place. To remove

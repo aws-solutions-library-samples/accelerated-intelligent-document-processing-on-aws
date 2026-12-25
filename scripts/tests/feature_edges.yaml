@@ -1026,6 +1026,40 @@ edges:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_section_table_names.py
 
+  test-run-deletion-removes-reporting-rows:
+    between: [test-studio, reporting]
+    summary: >-
+      Deleting a Test Studio run deletes the reporting objects the reporting writer
+      wrote for the run's documents, found by the file names the writer gives each
+      document, its owner metadata, the date= partition layout and the Athena
+      result folders; idp-cli clean-test-run-reporting finds the rows of runs
+      deleted earlier the same way. A change to any of those in the writer leaves a
+      deleted run's rows in place, reported as unverified or not found at all.
+    contract:
+      - kind: naming-convention
+        detail: >-
+          the encoded document id that begins every reporting file name, followed by
+          _ or .parquet (object_names encode_name_component and legacy_document_name),
+          and the date= partition folders
+      - kind: metadata-value
+        detail: the owner metadata key the writer stamps (object_names OWNER_METADATA_KEY)
+      - kind: shared-record
+        detail: the document_id column read to confirm an object under an earlier name
+    sides:
+      test-studio:
+        - nested/api-resolvers/src/lambda/delete_tests/index.py
+        - lib/idp_sdk/idp_sdk/_core/test_studio_processor.py
+      reporting:
+        - lib/idp_common_pkg/idp_common/reporting/document_objects.py
+        - lib/idp_common_pkg/idp_common/reporting/object_names.py
+        - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+    docs:
+      - docs/test-studio.md#deleting-test-runs
+    tests:
+      - lib/idp_common_pkg/tests/unit/reporting/test_document_objects.py
+      - lib/idp_common_pkg/tests/unit/test_delete_tests.py
+      - lib/idp_cli_pkg/tests/test_clean_test_run_reporting.py
+
   analytics-queries-hide-test-studio-runs:
     between: [agent-analysis, test-studio]
     summary: >-

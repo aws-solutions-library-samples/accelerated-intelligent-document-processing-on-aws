@@ -9539,6 +9539,13 @@ def clean_test_run_reporting(
             "run's name but their rows could not be read to confirm it; they were "
             "left in place.[/yellow]"
         )
+        if result.get("readerMissing"):
+            install = escape("pip install -e 'lib/idp_common_pkg[reporting]'")
+            console.print(
+                "[yellow]  pyarrow is not installed, so no object's rows could be "
+                f"read. Install it from this checkout with {install} and run the "
+                "command again.[/yellow]"
+            )
     if not apply and result["deletedCount"]:
         console.print("Run again with --apply to delete them.")
 
