@@ -5988,8 +5988,8 @@ def remove_residual_resources_from_deleted_stacks(
 
     HOW IT IDENTIFIES IDP RESOURCES:
     1. Scans CloudFormation in multiple regions for IDP stacks
-    2. Identifies IDP stacks by their Description ("AWS GenAI IDP Accelerator")
-       or naming patterns (IDP-*, PATTERN1/2/3, etc.)
+    2. Identifies IDP stacks only by a Description beginning with
+       "AWS GenAI IDP Accelerator", never by the stack's name
     3. Tracks both ACTIVE stacks (protected) and DELETED stacks (cleanup targets)
     4. Only targets resources that belong to stacks in DELETE_COMPLETE state
     5. Resources from active stacks are NEVER touched
@@ -6011,6 +6011,7 @@ def remove_residual_resources_from_deleted_stacks(
     - Multi-region stack discovery (customizable with --check-stack-regions)
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
+    - A live stack of any solution protects the resources named after it
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
