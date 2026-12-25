@@ -115,8 +115,13 @@ def hermetic_aws_environment(monkeypatch):
     assert what `--profile` does to the session boto3 builds; leaving an ambient one
     in place would let such a test pass for the wrong reason.
     """
+    # Set, then deleted: `delenv` on a variable that is absent records nothing to
+    # restore, so a profile `main()` sets during the test would outlive it. Setting
+    # it first registers the variable, and teardown then removes whatever the test
+    # left in it.
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")

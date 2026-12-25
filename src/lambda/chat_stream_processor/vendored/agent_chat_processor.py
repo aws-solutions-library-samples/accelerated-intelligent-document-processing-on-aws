@@ -96,7 +96,7 @@ def _caller_error_details(error) -> str:
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE")
 _CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
 _CHAT_SESSION_OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE")
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 # Agent Chat is available to Admin/Author/Viewer. This deployment declares FIVE
 # Cognito groups (Admin, Annotator, Author, Reviewer, Viewer — see the

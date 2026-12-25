@@ -1326,6 +1326,11 @@ once more.
   external MCP agents, which send their queries to services outside the deployment; the reply
   itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
   language, as described after this list;
+- the answer on the **Document Analytics** page when the only agent selected is the Code
+  Intelligence agent or an external MCP agent. Those agents are not given the UI's language,
+  because their queries go to services outside the deployment, so the answer is in English
+  unless the question asks for another language. With any other agent selected as well, the
+  answer is written in the chosen language;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short

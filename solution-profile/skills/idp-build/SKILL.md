@@ -132,6 +132,12 @@ make process-samples STACK=... SAMPLES=<dir>   # then CONFIRM=1
 make evaluate STACK=... TEST_SET=<test set id> # then CONFIRM=1
 ```
 
+To compare runs over time, pin the labels as well as the configuration: add
+`TEST_SET_VERSION=<n>` to `make evaluate` to score against published version *n* of the
+test set's labels (`idp-cli process --test-set-version`), so a difference between two
+runs comes from the configuration rather than from edited labels. Without it a run
+scores the current labels.
+
 `--monitor` waits with no deadline and exits 0 even when documents fail, so take the
 verdict from `idp-cli status --stack-name <stack> --batch-id <id> --format json`
 (`exit_code` 0 means every document completed), with a timeout around it.

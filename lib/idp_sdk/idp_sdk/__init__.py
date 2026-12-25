@@ -177,7 +177,7 @@ from .models import (
 )
 from .operations.batch import TEST_SET_PROGRESS_EVENTS
 
-__version__ = "0.7.1.dev1"
+__version__ = "0.7.1"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
