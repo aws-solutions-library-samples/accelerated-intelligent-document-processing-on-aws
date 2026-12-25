@@ -38,8 +38,8 @@ from idp_common.assessment.batching import (
 from idp_common.assessment.service import AssessmentCoreResult
 
 NOVA_LITE = "us.amazon.nova-lite-v1:0"
-# Stands in for the escalation model; any id with a larger output cap would do.
-SONNET = "us.anthropic.claude-sonnet-4-20250514-v1:0"
+# The escalation model in the measured configuration.
+SONNET = "us.anthropic.claude-sonnet-5:1m"
 
 
 def _hours(n: int) -> list[dict[str, Any]]:
@@ -233,6 +233,51 @@ def test_rows_no_model_scores_fully_are_reported_unscored():
         for row in rows
     )
     assert result["split_stats"]["unrecoverable_rows"] == 24
+
+
+class RetryScoresTheGapButEchoesAnother:
+    """The first answer leaves ``hour_ref`` out. Every later answer scores
+    ``hour_ref`` but echoes ``counted`` as a bare value, so no single answer scores
+    a whole row; together they do."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def assess_results(self, **kw):
+        rows = kw["extraction_results"].get("event_hours") or []
+        self.calls += 1
+        if self.calls == 1:
+            answer = [
+                {col: _leaf() for col in row if col != "hour_ref"} for row in rows
+            ]
+        else:
+            answer = [
+                {col: (row[col] if col == "counted" else _leaf(0.8)) for col in row}
+                for row in rows
+            ]
+        return AssessmentCoreResult(
+            enhanced_assessment={"event_hours": answer, "customer": _leaf()},
+            parsing_succeeded=True,
+            truncated=False,
+            duration_seconds=0.1,
+            metering={"Assessment/bedrock/model": {"outputTokens": 10}},
+        )
+
+
+def test_a_partial_retry_answer_is_kept_column_by_column():
+    """A retry answer that scores the omitted column while echoing another is not
+    thrown away: the row keeps the first answer's scores and takes the retry's
+    score for the column that was missing."""
+    svc = RetryScoresTheGapButEchoesAnother()
+    result = _run(svc, _hours(6), batch_size=12)
+    rows = result["assessment"]["event_hours"]
+    for row in rows:
+        assert row["hour_ref"] == _leaf(0.8)
+        assert row["counted"] == _leaf()
+        assert row["credited_kw"] == _leaf()
+    stats = result["split_stats"]
+    assert stats["rows_recovered_by_retry"] == 6
+    assert stats["unrecoverable_rows"] == 0
 
 
 # --------------------------------------------------------------------------- #

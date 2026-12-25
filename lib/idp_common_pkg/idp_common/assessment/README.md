@@ -472,7 +472,11 @@ mode complete correctly on the first try:
    does the integrated path's reconcile in `ExtractionService`; without a schema
    every populated scalar column is expected. Measured on the same settlement:
    Claude Sonnet 5, as the escalation model, scored two of three columns on 24
-   rows and left `hour_ref` out, and those rows read as scored.
+   rows and left `hour_ref` out, and those rows read as scored. Because a row is
+   now often only partly scored, a recovery answer is spliced in column by column
+   (`_merge_scored_columns`): a retry that scores the missing column but echoes
+   another keeps the first answer's score for that one instead of discarding the
+   whole row.
 
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a

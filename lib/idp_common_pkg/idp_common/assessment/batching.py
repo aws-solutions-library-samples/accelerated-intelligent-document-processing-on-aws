@@ -2532,7 +2532,8 @@ def _mark_halving_stopped(row_assess: Any, data_row: Any) -> Any:
     """Give the padding of a not-halved truncated batch its real reason.
 
     Only padding reconciliation made for a row the truncated reply did not reach
-    (a leaf carrying :data:`_UNASSESSED_SHORT_RESPONSE_REASON`) is relabelled.
+    (a leaf carrying :data:`_UNASSESSED_SHORT_RESPONSE_REASON`) is relabelled,
+    at the row's top level: a padded group column keeps the generic reason.
     Every leaf the reply did return is kept as it is, scored or null, as is a
     leaf reconciliation added for another reason (an omitted or echoed column):
     replacing a partly scored row wholesale would discard the real scores in it.
@@ -3912,13 +3913,61 @@ def _splice_missing_rows(
         added_duration += sliced["duration"]
         measured_call_seconds = float(sliced["duration"] or 0.0)
         for local_i, orig_i in enumerate(idx_chunk):
-            if local_i < len(retry_rows) and not _row_confidence_missing(
-                retry_rows[local_i]
-            ):
+            if local_i >= len(retry_rows):
+                continue
+            if not _row_confidence_missing(retry_rows[local_i]):
                 merged_assessment[big_field][orig_i] = retry_rows[local_i]
                 recovered_any = True
                 stats[recovery_counter] += 1
+                continue
+            # A partial answer still carries real scores for some columns (it
+            # scored the omitted column but echoed another, say). Keep those,
+            # column by column, instead of discarding the whole row.
+            merged_row, improved = _merge_scored_columns(
+                merged_assessment[big_field][orig_i], retry_rows[local_i]
+            )
+            if improved:
+                merged_assessment[big_field][orig_i] = merged_row
+                recovered_any = True
+                if not _row_confidence_missing(merged_row):
+                    stats[recovery_counter] += 1
     return merged_metering, added_duration, recovered_any, stopped_early
+
+
+def _merge_scored_columns(current: Any, retry: Any) -> tuple[Any, bool]:
+    """Take each column of ``retry`` that carries a confidence where ``current``
+    does not, and keep ``current``'s leaf everywhere else.
+
+    Per column at the top level of a row of per-column leaves. A whole-row leaf
+    on either side, or a group column, is left to the all-or-nothing rule of the
+    caller. Returns ``(row, improved)``.
+    """
+
+    def _scored(leaf: Any) -> bool:
+        return isinstance(leaf, dict) and leaf.get("confidence") is not None
+
+    def _is_leaf(leaf: Any) -> bool:
+        return isinstance(leaf, dict) and "confidence" in leaf
+
+    if (
+        not isinstance(current, dict)
+        or not isinstance(retry, dict)
+        or "confidence" in current
+        or "confidence" in retry
+    ):
+        return current, False
+    merged = dict(current)
+    improved = False
+    for key, leaf in retry.items():
+        old = merged.get(key)
+        if (
+            _scored(leaf)
+            and _is_leaf(leaf)
+            and (old is None or (_is_leaf(old) and not _scored(old)))
+        ):
+            merged[key] = leaf
+            improved = True
+    return merged, improved
 
 
 def _retry_missing_scalars(

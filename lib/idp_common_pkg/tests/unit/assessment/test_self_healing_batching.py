@@ -152,7 +152,9 @@ class _RowCountingService:
         self.calls.append(len(rows))
         return AssessmentCoreResult(
             enhanced_assessment={
-                self.list_field: [{"amount": {"confidence": 0.9}} for _ in rows],
+                self.list_field: [
+                    {col: {"confidence": 0.9} for col in row} for row in rows
+                ],
             },
             parsing_succeeded=True,
             truncated=False,
@@ -537,7 +539,9 @@ class WarmThenTruncatingService:
         if first:
             return AssessmentCoreResult(
                 enhanced_assessment={
-                    self.list_field: [{"amount": {"confidence": 0.9}} for _ in rows],
+                    self.list_field: [
+                        {col: {"confidence": 0.9} for col in row} for row in rows
+                    ],
                     "account_holder": {"confidence": 0.95},
                 },
                 parsing_succeeded=True,

@@ -1797,8 +1797,9 @@ extraction:
 >    smaller batches on the confidence model, and without an escalation model they
 >    stay unscored. The processing report counts these calls as "Truncated calls
 >    not halved". On a 51-page
->    settlement where every batch shared the cause, the pass made 85 calls in
->    9 minutes instead of 251 calls in 30, and scored the same fields.
+>    settlement whose second long list was sent with every batch again (the
+>    cause every batch shared before the separate scope above), the pass made
+>    85 calls in 9 minutes instead of 251 calls in 30, and scored the same fields.
 >
 >    The known trigger is a **multi-instance class**
 >    (`x-aws-idp-multi-instance: true`): the wrapper makes the *instance* array the
