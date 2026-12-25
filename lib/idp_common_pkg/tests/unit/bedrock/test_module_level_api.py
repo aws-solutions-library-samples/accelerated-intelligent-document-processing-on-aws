@@ -56,7 +56,7 @@ def _module_level_bedrock_calls() -> tuple[tuple[str, str, int], ...]:
             if not fn.endswith(".py"):
                 continue
             path = os.path.join(root, fn)
-            with open(path) as fh:
+            with open(path, encoding="utf-8") as fh:
                 text = fh.read()
             if not may_name(text, ("bedrock",)):
                 continue
