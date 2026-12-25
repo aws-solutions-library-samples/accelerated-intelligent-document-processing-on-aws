@@ -78,9 +78,7 @@ def resolver(monkeypatch, real_document_access):
         tracking.put_item(
             Item={"PK": "doc#out/a.pdf", "SK": "none", "ConfigVersion": "payroll"}
         )
-        tracking.put_item(
-            Item={"PK": "testrun#Set-20261224-101010", "SK": "metadata"}
-        )
+        tracking.put_item(Item={"PK": "testrun#Set-20261224-101010", "SK": "metadata"})
         tracking.put_item(
             Item={
                 "PK": "doc#Set-20261224-101010/a.pdf",
@@ -101,9 +99,10 @@ def resolver(monkeypatch, real_document_access):
         index._user_scope_cache.clear()
         lam = MagicMock()
         monkeypatch.setattr(index, "_lambda", lam)
-        with patch(
-            "idp_common.chat_models.check_requested_chat_model_for_document"
-        ), patch.object(index, "check_requested_chat_model_for_document"):
+        with (
+            patch("idp_common.chat_models.check_requested_chat_model_for_document"),
+            patch.object(index, "check_requested_chat_model_for_document"),
+        ):
             yield index, lam
         sys.modules.pop("index", None)
 
