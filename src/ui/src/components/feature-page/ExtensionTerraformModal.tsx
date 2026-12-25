@@ -42,6 +42,7 @@ import useExtensionTerraformRun, { isTerminalRunStatus } from '../../hooks/use-e
 import { useFormatters } from '../../i18n/format';
 import type { ExtensionTerraformAction, ExtensionTerraformFile, ExtensionTerraformRun } from '../../types/feature-platform';
 import { exportToTextFile } from '../common/download-func';
+import { TerraformUnavailableReason } from './FeatureStateMessages';
 
 const logger = new ConsoleLogger('ExtensionTerraformModal');
 
@@ -902,7 +903,8 @@ const ExtensionTerraformModal = ({
           </Button>
         }
       >
-        {error?.message}
+        {/* The server's reason a release cannot be installed here reads in the UI's language. */}
+        {error?.message ? <TerraformUnavailableReason reason={error.message} /> : null}
       </Alert>
     );
   } else {

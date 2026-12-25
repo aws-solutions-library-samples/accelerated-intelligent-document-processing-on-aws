@@ -15,6 +15,8 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import type { ReprocessDocumentResult, ReprocessOption } from '../../graphql/generated/operation-types';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from './ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import useConfiguration from '../../hooks/use-configuration';
 import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import {
@@ -231,6 +233,7 @@ const ReprocessDocumentModal = ({
   // Each document's result, once a reprocess queued no run for some of them.
   const [results, setResults] = useState<readonly ReprocessDocumentResult[] | null>(null);
   const { versions, getVersionOptions } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
   // Blueprint mode is a property of the selected configuration profile (`use_aws_blueprints`), not of
   // the stack: every stack deploys the unified pattern. `useConfiguration` keeps the
   // previous profile's configuration while a new one loads and after a failed read,
@@ -454,6 +457,12 @@ const ReprocessDocumentModal = ({
           onChange={setSelectedRevision}
           description={intl.formatMessage(messages.revisionDescription)}
           disabled={isLoading}
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         {optionsError ? (

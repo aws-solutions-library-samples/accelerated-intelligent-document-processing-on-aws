@@ -353,6 +353,41 @@ def _allowed_versions(event, field):
     return caller.scope
 
 
+def _revision_guard(event):
+    """The check on the revision a caller who is not an Admin names, or None.
+
+    Running a revision other than a profile's published one is decided as
+    restoring it is (``ConfigurationManager.revision_run_refusal``): an Author may
+    for a profile they may write, and only an Admin may for ``default`` or a
+    stack-managed profile. ``None`` for an Admin and for a trusted direct invoke;
+    a direct invoke for someone (``actingCaller``) is held to that caller's roles.
+    Called after ``_allowed_versions``, which has already validated the caller.
+    """
+    if not is_direct_invoke(event):
+        if _get_caller_info(event)["is_admin"]:
+            return None
+    else:
+        acting = event.get("actingCaller")
+        if acting is None or "Admin" in Caller.from_payload(acting).roles:
+            return None
+    manager = _configuration_manager()
+
+    def guard(profile, revision):
+        refusal = (
+            manager.revision_run_refusal(profile, revision)
+            if manager is not None
+            else "Unauthorized: the revision cannot be checked on this deployment"
+        )
+        if refusal:
+            logger.warning(
+                "Rejecting reprocessDocument: a revision of %r the caller may not run",
+                profile,
+            )
+            raise PermissionError(refusal)
+
+    return guard
+
+
 #: The longest ``requestedBy`` a direct invoke may name. It is recorded in the
 #: document's review history, and an IAM role session ARN fits well inside it.
 _REQUESTED_BY_MAX = 512
@@ -505,6 +540,9 @@ def handler(event, context):
         # raises, so the batch is refused whole, as `_enforce_document_scope` does
         # above. A document that cannot run again, or whose send fails, comes back
         # as its own result and does not stop the others.
+        # A named revision is checked against who may run it; with none named the
+        # documents run the published revision, which needs no check.
+        guard = _revision_guard(event) if revision is not None else None
         outcomes = _service().reprocess(
             object_keys,
             start=args.get("startStep") or BEGINNING,
@@ -513,6 +551,7 @@ def handler(event, context):
             revision=revision,
             allowed_versions=allowed_versions,
             origin=_origin(event, args),
+            **({"revision_guard": guard} if guard is not None else {}),
         )
 
         queued = sum(1 for outcome in outcomes if outcome.status == QUEUED)

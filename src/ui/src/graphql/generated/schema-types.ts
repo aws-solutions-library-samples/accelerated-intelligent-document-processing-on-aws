@@ -2407,6 +2407,8 @@ export type ProcessChangesResponse = {
 
 export type ProcessingIssue = {
   code?: Maybe<Scalars['String']['output']>;
+  extractedCount?: Maybe<Scalars['Int']['output']>;
+  lowerBound?: Maybe<Scalars['Boolean']['output']>;
   message?: Maybe<Scalars['String']['output']>;
   rootCause?: Maybe<Scalars['String']['output']>;
   severity?: Maybe<Scalars['String']['output']>;

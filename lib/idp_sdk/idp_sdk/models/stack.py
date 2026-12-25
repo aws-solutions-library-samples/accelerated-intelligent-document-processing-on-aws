@@ -96,6 +96,13 @@ class StackDeletionResult(BaseModel):
             "services created for the destroyed resources, which are left too"
         ),
     )
+    warnings: List[str] = Field(
+        default_factory=list,
+        description=(
+            "What the delete could not clean up after the stack was gone, such as "
+            "a Lambda network interface still attached or not deleted"
+        ),
+    )
 
 
 class StackOperationInProgress(BaseModel):

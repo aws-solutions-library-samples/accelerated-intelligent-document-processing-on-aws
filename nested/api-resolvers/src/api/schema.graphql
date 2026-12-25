@@ -267,6 +267,17 @@ type ProcessingIssue @aws_cognito_user_pools @aws_iam {
   code: String
   message: String
   rootCause: String
+  # True when the count the issue states is a lower bound rather than an exact
+  # figure: an extraction_multi_instance_suspected issue on a section that
+  # Advanced extraction read in page-range shards, where each shard counted only
+  # its own pages and the section reports the largest count. Null otherwise.
+  lowerBound: Boolean
+  # How many records extraction returned for an issue that reports records
+  # missing from a section (extraction_multi_instance_suspected): the count the
+  # issue states is how many the pages appear to hold, and this is how many are
+  # in the result. Null for every other issue, and for an issue recorded before
+  # the field existed.
+  extractedCount: Int
 }
 
 type Page @aws_cognito_user_pools @aws_iam {

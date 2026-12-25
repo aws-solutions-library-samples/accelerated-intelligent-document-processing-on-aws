@@ -509,6 +509,14 @@ data are bounded in code rather than by the prompt:
   returns are still limited by `query_scope`. A scoped caller whose profiles are not
   the active one therefore sees the active profile's classes described, and not
   their own profiles' classes.
+  A class's table name comes from the reporting writer's own rule
+  (`idp_common.reporting.object_names.resolve_section_table_name`), applied to the
+  section tables `glue:GetTables` lists in `ATHENA_DATABASE` (read once a minute at
+  most, with short timeouts), so the prompt names the suffixed table of a class whose
+  default name another class holds, quotes a name that needs quotes, and marks a
+  table not created yet. Without the listing it names each class's default table.
+  A table created within the last minute can still be marked not created yet,
+  until the cached listing is read again.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -1115,10 +1123,12 @@ Look for:
 - Verify that `streamUrl` in the deployed `runtime-config.json` (the stack's
   `WebUIRuntimeConfigUrl` output) is the `ChatStreamProcessorUrl` Function URL. When it is empty the UI silently falls back to the non-streaming polling
   path, which looks like "streaming is broken" but is working as designed.
-- Check that the authenticated Cognito role grants **`lambda:InvokeFunction`** on
-  `ChatStreamProcessorFunction`. A Function URL invocation requires
-  `lambda:InvokeFunction` — `lambda:InvokeFunctionUrl` alone returns a 403
-  `AccessDeniedException` at invoke time.
+- Check that the authenticated Cognito role grants both
+  **`lambda:InvokeFunctionUrl`** and **`lambda:InvokeFunction`** on
+  `ChatStreamProcessorFunction`, the pair the Lambda Developer Guide requires for
+  an `AWS_IAM` function URL caller. Without `lambda:InvokeFunction` the call
+  returns a 403 `AccessDeniedException` at invoke time, and the guide's note says
+  function URLs created from October 2025 require `lambda:InvokeFunctionUrl` too.
 - Confirm the browser request is SigV4-signed with Identity Pool credentials; the
   Function URL is `AuthType=AWS_IAM`, so an unsigned request is rejected at the
   function edge before any code runs.

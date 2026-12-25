@@ -1271,7 +1271,10 @@ number of records in the result, the section raises
 `extraction_multi_instance_suspected` (severity **warning**) naming both numbers,
 reports the model's count as the section's instance count, and emits a
 `MultiInstanceSectionsSuspected` CloudWatch metric. The badge in the Sections
-panel says the records are *missing*, not that they were extracted.
+panel says the records are *missing*, not that they were extracted, and its
+popover says how many were: "only the first" when the result holds one record,
+"2 of the 4" when it holds two. A section processed before the extracted count
+reached the API keeps the "only the first" wording.
 
 ```yaml
 extraction:
@@ -1471,7 +1474,7 @@ lists every document it touched so that work is visible.
 | Z3 rules | address a record explicitly: `…inference_result.instances[0].NetPay`. A rule whose path no longer resolves logs what to write instead — a miss otherwise reads as "optional parameter absent" and the rule quietly stops firing |
 | Public SDK | `fields` is unchanged (the raw shape), plus a new `instances` list; `confidence` now walks lists and groups |
 | Blueprint mode | not applicable — this is a pipeline-mode (`use_aws_blueprints: false`) feature |
-| Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on both routes. A section one agent reads reports that agent's count. On a **sharded** section each shard counts the records on its own pages and the section reports the **largest** count as a lower bound: the warning says "at least N", and the section metadata adds `instance_probe_lower_bound: true` and the per-shard counts under `instance_probe_shards` (#772). The record-count badge in the Document Sections table shows N without "at least" |
+| Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on both routes. A section one agent reads reports that agent's count. On a **sharded** section each shard counts the records on its own pages and the section reports the **largest** count as a lower bound: the warning says "at least N", and the section metadata adds `instance_probe_lower_bound: true` and the per-shard counts under `instance_probe_shards` (#772). The popover behind the record-count badge in the Document Sections table says "at least N" too, from the issue's `lowerBound` field in the API |
 
 #### What DEGRADES with the flag on — read this before turning it on
 

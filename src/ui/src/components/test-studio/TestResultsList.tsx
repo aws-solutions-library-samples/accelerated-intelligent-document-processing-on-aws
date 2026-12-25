@@ -25,7 +25,7 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
-import TestRunStatusLabel from './TestRunStatusLabel';
+import TestRunStatusLabel, { useTestRunStatusLabel } from './TestRunStatusLabel';
 import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -469,6 +469,7 @@ const TestResultsList = ({
   const paginationLabels = usePaginationLabels();
   const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
   const valuesLabel = usePropertyFilterValuesLabel();
+  const statusLabel = useTestRunStatusLabel();
   const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -557,7 +558,11 @@ const TestResultsList = ({
       ),
     [intl, valuesLabel],
   );
-  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+  // A status suggestion reads as the Status column shows it; the filter matches the value.
+  const filteringOptions = useMemo(
+    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }),
+    [testRuns, statusLabel],
+  );
 
   const list = useCollection(testRuns, {
     propertyFiltering: {
@@ -794,7 +799,7 @@ const TestResultsList = ({
 
       const abortResult = result.data.abortTestRuns;
       if (abortResult.success) {
-        const { success, warning } = abortSuccessMessages(abortResult);
+        const { success, warning } = abortSuccessMessages(abortResult, intl);
         setSuccessMessage(success);
         if (warning) {
           // Documents the abort could not confirm stopped may still be running.

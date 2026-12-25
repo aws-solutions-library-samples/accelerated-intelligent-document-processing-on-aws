@@ -483,6 +483,8 @@ Use Quick Start: a Quick Start turn (an agent chat message with method quick_sta
 Delete a document version: deleteDocumentVersion, Admin only; listing and viewing versions follow View document details (see docs/document-versions.md)
 List/declare/delete tenants: listTenants, putTenant and deleteTenant, Admin only (see docs/multi-tenancy.md)
 List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY), but the Custom Models page and a fine-tuning job's page open for Admins and Authors only, because they exist to create and delete jobs (see Layer 3 below)
+Delete a fine-tuning job: an Admin deletes any job; an Author only a job they started (the job records the starter's Cognito sub). A job that records no starter is deleted by an Admin
+Run a configuration revision: uploading or reprocessing a document under a revision other than its profile's published one is decided as restoring that revision is: an Author may for a profile they may write, and only an Admin may for default or a stack-managed profile (see Running a chosen revision below)
 ```
 
 ## Configuration-Profile Scoping (Use Case Isolation)
@@ -527,6 +529,30 @@ who sees it. A scoped Author may create a profile only under a name one of their
 **pattern** entries matches, so the new profile is one their scope already covers
 and the create widens no one's access (see
 [Profiles only an Admin writes](#profiles-only-an-admin-writes)).
+
+### Running a chosen revision
+
+Uploading a document (`uploadDocument`, `uploadSampleDocument`) or reprocessing it
+(`reprocessDocument`) can name a `revision` of the profile it runs under. Choosing the
+revision new output is produced from is the same decision as restoring that revision,
+so it follows the same rule for a caller who is not an Admin:
+
+- With no revision named, a document runs its profile's published revision, and
+  anyone who may use the profile may run it. Naming the published revision is the
+  same.
+- Another revision of a profile the caller may write is allowed, since they could
+  restore it and run it anyway.
+- Another revision of `default` or of a stack-managed profile is Admin-only, as
+  restoring it is. The request is refused with **403** before anything is uploaded or
+  queued.
+
+For a reprocess the rule applies to every profile the named revision would run on: a
+document's own profile, the profile the request names, or the active profile for a
+document that records none. A revision a prefix or attribute mapping assigns is the
+mapping's and is not checked. `ConfigurationManager.revision_run_refusal` is the one
+statement of the rule. Test Studio runs (`startTestRun`, `generateDraftLabels`) may
+still name any revision of a profile in the caller's scope, because their results stay
+in Test Studio and comparing revisions is what they are for.
 
 ### Matching Rules
 
@@ -1276,7 +1302,7 @@ enforcement itself is Layer 2.
 | `updatePricing`, `restoreDefaultPricing` | Admin |
 | `updateModelConfigLimits`, `restoreDefaultModelConfigLimits` | Admin |
 | `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author. `setActiveVersion` applies the profile-name rule `updateConfiguration` applies, so a name no profile can have, including the table's reserved names, is refused |
-| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in Blueprint mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `uploadDocument` and `uploadSampleDocument` refuse a `version` that names no existing profile, or a `revision` the profile does not keep, as `reprocessDocument` refuses a profile that does not exist. An Input-bucket upload to the key of a tracked document replaces it, so that document's own profile must be inside the caller's scope (refused with the same message as an out-of-scope artifact) and a document in a review queue is refused for every role (`QUEUE_MANAGED`); `uploadSampleDocument` checks every file of a sample before it copies any. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
+| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in Blueprint mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `uploadDocument` and `uploadSampleDocument` refuse a `version` that names no existing profile, or a `revision` the profile does not keep, as `reprocessDocument` refuses a profile that does not exist. All three hold a named revision to the rule in [Running a chosen revision](#running-a-chosen-revision). An Input-bucket upload to the key of a tracked document replaces it, so that document's own profile must be inside the caller's scope (refused with the same message as an out-of-scope artifact) and a document in a review queue is refused for every role (`QUEUE_MANAGED`); `uploadSampleDocument` checks every file of a sample before it copies any. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
 | `getReprocessOptions` | Admin, Author. The steps each named document can be reprocessed from; scope-checked like `reprocessDocument`, and it reads only |
 | `getProcessChangesPlan` | Admin, Reviewer. What `processChanges` would run for the document as saved: the step the run starts at, its steps and the sections extracted again. It starts no run and writes nothing. A caller who is not an Admin passes the same review-ownership, review-state, document-status and configuration-scope checks as for `processChanges`; a document in a review queue is refused (`QUEUE_MANAGED`) |
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |
@@ -1286,10 +1312,10 @@ enforcement itself is Layer 2.
 | `convertRoutingDmn` | Admin, Author, Viewer. A pure conversion between a routing section and DMN XML: it reads no profile and no document |
 | `addTestSet`, `addDocumentsToTestSet`, `listBucketFiles` (import by file pattern searches a whole bucket, so it is not offered to Authors) | Admin |
 | `startTestRun`, `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
-| `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author |
-| `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author |
+| `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author. `updateTestSet`'s `claimLeaseMinutes` is the test set's queue time limit, an Admin-only queue setting (`updateTestSetQueue`), so a request from anyone else that sends it is refused |
+| `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author. A `syncBdaIdp` (`syncBlueprints`) that names a project with `bdaProjectArn` writes every profile that uses that project, so for a caller who is not an Admin each other profile the deployment associates with it (one that links it, or one it was created for) must be inside the caller's scope and one they may write; otherwise the sync is refused without naming that profile |
 | `copyToBaseline` | Admin, Author |
-| `createFinetuningJob`, `deleteFinetuningJob` | Admin, Author |
+| `createFinetuningJob`, `deleteFinetuningJob` | Admin, Author. `createFinetuningJob` records the starter's Cognito `sub` on the job, and an Author deletes only a job whose recorded `sub` is their own; an Admin deletes any job, and a job that records no starter only an Admin. Anyone else is refused with **403** |
 | `processChanges` (a caller who is not an Admin must own the document's open review, the review must not be finished, the document must not be processing, and the document must be inside the caller's configuration-profile scope — the same checks as `saveSectionReviewEdits`, plus the document-status and scope checks) | Admin, Reviewer |
 | `skipAllSectionsReview` | Admin, Reviewer |
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
@@ -1369,13 +1395,33 @@ when one differs and the caller is not an Admin, the save is refused with **403*
 the refusal names the settings, and nothing is written. A new profile is compared
 with the profile it copies, or with `default`, so an Author's copy keeps the hooks it
 copied but cannot add or change one. The same caller's save of any other setting
-goes through. The Routing Rules tab is read-only for other roles, which is a
-convenience: the refusal is the control. A configuration uploaded with the CLI or the
-SDK is not role-checked; it is authorised by the caller's AWS credentials.
+goes through. For other roles the Configuration editor shows every one of these
+settings read-only, with a note saying only an Admin can change it, and the Routing
+Rules tab is read-only; that is a convenience, and the refusal is the control. The
+editor learns which settings to show read-only from the schema `getConfigVersion`
+returns, which the API marks `adminOnly` from the same `admin_settings` definition the
+refusal uses, so the two cannot differ. The JSON and YAML views of the editor are not
+restricted field by field: a change made there to one of these settings is refused on
+save like any other. A configuration uploaded with the CLI or the SDK is not
+role-checked; it is authorised by the caller's AWS credentials.
 
 A LambdaHook function is named in any of the forms Lambda accepts (a full ARN, an ARN
 with an alias, a bare name, `name:alias`), and in every form its name must start with
-`GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to.
+`GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to. A decision
+model whose backend is `lambda` follows the same rule for its `endpoint`. Both are
+checked when a profile is edited and saved from the web UI (an edit, Save as
+Profile, Save as Default), for an Admin as for an Author: a save that sets or changes
+one of them to a function without the prefix is refused as a `ValidationError`
+naming the setting, instead of being stored and failing on the first document. A
+value already stored in the profile is not re-checked by a save that leaves it
+unchanged. A save that writes the configuration somewhere new compares it with what
+is stored there instead: Save as Default with the stored `default`, and Save as
+Profile with the profile it copies (`copyOf`) or, when the request names none, with
+`default`. A non-prefixed value carried over is refused there until it is corrected,
+which keeps it from spreading to other profiles. A revision
+restore and Reset to default are not checked, because they are the ways back from a
+bad profile; for those, and for a CLI or SDK upload, the call itself still refuses
+such a name when a document is processed.
 
 Each of these writes is conditional on the configuration the operation read. When
 another save lands between that read and the write, the change is applied again

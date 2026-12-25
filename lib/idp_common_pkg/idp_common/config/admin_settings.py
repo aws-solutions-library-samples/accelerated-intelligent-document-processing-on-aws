@@ -21,11 +21,17 @@ never searched, because their keys are names the user chose.
 
 :func:`admin_only_setting_changes` compares two configurations and names what
 differs; the API's write guard refuses a non-Admin save that changes any of it.
+:func:`mark_admin_only_schema` marks the same settings ``adminOnly`` in the
+configuration editor's schema, so the editor shows them read-only to everyone
+else from this definition rather than from a copy of it.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+import copy
+import typing
+from functools import lru_cache
+from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 from pydantic import BaseModel
 
@@ -124,3 +130,109 @@ def admin_only_setting_changes(
     return sorted(
         path for path in old.keys() | new.keys() if old.get(path) != new.get(path)
     )
+
+
+def _nested_model_types(annotation: Any) -> Iterator[Tuple[type, bool]]:
+    """``(model class, under a dict)`` for every model ``annotation`` can hold.
+
+    Follows ``Optional``/``Union``, lists and dict values, the containers
+    :func:`_walk` recurses through.
+    """
+    origin = typing.get_origin(annotation)
+    if origin is None:
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            yield annotation, False
+        return
+    args = typing.get_args(annotation)
+    if origin is dict:
+        for arg in args[1:]:
+            for model, _ in _nested_model_types(arg):
+                yield model, True
+        return
+    for arg in args:
+        yield from _nested_model_types(arg)
+
+
+def _declared_paths(model: type, prefix: str, seen: Tuple[type, ...]) -> Iterator[str]:
+    for name, field in model.model_fields.items():
+        path = f"{prefix}.{name}" if prefix else name
+        if names_an_invoked_target(name):
+            yield path
+            continue
+        for nested, under_dict in _nested_model_types(field.annotation):
+            if nested in seen:
+                continue
+            yield from _declared_paths(
+                nested, f"{path}.*" if under_dict else path, (*seen, nested)
+            )
+
+
+@lru_cache(maxsize=1)
+def admin_only_field_paths() -> FrozenSet[str]:
+    """The dotted path of every Admin-only setting :class:`IDPConfig` declares.
+
+    The same settings :func:`admin_only_settings` reads from a configuration, as
+    paths through the declared models rather than through one configuration's
+    values: a list's items share the list's path (``ocr.postHook``) and a dict's
+    values sit under ``*``.
+    """
+    paths = set(ADMIN_ONLY_SECTIONS)
+    for name, field in IDPConfig.model_fields.items():
+        if name in ADMIN_ONLY_SECTIONS:
+            continue
+        if names_an_invoked_target(name):
+            paths.add(name)
+            continue
+        for nested, under_dict in _nested_model_types(field.annotation):
+            paths.update(
+                _declared_paths(nested, f"{name}.*" if under_dict else name, (nested,))
+            )
+    return frozenset(paths)
+
+
+def _is_admin_only_path(path: str, admin_paths: FrozenSet[str]) -> bool:
+    if path in admin_paths:
+        return True
+    parts = path.split(".")
+    return any(
+        "*" in candidate
+        and len(candidate.split(".")) == len(parts)
+        and all(c in ("*", p) for c, p in zip(candidate.split("."), parts))
+        for candidate in admin_paths
+    )
+
+
+def _mark(node: Any, prefix: str, admin_paths: FrozenSet[str]) -> None:
+    if not isinstance(node, dict):
+        return
+    properties = node.get("properties")
+    if not isinstance(properties, dict):
+        return
+    for name, prop in properties.items():
+        if not isinstance(prop, dict):
+            continue
+        prop.pop("adminOnly", None)
+        # A ghostGroup is a visual grouping only: the editor renders its children
+        # at the parent's path, so it adds no segment to the configuration path.
+        ghost = prop.get("ghostGroup") in (True, "true")
+        path = prefix if ghost else (f"{prefix}.{name}" if prefix else name)
+        if not ghost and _is_admin_only_path(path, admin_paths):
+            prop["adminOnly"] = True
+        _mark(prop, path, admin_paths)
+        items = prop.get("items")
+        if isinstance(items, dict):
+            # An array of objects: its items' fields are the list's item model's.
+            _mark(items, path, admin_paths)
+
+
+def mark_admin_only_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of the configuration editor's schema with ``adminOnly: true`` on
+    every property that is an Admin-only setting.
+
+    The editor shows a property so marked, and everything inside it, read-only to
+    a caller who is not an Admin. Any ``adminOnly`` the stored schema carries is
+    replaced: this definition is the only source of the marks.
+    """
+    marked = copy.deepcopy(schema) if isinstance(schema, dict) else {}
+    _mark(marked, "", admin_only_field_paths())
+    return marked
