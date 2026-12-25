@@ -2,6 +2,7 @@
 Lambda function to delete test runs and their associated data.
 """
 
+import datetime
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from botocore.exceptions import ClientError
 
 from idp_common import document_scope
 from idp_common.cognito_groups import groups_from_claim
+from idp_common.reporting.document_objects import delete_document_objects
 
 # Configure logging
 logger = logging.getLogger()
@@ -22,6 +24,50 @@ s3 = boto3.client('s3')
 
 # Per-container cache of callers' configuration scopes (see config_scope).
 _user_scope_cache: dict = {}
+
+# A run's reporting rows are dated by when its documents were processed, so the
+# reporting bucket's date partitions are listed from the day before the run was
+# created to the day after it completed (or today, for a run that has not).
+_REPORTING_WINDOW_MARGIN = datetime.timedelta(days=1)
+
+
+def _record_date(value):
+    """The UTC date of an ISO-8601 timestamp on a run record, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(datetime.timezone.utc)
+    return moment.date()
+
+
+def _delete_reporting_rows(reporting_bucket, item, document_keys):
+    """Delete the reporting objects that hold the rows of a run's documents.
+
+    The objects are found by the names the reporting writer gives each document
+    (``idp_common.reporting.document_objects``), so another run's objects are
+    never selected. Raises on a failed delete, so the run record is kept and the
+    deletion can be retried.
+    """
+    if not reporting_bucket or not document_keys:
+        return
+    created = _record_date(item.get("CreatedAt") or item.get("InitialEventTime"))
+    completed = _record_date(item.get("CompletedAt"))
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    since = created - _REPORTING_WINDOW_MARGIN if created else None
+    until = min(completed + _REPORTING_WINDOW_MARGIN, today) if completed else None
+    result = delete_document_objects(
+        s3, reporting_bucket, document_keys, since=since, until=until
+    )
+    logger.info(
+        "Deleted %d reporting objects of test run %s (%d left unverified)",
+        len(result.deleted),
+        item.get("TestRunId") or item.get("PK"),
+        len(result.unverified),
+    )
 
 
 def _caller_in_groups(event, allowed):
@@ -56,6 +102,7 @@ def lambda_handler(event, context):
         tracking_table_name = os.environ.get('TRACKING_TABLE_NAME')
         delete_document_function_name = os.environ.get('DELETE_DOCUMENT_FUNCTION_NAME')
         baseline_bucket = os.environ.get('BASELINE_BUCKET')
+        reporting_bucket = os.environ.get('REPORTING_BUCKET')
         
         tracking_table = dynamodb.Table(tracking_table_name)  # type: ignore[attr-defined]
 
@@ -90,10 +137,22 @@ def lambda_handler(event, context):
                 item = response['Item']
                 
                 # Extract object keys from Files list
-                if 'Files' in item and item['Files']:
-                    for file_name in item['Files']:
-                        object_key = f"{test_run_id}/{file_name}"
-                        all_document_keys.append(object_key)
+                run_document_keys = [
+                    f"{test_run_id}/{file_name}"
+                    for file_name in (item.get('Files') or [])
+                ]
+
+                # The run's rows in the reporting database, before its record:
+                # a failure keeps the record, so the deletion can be retried.
+                try:
+                    _delete_reporting_rows(reporting_bucket, item, run_document_keys)
+                except Exception as e:
+                    logger.error(
+                        f"Failed to delete the reporting rows of test run "
+                        f"{test_run_id}; keeping the run: {e}"
+                    )
+                    continue
+                all_document_keys.extend(run_document_keys)
                 
                 # Delete baseline bucket files for this test run
                 if baseline_bucket:

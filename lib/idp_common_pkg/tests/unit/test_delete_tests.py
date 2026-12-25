@@ -249,3 +249,76 @@ def test_document_cascade_forwards_caller_identity():
     # The downstream check reads exactly this path -- assert its shape, not just presence.
     assert payload["identity"]["claims"]["cognito:groups"] == ["Admin"]
     assert payload["arguments"]["objectKeys"] == ["test1/file1.pdf"]
+
+
+_REPORTING_ENV = {
+    "TRACKING_TABLE_NAME": "test-table",
+    "DELETE_DOCUMENT_FUNCTION_NAME": "delete-func",
+    "BASELINE_BUCKET": "",
+    "REPORTING_BUCKET": "reporting-bucket",
+}
+_ADMIN_EVENT = {
+    "identity": {"claims": {"cognito:groups": ["Admin"]}},
+    "arguments": {"testRunIds": ["w2-20261224-120000"]},
+}
+_RUN_ITEM = {
+    "TestRunId": "w2-20261224-120000",
+    "Files": ["a.pdf", "inbox/b.pdf"],
+    "CreatedAt": "2026-12-24T12:00:00Z",
+    "CompletedAt": "2026-12-26T01:00:00+00:00",
+}
+
+
+@pytest.mark.unit
+@patch.dict(os.environ, _REPORTING_ENV)
+def test_deleting_a_run_deletes_its_reporting_rows_first():
+    """The run's documents' reporting objects go, within the run's date window,
+    before the run record is deleted."""
+    mock_table = Mock()
+    index.dynamodb.Table.return_value = mock_table
+    mock_table.get_item.return_value = {"Item": dict(_RUN_ITEM)}
+    calls = []
+    mock_table.delete_item.side_effect = lambda **kw: calls.append("record")
+    index.lambda_client.reset_mock()
+
+    def fake_delete(s3_client, bucket, keys, *, since, until):
+        calls.append(("reporting", bucket, list(keys), since, until))
+        return Mock(deleted=[], unverified=[])
+
+    import datetime
+
+    with patch.object(index, "delete_document_objects", side_effect=fake_delete):
+        assert index.lambda_handler(dict(_ADMIN_EVENT), Mock()) is True
+
+    assert calls == [
+        (
+            "reporting",
+            "reporting-bucket",
+            ["w2-20261224-120000/a.pdf", "w2-20261224-120000/inbox/b.pdf"],
+            datetime.date(2026, 12, 23),
+            min(
+                datetime.date(2026, 12, 27),
+                datetime.datetime.now(datetime.timezone.utc).date(),
+            ),
+        ),
+        "record",
+    ]
+
+
+@pytest.mark.unit
+@patch.dict(os.environ, _REPORTING_ENV)
+def test_a_failed_reporting_cleanup_keeps_the_run():
+    """A run whose reporting rows could not be deleted keeps its record and its
+    documents, so the deletion can be retried with the run's file list."""
+    mock_table = Mock()
+    index.dynamodb.Table.return_value = mock_table
+    mock_table.get_item.return_value = {"Item": dict(_RUN_ITEM)}
+    index.lambda_client.reset_mock()
+
+    with patch.object(
+        index, "delete_document_objects", side_effect=RuntimeError("denied")
+    ):
+        assert index.lambda_handler(dict(_ADMIN_EVENT), Mock()) is False
+
+    mock_table.delete_item.assert_not_called()
+    index.lambda_client.invoke.assert_not_called()

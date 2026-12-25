@@ -9440,6 +9440,109 @@ def abort_test_run(
         sys.exit(1)
 
 
+def _date_option(value: Optional[str], name: str):
+    """A ``YYYY-MM-DD`` option as a date, or None; exits on a malformed one."""
+    if not value:
+        return None
+    import datetime as _datetime
+
+    try:
+        return _datetime.date.fromisoformat(value)
+    except ValueError:
+        console.print(f"[red]✗ {name} must be a date in YYYY-MM-DD form[/red]")
+        sys.exit(1)
+
+
+@cli.command(name="clean-test-run-reporting")
+@click.option("--stack-name", required=True, help="CloudFormation stack name")
+@click.option("--region", default=None, help="AWS region")
+@click.option(
+    "--since",
+    default=None,
+    help="Only look at reporting partitions on or after this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--until",
+    default=None,
+    help="Only look at reporting partitions on or before this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    help="Delete the objects found. Without it, only report them",
+)
+@click.option(
+    "--force",
+    "-y",
+    is_flag=True,
+    help="Skip confirmation prompt (with --apply)",
+)
+def clean_test_run_reporting(
+    stack_name: str,
+    region: Optional[str],
+    since: Optional[str],
+    until: Optional[str],
+    apply: bool,
+    force: bool,
+):
+    """Remove the reporting rows of Test Studio runs deleted earlier.
+
+    Deleting a test run deletes its rows from the reporting database. A run
+    deleted before that left its rows in place. This finds the reporting objects
+    whose documents all belong to runs that no longer exist, and with --apply
+    deletes them. Other runs' rows and every other document's are left alone.
+    It runs with your own AWS credentials.
+
+    \b
+    Examples:
+      # Report what would be removed
+      idp-cli clean-test-run-reporting --stack-name my-stack
+
+      # Remove them
+      idp-cli clean-test-run-reporting --stack-name my-stack --apply
+    """
+    region = _region_or_exit(region)
+    since_date = _date_option(since, "--since")
+    until_date = _date_option(until, "--until")
+
+    if apply and not force:
+        console.print(
+            "[yellow]This deletes the reporting rows of every Test Studio run that "
+            "no longer exists.[/yellow]"
+        )
+        if not click.confirm("Do you want to proceed?"):
+            console.print("[yellow]Aborted by user[/yellow]")
+            sys.exit(0)
+
+    try:
+        from idp_sdk import IDPClient
+
+        client = IDPClient(stack_name=stack_name, region=region)
+        with console.status("Listing the reporting bucket..."):
+            result = client.testing.delete_deleted_runs_reporting_rows(
+                since=since_date, until=until_date, dry_run=not apply
+            )
+    except Exception as e:
+        logger.error(f"Error cleaning test-run reporting rows: {e}", exc_info=True)
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
+        sys.exit(1)
+
+    verb = "Deleted" if apply else "Would delete"
+    console.print(
+        f"[green]✓ {verb} {result['deletedCount']} reporting object(s) of deleted "
+        f"test runs[/green] (listed {result['listedCount']} in "
+        f"{escape(str(result['reportingBucket']))})"
+    )
+    if result["unverifiedCount"]:
+        console.print(
+            f"[yellow]  {result['unverifiedCount']} object(s) matched a deleted "
+            "run's name but their rows could not be read to confirm it; they were "
+            "left in place.[/yellow]"
+        )
+    if not apply and result["deletedCount"]:
+        console.print("Run again with --apply to delete them.")
+
+
 @cli.command(name="bootstrap")
 @click.option(
     "--prompt",

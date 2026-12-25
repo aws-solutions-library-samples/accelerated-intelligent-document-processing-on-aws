@@ -218,6 +218,7 @@ client.testing.load_test(...)
 client.testing.get_test_result(...)
 client.testing.compare_test_runs(...)
 client.testing.abort_test_run(...)
+client.testing.delete_deleted_runs_reporting_rows(...)
 ```
 
 ## Client Initialization
@@ -3441,6 +3442,24 @@ Abort one or more Test Studio runs: stops their running document workflows and s
 ```python
 result = client.testing.abort_test_run(["Fake-W2-Tax-Forms-20260410-173735"])
 print(result["message"])
+```
+
+### testing.delete_deleted_runs_reporting_rows()
+
+Delete the reporting rows that Test Studio runs deleted by an earlier release left in the reporting database. Deleting a run now deletes its rows; this removes those of runs that no longer exist, and no other run's or document's. The operation behind `idp-cli clean-test-run-reporting`. Runs with your own AWS credentials.
+
+**Parameters:**
+- `stack_name` (str, optional): Stack name override
+- `since` (`datetime.date`, optional): Only list reporting partitions on or after this date
+- `until` (`datetime.date`, optional): Only list reporting partitions on or before this date
+- `dry_run` (bool, default `True`): Report what would be deleted without deleting
+
+**Returns:** `dict` with `deletedCount`, `unverifiedCount` (objects whose name matched a deleted run but whose rows could not be read, which are left), `listedCount`, the `deleted` and `unverified` object keys, `dryRun` and `reportingBucket`. Raises `IDPProcessingError` if the cleanup fails.
+
+```python
+report = client.testing.delete_deleted_runs_reporting_rows()
+print(report["deletedCount"], "objects would be deleted")
+client.testing.delete_deleted_runs_reporting_rows(dry_run=False)
 ```
 
 ---
