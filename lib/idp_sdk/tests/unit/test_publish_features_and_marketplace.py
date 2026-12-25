@@ -676,6 +676,7 @@ def test_a_minimal_marketplace_entry_is_filled_out_with_every_field(
             # by displayName, which would raise on None.
             "displayName": "paid-feature",
             "description": "",
+            "translations": {},
             "iconUrl": "",
             "docsUrl": "",
             "showInNav": True,
@@ -1143,6 +1144,7 @@ def test_a_fresh_feature_is_validated_built_packaged_and_uploaded(
         "featureId": _FEATURE_ID,
         "displayName": "Sample Feature",
         "description": "The reference contract sample.",
+        "translations": {},
         "iconUrl": "https://example.invalid/icon.svg",
         "docsUrl": "https://example.invalid/docs",
         "showInNav": False,
@@ -1155,6 +1157,37 @@ def test_a_fresh_feature_is_validated_built_packaged_and_uploaded(
     # The catalog's artifactPrefix is version-free: the feature template
     # self-locates its versioned artifacts from its baked FEATURE_VERSION.
     assert _VERSION not in catalog_entry["artifactPrefix"]
+
+
+@mock_aws
+def test_the_manifest_translations_reach_the_oss_catalog_entry(
+    tmp_path, monkeypatch, aws_credentials, feature_publisher_factory
+):
+    """Catalog schema 1.2: the web UI lists a not-yet-installed extension under
+    its catalog entry, so the name and description in other languages from
+    feature.yaml have to reach the entry the host reads."""
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    feature_dir = _feature_tree(tmp_path)
+    pub = _publisher(s3)
+    _packaging_recorder(pub)
+    translations = {
+        "fr-CA": {"displayName": "Exemple", "description": "L’exemple."},
+        "ko": {"displayName": "샘플"},
+    }
+
+    class Translated(feature_publisher_factory):
+        def validate(self):
+            super().validate()
+            return _manifest(translations=translations)
+
+    _, catalog_entry = pub._build_and_upload_single_feature(
+        feature_dir, lambda d: _manifest(translations=translations), Translated
+    )
+
+    assert catalog_entry["translations"] == translations
+    assert catalog_entry["displayName"] == "Sample Feature"
 
 
 @mock_aws

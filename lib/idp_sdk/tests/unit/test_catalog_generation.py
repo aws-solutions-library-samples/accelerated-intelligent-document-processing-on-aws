@@ -54,8 +54,9 @@ def test_oss_only_when_no_marketplace_file(publisher_in_tmp):
         }
     ]
     catalog = pub.write_catalog_file(oss)
-    # 1.1 added marketplace `regions` + `productId`; purely additive.
-    assert catalog["schemaVersion"] == "1.1"
+    # 1.1 added marketplace `regions` + `productId`, 1.2 `translations`; purely
+    # additive.
+    assert catalog["schemaVersion"] == "1.2"
     assert [f["featureId"] for f in catalog["features"]] == ["docs-by-status"]
     # Written to disk too.
     on_disk = _read_catalog(tmp_path)
@@ -626,3 +627,106 @@ def test_oss_host_value_sources_come_from_the_template(tmp_path):
     (tmp_path / "template.yaml").write_text("Resources: {}\n", encoding="utf-8")
     assert IDPPublisher._oss_host_value_sources(tmp_path, manifest) == {}
     assert IDPPublisher._oss_host_value_sources(tmp_path / "none", manifest) == {}
+
+
+# ---------------------------------------------------------------------------
+# Schema 1.2: translations (the name and description in other languages).
+# ---------------------------------------------------------------------------
+
+
+def test_marketplace_translations_reach_the_catalog_normalised(publisher_in_tmp):
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        """
+schemaVersion: "1.2"
+features:
+  - featureId: paid-thing
+    displayName: "Paid Thing (Beta)"
+    description: "English."
+    translations:
+      fr-CA:
+        description: |
+          Français.
+      ko:
+        displayName: "유료 기능"
+""",
+    )
+    (entry,) = pub.write_catalog_file([])["features"]
+    assert entry["displayName"] == "Paid Thing (Beta)"
+    assert entry["translations"] == {
+        "fr-CA": {"description": "Français."},
+        "ko": {"displayName": "유료 기능"},
+    }
+    # Non-ASCII text survives the write and the read-back.
+    assert (
+        _read_catalog(tmp_path)["features"][0]["translations"] == entry["translations"]
+    )
+
+
+def test_a_marketplace_entry_without_translations_carries_an_empty_map(
+    publisher_in_tmp,
+):
+    """One shape for every entry the host reads."""
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path, "features:\n  - featureId: paid-thing\n    displayName: P\n"
+    )
+    (entry,) = pub.write_catalog_file([])["features"]
+    assert entry["translations"] == {}
+
+
+@pytest.mark.parametrize(
+    "translations",
+    [
+        "      en:\n        displayName: English twice\n",
+        "      fr-CA:\n        name: Pas un champ\n",
+        "      fr-CA: Pas un mapping\n",
+    ],
+)
+def test_malformed_marketplace_translations_are_fatal(publisher_in_tmp, translations):
+    """A catalog that dropped them would show the English with no sign why."""
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        "features:\n  - featureId: paid-thing\n    displayName: P\n"
+        "    translations:\n" + translations,
+    )
+    with pytest.raises(SystemExit):
+        pub.write_catalog_file([])
+
+
+def test_the_shipped_marketplace_list_carries_french(monkeypatch):
+    """The repository's own extensions-marketplace.yaml loads with its French
+    (Canada) text. A missing translation is not a failure (the UI shows the
+    English), so this checks only that what is there passes."""
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[4]
+    monkeypatch.chdir(repo)
+    pub = IDPPublisher(verbose=False)
+    entries = pub._load_marketplace_features()
+    assert any(e["translations"].get("fr-CA") for e in entries)
+
+
+def test_marketplace_translations_without_the_feature_sdk_name_the_install(
+    publisher_in_tmp, monkeypatch
+):
+    """Some environments strip the feature trees; the publish then says what to
+    install instead of failing on a bare import error."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_feature_sdk(name, *args, **kwargs):
+        if name.startswith("idp_feature_sdk"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path, "features:\n  - featureId: paid-thing\n    displayName: P\n"
+    )
+    monkeypatch.setattr(builtins, "__import__", no_feature_sdk)
+    with pytest.raises(RuntimeError, match="pip install -e lib/idp_feature_sdk/"):
+        pub.write_catalog_file([])

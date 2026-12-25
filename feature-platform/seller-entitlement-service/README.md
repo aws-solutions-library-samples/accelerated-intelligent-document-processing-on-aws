@@ -508,6 +508,20 @@ Deliberately not per-commit, for reasons worth stating rather than discovering:
   deleting the stack and then cleans them up. It refuses any stack name that does
   not look like a test stack, because scheduling deletion of a production signing
   key is not something a cleanup script should be able to do by accident.
+- **The API Gateway account setting outlives the stack.** Deploying the stack
+  sets the Region's `cloudwatchRoleArn` to the stack's own role, and both are
+  retained on delete (see above). `tests/stacktest.sh` therefore records the
+  setting with `tests/apigw_account_role.py record` before it deploys, refusing to
+  deploy if it cannot read it, and at teardown, including after a failed deploy or
+  probe, puts the recorded value back (or clears it, when the recorded role no
+  longer exists) and then deletes the stack's retained role. It changes the setting
+  only while it still names the test stack's role, and it keeps the role and prints
+  the `aws apigateway update-account` command when the restore is refused; it
+  writes the role's name into its record first, so the `restore` command, run
+  again after the stack is deleted, can still finish the job. A recorded value
+  naming an earlier run's role of the same stack is cleared rather than put back. With
+  `--no-teardown` it prints the `restore` command to run before
+  `tests/teardown_test_stack.sh`.
 
 **Why not ZAP/DAST.** The goal — "hostile payloads must not elicit a response or
 break the service" — is right, and was a real bug here. But ZAP cannot reach the

@@ -20,6 +20,7 @@ import {
   Pagination,
 } from '@cloudscape-design/components';
 import { useFormatters } from '../../i18n/format';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 // Types
 interface FinetuningJob {
@@ -303,7 +304,9 @@ const CustomModelsLayout = (): React.JSX.Element => {
       fetchJobs();
     } catch (error) {
       console.error('Error deleting fine-tuning job:', error);
-      addNotification('error', 'Failed to delete fine-tuning job.', 'Error');
+      // The server's reason, such as a job another user started, which an Author
+      // may not delete; the generic text only when there is none.
+      addNotification('error', getErrorMessage(error) || 'Failed to delete fine-tuning job.', 'Error');
     }
   };
 

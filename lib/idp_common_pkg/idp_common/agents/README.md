@@ -479,7 +479,9 @@ data are bounded in code rather than by the prompt:
   read from the tracking table's `TypeDateIndex` once the newest execution of the
   index backfill state machine has succeeded, and cached per container for
   `STUDIO_RUNS_CACHE_TTL_SECONDS`; while the backfill runs or after it fails the
-  query is refused). The statement sent is the one
+  query is refused), and drops every row whose key's first folder has a run id's
+  shape (`TEST_RUN_ID_FOLDER_PATTERN`), which covers a run deleted since and so
+  no longer listed. The statement sent is the one
   sqlglot generates from the rewritten tree, parsed once more to check that every
   table reference carries its limit. `REPORTING_TABLES` names each table and its
   profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
@@ -509,6 +511,14 @@ data are bounded in code rather than by the prompt:
   returns are still limited by `query_scope`. A scoped caller whose profiles are not
   the active one therefore sees the active profile's classes described, and not
   their own profiles' classes.
+  A class's table name comes from the reporting writer's own rule
+  (`idp_common.reporting.object_names.resolve_section_table_name`), applied to the
+  section tables `glue:GetTables` lists in `ATHENA_DATABASE` (read once a minute at
+  most, with short timeouts), so the prompt names the suffixed table of a class whose
+  default name another class holds, quotes a name that needs quotes, and marks a
+  table not created yet. Without the listing it names each class's default table.
+  A table created within the last minute can still be marked not created yet,
+  until the cached listing is read again.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -618,7 +628,8 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
   document's profile is in the caller's `allowedConfigVersions`
   (`document_scope.assert_document_in_scope`), and a Test Studio run's document is
   refused to a caller with no Test Studio group
-  (`document_scope.assert_not_hidden_test_run_document`).
+  (`document_scope.assert_not_hidden_test_run_document`), as is a key no document
+  is tracked under.
 - **`authorize_stack_wide_read(operation)`** applies the rule of
   `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
   Author or Annotator, and no configuration scope.
@@ -1115,10 +1126,12 @@ Look for:
 - Verify that `streamUrl` in the deployed `runtime-config.json` (the stack's
   `WebUIRuntimeConfigUrl` output) is the `ChatStreamProcessorUrl` Function URL. When it is empty the UI silently falls back to the non-streaming polling
   path, which looks like "streaming is broken" but is working as designed.
-- Check that the authenticated Cognito role grants **`lambda:InvokeFunction`** on
-  `ChatStreamProcessorFunction`. A Function URL invocation requires
-  `lambda:InvokeFunction` — `lambda:InvokeFunctionUrl` alone returns a 403
-  `AccessDeniedException` at invoke time.
+- Check that the authenticated Cognito role grants both
+  **`lambda:InvokeFunctionUrl`** and **`lambda:InvokeFunction`** on
+  `ChatStreamProcessorFunction`, the pair the Lambda Developer Guide requires for
+  an `AWS_IAM` function URL caller. Without `lambda:InvokeFunction` the call
+  returns a 403 `AccessDeniedException` at invoke time, and the guide's note says
+  function URLs created from October 2025 require `lambda:InvokeFunctionUrl` too.
 - Confirm the browser request is SigV4-signed with Identity Pool credentials; the
   Function URL is `AuthType=AWS_IAM`, so an unsigned request is rejected at the
   function edge before any code runs.

@@ -13,12 +13,21 @@
 
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
 
 import ConfigBuilder from '../ConfigBuilder';
+
+// ConfigBuilder formats its text with react-intl, so it renders under an English provider.
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 const SCHEMA = {
   type: 'object',
@@ -84,5 +93,57 @@ describe('ConfigBuilder readOnly', () => {
     expect(screen.getAllByText('Restore default').length).toBeGreaterThan(0);
     fireEvent.click(toggle);
     expect(onChange).toHaveBeenCalled();
+  });
+});
+
+// The Document Schema and Policy Schema editors follow the same prop, so a profile that
+// cannot be saved offers no control there that would change its classes.
+describe('ConfigBuilder readOnly schema editors', () => {
+  const CLASSES = [
+    {
+      id: 'class-invoice',
+      name: 'Invoice',
+      'x-aws-idp-document-type': true,
+      attributes: { type: 'object', properties: { InvoiceNumber: { type: 'string' } }, required: [] },
+    },
+  ];
+
+  const renderTab = (tab: 'extraction-schema' | 'rule-schema', readOnly: boolean) =>
+    render(
+      <MemoryRouter>
+        <ConfigBuilder
+          schema={SCHEMA}
+          formValues={VALUES}
+          defaultConfig={DEFAULTS}
+          onChange={vi.fn()}
+          readOnly={readOnly}
+          activeTabId={tab}
+          onTabChange={vi.fn()}
+          extractionSchema={CLASSES}
+          ruleSchema={CLASSES}
+          showRuleSchema
+          onSchemaChange={vi.fn()}
+          onRuleSchemaChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+  it('makes the Document Schema editor read-only', () => {
+    renderTab('extraction-schema', true);
+    expect(screen.getByText('Schema Builder')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add Class' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Wipe All' })).toBeNull();
+  });
+
+  it('makes the Policy Schema editor read-only', () => {
+    renderTab('rule-schema', true);
+    expect(screen.getByText('Schema Builder')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add Policy Class' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Wipe All' })).toBeNull();
+  });
+
+  it('leaves the schema editors of an editable profile editable', () => {
+    renderTab('extraction-schema', false);
+    expect(screen.getAllByRole('button', { name: 'Add Class' }).length).toBeGreaterThan(0);
   });
 });

@@ -400,6 +400,94 @@ def test_the_warning_says_at_least_for_a_lower_bound_only():
     assert issue.details["lower_bound"] is False
 
 
+def test_the_tracking_row_carries_the_lower_bound_for_the_api():
+    """The API's ``ProcessingIssue`` exposes ``lowerBound``, not ``details``, so
+    the web UI's record-count badge can say "at least N" only if the row's issue
+    item carries it. A single-agent count must not get the flag."""
+    from idp_common.models import deserialize_issue_list, serialize_issue_list
+
+    svc = _svc()
+    base = {
+        "instance_count": 3,
+        "instance_source": "suspected",
+        "instance_probe": 3,
+        "instance_extracted_count": 1,
+    }
+    fields = {"Account": "A", "Transactions": [{"Amount": "1"}]}
+
+    def _row_item(metadata):
+        issues = svc._build_extraction_issues(
+            extracted_fields=fields, metadata=metadata, section_id="1"
+        )
+        rows = serialize_issue_list(issues)
+        return next(
+            r for r in rows if r["code"] == "extraction_multi_instance_suspected"
+        )
+
+    sharded = _row_item({**base, "instance_probe_lower_bound": True})
+    assert sharded["lowerBound"] is True
+    # The stored item still round-trips to the same issue.
+    back = deserialize_issue_list([sharded])[0]
+    assert back.details["lower_bound"] is True
+
+    single = _row_item(base)
+    assert "lowerBound" not in single
+
+
+def test_the_tracking_row_carries_the_extracted_count_for_the_api():
+    """The web UI's record-count popover says "{extracted} of {count}" from the
+    issue item's ``extractedCount`` (#753); without it, a section that returned
+    2 of 4 records is told only the first was extracted."""
+    from idp_common.models import deserialize_issue_list, serialize_issue_list
+
+    svc = _svc()
+    metadata = {
+        "instance_count": 4,
+        "instance_source": "suspected",
+        "instance_probe": 4,
+        "instance_extracted_count": 2,
+    }
+    fields = {"Account": "A", "Transactions": [{"Amount": "1"}]}
+    issues = svc._build_extraction_issues(
+        extracted_fields=fields, metadata=metadata, section_id="1"
+    )
+    row = next(
+        r
+        for r in serialize_issue_list(issues)
+        if r["code"] == "extraction_multi_instance_suspected"
+    )
+    assert row["extractedCount"] == 2
+    assert "returned 2" in row["message"]
+    back = deserialize_issue_list([row])[0]
+    assert back.details["extracted_instance_count"] == 2
+
+
+def test_only_an_integer_extracted_count_reaches_the_row():
+    """``extractedCount`` is an ``Int`` in the API: an issue with no count, or a
+    non-integer one, gets no field rather than a value the schema rejects."""
+    from idp_common.models import ProcessingIssue, serialize_issue_list
+
+    def _issue(details):
+        return ProcessingIssue(
+            stage="extraction",
+            severity="warning",
+            code="extraction_multi_instance_suspected",
+            message="m",
+            details=details,
+        )
+
+    rows = serialize_issue_list(
+        [
+            _issue({}),
+            _issue({"extracted_instance_count": "2"}),
+            _issue({"extracted_instance_count": True}),
+            _issue({"extracted_instance_count": 3}),
+        ]
+    )
+    assert [r.get("extractedCount") for r in rows] == [None, None, None, 3]
+    assert "extractedCount" not in rows[0]
+
+
 # --------------------------------------------------------------------------
 # Wiring: in-process sharding through _invoke_extraction_model
 # --------------------------------------------------------------------------

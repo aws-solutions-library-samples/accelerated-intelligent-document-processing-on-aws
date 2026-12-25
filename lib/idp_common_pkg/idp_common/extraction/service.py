@@ -6631,12 +6631,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         def _validate(data: dict[str, Any]) -> tuple[bool, str]:
             # The agent's payload may carry the multi-instance detection probe
-            # (#772): on the unsharded agentic path it is a field of the transport
-            # model and is popped only AFTER the call returns. A class with
-            # additionalProperties: false would otherwise be told the probe is a
-            # violation, spend its self-correction turns on it and drop it —
-            # detection silently off on exactly the strict schemas. Validate a
-            # copy without it; the probe is never part of the declared fields.
+            # (#772): on the agentic path, a single agent's call and each shard's
+            # alike, it is a field of the transport model and is removed only
+            # AFTER the call returns. A class with additionalProperties: false
+            # would otherwise be told the probe is a violation, spend its
+            # self-correction turns on it and drop it — detection silently off on
+            # exactly the strict schemas. Validate a copy without it; the probe is
+            # never part of the declared fields.
             from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
 
             if isinstance(data, dict) and INSTANCE_PROBE_FIELD in data:
@@ -10815,10 +10816,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         can each rebuild the identical plan deterministically. Requires
         ``_prepare_section_context`` to have populated the per-section state.
 
-        The model is the SHARD transport model (``_shard_transport_model``), which is
-        what both consumers of this plan need: it is the shard Lambda's
-        ``extraction_tool``, and it is what the merge step re-hydrates each shard's
-        persisted fields with. The whole-section model is a different object — the
+        The model is the SHARD transport model from ``_agentic_shard_model`` (built
+        with ``_shard_transport_model``, plus the multi-instance probe when detection
+        is on, #772), which is what both consumers of this plan need: it is the
+        shard Lambda's ``extraction_tool``, and it is what the merge step
+        re-hydrates each shard's persisted fields with. The whole-section model is a different object — the
         merge step builds it separately for the validation/escalation and
         completeness passes, which must see the real presence and row-count rules.
 

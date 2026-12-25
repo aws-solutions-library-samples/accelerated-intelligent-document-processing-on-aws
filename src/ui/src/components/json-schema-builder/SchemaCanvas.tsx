@@ -1,12 +1,28 @@
 import React, { useState } from 'react';
 import { Box, SpaceBetween, Header, Button, Badge, Icon, Container, StatusIndicator } from '@cloudscape-design/components';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { getTypeColor, getTypeBadgeText } from './utils/badgeHelpers';
 import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings, type SpecificityFlag } from './utils/specificity';
 import { X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
+import { useSchemaBuilderReadOnly } from '../../contexts/schema-builder-read-only';
+
+const messages = defineMessages<{ readOnlyAttributes: NoMessageValues; readOnlyRules: NoMessageValues }>({
+  readOnlyAttributes: {
+    id: 'schemaBuilder.canvas.readOnlyAttributes',
+    defaultMessage: 'Click an attribute to view its properties, or click the expand arrow to preview nested content.',
+    description:
+      'Description under the Attributes heading of the Document Schema editor when the configuration profile is read-only, so attributes cannot be changed or reordered.',
+  },
+  readOnlyRules: {
+    id: 'schemaBuilder.canvas.readOnlyRules',
+    defaultMessage: 'Click a rule to view its properties, or click the expand arrow to preview nested content.',
+    description:
+      'Description under the Rules heading of the Policy Schema editor when the configuration profile is read-only, so rules cannot be changed or reordered.',
+  },
+});
 
 interface SchemaAttribute {
   type?: string;
@@ -88,8 +104,10 @@ const SortableAttributeItem = ({
   specificity = 'none',
 }: SortableAttributeItemProps) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const readOnly = useSchemaBuilderReadOnly();
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
     id,
+    disabled: readOnly,
   });
 
   const style = {
@@ -283,9 +301,11 @@ const SortableAttributeItem = ({
           <SpaceBetween size="xs">
             <Box>
               <SpaceBetween direction="horizontal" size="s" alignItems="center">
-                <span style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }} {...attributes} {...listeners}>
-                  <Icon name="drag-indicator" />
-                </span>
+                {!readOnly && (
+                  <span style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }} {...attributes} {...listeners}>
+                    <Icon name="drag-indicator" />
+                  </span>
+                )}
                 {isExpandable && (
                   <span
                     style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
@@ -325,17 +345,19 @@ const SortableAttributeItem = ({
                       <React.Fragment key={item.key}>{item.component}</React.Fragment>
                     ))}
                 </div>
-                <Box float="right">
-                  <Button
-                    variant="icon"
-                    iconName="close"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemove(name);
-                    }}
-                    ariaLabel={`Remove ${name}`}
-                  />
-                </Box>
+                {!readOnly && (
+                  <Box float="right">
+                    <Button
+                      variant="icon"
+                      iconName="close"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemove(name);
+                      }}
+                      ariaLabel={`Remove ${name}`}
+                    />
+                  </Box>
+                )}
               </SpaceBetween>
             </Box>
             {attribute.description && (
@@ -367,6 +389,8 @@ const SchemaCanvas = ({
   isRuleSchema = false,
   specificityFindings = null,
 }: SchemaCanvasProps) => {
+  const intl = useIntl();
+  const readOnly = useSchemaBuilderReadOnly();
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
@@ -391,6 +415,7 @@ const SchemaCanvas = ({
   const requiredAttributes = selectedClass.attributes.required || [];
 
   const handleDragEnd = (event: DragEndEvent) => {
+    if (readOnly) return;
     const { active, over } = event;
 
     if (!over || !active) return;
@@ -406,9 +431,13 @@ const SchemaCanvas = ({
     <Box>
       <Header
         variant="h3"
-        description={`Click ${
-          isRuleSchema ? 'a rule' : 'an attribute'
-        } to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.`}
+        description={
+          readOnly
+            ? intl.formatMessage(isRuleSchema ? messages.readOnlyRules : messages.readOnlyAttributes)
+            : `Click ${
+                isRuleSchema ? 'a rule' : 'an attribute'
+              } to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.`
+        }
       >
         {attributesLabel} ({attributes.length})
       </Header>

@@ -1544,6 +1544,13 @@ description names no longer exists (`aws lambda get-function --function-name <na
 answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
 same type and status for a short time, which is why the wait matters.
 
+A deployment migrated in place from `genai-idp-terraform` with a private network that
+keeps the old deployment's subnets and security group, as the migration guide's
+procedure does, uses interfaces that upstream's functions created. They carry
+upstream's function names, so the stack-name filter above does not find them; see
+[Network interfaces the new deployment shares with the old
+one](./terraform-migration.md#network-interfaces-the-new-deployment-shares-with-the-old-one).
+
 ## Upgrading
 
 To upgrade, point the module at the new release's URL and apply:
@@ -2295,7 +2302,8 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `F3` | bedrock-agentcore:* covers the AgentCore Gateway and gateway target lifecycle (list, get, create, update, delete); the CloudWatch Logs actions are the deletes that remove the log group and delivery resources older gateways created, and are not wildcards | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `F38` | PassRole is required to delegate the execution role to the Bedrock AgentCore Gateway service, and is scoped to the single AgentCoreGatewayExecutionRole ARN | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `W11` | CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group | `WORKFLOWSSTACK/WorkflowStateMachineRole` |
-| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions | `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions, and Bedrock should support any enabled Bedrock model_id or inference profile | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W11` | Every statement is scoped to the InputBucket, the CMK, or the GuardDuty-managed rule name prefix; no wildcard resources | `MalwareScanRole` |

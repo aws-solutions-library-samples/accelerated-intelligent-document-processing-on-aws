@@ -578,6 +578,47 @@ class BDABlueprintCreator:
             logger.error(f"Failed to delete base blueprint {blueprint_arn}: {e}")
             return False
 
+    def blueprints_associated_by_projects(self, *, except_live_of=None) -> set:
+        """Every blueprint ARN a project in the account associates, in either
+        stage, leaving out the LIVE stage of ``except_live_of``.
+
+        Raises when the projects cannot be listed or one cannot be read, so
+        "cannot tell" never reads as "no project uses it". A project that is
+        gone between the listing and the read uses no blueprint.
+        """
+        summaries = []
+        token = None
+        while True:
+            kwargs = {"projectStageFilter": "ALL"}
+            if token:
+                kwargs["nextToken"] = token
+            page = self.bedrock_client.list_data_automation_projects(**kwargs)
+            summaries.extend(page.get("projects") or [])
+            token = page.get("nextToken")
+            if not token:
+                break
+        associated = set()
+        for summary in summaries:
+            arn = summary.get("projectArn")
+            stage = summary.get("projectStage") or "LIVE"
+            if not arn or (arn == except_live_of and stage == "LIVE"):
+                continue
+            try:
+                project = self.bedrock_client.get_data_automation_project(
+                    projectArn=arn, projectStage=stage
+                ).get("project")
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                raise
+            custom = (project or {}).get("customOutputConfiguration") or {}
+            for item in custom.get("blueprints") or []:
+                if item.get("blueprintArn"):
+                    associated.add(item["blueprintArn"])
+        return associated
+
     def list_all_blueprints_with_prefix(self, prefix: str, *, strict: bool = False):
         """
         List all custom blueprints that start with the given prefix.

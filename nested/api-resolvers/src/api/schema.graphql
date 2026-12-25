@@ -267,6 +267,17 @@ type ProcessingIssue @aws_cognito_user_pools @aws_iam {
   code: String
   message: String
   rootCause: String
+  # True when the count the issue states is a lower bound rather than an exact
+  # figure: an extraction_multi_instance_suspected issue on a section that
+  # Advanced extraction read in page-range shards, where each shard counted only
+  # its own pages and the section reports the largest count. Null otherwise.
+  lowerBound: Boolean
+  # How many records extraction returned for an issue that reports records
+  # missing from a section (extraction_multi_instance_suspected): the count the
+  # issue states is how many the pages appear to hold, and this is how many are
+  # in the result. Null for every other issue, and for an issue recorded before
+  # the field existed.
+  extractedCount: Int
 }
 
 type Page @aws_cognito_user_pools @aws_iam {
@@ -4263,6 +4274,10 @@ type CatalogFeature @aws_cognito_user_pools {
   # Short human-readable description shown in the UI (nav hover tooltip and the
   # not-yet-installed feature page). Sourced from the feature's manifest.
   description: String
+  # The name and description in other languages, one item per language tag
+  # (catalog schema 1.2). The UI shows the item for its language in place of
+  # displayName and description, field by field. Empty when the catalog has none.
+  translations: [CatalogFeatureTranslation!]
   # "Learn more" doc link. For OSS features this is a docs-site slug (e.g.
   # "extensions/sample-document-status") the UI resolves against the published docs
   # site; may also be an absolute URL. Empty for marketplace features (the UI
@@ -4305,6 +4320,16 @@ type CatalogFeature @aws_cognito_user_pools {
   # On a Terraform host: why this release cannot be installed there (it
   # publishes no Terraform module), or null.
   terraformUnavailable: String
+}
+
+"""A catalog feature's name and description in one other language."""
+type CatalogFeatureTranslation @aws_cognito_user_pools {
+  # Language tag, such as fr-CA or ko.
+  locale: String!
+  # Null when this language translates only the description.
+  displayName: String
+  # Null when this language translates only the name.
+  description: String
 }
 
 """Subscription / entitlement state for a feature."""

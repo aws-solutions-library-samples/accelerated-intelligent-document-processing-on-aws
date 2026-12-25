@@ -708,6 +708,24 @@ def assert_named_configuration_exists(version, revision=None, exists_cache=None)
         )
 
 
+def assert_revision_may_run(event, version, revision):
+    """Refuse a caller who is not an Admin a revision they may not choose to run.
+
+    The revision stamped on the upload is the one the document runs, and choosing
+    it is decided as restoring it is (``ConfigurationManager.revision_run_refusal``):
+    a profile's published revision is open to anyone who may use the profile,
+    another revision to an Author only for a profile they may write, and another
+    revision of ``default`` or of a stack-managed profile to an Admin only. A
+    revision is stamped only with a profile, so one without a profile is not
+    checked. Called after ``assert_named_configuration_exists``.
+    """
+    if revision is None or not version or _caller_in_groups(event, ("Admin",)):
+        return
+    refusal = _configuration_manager().revision_run_refusal(version, revision)
+    if refusal:
+        raise PermissionError(refusal)
+
+
 def assert_replaceable_document(event, object_key):
     """Refuse a new upload to the key of a tracked document the caller may not replace.
 
@@ -979,6 +997,7 @@ def _handle_upload_document(event):
                 event, object_key, version, revision, attributes=attributes
             )
             assert_named_configuration_exists(version, revision)
+            assert_revision_may_run(event, version, revision)
             assert_replaceable_document(event, object_key)
             # Note what this deliberately does NOT do: it does not rewrite `version`
             # to the resolved profile. The metadata keeps recording what was
@@ -1198,6 +1217,9 @@ def _handle_upload_sample_document(event):
             assert_named_configuration_exists(version, revision, exists_cache)
             assert_replaceable_document(event, target_key)
             targets.append((source_key, target_key))
+        # Once for the request (it depends on the caller, the profile and the
+        # revision only), after the per-file checks and before any file is copied.
+        assert_revision_may_run(event, version, revision)
 
         object_keys = []
         for source_key, target_key in targets:

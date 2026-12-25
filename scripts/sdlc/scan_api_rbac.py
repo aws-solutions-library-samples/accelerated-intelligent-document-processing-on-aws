@@ -358,6 +358,8 @@ SCOPE_PATTERNS = (
     "assert_document_in_scope",
     "assert_profile_in_scope",
     "refuse_if_scoped",
+    # Both single-document rules in one call (the scope, then the Test Studio rule).
+    "authorize_document_read",
     # The test-run form: each named run's recorded profile through
     # `assert_profile_in_scope`, for the operations that take test run ids.
     "assert_test_runs_in_scope",

@@ -329,9 +329,10 @@ mappings, so group membership plays no part in which role a signed-in user assum
 which is why that role, `CognitoAuthorizedRole`, is held identically by every signed-in
 user, group or no group. It grants **nothing** on the Input and Output buckets, **no**
 `s3:GetObject`, `s3:GetObjectVersion` or `s3:ListBucket` on any bucket at all, and **no**
-KMS action; its two inline policies are `lambda:InvokeFunction` on the chat-streaming
-Function URL and `ssm:GetParameter` on the UI's settings parameter, and
-`scripts/tests/test_browser_s3_grants.py` fails if an S3 statement returns to it. A
+KMS action; its two inline policies are the pair `lambda:InvokeFunctionUrl` and
+`lambda:InvokeFunction` on the chat-streaming function, and `ssm:GetParameter` on
+the UI's settings parameter, and `scripts/tests/test_browser_s3_grants.py` fails
+if an S3 statement returns to it. A
 caller refused `getFileContents` therefore cannot read the object another way: the web UI
 asks `getFileContents`, `getFilePresignedUrl` or `getFilePresignedUrls` for every document
 byte it displays, including the file viewer, the page thumbnails, the page-image viewer
@@ -367,7 +368,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 168 IAM policy statements are written against `Resource: "*"` — 58 in
+extensions and the example IAM roles, 169 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the

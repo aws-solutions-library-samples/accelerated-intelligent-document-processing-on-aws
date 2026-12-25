@@ -1030,7 +1030,12 @@ result actually holds. When the answer is larger:
 audit trail cannot be misread as "3 records were extracted"), and
 `_build_extraction_issues` raises `extraction_multi_instance_suspected`
 (**warning**) naming both numbers. A `MultiInstanceSectionsSuspected` metric goes
-to CloudWatch.
+to CloudWatch. The issue's `details.extracted_instance_count` is written onto the
+tracking row's issue item as `extractedCount`, the field the API's
+`ProcessingIssue` type exposes, so the web UI's record-count popover says how
+many records were extracted ("2 of the 4") rather than "only the first". An
+issue item written before the field existed has none, and the popover keeps the
+"only the first" wording for it.
 
 Not limited to unflagged classes: a class in Designate or Synthesize mode whose
 array came back with fewer records than the model reports is under-extracting,
@@ -1116,8 +1121,11 @@ wire schema dict, so the probe is generated onto the transport model (the same
 
 A lower bound answers the question the detector exists for — whether the class
 needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least
-2" cannot tell 2 from 11. The web UI's record-count badge shows the number
-without "at least"; the issue's message in the Processing issues popover says it.
+2" cannot tell 2 from 11. The issue's details carry `lower_bound: true`, and the
+tracking row's issue item carries it as `lowerBound`, the field the API's
+`ProcessingIssue` type exposes (`details` is not exposed), so the web UI's
+record-count badge in the Document Sections table says "at least N" in its
+popover. The badge itself shows the number.
 
 ## Synthesize mode (`x-aws-idp-multi-instance`, #715)
 

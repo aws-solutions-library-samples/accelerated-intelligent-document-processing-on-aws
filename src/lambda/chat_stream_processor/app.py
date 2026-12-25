@@ -28,8 +28,9 @@ are reused unchanged — only the source of the events differs.
 Auth model
 ----------
 The Function URL is ``AuthType=AWS_IAM``; the browser signs the request with
-SigV4 using the authenticated Cognito Identity Pool role, which is granted
-``lambda:InvokeFunction`` on this function. That proves the caller is a signed-in
+SigV4 using the authenticated Cognito Identity Pool role, which is granted the
+pair ``lambda:InvokeFunctionUrl`` and ``lambda:InvokeFunction`` on this function,
+as the Lambda guide requires for a function URL caller. That proves the caller is a signed-in
 user of this deployment and nothing more: the credentials are the same for every
 user of the pool (see the measured note in ``sse.py``), and the transport forwards
 no Cognito claims.
@@ -82,6 +83,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from sse import now_iso, sse
 
+from idp_common import document_scope
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.chat_session_owner import (
@@ -268,6 +270,35 @@ def _check_chat_model_or_400(model_id: str, object_key: str, groups: list[str]) 
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+#: Per-container cache of resolved configuration scopes (successful lookups only).
+_user_scope_cache: dict = {}
+
+
+def _check_document_access_or_403(identity: dict, object_key: str) -> None:
+    """Refuse a document chat turn on a document the caller may not read, as a 403.
+
+    The REST route's resolver applies the same rule
+    (``idp_common.document_scope.authorize_document_read``): the caller's
+    configuration scope must allow the document, a caller without Test Studio is
+    refused a Test Studio run's document, and a key no document is tracked under
+    is refused to either kind of caller with the same message. Raised here, before
+    the stream is committed, so the refusal is a status and not a frame in a 200
+    body. The processor applies the scope again before it calls Bedrock.
+    """
+    try:
+        document_scope.authorize_document_read(
+            {"identity": identity},
+            object_key,
+            users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+            dynamodb=_dynamodb,
+            tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+            cache=_user_scope_cache,
+        )
+    except PermissionError as exc:
+        logger.warning("Rejecting document chat: %s", exc)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
 def _dynamodb():
     import boto3
 
@@ -404,6 +435,7 @@ async def chat_document(
     identity = _caller_identity(claims)
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
+    _check_document_access_or_403(identity, body.s3Uri)
     _check_chat_model_or_400(
         body.modelId,
         body.s3Uri,

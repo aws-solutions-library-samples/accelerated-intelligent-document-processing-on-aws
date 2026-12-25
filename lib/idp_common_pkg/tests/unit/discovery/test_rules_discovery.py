@@ -544,6 +544,24 @@ class TestSaveTimeWarnings:
         assert RulesDiscovery._warn_if_no_regex(classes, "v1") is None
 
     def test_page_content_regex_also_counts(self):
+        """The key rule validation reads is x-aws-idp-document-page-content-regex
+        (#2974): a class that sets only that key has a pattern."""
+        classes = [
+            {
+                "x-aws-idp-policy-type": "a",
+                "x-aws-idp-document-page-content-regex": "foo",
+                "rule_properties": {},
+            },
+            {
+                "x-aws-idp-policy-type": "b",
+                "x-aws-idp-document-page-content-regex": "bar",
+                "rule_properties": {},
+            },
+        ]
+        assert RulesDiscovery._warn_if_no_regex(classes, "v1") is None
+
+    def test_legacy_page_content_spelling_still_counts(self):
+        """Rule validation still honours the old misspelt key, so it counts."""
         classes = [
             {
                 "x-aws-idp-policy-type": "a",
@@ -552,7 +570,7 @@ class TestSaveTimeWarnings:
             },
             {
                 "x-aws-idp-policy-type": "b",
-                "x-aws-idp-page-content-regex": "bar",
+                "x-aws-idp-document-page-content-regex": "bar",
                 "rule_properties": {},
             },
         ]
