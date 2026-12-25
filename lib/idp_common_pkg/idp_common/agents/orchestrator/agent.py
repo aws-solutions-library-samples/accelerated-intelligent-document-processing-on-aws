@@ -16,7 +16,7 @@ import boto3
 import strands
 from strands import tool
 
-from ...ui_language import language_instruction
+from ...ui_language import language_instruction, resolve_ui_locale
 from ..common.config import DEFAULT_AGENT_MODEL_ID
 from ..common.cost_metrics import with_cost_hook
 from ..common.strands_bedrock_model import create_strands_bedrock_model
@@ -44,9 +44,14 @@ def create_orchestrator_agent(
             on, and an opt-in agent's tool asks it before running. It is not
             forwarded to the sub-agents. ``ui_locale``, the language the user's
             web UI is in, adds :func:`idp_common.ui_language.language_instruction`
-            to the orchestrator's prompt, which writes every reply; it is not
-            forwarded to the sub-agents either, whose answers the orchestrator
-            rewrites.
+            to the orchestrator's prompt, which writes every reply. A translated
+            language is also passed to each sub-agent as ``ui_locale``, so the
+            text a sub-agent streams into the tool-activity block is in it too:
+            the Analytics and Error Analyzer agents add
+            :func:`idp_common.ui_language.tool_agent_language_instruction`, which
+            keeps their tool calls as they are in English, and the Code
+            Intelligence and External MCP agents, whose queries go to services
+            outside the deployment, ignore it. For English nothing is passed.
 
     Returns:
         strands.Agent: Configured orchestrator agent instance
@@ -54,6 +59,7 @@ def create_orchestrator_agent(
 
     session_gate = kwargs.pop("session_gate", None)
     ui_locale = kwargs.pop("ui_locale", None)
+    sub_agent_locale = resolve_ui_locale(ui_locale)
 
     # Create tool functions for each specialized agent
     tools = []
@@ -110,6 +116,10 @@ def create_orchestrator_agent(
                         for k, v in kwargs.items()
                         if k not in ("session_id", "hooks")
                     }
+                    # Only a translated language, so an English sub-agent is
+                    # built with exactly the arguments it always was.
+                    if sub_agent_locale is not None:
+                        sub_kwargs["ui_locale"] = sub_agent_locale
                     # Stream sub-agent events with timeout per event
                     timeout_seconds = int(
                         os.environ.get("SUBAGENT_TIMEOUT_SECONDS", "120")

@@ -548,11 +548,18 @@ entries:
       covers a run since deleted), sends the statement generated from the rewritten tree, and
       refuses a statement, table or clause it cannot limit. With no recorded caller,
       an unresolvable scope or an unreadable run list, nothing runs.
+      The web UI's language (the submitAgentQuery locale, or the Agent Chat
+      orchestrator's own ui_locale) adds, when it is exactly one of the translated
+      UI languages (resolve_ui_locale), a fixed block
+      (tool_agent_language_instruction) that writes the text the user reads in that
+      language and keeps tool arguments, SQL and Python identifiers and result-format
+      keys as in English. Any other value, or none (the MCP search tool and other
+      programmatic callers), adds nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
             AgentCoreMCPHandlerFunction]
     reads: [reporting_tables, configuration_profiles, section_vectors]
     inputs: [user_prompt, orchestrator_query, mcp_tool_arguments, reporting_rows, configuration,
-             section_search_hits]
+             section_search_hits, repository_text]
     outputs: [ui_rendered, code_interpreter_sandbox, sub_agent, mcp_client]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_validation.py::validate_read_only_query,
@@ -591,8 +598,13 @@ entries:
          limits: mcp_client}
       - {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::with_provenance,
          limits: mcp_client}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
     test:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::test_refused
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_the_tool_agent_block_is_empty_for_anything_else
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_analytics_prompt_is_unchanged_for_english_and_unknown_values
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agent_processor_ui_language.py::test_no_locale_or_any_other_value_builds_the_english_agent
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::TestRunAthenaQueryRefusesBeforeCallingAthena::test_refused_query_makes_no_athena_call
       - &scoped_rows_test lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheRowsAQueryReturns::test_every_form_of_table_reference_is_limited
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestRefusals::test_refused_for_a_limited_caller
@@ -672,9 +684,16 @@ entries:
       maximum (168 hours, 50 groups, 50 events). analyze_system_performance
       clamps its trace window to 1-24 hours, reads at most five pages of trace
       summaries and marks the counts truncated when more remain.
+      The web UI's language (the submitAgentQuery locale from the Troubleshoot
+      dialog or the Agent Analysis page, or the Agent Chat orchestrator's own
+      ui_locale) appends to the configured prompt, when it is exactly one of the
+      translated UI languages (resolve_ui_locale), a fixed block
+      (tool_agent_language_instruction) that writes the analysis in that language
+      and keeps tool arguments as in English; any other value, or none, adds
+      nothing.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [tracking_and_logs, configuration_profiles]
-    inputs: [user_prompt, orchestrator_query, logs_and_records, configuration]
+    inputs: [user_prompt, orchestrator_query, logs_and_records, configuration, repository_text]
     outputs: [ui_rendered, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_document,
@@ -687,10 +706,14 @@ entries:
          limits: tracking_and_logs}
       - {symbol: lib/idp_common_pkg/idp_common/monitoring/cloudwatch_logs_service.py::_names_document,
          limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
+         limits: repository_text}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestNoRecordedCaller::test_every_document_tool_refuses_without_a_caller
+      - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_the_tool_agent_block_is_empty_for_anything_else
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_error_analyzer_prompt_is_the_configured_one_for_english_and_unknown_values
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_viewer_is_refused_a_test_run_document
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_scoped_caller_reads_only_their_profiles_documents
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentScopedReadsStopBeforeAnyAwsCall::test_refused_without_calling_lambda_xray_or_logs
@@ -785,12 +808,15 @@ entries:
       Analytics and Error Analyzer results close the opt-in agents: text one
       opt-in agent returns does not, so in a session that opts in to both kinds
       the orchestrator can pass one external service's answer to the other.
-      On both Agent Chat routes the request carries the web UI's language
-      (locale); when it is exactly one of the translated UI languages
+      On both Agent Chat routes and on submitAgentQuery the request carries the web
+      UI's language (locale); when it is exactly one of the translated UI languages
       (resolve_ui_locale), the prompt gains a fixed block that sets the reply
       language and lists, from the generated ui_language/labels.json, the labels
       that user's screens show. Any other value adds nothing, so the request text
-      never reaches the prompt. The sub-agents are not given it.
+      never reaches the prompt. The resolved value, and only a translated one, is
+      passed on to each sub-agent as ui_locale (see analytics-agent and
+      error-analyzer-agent); the Code Intelligence and External MCP agents ignore
+      it.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [reporting_tables, tracking_and_logs, chat_memory, configuration_profiles,
             section_vectors]

@@ -101,6 +101,14 @@ def handler(event, context):
         arguments = event.get("arguments", {})
         query = arguments.get("query")
         agent_ids = arguments.get("agentIds", [])
+        # The language the caller's web UI is in. Passed on only as a short
+        # string; the processor uses it only when it is exactly one of the
+        # translated UI languages (idp_common.ui_language.resolve_ui_locale), so
+        # any other value, or none, reads as English there. The same bound as the
+        # agent chat resolver's.
+        locale = arguments.get("locale")
+        if not isinstance(locale, str) or len(locale) > 35:
+            locale = ""
         
         if not query:
             error_msg = "Query parameter is required"
@@ -204,6 +212,7 @@ def handler(event, context):
                 # the group floor on reads across every document). Only the
                 # three it reads; the processor refuses those tools without it.
                 "identity": _forwarded_identity(identity),
+                "locale": locale,
             })
         )
         logger.info(f"Invoked agent processor for job: {job_id}")

@@ -16,6 +16,11 @@ and extensions by the labels that user's screens show. Those labels come from
 writes from the UI's own message catalogs and the extension catalog's translations;
 ``scripts/tests/test_agent_ui_labels.py`` fails when it is out of date. For English
 the instruction is empty, so an English turn's prompt is unchanged.
+
+:func:`tool_agent_language_instruction` is the variant for the specialized agents
+that query data with tools (the Analytics and Error Analyzer agents): the text the
+user reads is written in the language, and everything a tool receives or a result
+format defines is written as it would be in English.
 """
 
 from __future__ import annotations
@@ -148,3 +153,48 @@ def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
             and isinstance(item.get("label"), str)
         ]
     return "\n".join(lines) + "\n"
+
+
+def tool_agent_language_instruction(locale: Any) -> str:
+    """The system prompt text that sets the reply language of a tool-using agent.
+
+    For the specialized agents that answer from data they query with tools: the
+    Analytics agent (SQL and Python) and the Error Analyzer (log, trace and record
+    searches), on the Document Analytics page, in the Troubleshoot dialog, and as
+    Agent Chat's sub-agents. Only the text the user reads moves to the language;
+    tool calls and their arguments, result-format keys and values, and names and
+    values from tools stay as they would be in English, so a translated turn calls
+    its tools the way an English one does.
+
+    Empty for English and for any value :func:`resolve_ui_locale` does not accept.
+    """
+    tag = resolve_ui_locale(locale)
+    if tag is None:
+        return ""
+    entry = _labels()["locales"][tag]
+    language = f"{entry.get('displayName') or tag} ({tag})"
+    return (
+        "\n".join(
+            [
+                "",
+                "# Language",
+                f"The user's web UI is in {language}. Write the text the user reads in "
+                f"{language}: your answers, including the content of a text response, "
+                "the headings and recommendations you write, and the titles, axis "
+                "labels, legends and column headings of the tables and charts you "
+                "build, unless the instructions above or the user ask for another "
+                "language.",
+                "Write everything else exactly as you would in English: the tools you "
+                "call and every argument you pass them (such as SQL queries, Python "
+                "code and search patterns), the JSON keys and fixed values a result "
+                'format defines (such as "responseType" and its values), and names and '
+                "values that come from tools or from the user's documents (table, "
+                "column, document class, field and file names, log lines and error "
+                "messages). Name every column alias, variable and other identifier "
+                "you make up in a query or in code in English, with only the letters "
+                "a-z, digits and underscores; put the translated wording only in the "
+                "labels and titles the user reads.",
+            ]
+        )
+        + "\n"
+    )

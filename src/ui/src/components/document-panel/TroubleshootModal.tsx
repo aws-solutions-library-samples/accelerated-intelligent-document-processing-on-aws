@@ -294,6 +294,9 @@ const TroubleshootModal = ({
         variables: {
           query,
           agentIds: ['Error-Analyzer-Agent'],
+          // The UI's language: the analysis is written in it. The processor uses
+          // it only when it is one of the translated UI languages.
+          locale: intl.locale,
         },
       });
 

@@ -234,7 +234,13 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       logger.debug('Submitting agent query:', query, 'with agents:', agentIds);
       const response = await client.graphql({
         query: submitAgentQuery,
-        variables: { query, agentIds: Array.isArray(agentIds) ? agentIds : [agentIds] },
+        variables: {
+          query,
+          agentIds: Array.isArray(agentIds) ? agentIds : [agentIds],
+          // The UI's language: the answer is written in it. The processor uses it
+          // only when it is one of the translated UI languages.
+          locale: intl.locale,
+        },
       });
 
       const responseData = (response as unknown as Record<string, unknown>)?.data as Record<string, unknown> | undefined;
