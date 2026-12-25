@@ -7,6 +7,8 @@ Factory for creating IDP agents.
 
 from typing import Any, Callable, Dict, List, Optional
 
+from idp_common import deployment_env
+
 from ..common.idp_agent import IDPAgent
 
 
@@ -211,7 +213,7 @@ class IDPAgentFactory:
             f"Creating conversational agent '{agent_id}' for session {session_id}"
         )
 
-        memory_table_name = os.environ.get("ID_HELPER_CHAT_MEMORY_TABLE")
+        memory_table_name = deployment_env.getenv("ID_HELPER_CHAT_MEMORY_TABLE")
         hooks = []
         if not memory_table_name:
             logger.warning(
@@ -228,7 +230,7 @@ class IDPAgentFactory:
                     table_name=memory_table_name,
                     session_id=session_id,
                     user_id=user_id,
-                    region_name=os.environ.get("BEDROCK_REGION", "us-east-1"),
+                    region_name=deployment_env.getenv("BEDROCK_REGION", "us-east-1"),
                     max_message_size_kb=float(
                         os.environ.get("MAX_MESSAGE_SIZE_KB", "8.5")
                     ),
@@ -324,7 +326,7 @@ class IDPAgentFactory:
         )
 
         # Get memory table name from environment and create memory provider BEFORE agent creation
-        memory_table_name = os.environ.get("ID_HELPER_CHAT_MEMORY_TABLE")
+        memory_table_name = deployment_env.getenv("ID_HELPER_CHAT_MEMORY_TABLE")
         hooks = []
 
         if not memory_table_name:
@@ -342,7 +344,7 @@ class IDPAgentFactory:
                 table_name=memory_table_name,
                 session_id=session_id,
                 user_id=user_id,
-                region_name=os.environ.get("BEDROCK_REGION", "us-east-1"),
+                region_name=deployment_env.getenv("BEDROCK_REGION", "us-east-1"),
                 max_message_size_kb=float(os.environ.get("MAX_MESSAGE_SIZE_KB", "8.5")),
                 max_history_turns=int(os.environ.get("MAX_CONVERSATION_TURNS", "20")),
                 expires_after_seconds=_memory_expiry_seconds(),
