@@ -548,8 +548,8 @@ In both modes the bucket holds the web UI built once when the release is publish
 the stack's `WebUIDeployment` custom resource copies the published bundle in and
 writes `runtime-config.json` from the stack's values (pool ids, API and streaming
 URLs, Region), which the UI fetches before it starts. No stack builds the UI. Hashed
-assets are served immutable and `index.html` and `runtime-config.json` with
-`no-cache`; under API Gateway hosting `GET /api` redirects to `/api/index.html`
+assets and the Monaco editor's files under `monaco/<version>/` are served immutable
+and `index.html` and `runtime-config.json` with `no-cache`; under API Gateway hosting `GET /api` redirects to `/api/index.html`
 (UI.T04, UI.T05).
 
 ### 3.6 Tenant Grants (`TenantGrantSource`, v0.6.14)

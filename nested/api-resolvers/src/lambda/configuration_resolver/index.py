@@ -12,7 +12,10 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
-from idp_common.blueprints.profile_delete import delete_profile
+from idp_common.blueprints.profile_delete import (
+    ProfileDeleteRefused,
+    delete_profile,
+)
 from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.admin_settings import (
     admin_only_setting_changes,
@@ -3034,66 +3037,27 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
         except Exception as e:
             logger.warning(f"Error checking managed status for version {version}: {e}")
 
-        # Refuse while a config prefix mapping still names this profile. Deleting it
-        # anyway drops every revision body (ConfigRevisionStore.delete_profile does
-        # not spare a pinned one), leaving a mapping that is still listed as
-        # configured and resolves to nothing: every document arriving at that prefix
-        # would then silently process under the default configuration, and a
-        # reprocess would stamp the phantom name onto the tracking row. Refusing is
-        # better than cascading, because a mapping is an operator's routing decision
-        # and deleting it on their behalf is not this operation's job to infer.
-        try:
-            naming = [
-                entry["prefix"]
-                for entry in _prefix_mapping_store(manager).list()
-                if entry["configProfile"] == version
-            ] + [
-                # Attribute mappings (#1851) are refused on the same grounds. Named
-                # by key only: the value is document data.
-                f"attribute {entry['attributeKey']!r}"
-                for entry in AttributeMappingStore(manager.table).list()
-                if entry["configProfile"] == version
-            ]
-        except Exception as e:  # noqa: BLE001
-            # Fail CLOSED here, unlike the ingest path: this is an irreversible admin
-            # delete, so "cannot tell whether a mapping depends on it" must not read
-            # as "nothing does".
-            logger.error(
-                f"Could not read the configuration prefix or attribute mappings "
-                f"while deleting '{version}': {e}"
-            )
-            return {
-                "success": False,
-                "error": {
-                    "type": "Error",
-                    "message": (
-                        "Could not confirm whether a configuration prefix or "
-                        "attribute mapping depends on this profile, so it was not "
-                        "deleted. Retry."
-                    ),
-                },
-            }
-        if naming:
-            return {
-                "success": False,
-                "error": {
-                    "type": "ValidationError",
-                    "message": (
-                        f"Cannot delete profile '{version}': it is assigned by "
-                        f"{len(naming)} configuration mapping(s) "
-                        f"({', '.join(sorted(naming))}). Delete or repoint them first "
-                        "on the Prefix Mappings page, which lists both kinds."
-                    ),
-                },
-            }
-
         # The profile, then the Blueprint mode project it owns and that project's
         # blueprints (idp_common.blueprints.profile_delete, which the SDK's
         # config.delete and idp-cli config-delete call too). A project that is
         # merely linked is unlinked with the profile and left in place.
-        outcome = delete_profile(
-            manager, version, delete_linked_project=delete_bda_project
-        )
+        #
+        # It refuses first, before anything is read or deleted, while a config
+        # prefix mapping or an attribute mapping names the profile, and when the
+        # mappings cannot be read; the SDK's delete refuses the same way because the
+        # check lives there rather than here.
+        try:
+            outcome = delete_profile(
+                manager,
+                version,
+                delete_linked_project=delete_bda_project,
+                prefix_mapping_store=_prefix_mapping_store(manager),
+            )
+        except ProfileDeleteRefused as refused:
+            return {
+                "success": False,
+                "error": {"type": refused.error_type, "message": refused.message},
+            }
 
         return {
             "success": True,

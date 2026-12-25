@@ -21,6 +21,15 @@ Everything about the project is read **before** the profile is deleted, and the
 project is deleted only **after** the profile delete succeeded: the profile row
 holds the project's ARN, and a profile the manager refuses to delete (the active
 one, say) keeps a working project.
+
+A profile that a configuration prefix mapping or an attribute mapping names is
+refused before anything is read or deleted (:func:`refuse_while_mapped`), and so
+is one whose mappings cannot be read. The refusal lives here rather than in one
+caller so that the web UI and ``idp-cli config-delete`` cannot disagree about it.
+
+The stack whose blueprints are recognised is passed in (``stack_name``) rather
+than read from the process environment, so one process deleting profiles of
+several stacks never applies one stack's name to another's blueprints.
 """
 
 from __future__ import annotations
@@ -36,6 +45,76 @@ logger = logging.getLogger(__name__)
 #: The ConfigurationTable rows that record a project this deployment created,
 #: one prefix per blueprint service (``BlueprintService._tracking_prefix``).
 TRACKING_PREFIXES = ("BdaProject#", "TextractInsightsProject#")
+
+
+class ProfileDeleteRefused(Exception):
+    """The profile was not deleted, and nothing else was either.
+
+    ``error_type`` is the API error type the web UI's resolver returns:
+    ``ValidationError`` when a mapping names the profile, ``Error`` when the
+    mappings could not be read.
+    """
+
+    def __init__(self, message: str, *, error_type: str = "ValidationError"):
+        super().__init__(message)
+        self.message = message
+        self.error_type = error_type
+
+
+def refuse_while_mapped(
+    manager: Any,
+    version: str,
+    *,
+    prefix_mapping_store: Any = None,
+    attribute_mapping_store: Any = None,
+) -> None:
+    """Raise :class:`ProfileDeleteRefused` while a mapping names ``version``.
+
+    Deleting the profile anyway drops every revision body
+    (``ConfigRevisionStore.delete_profile`` spares no pinned one), leaving a
+    mapping that is still listed as configured and resolves to nothing: every
+    document arriving at that prefix, or carrying that attribute, would then
+    process under the default configuration. A mapping is an operator's routing
+    decision, so it is refused rather than deleted on their behalf. A disabled
+    mapping refuses too, because re-enabling it later would resolve to nothing.
+
+    Fails **closed**, unlike the ingest path: this precedes an irreversible
+    delete, so "cannot tell whether a mapping depends on it" must not read as
+    "nothing does".
+    """
+    from idp_common.config.attribute_mappings import AttributeMappingStore
+    from idp_common.config.prefix_mappings import PrefixMappingStore
+
+    prefixes = prefix_mapping_store or PrefixMappingStore(manager.table)
+    attributes = attribute_mapping_store or AttributeMappingStore(manager.table)
+    try:
+        naming = [
+            entry["prefix"]
+            for entry in prefixes.list()
+            if entry["configProfile"] == version
+        ] + [
+            # Named by key only: the mapped value is document data.
+            f"attribute {entry['attributeKey']!r}"
+            for entry in attributes.list()
+            if entry["configProfile"] == version
+        ]
+    except Exception as e:  # noqa: BLE001 - fail closed: refuse the delete
+        logger.error(
+            f"Could not read the configuration prefix or attribute mappings "
+            f"while deleting '{version}': {e}"
+        )
+        raise ProfileDeleteRefused(
+            "Could not confirm whether a configuration prefix or attribute "
+            "mapping depends on this profile, so it was not deleted. Retry.",
+            error_type="Error",
+        ) from e
+    if naming:
+        raise ProfileDeleteRefused(
+            f"Cannot delete profile '{version}': it is assigned by "
+            f"{len(naming)} configuration mapping(s) "
+            f"({', '.join(sorted(naming))}). Delete or repoint them first "
+            "on the Prefix Mappings page, which lists both kinds."
+        )
 
 
 @dataclass
@@ -66,10 +145,12 @@ class _Plan:
     in_use_elsewhere: Optional[Set[str]] = None
 
 
-def _service_for(arn: str, region: Optional[str]):
+def _service_for(arn: str, region: Optional[str], stack_name: Optional[str] = None):
     from idp_common.blueprints.service import BlueprintService
 
-    return BlueprintService(dataAutomationProjectArn=arn, region=region)
+    return BlueprintService(
+        dataAutomationProjectArn=arn, region=region, stack_name=stack_name
+    )
 
 
 def _blueprint_arns(service: Any, project_arn: str) -> Dict[str, Any]:
@@ -117,12 +198,13 @@ def blueprints_in_use_elsewhere(
     project_arn: Optional[str],
     *,
     region: Optional[str] = None,
+    stack_name: Optional[str] = None,
     service_factory: Optional[Callable[[str], Any]] = None,
 ) -> Set[str]:
     """The blueprints a project other than ``project_arn`` associates: one a
     profile links or this deployment records. Raises when any of them cannot be
     read, so "cannot tell" never reads as "unused"."""
-    factory = service_factory or (lambda arn: _service_for(arn, region))
+    factory = service_factory or (lambda arn: _service_for(arn, region, stack_name))
     in_use: Set[str] = set()
     for other in _other_project_arns(manager, project_arn or ""):
         try:
@@ -270,15 +352,32 @@ def delete_profile(
     *,
     delete_linked_project: bool = True,
     region: Optional[str] = None,
+    stack_name: Optional[str] = None,
     service_factory: Optional[Callable[[str], Any]] = None,
+    prefix_mapping_store: Any = None,
+    attribute_mapping_store: Any = None,
 ) -> ProfileDeleteResult:
     """Delete profile ``version`` and, when it owns one, its linked project.
 
-    ``manager`` is a ``ConfigurationManager``. The profile delete itself raises
-    as ``ConfigurationManager.delete_configuration`` does (the default or the
-    active profile, a profile that does not exist), and then nothing is deleted.
+    ``manager`` is a ``ConfigurationManager``. Raises
+    :class:`ProfileDeleteRefused` while a prefix or attribute mapping names the
+    profile, or when the mappings cannot be read. The profile delete itself
+    raises as ``ConfigurationManager.delete_configuration`` does (the default or
+    the active profile, a profile that does not exist). Either way nothing is
+    deleted.
+
+    ``stack_name`` is the stack whose blueprint names mark the blueprints it
+    created; when omitted, ``BlueprintService`` reads ``STACK_NAME`` from the
+    environment, which is what a Lambda in the stack has. The mapping stores are
+    built on ``manager.table`` unless given.
     """
-    factory = service_factory or (lambda arn: _service_for(arn, region))
+    refuse_while_mapped(
+        manager,
+        version,
+        prefix_mapping_store=prefix_mapping_store,
+        attribute_mapping_store=attribute_mapping_store,
+    )
+    factory = service_factory or (lambda arn: _service_for(arn, region, stack_name))
     plan = _plan(manager, version, factory) if delete_linked_project else _Plan()
     manager.delete_configuration(CONFIG_TYPE_CONFIG, version=version)
     result = ProfileDeleteResult(message=plan.note, project_arn=plan.arn)
