@@ -320,6 +320,23 @@ def _table_from(tracking_table: Any) -> Callable[[], Any]:
     return table
 
 
+def _marker_row(table: Callable[[], Any], object_key: str) -> Optional[Mapping]:
+    """The tracking row of ``object_key`` projected to the Test Studio markers, or
+    ``None`` when no document is tracked under it."""
+    names = {
+        f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
+    }
+    return (
+        table()
+        .get_item(
+            Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
+            ProjectionExpression="PK, " + ", ".join(names),
+            ExpressionAttributeNames=names,
+        )
+        .get("Item")
+    )
+
+
 def is_test_run_document_key(
     object_key: str,
     *,
@@ -339,18 +356,7 @@ def is_test_run_document_key(
     """
     table = _table_from(tracking_table)
     if item is ABSENT:
-        names = {
-            f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
-        }
-        item = (
-            table()
-            .get_item(
-                Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
-                ProjectionExpression="PK, " + ", ".join(names),
-                ExpressionAttributeNames=names,
-            )
-            .get("Item")
-        )
+        item = _marker_row(table, object_key)
     return testrun_documents.is_test_run_document(
         object_key,
         item,
@@ -388,18 +394,39 @@ def assert_not_hidden_test_run_document(
     *,
     tracking_table: Any,
     item: Any = ABSENT,
+    refuse_untracked: bool = True,
 ) -> None:
     """Refuse a document a Test Studio run submitted to a caller without Test Studio.
 
     A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
     a Reviewer) is not shown test-run documents, so every read of one is refused
     with :data:`REFUSAL`, the message an out-of-scope document gets. The decision is
-    :func:`hides_test_run_document`, whose arguments the rest are; a missing key
-    under a test run's folder is refused like a present one.
+    :func:`hides_test_run_document`, whose arguments the rest are.
+
+    **Such a caller is refused a key no document is tracked under too**, with the
+    same message, so the answer to a key does not depend on whether it names a
+    document, or a folder of a run, that exists. Without that, a missing key under
+    a run's folder (refused, because the folder is a run's) and a missing key
+    anywhere else (answered as missing) would tell the caller which runs exist —
+    the rule :func:`assert_document_in_scope` already applies to a scoped caller.
+    ``refuse_untracked=False`` is for a caller that passes a key which need not be
+    a tracked document (the knowledge-base answer's citation check), and keeps
+    only the test-run rule.
     """
-    if hides_test_run_document(
-        caller_groups(claims), object_key, tracking_table=tracking_table, item=item
-    ):
+    groups = caller_groups(claims)
+    if testrun_documents.may_read_test_run_documents(groups):
+        return
+    table = _table_from(tracking_table)
+    if item is ABSENT:
+        item = _marker_row(table, object_key)
+    if item is None and refuse_untracked:
+        logger.warning(
+            "Denied a document operation: no tracked document has that key, and "
+            "the caller has no Test Studio role, so its answer must not say whether "
+            "the key exists."
+        )
+        raise PermissionError(REFUSAL)
+    if hides_test_run_document(groups, object_key, tracking_table=table, item=item):
         logger.warning(
             "Denied a document operation: the document was submitted by a Test "
             "Studio run, and the caller has no Test Studio role."
@@ -441,3 +468,37 @@ def assert_test_runs_in_scope(
             )
             raise PermissionError(REFUSAL)
         assert_profile_in_scope(scope, config_version_of_item(item), what="test-run")
+
+
+def authorize_document_read(
+    event: Optional[Mapping[str, Any]],
+    object_key: str,
+    *,
+    users_table_name: str,
+    dynamodb: Any,
+    tracking_table: Any,
+    cache: Optional[MutableMapping[str, Any]] = None,
+) -> None:
+    """Refuse unless the caller of ``event`` may read the document ``object_key``.
+
+    Both rules every read of one document applies, in one call:
+    :func:`require_document_scope` (the configuration scope; a key no document is
+    tracked under is refused to a scoped caller) and
+    :func:`assert_not_hidden_test_run_document` (a Test Studio run's document, and
+    an untracked key, are refused to a caller without Test Studio). Each refusal is
+    :data:`REFUSAL`, so the answer does not say which rule refused, or whether the
+    key exists. For an operation that does not return the document itself but acts
+    on it with the service's own access, such as a chat turn that answers from its
+    text, so that the operation refuses what ``getDocument`` refuses.
+    """
+    require_document_scope(
+        event,
+        [object_key],
+        users_table_name=users_table_name,
+        dynamodb=dynamodb,
+        tracking_table=tracking_table,
+        cache=cache,
+    )
+    assert_not_hidden_test_run_document(
+        caller_claims(event), object_key, tracking_table=tracking_table
+    )

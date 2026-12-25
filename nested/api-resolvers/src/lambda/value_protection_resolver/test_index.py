@@ -46,13 +46,20 @@ class _Lambda:
 
 
 class _Tracking:
-    """A tracking table holding the rows a case puts in ``items``, keyed by PK."""
+    """A tracking table holding the rows a case puts in ``items``, keyed by PK.
+
+    Every document key is tracked unless a case says otherwise (a row of ``None``):
+    a role without Test Studio is refused a key no document is tracked under.
+    """
 
     def __init__(self):
         self.items = {}
 
     def get_item(self, Key, **_kwargs):
-        item = self.items.get(Key["PK"])
+        pk = Key["PK"]
+        if pk not in self.items and pk.startswith("doc#"):
+            return {"Item": {"PK": pk}}
+        item = self.items.get(pk)
         return {"Item": item} if item is not None else {}
 
 
@@ -189,6 +196,24 @@ def test_a_reviewer_is_refused_a_test_studio_run_document(wired, field, marker):
     )
     with pytest.raises(PermissionError, match="^Unauthorized: you are not permitted"):
         index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
+
+
+@pytest.mark.parametrize("field", ["revealProtectedValues", "protectReviewEdits"])
+def test_a_reviewer_is_refused_an_untracked_key_like_a_withheld_one(wired, field):
+    wired["tracking"].items["doc#gone/doc.pdf"] = None
+    event = _event(
+        field,
+        ["Reviewer", "PiiRevealer"],
+        objectKey="gone/doc.pdf",
+        content="{}",
+        edits="[]",
+    )
+    with pytest.raises(PermissionError) as refused:
+        index.lambda_handler(event, None)
+    assert str(refused.value) == (
+        "Unauthorized: you are not permitted to act on that document."
+    )
     assert wired["lambda"].calls == []
 
 

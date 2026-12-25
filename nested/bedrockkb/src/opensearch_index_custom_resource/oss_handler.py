@@ -24,6 +24,15 @@ physical id names on a stack delete, and on a rollback only an index this resour
 own Create made. A Delete when an update removed or replaced the resource removes the
 index it names (the contract's default): an Update that renames the index already
 reports the new name, so the old name's Delete removes only the old index.
+
+The function never edits the collection's data access policy. The template grants
+this function's role there itself (``OSSDataAccessPolicy``), so CloudFormation and
+Terraform each own the whole policy and nothing changes it out of band. A stack made
+by an earlier release, whose handler appended its own session to that policy and wrote
+a description on it, converges on its next update: the template's policy and
+description replace both. The ``data_access_policy_name`` property is still passed
+and unused, because changing this resource's properties would make an update
+re-create the index.
 """
 
 import os
@@ -31,22 +40,13 @@ import os
 from aws_lambda_powertools import Logger
 from idp_common.cfn import custom_resource
 
-from client_utils import (
-    get_caller_arn,
-    get_oss_client,
-    get_oss_http_client,
-    get_session,
-    get_sts_client,
-)
+from client_utils import get_oss_http_client, get_session
 from oss_utils import (
     MODEL_ID_TO_INDEX_REQUEST_MAP,
     create_index_with_retries,
     delete_index_if_present,
-    index_exists,
-    get_access_policy,
     get_host_from_collection_endpoint,
-    get_updated_access_policy_with_caller_arn,
-    update_access_policy,
+    wait_for_index_access,
 )
 
 
@@ -101,7 +101,7 @@ def delete_index_resource(request):
 
 """
 During a creation event:
-1. We first update the data access policy (supplied as part of the resoure properties) to add the caller arn as a trusted principal.
+1. We wait until the data access policy the template made admits this function's role.
 2. We create an index with name `index_name`.
 3. In case of any failure, the error gets thrown and the Custom Resource Provider treats it as a resource creation failure. We don't do any
 cleanup since the index failed to be created - so there is nothing to delete.
@@ -113,7 +113,6 @@ def on_create(event):
     props = event["ResourceProperties"]
     logger.info("Create new OpenSearch index with props %s" % props)
     region = os.environ["AWS_REGION"]
-    policy_name = props["data_access_policy_name"]
     collection_endpoint = props["collection_endpoint"]
     host = get_host_from_collection_endpoint(collection_endpoint)
     index_name = props["index_name"]
@@ -121,13 +120,9 @@ def on_create(event):
     index_request = MODEL_ID_TO_INDEX_REQUEST_MAP[embedding_model_id]
 
     session = get_session()
-    sts_client = get_sts_client(session, region)
-    oss_client = get_oss_client(session, region)
     oss_http_client = get_oss_http_client(session, region, host)
 
-    update_access_policy_with_caller_arn_if_applicable(sts_client, oss_client, policy_name)
-
-    if index_exists(oss_http_client, index_name):
+    if wait_for_index_access(oss_http_client, index_name):
         logger.info("Index {} already exists; adopted as it is".format(index_name))
         return {"PhysicalResourceId": index_name, "reason": "OSS index adopted", "adopted": True}
 
@@ -141,7 +136,7 @@ def on_create(event):
 During an update event:
 1. We first check if the old resouce properties and the new ones are the same. If they are, we do not do anything.
 2. If the properties are different:
-a. We first update the data access policy (supplied as part of the resoure properties) to add the caller arn as a trusted principal.
+a. We wait until the data access policy the template made admits this function's role.
 b. We delete the old index.
 c. We create a new index with the new `index_name`.
 3. In case of any failure, the error gets thrown and the Custom Resource Provider treats it as a resource update failure. The Customer Resource,
@@ -164,7 +159,6 @@ def on_update(event):
 
     logger.info("New props are different from old props. Index requires re-creation")
     region = os.environ["AWS_REGION"]
-    policy_name = props["data_access_policy_name"]
     collection_endpoint = props["collection_endpoint"]
     host = get_host_from_collection_endpoint(collection_endpoint)
     index_name = props["index_name"]
@@ -172,11 +166,9 @@ def on_update(event):
     index_request = MODEL_ID_TO_INDEX_REQUEST_MAP[embedding_model_id]
 
     session = get_session()
-    sts_client = get_sts_client(session, region)
-    oss_client = get_oss_client(session, region)
     oss_http_client = get_oss_http_client(session, region, host)
 
-    update_access_policy_with_caller_arn_if_applicable(sts_client, oss_client, policy_name)
+    wait_for_index_access(oss_http_client, index_name)
 
     old_index_name = old_props["index_name"]
     logger.info("Deleting old index {}".format(old_index_name))
@@ -209,19 +201,3 @@ def on_delete(event):
     delete_index_if_present(oss_http_client, index_name)
     return {"PhysicalResourceId": index_name, "reason": "OSS index deleted"}
 
-
-def update_access_policy_with_caller_arn_if_applicable(sts_client, oss_client, policy_name):
-    caller_arn = get_caller_arn(sts_client)
-
-    access_policy = get_access_policy(oss_client, policy_name)
-    updated_access_policy = {
-        **access_policy,
-        "Policy": get_updated_access_policy_with_caller_arn(access_policy["Policy"], caller_arn),
-    }
-    logger.info("Updating access policy")
-    update_access_policy(
-        oss_client,
-        updated_access_policy["Policy"],
-        updated_access_policy["Version"],
-        updated_access_policy["PolicyName"],
-    )

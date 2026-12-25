@@ -623,6 +623,7 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
   - **Statistics** — attribute counts and type distribution for the selected class.
 - **Export**: download the schema as JSON — **Export all** (every document type) or **Export "&lt;class&gt;"** (the currently-selected document type plus only the shared classes it references).
 - **Reorder / edit / remove**: drag attributes to reorder; click any class or attribute to edit its properties, constraints, few-shot examples, and per-class overrides in the inspector.
+- **Read-only profiles**: on `default` and the stack-managed profiles, which cannot be saved, and for a role that cannot change configuration, the builder is read-only. Its fields can be read and focused but not changed, and **Add Class**, **Add Attribute**, **Wipe All**, the class edit and delete buttons, the attribute drag handles and remove buttons, and the add and remove buttons of few-shot examples and page types are not shown. Selecting, expanding, **Show Preview** and **Export** still work. Make an editable copy with **Save as Profile** to change the schema.
 - **References that resolve to nothing**: the inspector warns about an attribute whose `$ref` nothing in the configuration defines, or that is not a `#/$defs/` reference, because neither the editor nor extraction can tell what such an attribute holds. A `#/$defs/` reference that names neither a definition of the class nor a class of the configuration also blocks saving the whole configuration, whichever class is being edited, with a message naming the class, the reference and its location, until it points at a class that exists or is removed.
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
@@ -1333,9 +1334,13 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names and descriptions extensions are
-  listed under in the extension catalog and the side navigation, which come from each extension's
-  catalog entry.
+- extensions that do not translate their own text, and the name and description of an extension
+  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  side navigation list each extension under the name and description in its catalog entry, in
+  the chosen language where the entry translates them; the extensions bundled with the solution
+  have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
+  English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
+  whose names are kept as their AWS Marketplace listings give them.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;

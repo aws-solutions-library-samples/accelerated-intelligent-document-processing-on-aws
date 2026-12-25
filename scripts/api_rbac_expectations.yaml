@@ -1698,12 +1698,17 @@ operations:
     ownership: true
     scope_checked: true
     skip_allowed: true
-    enforced_in: src/lambda/chat_with_document_processor/index.py
+    enforced_in: nested/api-resolvers/src/lambda/send_chat_document_message_resolver/index.py
     args: { sessionId: "__nope__", prompt: "hi" }
     note: >
-      scope enforced in the downstream processor Lambda, not the resolver, from
-      the verified claims the resolver forwards as `identity`; every failure to
-      evaluate it denies the turn. The live scope suite does not reach this op —
+      the resolver refuses a turn on a document the caller may not read before
+      the processor is invoked, as getDocument refuses it
+      (_check_document_access, document_scope.authorize_document_read: the
+      caller's allowedConfigVersions, and a Test Studio run's document for a
+      role without Test Studio; out-of-scope, withheld and untracked documents
+      get one 403). The downstream processor Lambda applies the scope again,
+      from the verified claims the resolver forwards as `identity`; every
+      failure to evaluate it denies the turn. The live scope suite does not reach this op —
       it is skip_allowed, because an allowed-role call would start chat
       processing — so the enforcement is covered by the processor's own unit
       suite (src/lambda/chat_with_document_processor/tests/), including a check
@@ -2940,9 +2945,14 @@ function_url_endpoints:
           ANY_GROUP floor is applied in the route (_require_a_group_or_403), the
           session id is registered to or checked against its owner in
           ChatSessionOwnersTable before the stream opens (_claim_session_or_403,
-          403 for another user's session), and the processor's
-          allowedConfigVersions scope check reads the verified email and sub it
-          forwards. Nothing identity-like is read from the request body.
+          403 for another user's session), the document the turn names is
+          checked before the stream opens as getDocument checks it
+          (_check_document_access_or_403, document_scope.authorize_document_read:
+          the caller's allowedConfigVersions, and a Test Studio run's document
+          for a role without Test Studio; an out-of-scope, withheld or untracked
+          document is one 403), and the processor applies the scope again from
+          the verified email and sub it forwards. Nothing identity-like is read
+          from the request body.
       POST /chat/agent:
         groups: [Admin, Author, Viewer]
         ownership: true

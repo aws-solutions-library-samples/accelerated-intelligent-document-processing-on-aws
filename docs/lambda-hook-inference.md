@@ -40,7 +40,10 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 The function may be named by full ARN, ARN with an alias, bare name or
 `name:alias`, and in every form its name must start with `GENAIIDP-`. A web UI save
 that sets or changes a `model_lambda_hook_arn` to a name without the prefix is
-refused, naming the setting, rather than failing on the first document. A web UI
+refused, naming the setting, rather than failing on the first document, and a save
+that creates a profile (Save as Profile, or a CLI or SDK upload to a new profile
+name) is refused while any `model_lambda_hook_arn` in it lacks the prefix, including
+one copied unchanged from another profile. A web UI
 save that sets or changes a `model_lambda_hook_arn` is also refused unless the caller
 is an Admin, because the pipeline's own roles invoke it, and the Configuration editor
 shows the field read-only to other roles; an Author may select

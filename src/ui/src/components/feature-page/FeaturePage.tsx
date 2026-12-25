@@ -28,6 +28,7 @@ import LandingUpdateNotice from './LandingUpdateNotice';
 import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTerraformModal';
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
+import { extensionDisplayName } from './catalog-translations';
 import { installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
@@ -238,7 +239,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const terraformModal = terraformAction ? (
     <ExtensionTerraformModal
       featureId={featureId}
-      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      featureDisplayName={extensionDisplayName(installed, catalogEntry, featureId)}
       action={terraformAction}
       onDismiss={closeTerraformModal}
       onSucceeded={handleTerraformRunSucceeded}
@@ -246,7 +247,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   ) : null;
   const cloudFormationModal = cloudFormationLaunch ? (
     <ExtensionCloudFormationModal
-      featureDisplayName={installed?.displayName ?? catalogEntry?.displayName ?? featureId}
+      featureDisplayName={extensionDisplayName(installed, catalogEntry, featureId)}
       action={cloudFormationLaunch.action}
       launch={cloudFormationLaunch.launch}
       onDismiss={closeCloudFormationModal}
@@ -273,11 +274,11 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   }
 
   const state = entitlement?.state ?? 'NONE';
-  // Prefer installed.displayName (most accurate — what the feature's own
-  // RegisterFeature custom resource wrote when it deployed). Fall back to
-  // catalog.displayName (what the UI's hardcoded feature registry lists).
-  // Fall back to raw featureId as a last resort so the page still renders.
-  const featureDisplayName = installed?.displayName ?? catalogEntry?.displayName ?? featureId;
+  // A translated catalog name first (the name an installed extension registered
+  // is its English one), then installed.displayName (what the feature's own
+  // RegisterFeature custom resource wrote when it deployed), then the catalog's
+  // English name, then the raw featureId so the page still renders.
+  const featureDisplayName = extensionDisplayName(installed, catalogEntry, featureId);
   // OSS features have no AWS Marketplace contract — drive the subscription
   // wording off the catalog `source` (auto-subscribe mode also reports
   // source='auto', covered separately for the installed banner). When the

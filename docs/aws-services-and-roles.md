@@ -491,6 +491,7 @@ Key role scopes include:
   * `glue:GetDatabase`, `glue:GetTable`, `glue:GetPartitions` (reporting database/tables)
   * `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:GetQueryResults`, `athena:StopQueryExecution`
   * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (reporting/Athena results buckets)
+  * With `ReportingBucketKmsKeyArn` set, `kms:Decrypt` and `kms:GenerateDataKey` on that key for the Test Results resolver (`TestResultsResolverFunction`), only through Amazon S3 in the stack's Region: Athena reads the reporting data and writes the query results with the resolver's credentials
   * `logs:*`
 
 * **Agent Roles** (the functions that run the analytics agent: `AgentChatProcessorFunction`, `ChatStreamProcessorFunction`, `AgentProcessorFunction`, and `AgentCoreMCPHandlerFunction` for the MCP `search` tool):
@@ -498,6 +499,7 @@ Key role scopes include:
   * `lambda:InvokeFunction` on the document lookup function (`LookupFunction`) only. `AgentCoreMCPHandlerFunction` may also invoke the reprocess resolver (`ReprocessDocumentResolverFunction`), which is what its `reprocess` tool asks to process documents again: the resolver checks the caller the tool acts for, clears the outputs the run produces again and queues the documents under its own role. The MCP handler holds no `s3:DeleteObject`
   * `cloudformation:DescribeStacks`, `DescribeStackResources` and `ListStackResources` on its own stack, for `AgentCoreMCPHandlerFunction` only: its batch tools (`get_results`, `status`, `run`, `reprocess`) go through the IDP SDK, which checks the stack's state and reads its outputs and resources before serving
   * On the reporting bucket, the three chat and agent processors hold read (`S3ReadPolicy`) plus `s3:PutObject` under `athena-results/` (where Athena writes query results with the caller's credentials); `ChatStreamProcessorFunction` also reads the output bucket and writes only `<document key>/summary/fulltext.txt` there, for Chat with Document
+  * With `ReportingBucketKmsKeyArn` set, all four hold `kms:Decrypt` and `kms:GenerateDataKey` on that key, only through Amazon S3 in the stack's Region: the Analytics agent's Athena queries read the reporting data and the query results, and write the results, with the function's credentials
   * `dynamodb:Query` on the Tracking table's `TypeDateIndex` for all four: the Analytics agent's Athena tool lists the Test Studio runs and their documents (`ItemType` `testrun` and `test-document`) to leave their rows out of a query for a role without Test Studio (`ChatStreamProcessorFunction` already reads the table and its indexes), and `states:ListExecutions` on the `GSIBackfill` state machine, to read that list only once the index backfill has finished
   * `dynamodb:GetItem` and `dynamodb:Query` on `UsersTable` and its `EmailIndex` for `AgentChatProcessorFunction` and `AgentProcessorFunction` (`ChatStreamProcessorFunction` already reads it for Chat with Document): the Error Analyzer's tools resolve the signed-in user's `allowedConfigVersions` from it and apply it to every document, log and trace they read
   * Asserted, with the S3 object access each function declares and the Tracking index and backfill grants above, by `scripts/tests/test_analytics_role_grants.py`
@@ -556,6 +558,7 @@ Key role scopes include:
   * `glue:*` (managed `AWSGlueServiceRole`) for crawling reporting data
   * `s3:GetObject`, `s3:ListBucket`
   * `kms:Decrypt`, `kms:DescribeKey`
+  * With `ReportingBucketKmsKeyArn` set, `kms:Decrypt` on that key, only through Amazon S3 in the stack's Region (the crawler only reads the reporting bucket)
 
 * **Image Bootstrap Role** (`ImageBootstrapFunction`, the inline handler of the three `Custom::IdpImageBootstrap` resources: `ImageBootstrapPreflight`, which refuses a stack name over 25 characters on a new stack, an update while another stack imports an export the release changes, and an update that would add more than one tracking-table index; `CustomerManagedKmsKeyCheckG2`, which keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice and checks a supplied key before anything uses it; and `ImageBootstrap`, which copies the release's container images into the stack's `ImageRepository` or, with `ExternalImageRepositoryUri`, checks that they are in that repository):
   * `cloudformation:DescribeStacks` and `cloudformation:ListStackResources` on the stack's own stack ARN only, to tell a new stack from an upgrade, a rollback and a delete, and for the key check to tell whether the stack holds its own key; `cloudformation:ListImports` on `*`, because the action has no resource-level permissions

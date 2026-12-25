@@ -131,6 +131,12 @@ Parameters:
   
   ReportingBucketName:
     Type: String
+
+  # KMS key of an existing ReportingBucketName encrypted with a key of its own
+  # (the parent's ReportingBucketKmsKeyArn); empty when there is none.
+  ReportingBucketKmsKeyArn:
+    Type: String
+    Default: ""
   
   WorkingBucketName:
     Type: String
@@ -525,6 +531,7 @@ Conditions:
   HasGuardrail: !Equals [!Ref HasGuardrailConfig, "true"]
   ShouldCreateEvaluationBaselineBucket: !Equals [!Ref ShouldCreateEvaluationBaselineBucket, "true"]
   ShouldCreateReportingBucket: !Equals [!Ref ShouldCreateReportingBucket, "true"]
+  HasReportingBucketKmsKey: !Not [!Equals [!Ref ReportingBucketKmsKeyArn, ""]]
   HasTestExecutionAggregationFunction: !Not [!Equals [!Ref TestExecutionAggregationFunctionArn, ""]]
   IsPrivateApi: !Equals [!Ref UsePrivateApi, "true"]
   # WAF is enabled unless the IP allow-list is the allow-all default. CFN can't
@@ -916,9 +923,24 @@ Resources:
           CHAT_MESSAGES_TABLE: !Ref ChatMessagesTableName
           CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN: !Ref ChatWithDocumentProcessorFunctionArn
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
+          # The caller's allowedConfigVersions, which the document a turn names
+          # must be in before the turn is accepted.
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
       LoggingConfig:
         LogGroup: !Ref SendChatDocumentMessageResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions.
+        # The lookup fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
         # Read only: the Schema record and the document's profile (model check).
@@ -4398,6 +4420,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
                     - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - SQSSendMessagePolicy:
             QueueName: !Ref TestResultCacheUpdateQueueName
         - Statement:
