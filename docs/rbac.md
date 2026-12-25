@@ -330,8 +330,8 @@ For a caller without Test Studio:
   whose document row is gone is refused on its key. `getDocument`,
   `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
   `listDocumentHistory`, a document chat turn, `revealProtectedValues`,
-  `protectReviewEdits` and the Error Analyzer agent's document tools refuse a key no
-  document is tracked under too, wherever it is, with the same message, so the answer says
+  `protectReviewEdits`, the Error Analyzer agent's document tools and the Analytics
+  agent's section search refuse a key no document is tracked under too, wherever it is, with the same message, so the answer says
   neither which test-run documents nor which runs exist. `getStepFunctionExecution`
   answers a name no execution has with the refusal an out-of-scope execution gets,
   for the same reason, to every caller but an Admin and an unscoped caller with
@@ -1768,7 +1768,8 @@ every stored document, whatever its profile. It applies the caller's limits itse
 - Every hit then passes the single-document rule (`caller_context.authorize_document`):
   the profile on the document's own tracking row must be in scope, and a Test Studio
   run's document is withheld from a caller without Test Studio. A hit whose
-  document no longer exists is dropped for a scoped caller.
+  document no longer exists is dropped for a scoped caller and for a caller without
+  Test Studio.
 
 A result names a document, a section, its class, pages and profile, and a
 similarity, never page content. When hits were withheld and fewer results than

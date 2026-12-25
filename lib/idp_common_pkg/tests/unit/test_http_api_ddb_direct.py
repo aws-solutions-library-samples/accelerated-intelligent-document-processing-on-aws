@@ -510,7 +510,11 @@ def test_group_restricted_ops_enforce_groups(ddb_env):
     # getDocument and deleteAgentJob name no particular group but do require an
     # assigned one (`ANY_GROUP`): document content is not readable by a caller an
     # administrator has not onboarded, which self-service sign-up produces. Any one
-    # group is enough, so the lowest-privilege role stands in for all five.
+    # group is enough. The untracked key "nope" is refused to a role without Test
+    # Studio, so the lowest-privilege role is shown passing the floor on a tracked
+    # document, and a Test Studio role on the untracked key.
+    mod._tracking_table().put_item(Item={"PK": "doc#floor.pdf", "SK": "none"})
+    mod.dispatch("getDocument", _ev({"ObjectKey": "floor.pdf"}, groups=("Viewer",)))
     mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Author",)))
     with pytest.raises(PermissionError, match="requires an assigned group"):
         mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=()))
