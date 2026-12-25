@@ -16,6 +16,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { colorBackgroundCellShaded } from '@cloudscape-design/design-tokens';
 import {
   Button,
   Container,
@@ -511,7 +512,7 @@ const MultiDocDiscoveryPanel = () => {
                       fontSize: '12px',
                       maxHeight: '400px',
                       overflow: 'auto',
-                      background: '#f8f8f8',
+                      background: colorBackgroundCellShaded,
                       padding: '12px',
                       borderRadius: '4px',
                     }}

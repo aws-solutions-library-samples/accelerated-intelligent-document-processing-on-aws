@@ -66,6 +66,7 @@ import {
 import type { GradedPacketMetrics } from '../../graphql/awsjson-types';
 import type { TestRunInput } from '../../graphql/generated/schema-types';
 import type { SelectProps } from '@cloudscape-design/components';
+import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -924,7 +925,7 @@ const messages = defineMessages<{
 });
 
 /** The grey metric-group prefix of a breakdown row name ("Extraction:"). */
-const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: '#687078' }}>{chunks}</span>;
+const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 const settingCode = (chunks: React.ReactNode[]): React.JSX.Element => <Box variant="code">{chunks}</Box>;
 
@@ -1620,7 +1621,7 @@ const ComprehensiveBreakdown = ({
                           items.push({
                             metric: (
                               <>
-                                <span style={{ color: '#687078' }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
+                                <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                                 {intl.formatMessage(messages.aurocIncludingEmpty)}
                                 <MetricInfo metric="AUROC_INCLUDING_EMPTY" />
                               </>
@@ -1639,7 +1640,7 @@ const ComprehensiveBreakdown = ({
                         items.push({
                           metric: (
                             <>
-                              <span style={{ color: '#687078' }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
+                              <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                               {intl.formatMessage(messages.emptyPredictions)}
                               <MetricInfo metric="EMPTY_PREDICTIONS" />
                             </>
@@ -1839,7 +1840,7 @@ const ComprehensiveBreakdown = ({
                   <span
                     style={{
                       fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                      color: item.isTotal ? '#0073bb' : 'inherit',
+                      color: item.isTotal ? colorTextLinkDefault : 'inherit',
                     }}
                   >
                     {item.serviceApi}
@@ -1872,7 +1873,11 @@ const ComprehensiveBreakdown = ({
                 header: intl.formatMessage(messages.costEstimated),
                 cell: (item) => {
                   if (item.isSubtotal || item.isTotal) {
-                    return <span style={{ fontWeight: 'bold', color: item.isTotal ? '#0073bb' : 'inherit' }}>{item.estimatedCost}</span>;
+                    return (
+                      <span style={{ fontWeight: 'bold', color: item.isTotal ? colorTextLinkDefault : 'inherit' }}>
+                        {item.estimatedCost}
+                      </span>
+                    );
                   }
                   // Already formatted when the row was built; re-running toFixed(4)
                   // here is what turned a sub-cent row back into '$0.0000'.

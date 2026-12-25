@@ -6,8 +6,8 @@ and `nested/api-resolvers/`.
 
 > **Status:** this integration has since been applied — `template.yaml` declares
 > `EnableFeaturePlatform`, the `IsFeaturePlatformEnabled` condition and the
-> `FeaturePlatformStack` nested stack, and the schema fragment is merged into
-> `nested/api-resolvers/src/api/schema.graphql`. The steps below are kept as the
+> `FeaturePlatformStack` nested stack, and the feature platform types and fields
+> are declared in `nested/api-resolvers/src/api/schema.graphql`. The steps below are kept as the
 > reference for what the wiring consists of. They have also been updated because
 > AWS AppSync was removed: the UI ⇄ backend transport is now an API Gateway REST
 > API with a dispatcher Lambda (see
@@ -107,14 +107,15 @@ already publishes `nested/api-resolvers/template.yaml` et al.).
 
 ## 3. Schema merge
 
-The schema of record, `nested/api-resolvers/src/api/schema.graphql`, gains the
-feature platform types. Copy the contents of
-[`appsync/feature-platform.graphql`](appsync/feature-platform.graphql) — the
-`appsync/` directory name is vestigial, kept only to avoid churning the path —
-into that file, keeping the BEGIN/END marker comments intact so the block can be
-lifted back out. The fragment uses `extend type Query` and `extend type
-Mutation`, so it can be appended at the bottom without conflicting with the
-existing `Query` and `Mutation` definitions.
+The schema of record, `nested/api-resolvers/src/api/schema.graphql`, holds the
+feature platform types between the `# === Feature Platform (optional) — BEGIN`
+and `END` marker comments, so the block can be lifted back out. The Query and
+Mutation fields are not in that block: they are inlined into the main
+`type Query` and `type Mutation` declarations, under the
+`Feature Platform (optional) — queries` and `— mutations` markers, because an
+`extend type` block in the same file was rejected by the service that used to
+serve it (AppSync, which has since been removed). There is no separate copy of
+these definitions; change them in the schema of record.
 
 Nothing serves this schema at runtime any more; it is the source of truth for
 two build-time gates. `scripts/sdlc/scan_api_rbac.py` derives each field's
@@ -229,7 +230,7 @@ Feature stacks declare parameters for `MainStackName` and use
 - [ ] Add `EnableFeaturePlatform` + 5 related parameters to `template.yaml`
 - [ ] Add `IsFeaturePlatformEnabled` condition
 - [ ] Add `FeaturePlatformStack` nested-stack resource
-- [ ] Append BEGIN/END-bracketed schema fragment into `nested/api-resolvers/src/api/schema.graphql`
+- [ ] Add the BEGIN/END-bracketed types to `nested/api-resolvers/src/api/schema.graphql`, and the Query and Mutation fields under the `queries` and `mutations` markers in `type Query` and `type Mutation`
 - [ ] Forward the six UI-facing resolver ARNs from `FeaturePlatformStack.Outputs` into `APIRESOLVERSTACK`'s dispatcher field→function map parameters
 - [ ] Insert feature-platform statement into `WebUIBucketPolicy`
 - [ ] Publish `feature-platform/main-stack-extensions/template.yaml` + the lambda directories to the artifact bucket during `publish.py`
@@ -243,4 +244,6 @@ If the feature platform needs to be removed:
    the DDB table is **retained** (`DeletionPolicy: Retain`) so installed
    features are preserved for future re-enable.
 2. Remove the `StringLike` statement from `WebUIBucketPolicy`.
-3. (Optional) Remove the BEGIN/END block from `schema.graphql`.
+3. (Optional) Remove the BEGIN/END block from `schema.graphql`, and the
+   fields under the `queries` and `mutations` markers in `type Query` and
+   `type Mutation`.

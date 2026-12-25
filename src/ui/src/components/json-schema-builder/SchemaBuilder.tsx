@@ -28,6 +28,12 @@ import { formatTypeBadge, DocumentTypeBadge } from './utils/badgeHelpers';
 import { refAttributeUpdates, refNode } from './utils/schemaHelpers';
 import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings } from './utils/specificity';
 import { SchemaBuilderReadOnlyContext } from '../../contexts/schema-builder-read-only';
+import {
+  colorBackgroundContainerContent,
+  colorBackgroundItemSelected,
+  colorBorderDividerSecondary,
+  colorBorderItemSelected,
+} from '@cloudscape-design/design-tokens';
 
 interface SchemaClass {
   id: string;
@@ -423,8 +429,8 @@ const SchemaBuilder = ({
             position: 'sticky',
             top: 0,
             zIndex: 1000,
-            backgroundColor: '#ffffff',
-            borderBottom: '2px solid #0972d3',
+            backgroundColor: colorBackgroundContainerContent,
+            borderBottom: `2px solid ${colorBorderItemSelected}`,
             padding: '12px 20px',
             boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
             marginBottom: '16px',
@@ -583,8 +589,8 @@ const SchemaBuilder = ({
                                 cursor: 'pointer',
                                 padding: '12px',
                                 borderRadius: '8px',
-                                border: selectedClassId === cls.id ? '2px solid #0972d3' : '2px solid transparent',
-                                backgroundColor: selectedClassId === cls.id ? '#e8f4fd' : 'transparent',
+                                border: selectedClassId === cls.id ? `2px solid ${colorBorderItemSelected}` : '2px solid transparent',
+                                backgroundColor: selectedClassId === cls.id ? colorBackgroundItemSelected : 'transparent',
                                 transition: 'all 0.2s ease',
                               }}
                             >
@@ -663,8 +669,8 @@ const SchemaBuilder = ({
                                   cursor: 'pointer',
                                   padding: '12px',
                                   borderRadius: '8px',
-                                  border: selectedClassId === cls.id ? '2px solid #0972d3' : '2px solid transparent',
-                                  backgroundColor: selectedClassId === cls.id ? '#e8f4fd' : 'transparent',
+                                  border: selectedClassId === cls.id ? `2px solid ${colorBorderItemSelected}` : '2px solid transparent',
+                                  backgroundColor: selectedClassId === cls.id ? colorBackgroundItemSelected : 'transparent',
                                   transition: 'all 0.2s ease',
                                 }}
                               >
@@ -893,18 +899,18 @@ const SchemaBuilder = ({
                       }}
                       style={{
                         padding: '20px',
-                        border: '2px solid #e9ebed',
+                        border: `2px solid ${colorBorderDividerSecondary}`,
                         borderRadius: '12px',
                         cursor: 'pointer',
                         textAlign: 'center',
                         transition: 'all 0.2s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = '#0972d3';
-                        e.currentTarget.style.backgroundColor = '#f2f8fd';
+                        e.currentTarget.style.borderColor = colorBorderItemSelected;
+                        e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = '#e9ebed';
+                        e.currentTarget.style.borderColor = colorBorderDividerSecondary;
                         e.currentTarget.style.backgroundColor = 'transparent';
                       }}
                     >
@@ -927,18 +933,18 @@ const SchemaBuilder = ({
                       }}
                       style={{
                         padding: '20px',
-                        border: '2px solid #e9ebed',
+                        border: `2px solid ${colorBorderDividerSecondary}`,
                         borderRadius: '12px',
                         cursor: 'pointer',
                         textAlign: 'center',
                         transition: 'all 0.2s ease',
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = '#0972d3';
-                        e.currentTarget.style.backgroundColor = '#f2f8fd';
+                        e.currentTarget.style.borderColor = colorBorderItemSelected;
+                        e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = '#e9ebed';
+                        e.currentTarget.style.borderColor = colorBorderDividerSecondary;
                         e.currentTarget.style.backgroundColor = 'transparent';
                       }}
                     >

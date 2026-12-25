@@ -23,6 +23,8 @@ import yaml
 from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util.ssl_match_hostname import CertificateError
 
+from idp_common import deployment_env
+
 logger = logging.getLogger(__name__)
 
 #: botocore's transport failures for a request that got no complete response: the
@@ -473,15 +475,26 @@ def _load_model_limits() -> list[dict]:
 # cold start to pick up UI edits. A 60s TTL bounds staleness after an admin
 # saves in the UI while collapsing thousands of hot-path calls to ~1 read/min
 # per warm container (same TTL the configuration_resolver uses for user scopes).
-_LIMITS_CACHE: dict = {"data": None, "ts": 0.0}
+# Keyed by the table and Region the limits were read from: a process serving
+# several stacks (the SDK, a notebook, the MCP server) must not answer one stack's
+# lookup with another stack's limits for the rest of the TTL.
+_LIMITS_CACHE: dict = {"data": None, "ts": 0.0, "key": None}
 _LIMITS_CACHE_TTL_SECONDS = 60
 
 
 def _clear_model_limits_cache() -> None:
     """Reset both limit caches (for tests and tooling)."""
-    _LIMITS_CACHE["data"] = None
-    _LIMITS_CACHE["ts"] = 0.0
+    global _LIMITS_CACHE
+    _LIMITS_CACHE = {"data": None, "ts": 0.0, "key": None}
     _load_model_limits.cache_clear()
+
+
+def _limits_cache_key() -> tuple:
+    """The table and Region the effective limits are read from right now."""
+    return (
+        deployment_env.getenv("CONFIGURATION_TABLE_NAME") or "",
+        deployment_env.getenv("AWS_REGION") or "",
+    )
 
 
 def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
@@ -494,7 +507,7 @@ def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
     error. ConfigurationManager is imported lazily because config/merge_utils
     already imports this module (a top-level import would create a cycle).
     """
-    if not os.environ.get("CONFIGURATION_TABLE_NAME"):
+    if not deployment_env.getenv("CONFIGURATION_TABLE_NAME"):
         return None
     try:
         from idp_common.config.configuration_manager import (  # noqa: PLC0415
@@ -522,19 +535,25 @@ def _get_effective_model_limits() -> list[dict]:
     Configuration Table is reachable, else the config_library/ YAML on disk.
     Results are cached for _LIMITS_CACHE_TTL_SECONDS.
     """
+    global _LIMITS_CACHE
     now = time.time()
+    key = _limits_cache_key()
+    # One read of the dict and one rebinding of it, never a field at a time: two
+    # threads filling the cache for different stacks must not leave one stack's
+    # key beside the other stack's limits.
+    cache = _LIMITS_CACHE
     if (
-        _LIMITS_CACHE["data"] is not None
-        and (now - _LIMITS_CACHE["ts"]) < _LIMITS_CACHE_TTL_SECONDS
+        cache["data"] is not None
+        and cache.get("key") == key
+        and (now - cache["ts"]) < _LIMITS_CACHE_TTL_SECONDS
     ):
-        return _LIMITS_CACHE["data"]
+        return cache["data"]
 
     limits = _load_model_limits_from_dynamodb()
     if limits is None:
         limits = _load_model_limits()
 
-    _LIMITS_CACHE["data"] = limits
-    _LIMITS_CACHE["ts"] = now
+    _LIMITS_CACHE = {"data": limits, "ts": now, "key": key}
     return limits
 
 

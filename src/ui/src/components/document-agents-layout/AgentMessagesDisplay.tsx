@@ -2,6 +2,21 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import {
+  colorBackgroundButtonPrimaryDefault,
+  colorBackgroundButtonPrimaryHover,
+  colorBackgroundCellShaded,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderStatusWarning,
+  colorTextBodySecondary,
+  colorTextButtonPrimaryDefault,
+  colorTextStatusError,
+  colorTextStatusInactive,
+  colorTextStatusInfo,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 import { Container, Header, Box, Spinner, SpaceBetween, Button, Modal } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { useFormatters } from '../../i18n/format';
@@ -932,19 +947,21 @@ JOIN metering m ON ds."document_id" = m."document_id"
   const getRoleInfo = (role: string, messageType?: string) => {
     switch (role) {
       case 'user':
-        return { display: intl.formatMessage(roleMessages.user), color: '#0073bb', icon: '👤' };
+        return { display: intl.formatMessage(roleMessages.user), color: colorTextStatusInfo, icon: '👤' };
       case 'assistant':
-        return { display: intl.formatMessage(roleMessages.assistant), color: '#037f0c', icon: '🤖' };
+        return { display: intl.formatMessage(roleMessages.assistant), color: colorTextStatusSuccess, icon: '🤖' };
       case 'tool':
+        // Hardcoded on purpose: a category colour with no token role; the warning token would make
+        // tool messages the same colour as throttling warnings.
         return { display: intl.formatMessage(roleMessages.tool), color: '#8b5a00', icon: '🔧' };
       case 'exception':
         if (messageType === 'throttling_exception') {
-          return { display: intl.formatMessage(roleMessages.throttling), color: '#ff9900', icon: '⚠️' };
+          return { display: intl.formatMessage(roleMessages.throttling), color: colorTextStatusWarning, icon: '⚠️' };
         }
-        return { display: intl.formatMessage(roleMessages.exception), color: '#d13212', icon: '❌' };
+        return { display: intl.formatMessage(roleMessages.exception), color: colorTextStatusError, icon: '❌' };
       default:
         // Any other role shows as it arrives.
-        return { display: role || intl.formatMessage(roleMessages.unknown), color: '#666', icon: '❓' };
+        return { display: role || intl.formatMessage(roleMessages.unknown), color: colorTextStatusInactive, icon: '❓' };
     }
   };
 
@@ -1026,7 +1043,7 @@ JOIN metering m ON ds."document_id" = m."document_id"
     const messageStyle: React.CSSProperties = isThrottlingMessage
       ? {
           opacity: 0.7,
-          backgroundColor: '#fff8f0',
+          backgroundColor: colorBackgroundStatusWarning,
           borderRadius: '4px',
           padding: '4px',
           margin: '2px 0',
@@ -1060,7 +1077,7 @@ JOIN metering m ON ds."document_id" = m."document_id"
                 style={{
                   marginLeft: '8px',
                   fontSize: '11px',
-                  color: '#666',
+                  color: colorTextBodySecondary,
                   fontWeight: 'normal',
                 }}
               >
@@ -1072,7 +1089,7 @@ JOIN metering m ON ds."document_id" = m."document_id"
                 style={{
                   marginLeft: '6px',
                   fontSize: '11px',
-                  backgroundColor: '#f0f0f0',
+                  backgroundColor: colorBackgroundCellShaded,
                   padding: '1px 4px',
                   borderRadius: '2px',
                   fontWeight: 'normal',
@@ -1086,12 +1103,12 @@ JOIN metering m ON ds."document_id" = m."document_id"
                 style={{
                   marginLeft: '6px',
                   fontSize: '11px',
-                  backgroundColor: '#fff3cd',
-                  color: '#856404',
+                  backgroundColor: colorBackgroundStatusWarning,
+                  color: colorTextStatusWarning,
                   padding: '1px 4px',
                   borderRadius: '2px',
                   fontWeight: 'normal',
-                  border: '1px solid #ffeaa7',
+                  border: `1px solid ${colorBorderStatusWarning}`,
                 }}
               >
                 {message.throttling_details.error_code}
@@ -1105,9 +1122,9 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   marginLeft: '8px',
                   fontSize: '11px',
                   padding: '3px 8px',
-                  backgroundColor: '#0073bb',
-                  color: 'white',
-                  border: '1px solid #0073bb',
+                  backgroundColor: colorBackgroundButtonPrimaryDefault,
+                  color: colorTextButtonPrimaryDefault,
+                  border: `1px solid ${colorBackgroundButtonPrimaryDefault}`,
                   borderRadius: '4px',
                   textDecoration: 'none',
                   fontWeight: '500',
@@ -1115,12 +1132,12 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   fontFamily: 'inherit',
                 }}
                 onMouseEnter={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#005a9e';
-                  (e.target as HTMLButtonElement).style.borderColor = '#005a9e';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryHover;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryHover;
                 }}
                 onMouseLeave={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#0073bb';
-                  (e.target as HTMLButtonElement).style.borderColor = '#0073bb';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryDefault;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryDefault;
                 }}
               >
                 <FormattedMessage {...uiMessages.viewSql} />
@@ -1134,9 +1151,9 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   marginLeft: '8px',
                   fontSize: '11px',
                   padding: '3px 8px',
-                  backgroundColor: '#0073bb',
-                  color: 'white',
-                  border: '1px solid #0073bb',
+                  backgroundColor: colorBackgroundButtonPrimaryDefault,
+                  color: colorTextButtonPrimaryDefault,
+                  border: `1px solid ${colorBackgroundButtonPrimaryDefault}`,
                   borderRadius: '4px',
                   textDecoration: 'none',
                   fontWeight: '500',
@@ -1144,12 +1161,12 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   fontFamily: 'inherit',
                 }}
                 onMouseEnter={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#005a9e';
-                  (e.target as HTMLButtonElement).style.borderColor = '#005a9e';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryHover;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryHover;
                 }}
                 onMouseLeave={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#0073bb';
-                  (e.target as HTMLButtonElement).style.borderColor = '#0073bb';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryDefault;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryDefault;
                 }}
               >
                 <FormattedMessage {...uiMessages.viewCode} />
@@ -1163,9 +1180,9 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   marginLeft: '8px',
                   fontSize: '11px',
                   padding: '3px 8px',
-                  backgroundColor: '#0073bb',
-                  color: 'white',
-                  border: '1px solid #0073bb',
+                  backgroundColor: colorBackgroundButtonPrimaryDefault,
+                  color: colorTextButtonPrimaryDefault,
+                  border: `1px solid ${colorBackgroundButtonPrimaryDefault}`,
                   borderRadius: '4px',
                   textDecoration: 'none',
                   fontWeight: '500',
@@ -1173,12 +1190,12 @@ JOIN metering m ON ds."document_id" = m."document_id"
                   fontFamily: 'inherit',
                 }}
                 onMouseEnter={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#005a9e';
-                  (e.target as HTMLButtonElement).style.borderColor = '#005a9e';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryHover;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryHover;
                 }}
                 onMouseLeave={(e) => {
-                  (e.target as HTMLButtonElement).style.backgroundColor = '#0073bb';
-                  (e.target as HTMLButtonElement).style.borderColor = '#0073bb';
+                  (e.target as HTMLButtonElement).style.backgroundColor = colorBackgroundButtonPrimaryDefault;
+                  (e.target as HTMLButtonElement).style.borderColor = colorBackgroundButtonPrimaryDefault;
                 }}
               >
                 <FormattedMessage {...uiMessages.viewInfo} />
@@ -1220,8 +1237,8 @@ JOIN metering m ON ds."document_id" = m."document_id"
         <div
           ref={messagesContainerRef}
           style={{
-            backgroundColor: '#fafafa',
-            border: '1px solid #e0e0e0',
+            backgroundColor: colorBackgroundCellShaded,
+            border: `1px solid ${colorBorderDividerDefault}`,
             borderRadius: '4px',
             height: '300px',
             overflowY: 'auto',
@@ -1247,7 +1264,7 @@ JOIN metering m ON ds."document_id" = m."document_id"
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#666',
+                    color: colorTextBodySecondary,
                     fontSize: '12px',
                   }}
                 >
@@ -1288,8 +1305,8 @@ JOIN metering m ON ds."document_id" = m."document_id"
           <Box padding="s">
             <div
               style={{
-                backgroundColor: '#f8f9fa',
-                border: '1px solid #e1e4e8',
+                backgroundColor: colorBackgroundCellShaded,
+                border: `1px solid ${colorBorderDividerDefault}`,
                 borderRadius: '6px',
                 padding: '16px',
                 fontFamily: 'Monaco, Menlo, "Ubuntu Mono", Consolas, "Courier New", monospace',
@@ -1330,8 +1347,8 @@ JOIN metering m ON ds."document_id" = m."document_id"
           <Box padding="s">
             <div
               style={{
-                backgroundColor: '#f8f9fa',
-                border: '1px solid #e1e4e8',
+                backgroundColor: colorBackgroundCellShaded,
+                border: `1px solid ${colorBorderDividerDefault}`,
                 borderRadius: '6px',
                 padding: '16px',
                 fontFamily: 'Monaco, Menlo, "Ubuntu Mono", Consolas, "Courier New", monospace',
@@ -1372,8 +1389,8 @@ JOIN metering m ON ds."document_id" = m."document_id"
           <Box padding="s">
             <div
               style={{
-                backgroundColor: '#f8f9fa',
-                border: '1px solid #e1e4e8',
+                backgroundColor: colorBackgroundCellShaded,
+                border: `1px solid ${colorBorderDividerDefault}`,
                 borderRadius: '6px',
                 padding: '16px',
                 fontFamily: 'Monaco, Menlo, "Ubuntu Mono", Consolas, "Courier New", monospace',
