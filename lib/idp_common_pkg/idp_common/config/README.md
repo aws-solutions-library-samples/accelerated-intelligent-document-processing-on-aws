@@ -1622,7 +1622,8 @@ not write `os.environ`. Nor does the SDK's agent chat
 (`idp_sdk/_core/chat_processor.py`): it binds its stack's values, the
 configuration ones and the agents' own (`deployment_env.AGENT_VARIABLES`: the
 stack name, tracking and memory tables, lookup function, settings parameter,
-Athena database and output location, and the Bedrock Region), with
+Athena database and output location, the Bedrock Region and the data retention
+period), with
 `deployment_env.agent_scope` around the building of each session and around each
 step of a turn's stream, and the agents' tools read them through
 `deployment_env.getenv`. A tool Strands runs on a worker thread inherits the

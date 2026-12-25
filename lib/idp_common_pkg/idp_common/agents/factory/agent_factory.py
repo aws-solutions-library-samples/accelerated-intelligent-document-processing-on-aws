@@ -17,12 +17,13 @@ def _memory_expiry_seconds() -> Optional[int]:
 
     ``DATA_RETENTION_DAYS``, the period the chat history and the session owner
     record are kept for, so memory never outlives the owner record that says
-    whether the session holds Analytics or Error Analyzer results. ``None``
-    (no expiry) where the variable is unset.
+    whether the session holds Analytics or Error Analyzer results. Read through
+    ``deployment_env.getenv``: a chat Lambda has it in its environment (the
+    stack's ``DataRetentionInDays``), and the SDK's chat binds its stack's value
+    for the call, so two stacks chatting in one process each write their own
+    expiry. ``None`` (no expiry) where nothing sets it.
     """
-    import os
-
-    days = os.environ.get("DATA_RETENTION_DAYS", "")
+    days = deployment_env.getenv("DATA_RETENTION_DAYS", "") or ""
     try:
         return int(days) * 24 * 60 * 60 if int(days) > 0 else None
     except ValueError:
