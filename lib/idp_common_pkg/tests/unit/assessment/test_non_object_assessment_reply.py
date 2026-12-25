@@ -56,10 +56,10 @@ _CONFIG = {
     },
 }
 
-NON_OBJECT_REPLIES = ["0.9", '"high"', "null", "[5]", '["x"]', "```json\n0.9\n```"]
+SCALAR_JSON_REPLIES = ["0.9", '"high"', "null", "[5]", '["x"]', "```json\n0.9\n```"]
 
 
-@pytest.mark.parametrize("text", NON_OBJECT_REPLIES)
+@pytest.mark.parametrize("text", SCALAR_JSON_REPLIES)
 def test_a_non_object_reply_takes_the_unparseable_reply_path(text):
     svc = AssessmentService(region="us-west-2", config=copy.deepcopy(_CONFIG))
     response = {
