@@ -2,5 +2,5 @@
 # this checkout; never by name).
 # Used for: idp_common.chat_models: the modelId of a turn is checked against the
 #   chat models the configuration offers before the processor is invoked.
-#   idp_common.ui_language: the web UI language a turn is answered in.
+# Used for: idp_common.ui_language: the web UI language a turn is answered in.
 ../../../../../lib/idp_common_pkg[dmn,docs_service,image]

@@ -144,23 +144,31 @@ def _extension_entries() -> list[dict]:
 
 
 def _translated_name(translations: dict, tag: str) -> str | None:
-    """The name the UI shows for ``tag``: exact tag, then the bare language, then
-    another region of it (``catalogTranslationFor`` in the UI)."""
+    """The name the UI shows for ``tag``, chosen as ``catalogTranslationFor`` in the
+    UI chooses: the first entry, by exact tag, then the bare language, then another
+    region of it (by tag), that carries a name or a description; then that entry's
+    name, or ``None`` (the English name) when it carries only a description."""
     language = tag.split("-")[0].lower()
 
-    def name_of(key: str) -> str | None:
-        fields = translations.get(key) or {}
-        value = fields.get("displayName") if isinstance(fields, dict) else None
+    def text(key, field: str) -> str | None:
+        fields = translations.get(key)
+        value = fields.get(field) if isinstance(fields, dict) else None
         return value.strip() if isinstance(value, str) and value.strip() else None
 
-    by_lower = {str(k).lower(): k for k in translations}
-    for wanted in (tag.lower(), language):
-        if wanted in by_lower and name_of(by_lower[wanted]):
-            return name_of(by_lower[wanted])
-    for key in sorted(translations, key=str):
-        if str(key).split("-")[0].lower() == language and name_of(key):
-            return name_of(key)
-    return None
+    usable = [
+        key
+        for key in translations
+        if isinstance(key, str)
+        and (text(key, "displayName") or text(key, "description"))
+    ]
+    chosen = (
+        next((k for k in usable if k.lower() == tag.lower()), None)
+        or next((k for k in usable if k.lower() == language), None)
+        or next(
+            (k for k in sorted(usable) if k.split("-")[0].lower() == language), None
+        )
+    )
+    return text(chosen, "displayName") if chosen else None
 
 
 def build() -> dict:

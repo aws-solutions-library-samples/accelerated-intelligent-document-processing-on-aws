@@ -95,7 +95,7 @@ def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
     if tag is None:
         return ""
     entry = _labels()["locales"][tag]
-    language = f"{entry['displayName']} ({tag})"
+    language = f"{entry.get('displayName') or tag} ({tag})"
     if ui_labels:
         # The agents' own prompts are English and say nothing about language.
         rule = (
@@ -130,7 +130,10 @@ def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
         ]
         lines += [
             f"- {_quote(item['en'])}: {_quote(item['label'])}"
-            for item in entry["labels"]
+            for item in entry.get("labels") or []
+            if isinstance(item, dict)
+            and isinstance(item.get("en"), str)
+            and isinstance(item.get("label"), str)
         ]
         lines += [
             "",
@@ -139,6 +142,9 @@ def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
         ]
         lines += [
             f"- {_quote(item['en'])}: {_quote(item['label'])}"
-            for item in entry["extensions"]
+            for item in entry.get("extensions") or []
+            if isinstance(item, dict)
+            and isinstance(item.get("en"), str)
+            and isinstance(item.get("label"), str)
         ]
     return "\n".join(lines) + "\n"

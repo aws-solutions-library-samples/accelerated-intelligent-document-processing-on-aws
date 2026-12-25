@@ -102,3 +102,20 @@ def test_the_labels_file_is_package_data():
     manifest = (REPO / "lib/idp_common_pkg/MANIFEST.in").read_text(encoding="utf-8")
     assert '"idp_common.ui_language" = ["labels.json"]' in pyproject
     assert "include idp_common/ui_language/labels.json" in manifest
+
+
+@pytest.mark.parametrize(
+    ("translations", "expected"),
+    [
+        ({"fr-CA": {"displayName": "Nom"}}, "Nom"),
+        ({"fr": {"displayName": "Nom"}}, "Nom"),
+        ({"fr-FR": {"displayName": "Nom"}}, "Nom"),
+        # The UI picks the fr-CA entry, which has no name, and shows the English.
+        ({"fr-CA": {"description": "Desc"}, "fr": {"displayName": "Nom"}}, None),
+        ({"fr-CA": {"displayName": "  "}, "fr": {"displayName": "Nom"}}, "Nom"),
+        ({"ko": {"displayName": "이름"}}, None),
+        ({}, None),
+    ],
+)
+def test_the_extension_name_is_chosen_as_the_ui_chooses_it(translations, expected):
+    assert _generator()._translated_name(translations, "fr-CA") == expected

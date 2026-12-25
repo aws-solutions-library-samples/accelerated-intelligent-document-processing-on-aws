@@ -1313,6 +1313,8 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
 - the prompt a suggested chat prompt sends (its label is translated);
+- the answers on the **Document Analytics** page and in the **Troubleshoot** dialog, which come
+  from the model; the chats answer in the chosen language, as described after this list;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
