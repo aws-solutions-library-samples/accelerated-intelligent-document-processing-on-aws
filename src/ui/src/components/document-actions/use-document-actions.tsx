@@ -558,7 +558,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       }
     });
 
-  const useAsBaseline = () =>
+  const markAsBaseline = () =>
     run('baseline', async () => {
       setBaselineRequestInFlight(true);
       try {
@@ -614,7 +614,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
     if (id === 'regroup') board.open();
     else if (id === 'reextract' || id === 'reset-class') setChangeDialog(id);
     else if (id === 'page-text' && firstPageWithText) setPageTextAt(String(firstPageWithText.Id));
-    else if (id === 'baseline') void useAsBaseline();
+    else if (id === 'baseline') void markAsBaseline();
     else if (id === 'skip-all') {
       setSkipResubmit(true);
       setAskSkipReason(true);
