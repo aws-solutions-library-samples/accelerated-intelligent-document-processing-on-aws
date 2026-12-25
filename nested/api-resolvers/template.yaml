@@ -4283,6 +4283,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
+            # The orphaned-blueprint cleanup keeps any blueprint another project in
+            # the account associates, so it lists the account's projects. Both are
+            # collection operations with no resource to scope them to.
+            - Effect: Allow
+              Action:
+                - bedrock:ListDataAutomationProjects
+                - textract:ListProjects
+              Resource: "*"
         - Statement:
             # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).

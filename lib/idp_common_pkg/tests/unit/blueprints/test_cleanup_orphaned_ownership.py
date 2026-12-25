@@ -1,0 +1,389 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The orphaned-blueprint cleanup deletes only blueprints its own stack owns.
+
+``BlueprintService.cleanup_orphaned_blueprints`` (``idp-cli config-sync-blueprints
+--direction cleanup-orphaned``, ``config.sync_bda(direction="cleanup_orphaned")``,
+the ``syncBdaIdp`` operation) used to delete every blueprint in the account whose
+name started with ``<stack>-`` and that the named profile's classes did not
+account for. ``IDP1-`` also starts every blueprint of a stack named ``IDP1-TF``,
+so cleaning up ``IDP1`` deleted the other deployment's blueprints (#3061).
+
+These tests put three stacks whose names prefix each other (``IDP1``,
+``IDP1-TF``, ``IDP10``) into one account: two real configuration tables on moto's
+DynamoDB and a fake blueprint service, once for Bedrock Data Automation and once
+for Textract Insights. moto implements neither service.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Set, Tuple
+from unittest.mock import patch
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.constants import CONFIG_TYPE_CONFIG
+from idp_common.config.models import IDPConfig
+
+pytestmark = pytest.mark.unit
+
+REGION = "us-east-1"
+ACCOUNT = "123456789012"
+BUCKET = "cleanup-ownership-config-bucket"
+TABLES = {"IDP1": "idp1-config", "IDP1-TF": "idp1-tf-config"}
+
+BACKENDS = {
+    "bda": (
+        f"arn:aws:bedrock:{REGION}:{ACCOUNT}:data-automation-project/",
+        f"arn:aws:bedrock:{REGION}:{ACCOUNT}:blueprint/",
+        "BdaProject#",
+    ),
+    "textract-insights": (
+        f"arn:aws:textract:{REGION}:{ACCOUNT}:project/",
+        f"arn:aws:textract:{REGION}:{ACCOUNT}:blueprint/",
+        "TextractInsightsProject#",
+    ),
+}
+
+
+class Account:
+    """The blueprint service's view of one account: projects per stage, and the
+    account's own blueprints by name."""
+
+    def __init__(self, blueprint_prefix: str):
+        self.blueprint_prefix = blueprint_prefix
+        self.names: Dict[str, str] = {}
+        # (project arn, stage) -> associated blueprint arns
+        self.projects: Dict[Tuple[str, str], List[str]] = {}
+        self.deleted: List[str] = []
+
+    def blueprint(self, name: str) -> str:
+        arn = f"{self.blueprint_prefix}{name.lower()}"
+        self.names[arn] = name
+        return arn
+
+
+class FakeCreator:
+    def __init__(self, account: Account):
+        self.account = account
+
+    def list_blueprints(self, projectArn: str, projectStage: str = "LIVE"):
+        arns = self.account.projects.get((projectArn, projectStage), [])
+        return {
+            "blueprints": [{"blueprintArn": a, "blueprintVersion": "1"} for a in arns]
+        }
+
+    def list_all_blueprints_with_prefix(self, prefix: str, *, strict: bool = False):
+        return [
+            {"blueprintArn": arn, "blueprintName": name, "blueprintVersion": "1"}
+            for arn, name in self.account.names.items()
+            if name.startswith(prefix)
+        ]
+
+    def blueprints_associated_by_projects(
+        self, *, except_live_of: Optional[str] = None
+    ) -> Set[str]:
+        found: Set[str] = set()
+        for (arn, stage), arns in self.account.projects.items():
+            if arn == except_live_of and stage == "LIVE":
+                continue
+            found.update(arns)
+        return found
+
+    def update_project_with_custom_configurations(
+        self, projectArn, customConfiguration
+    ):
+        self.account.projects[(projectArn, "LIVE")] = [
+            bp["blueprintArn"] for bp in customConfiguration["blueprints"]
+        ]
+
+    def delete_blueprint(self, blueprint_arn, blueprint_version=None):
+        if any(blueprint_arn in arns for arns in self.account.projects.values()):
+            raise AssertionError(f"{blueprint_arn} deleted while still associated")
+        self.account.deleted.append(self.account.names.pop(blueprint_arn))
+        return True
+
+
+def _table(name: str):
+    return boto3.resource("dynamodb", region_name=REGION).create_table(
+        TableName=name,
+        KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "Configuration", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+def _service(stack: str, project_arn: str, account: Account, monkeypatch):
+    from idp_common.blueprints.service import BlueprintService
+
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", TABLES[stack])
+    with (
+        patch("idp_common.blueprints.service.BDABlueprintCreator"),
+        patch("idp_common.blueprints.service.TextractInsightsBlueprintCreator"),
+    ):
+        svc = BlueprintService(
+            dataAutomationProjectArn=project_arn, region=REGION, stack_name=stack
+        )
+    svc.config_manager = ConfigurationManager(table_name=TABLES[stack], region=REGION)
+    svc.blueprint_creator = FakeCreator(account)
+    return svc
+
+
+@pytest.fixture(params=sorted(BACKENDS))
+def world(request, monkeypatch):
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(name, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    monkeypatch.setenv("CONFIGURATION_BUCKET", BUCKET)
+    project_prefix, blueprint_prefix, row = BACKENDS[request.param]
+    with mock_aws():
+        boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET)
+        tables = {stack: _table(name) for stack, name in TABLES.items()}
+        manager = ConfigurationManager(table_name=TABLES["IDP1"], region=REGION)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(classes=[{"$id": "Invoice", "type": "object"}]),
+            version="v1",
+        )
+        account = Account(blueprint_prefix)
+        p1 = f"{project_prefix}idp1-v1"
+        ptf = f"{project_prefix}idp1-tf-v1"
+        p10 = f"{project_prefix}idp10-v1"
+        tables["IDP1"].put_item(Item={"Configuration": f"{row}v1", "ProjectArn": p1})
+        tables["IDP1-TF"].put_item(
+            Item={
+                "Configuration": f"{row}v1",
+                "ProjectArn": ptf,
+                "OrphanedBlueprintArns": {account.blueprint("IDP1-TF-Gone-d4d4")},
+            }
+        )
+        b = account.blueprint
+        account.projects[(p1, "LIVE")] = [b("IDP1-Invoice-a1a1"), b("IDP1-Old-b2b2")]
+        account.projects[(ptf, "LIVE")] = [b("IDP1-TF-Receipt-c3c3")]
+        account.projects[(p10, "LIVE")] = [b("IDP10-W2-e5e5")]
+        b("IDP10-Stray-f6f6")
+        b("IDP1-TF-Stray-f7f7")
+        yield {
+            "account": account,
+            "tables": tables,
+            "row": row,
+            "p1": p1,
+            "ptf": ptf,
+            "project_prefix": project_prefix,
+        }
+
+
+def test_cleanup_deletes_only_this_stacks_orphan(world, monkeypatch):
+    """IDP1, IDP1-TF and IDP10 share the account. Cleaning up IDP1 deletes the one
+    blueprint IDP1's project associates that its profile no longer uses, and
+    leaves IDP1-TF's and IDP10's, associated or not, recorded or not."""
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+
+    result = svc.cleanup_orphaned_blueprints("v1")
+
+    assert result["success"] is True, result
+    assert account.deleted == ["IDP1-Old-b2b2"]
+    assert sorted(account.names.values()) == [
+        "IDP1-Invoice-a1a1",
+        "IDP1-TF-Gone-d4d4",
+        "IDP1-TF-Receipt-c3c3",
+        "IDP1-TF-Stray-f7f7",
+        "IDP10-Stray-f6f6",
+        "IDP10-W2-e5e5",
+    ]
+
+
+def test_the_longer_stack_name_cleans_up_only_its_own(world, monkeypatch):
+    """The other direction: IDP1-TF's cleanup deletes the orphan its own table
+    recorded, and nothing of IDP1's."""
+    account = world["account"]
+    world_manager = ConfigurationManager(table_name=TABLES["IDP1-TF"], region=REGION)
+    world_manager.save_configuration(
+        CONFIG_TYPE_CONFIG,
+        IDPConfig(classes=[{"$id": "Receipt", "type": "object"}]),
+        version="v1",
+    )
+    svc = _service("IDP1-TF", world["ptf"], account, monkeypatch)
+
+    result = svc.cleanup_orphaned_blueprints("v1")
+
+    assert result["success"] is True, result
+    assert account.deleted == ["IDP1-TF-Gone-d4d4"]
+    row = world["tables"]["IDP1-TF"].get_item(
+        Key={"Configuration": f"{world['row']}v1"}
+    )["Item"]
+    assert "OrphanedBlueprintArns" not in row
+
+
+def test_a_blueprint_another_stage_associates_is_kept(world, monkeypatch):
+    account = world["account"]
+    old = next(a for a, n in account.names.items() if n == "IDP1-Old-b2b2")
+    account.projects[(world["p1"], "DEVELOPMENT")] = [old]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+
+    result = svc.cleanup_orphaned_blueprints("v1")
+
+    assert result["success"] is True, result
+    assert account.deleted == []
+
+
+def test_a_sync_records_what_it_could_not_delete_for_the_next_cleanup(
+    world, monkeypatch
+):
+    """A replace-mode sync removes a blueprint from the project before deleting
+    it. When the delete fails, the record on the tracking row is the only thing
+    left tying the blueprint to this stack."""
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+    old = next(a for a, n in account.names.items() if n == "IDP1-Old-b2b2")
+    account.projects[(world["p1"], "LIVE")].remove(old)
+
+    svc._record_orphaned_blueprints(f"{world['row']}v1", [old])
+
+    row = world["tables"]["IDP1"].get_item(Key={"Configuration": f"{world['row']}v1"})[
+        "Item"
+    ]
+    assert row["OrphanedBlueprintArns"] == {old}
+    assert svc.cleanup_orphaned_blueprints("v1")["deleted_count"] == 1
+    assert account.deleted == ["IDP1-Old-b2b2"]
+
+
+def test_a_row_recording_another_project_records_nothing(world, monkeypatch):
+    account = world["account"]
+    svc = _service("IDP1", f"{world['project_prefix']}linked", account, monkeypatch)
+
+    svc._record_orphaned_blueprints(f"{world['row']}v1", ["arn:bp/x"])
+
+    row = world["tables"]["IDP1"].get_item(Key={"Configuration": f"{world['row']}v1"})[
+        "Item"
+    ]
+    assert "OrphanedBlueprintArns" not in row
+
+
+def test_a_sync_delete_leaves_a_blueprint_of_a_longer_stack_name(world, monkeypatch):
+    """The sync's own delete reads the project, so it reaches another stack's
+    blueprint only when the profile links a project that associates one, and
+    `IDP1` alone must not match `IDP10-`."""
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+    foreign = account.blueprint("IDP10-Linked-g8g8")
+
+    failed = svc._synchronize_deletes(
+        [{"blueprintArn": foreign, "blueprintName": "IDP10-Linked-g8g8"}], []
+    )
+
+    assert failed == []
+    assert account.deleted == []
+
+
+# ---------------------------------------------------------------- the service calls
+
+
+def test_the_bda_association_read_covers_every_stage(monkeypatch):
+    """Validated against the real service model by botocore's Stubber."""
+    from botocore.stub import Stubber
+
+    from idp_common.blueprints.bda_backend import BDABlueprintCreator
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    creator = BDABlueprintCreator(region=REGION)
+    own = f"arn:aws:bedrock:{REGION}:{ACCOUNT}:data-automation-project/own"
+    other = f"arn:aws:bedrock:{REGION}:{ACCOUNT}:data-automation-project/other"
+    bp = f"arn:aws:bedrock:{REGION}:{ACCOUNT}:blueprint/"
+    stub = Stubber(creator.bedrock_client)
+    stub.add_response(
+        "list_data_automation_projects",
+        {
+            "projects": [
+                {
+                    "projectArn": own,
+                    "projectStage": "LIVE",
+                    "creationTime": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "projectArn": own,
+                    "projectStage": "DEVELOPMENT",
+                    "creationTime": "2026-12-24T00:00:00Z",
+                },
+                {
+                    "projectArn": other,
+                    "projectStage": "LIVE",
+                    "creationTime": "2026-12-24T00:00:00Z",
+                },
+            ]
+        },
+        {"projectStageFilter": "ALL"},
+    )
+    for stage, arn, used in (("DEVELOPMENT", own, "dev"), ("LIVE", other, "other")):
+        stub.add_response(
+            "get_data_automation_project",
+            {
+                "project": {
+                    "projectArn": arn,
+                    "projectName": "p",
+                    "projectStage": stage,
+                    "creationTime": "2026-12-24T00:00:00Z",
+                    "lastModifiedTime": "2026-12-24T00:00:00Z",
+                    "status": "COMPLETED",
+                    "standardOutputConfiguration": {},
+                    "customOutputConfiguration": {
+                        "blueprints": [{"blueprintArn": f"{bp}{used}"}]
+                    },
+                }
+            },
+            {"projectArn": arn, "projectStage": stage},
+        )
+    with stub:
+        found = creator.blueprints_associated_by_projects(except_live_of=own)
+    stub.assert_no_pending_responses()
+    assert found == {f"{bp}dev", f"{bp}other"}
+
+
+def test_the_textract_insights_association_read(monkeypatch):
+    """Validated against the real service model by botocore's Stubber."""
+    from botocore.stub import Stubber
+
+    from idp_common.blueprints.textract_insights import (
+        TextractInsightsBlueprintCreator,
+    )
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    creator = TextractInsightsBlueprintCreator(region=REGION)
+    own = f"arn:aws:textract:{REGION}:{ACCOUNT}:project/own"
+    other = f"arn:aws:textract:{REGION}:{ACCOUNT}:project/other"
+    used = f"arn:aws:textract:{REGION}:{ACCOUNT}:blueprint/used"
+    when = "2026-12-24T00:00:00Z"
+    stub = Stubber(creator.client)
+    stub.add_response(
+        "list_projects",
+        {
+            "Projects": [
+                {"ProjectArn": own, "CreationTime": when},
+                {"ProjectArn": other, "CreationTime": when},
+            ]
+        },
+        {"MaxResults": 100},
+    )
+    stub.add_response(
+        "get_project",
+        {
+            "ProjectArn": other,
+            "ProjectName": "p",
+            "Status": "ACTIVE",
+            "CreationTime": when,
+            "LastModifiedTime": when,
+            "CustomConfiguration": {"Blueprints": [{"BlueprintArn": used}]},
+        },
+        {"ProjectArn": other},
+    )
+    with stub:
+        found = creator.blueprints_associated_by_projects(except_live_of=own)
+    stub.assert_no_pending_responses()
+    assert found == {used}

@@ -131,6 +131,9 @@ class TestTheCleanupBranchExists:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -272,6 +275,9 @@ class TestTheCountsAreReportedAsBlueprints:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -354,7 +360,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
 
         def _delete(arn, _version):
             deleted.append(arn)
@@ -375,6 +389,9 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.list_config_versions.return_value = [
             {"versionName": existing_profile, "isActive": active}
         ]
@@ -524,7 +541,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
         deleted: list = []
         creator.delete_blueprint.side_effect = lambda arn, _v: (
             deleted.append(arn) or True
@@ -532,6 +557,9 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.get_configuration.return_value = empty
 
         from idp_common.blueprints.service import BlueprintService

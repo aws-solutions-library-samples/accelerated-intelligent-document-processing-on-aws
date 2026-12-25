@@ -31,8 +31,8 @@ from idp_sdk.models import (
 if TYPE_CHECKING:
     # Type-only. `idp_common` is imported lazily inside every method that needs it —
     # the CLI pays that import cost per command — so this must not become a runtime
-    # import. It is here so the ONE call that decides whether an account-wide
-    # destructive operation proceeds is checkable: with `manager` inferred as Unknown,
+    # import. It is here so the ONE call that decides whether a destructive
+    # blueprint cleanup proceeds is checkable: with `manager` inferred as Unknown,
     # a wrong argument shape at that call site produced a `TypeError` the outer
     # handler turned into `success=False`, i.e. a false refusal of *every* cleanup,
     # and both the suite and basedpyright were silent.
@@ -1623,9 +1623,9 @@ class ConfigOperation:
 
         Returns a failing ``ConfigSyncBdaResult`` to return, or ``None`` to proceed.
 
-        The cleanup's only safety mechanism is the class list it reads from the named
-        profile: every blueprint carrying the stack's name prefix that no class
-        accounts for is deleted, account-wide. `cleanup_orphaned_blueprints` turns a
+        The cleanup's main safety mechanism is the class list it reads from the named
+        profile: every blueprint the stack owns that no class accounts for, and no
+        other project uses, is deleted. `cleanup_orphaned_blueprints` turns a
         `get_configuration` that answers `None` into `current_classes = []` and then
         deletes everything, reporting `success=True` with a deletion count — an
         answer no caller can tell apart from a correct one.
