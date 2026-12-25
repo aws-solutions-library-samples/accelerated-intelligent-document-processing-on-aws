@@ -98,8 +98,9 @@
 #                  `listDocuments` in the same module. S4 FAILs (rather than
 #                  passing quietly) when the entry point cannot be determined and
 #                  the file serves more than one declared op.
-#   ownership:     true  -> ANY-auth op further scoped to caller's own records
-#                  (chat sessions, agent jobs).
+#   ownership:     true  -> op further scoped to caller's own records (chat
+#                  sessions, agent jobs), whether its policy is ANY-auth or a
+#                  group list (discovery jobs, fine-tuning job deletes).
 #   schema_groups: set only when the code INTENTIONALLY enforces different
 #                  groups than the schema.graphql directive (documented drift).
 #   conditional:   circuit_breaker | feature_platform | mcp | workflows — op is only routable
@@ -2194,7 +2195,8 @@ operations:
       Deletes the job and its custom model deployment. An Admin deletes any job; an
       Author only a job whose createdBy is their verified Cognito sub, which
       createFinetuningJob records. A job that records no starter is an Admin's to
-      delete, and a job the caller may not delete is answered as not found.
+      delete, and anyone else is refused with a 403 (every signed-in user can list
+      the jobs, so the refusal says why rather than reporting the job missing).
   listFinetuningJobs:
     groups: ANY
     kind: read

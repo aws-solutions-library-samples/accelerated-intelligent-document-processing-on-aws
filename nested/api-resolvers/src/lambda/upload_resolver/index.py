@@ -1215,9 +1215,11 @@ def _handle_upload_sample_document(event):
                 revision_cache=revision_cache,
             )
             assert_named_configuration_exists(version, revision, exists_cache)
-            assert_revision_may_run(event, version, revision)
             assert_replaceable_document(event, target_key)
             targets.append((source_key, target_key))
+        # Once for the request (it depends on the caller, the profile and the
+        # revision only), after the per-file checks and before any file is copied.
+        assert_revision_may_run(event, version, revision)
 
         object_keys = []
         for source_key, target_key in targets:

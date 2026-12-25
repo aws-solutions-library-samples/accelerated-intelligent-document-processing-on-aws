@@ -583,12 +583,12 @@ def start_finetuning_job(
     return _format_job_for_graphql(job_item)
 
 
-def _job_not_found(job_id: str) -> ValueError:
-    """The answer for a missing job, and for one the caller may not delete.
-
-    One message for both, so a refusal does not say whether the job exists.
-    """
-    return ValueError(f"Job not found: {job_id}")
+#: The refusal for deleting a job the caller did not start. Every signed-in user
+#: can list the jobs, so the refusal says why rather than reporting the job missing.
+DELETE_NOT_STARTER_REFUSAL = (
+    "Unauthorized: only an Admin or the user who started a fine-tuning job can "
+    "delete it"
+)
 
 
 def delete_finetuning_job(
@@ -598,8 +598,8 @@ def delete_finetuning_job(
 
     An Admin deletes any job. Anyone else deletes only a job whose ``createdBy``
     is their own verified Cognito ``sub``; a job that records no starter (one
-    started before the starter was recorded) is an Admin's to delete. A job the
-    caller may not delete is answered as not found.
+    started before the starter was recorded) is an Admin's to delete. Another
+    caller is refused with ``DELETE_NOT_STARTER_REFUSAL`` (403).
     """
     if not job_id:
         raise ValueError("jobId is required")
@@ -612,12 +612,12 @@ def delete_finetuning_job(
     )
     item = response.get("Item")
     if not item:
-        raise _job_not_found(job_id)
+        raise ValueError(f"Job not found: {job_id}")
     if not caller_is_admin and (
         not caller_sub or item.get("createdBy") != caller_sub
     ):
         logger.warning("Denied deleteFinetuningJob: the caller did not start the job")
-        raise _job_not_found(job_id)
+        raise PermissionError(DELETE_NOT_STARTER_REFUSAL)
 
     status = item.get("status", "")
 

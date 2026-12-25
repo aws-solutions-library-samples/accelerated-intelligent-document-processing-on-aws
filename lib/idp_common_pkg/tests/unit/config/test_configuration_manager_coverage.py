@@ -1390,6 +1390,14 @@ class TestProfilesForBdaProject:
         manager, _ = self._seed(monkeypatch)
         assert manager.profiles_for_bda_project(ARN) == []
 
+    def test_a_deleted_profile_the_project_was_created_for_is_not_named(
+        self, monkeypatch
+    ):
+        """Its project row outlives it, and would otherwise refuse every Author."""
+        manager, table = self._seed(monkeypatch)
+        table.put_item(Item={"Configuration": "BdaProject#gone", "ProjectArn": ARN})
+        assert manager.profiles_for_bda_project(ARN) == []
+
     def test_an_empty_arn_reads_nothing(self):
         mock_table = Mock()
         manager = _mock_table_manager(mock_table)

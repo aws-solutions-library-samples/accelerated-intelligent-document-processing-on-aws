@@ -238,7 +238,9 @@ dropdown whose only entry is "Current" is noise rather than a choice.
 
 Uploading or reprocessing under a revision other than the current one is allowed to
 the users who could restore that revision: an Author for a profile they can edit, and
-only an Admin for `default` or a stack-managed profile. Test Executions and draft
+only an Admin for `default` or a stack-managed profile, and the Upload Documents
+and Reprocess Document pickers offer anyone else only the current configuration of
+those profiles. Test Executions and draft
 labels can pin any revision of a profile you can use, because their results stay in
 Test Studio. See [Running a chosen revision](rbac.md#running-a-chosen-revision).
 

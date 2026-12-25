@@ -2603,7 +2603,8 @@ class ConfigurationManager:
         A profile is associated when its head records ``arn`` as its
         ``BdaProjectArn``, or when this deployment created the project for it (its
         ``BdaProject#<profile>`` or ``TextractInsightsProject#<profile>`` row
-        names ``arn``), whether or not it still links it. Sorted, without
+        names ``arn``), whether or not it still links it, as long as the profile still
+        exists: that row outlives a deleted profile. Sorted, without
         duplicates. Every read is consistent and a failed read raises, so "cannot
         tell" never reads as "no profile".
         """
@@ -2626,19 +2627,34 @@ class ConfigurationManager:
             "ProjectionExpression": "Configuration",
             "ConsistentRead": True,
         }
-        profiles = set()
+        linked = set()
+        created_for = set()
         while True:
             response = self.table.scan(**scan_kwargs)
             for item in response.get("Items", []):
                 key = str(item.get("Configuration") or "")
-                for prefix in (head_prefix, *created_prefixes):
+                if key.startswith(head_prefix) and len(key) > len(head_prefix):
+                    linked.add(key[len(head_prefix) :])
+                    continue
+                for prefix in created_prefixes:
                     if key.startswith(prefix) and len(key) > len(prefix):
-                        profiles.add(key[len(prefix) :])
+                        created_for.add(key[len(prefix) :])
                         break
             last_key = response.get("LastEvaluatedKey")
             if not last_key:
-                return sorted(profiles)
+                break
             scan_kwargs["ExclusiveStartKey"] = last_key
+        # A project-created row outlives a deleted profile, so only a profile that
+        # still exists is associated through one.
+        for profile in sorted(created_for - linked):
+            head = self.table.get_item(
+                Key={"Configuration": f"{head_prefix}{profile}"},
+                ProjectionExpression="Configuration",
+                ConsistentRead=True,
+            ).get("Item")
+            if head:
+                linked.add(profile)
+        return sorted(linked)
 
     def set_bda_project_arn(
         self, version: str, arn: str, sync_status: str = "synced"

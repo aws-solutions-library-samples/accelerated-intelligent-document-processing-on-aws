@@ -4,8 +4,9 @@
 
 A job records the verified Cognito ``sub`` of whoever started it. Deleting a job
 also deletes its custom model deployment, so an Author deletes only a job they
-started, and a job that records no starter is an Admin's to delete. A job the
-caller may not delete is answered as not found, as a missing one is.
+started, and a job that records no starter is an Admin's to delete. Anyone
+else is refused with a 403 that says why, since every signed-in user can list
+the jobs; a missing job is not found.
 """
 
 import importlib.util
@@ -103,18 +104,25 @@ def _delete(job_id, **kwargs):
     )
 
 
-@pytest.mark.parametrize("job_id", ["theirs", "unstamped", "never-existed"])
+@pytest.mark.parametrize("job_id", ["theirs", "unstamped"])
 def test_an_author_cannot_delete_a_job_they_did_not_start(table, job_id):
     before = dict(table.rows)
-    with pytest.raises(ValueError, match=f"Job not found: {job_id}"):
+    with pytest.raises(PermissionError) as excinfo:
         _delete(job_id)
+    assert str(excinfo.value) == index.DELETE_NOT_STARTER_REFUSAL
     assert table.rows == before
     assert table.deleted == []
     table.bedrock.delete_custom_model_deployment.assert_not_called()
 
 
+def test_a_missing_job_is_not_found(table):
+    with pytest.raises(ValueError, match="Job not found: never-existed"):
+        _delete("never-existed")
+    assert table.deleted == []
+
+
 def test_an_author_with_no_sub_claim_deletes_nothing(table):
-    with pytest.raises(ValueError, match="Job not found"):
+    with pytest.raises(PermissionError):
         _delete("mine", sub="")
     assert table.deleted == []
 
