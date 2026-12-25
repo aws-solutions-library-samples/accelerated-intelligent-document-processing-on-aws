@@ -3098,6 +3098,7 @@ export type QuerySearchCasesArgs = {
 
 export type QuerySubmitAgentQueryArgs = {
   agentIds: Array<Scalars['String']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   query: Scalars['String']['input'];
 };
 
@@ -5676,6 +5677,7 @@ export type RevealProtectedValuesQuery = { revealProtectedValues?: string | null
 export type SubmitAgentQueryQueryVariables = Exact<{
   query: Scalars['String']['input'];
   agentIds: Array<Scalars['String']['input']> | Scalars['String']['input'];
+  locale?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 

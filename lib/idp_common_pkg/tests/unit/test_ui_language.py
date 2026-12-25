@@ -155,3 +155,32 @@ def test_a_malformed_label_entry_is_left_out(monkeypatch):
     text = ui_language.language_instruction("fr-CA")
     assert '- "Upload": "Téléverser"' in text
     assert text.count('- "Upload"') == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "en", "en-XA", "fr-ca", "fr", "fr-CA\n", "x" * 5000, 123, ["fr-CA"]],
+)
+def test_the_tool_agent_block_is_empty_for_anything_else(value):
+    assert ui_language.tool_agent_language_instruction(value) == ""
+
+
+@pytest.mark.parametrize("locale", ["fr-CA", "ko"])
+def test_the_tool_agent_block_moves_only_the_text_the_user_reads(locale):
+    text = ui_language.tool_agent_language_instruction(locale)
+    assert text.startswith("\n# Language\n")
+    assert f"({locale})" in text
+    # What a tool receives and what a result format defines stay as in English.
+    for kept in (
+        "every argument you pass them",
+        "SQL queries",
+        "Python code",
+        '"responseType"',
+        "log lines and error messages",
+        "with only the letters a-z, digits and underscores",
+    ):
+        assert kept in text
+    # A configured prompt (the Error Analyzer's) may ask for another language.
+    assert "unless the instructions above or the user ask" in text
+    # No screen labels: these agents do not direct the user around the UI.
+    assert "labels below" not in text

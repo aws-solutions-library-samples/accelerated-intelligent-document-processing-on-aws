@@ -105,12 +105,10 @@ def test_orchestrator_in_korean_answers_in_korean(monkeypatch):
     assert '"Agent Chat": "에이전트 채팅"' in korean["system_prompt"]
 
 
-def test_the_language_is_not_forwarded_to_sub_agents(monkeypatch):
-    # The orchestrator writes every reply, so it alone is told the language; a
-    # sub-agent creator does not take the argument.
+def _sub_agent_kwargs(monkeypatch, **kwargs):
     import asyncio
 
-    captured, created = _orchestrator(monkeypatch, ui_locale="fr-CA")
+    captured, created = _orchestrator(monkeypatch, **kwargs)
     tool = captured["tools"][0]
 
     async def run():
@@ -118,4 +116,108 @@ def test_the_language_is_not_forwarded_to_sub_agents(monkeypatch):
             pass
 
     asyncio.run(run())
-    assert created and all("ui_locale" not in kwargs for kwargs in created)
+    assert created
+    return created
+
+
+@pytest.mark.parametrize("ui_locale", ["fr-CA", "ko"])
+def test_a_translated_language_is_forwarded_to_sub_agents(monkeypatch, ui_locale):
+    # So the text a sub-agent streams into the tool-activity block is in it too.
+    created = _sub_agent_kwargs(monkeypatch, ui_locale=ui_locale)
+    assert all(kwargs["ui_locale"] == ui_locale for kwargs in created)
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"ui_locale": None}, {"ui_locale": "en"}, {"ui_locale": "fr-ca"}]
+)
+def test_english_sub_agents_are_built_as_before(monkeypatch, kwargs):
+    created = _sub_agent_kwargs(monkeypatch, **kwargs)
+    assert all("ui_locale" not in sub for sub in created)
+
+
+def _analytics_prompt(**kwargs) -> str:
+    from idp_common.agents.analytics.agent import create_analytics_agent
+
+    with (
+        patch(
+            "idp_common.agents.analytics.config.load_python_plot_generation_examples",
+            return_value="",
+        ),
+        patch(
+            "idp_common.agents.common.config.load_result_format_description",
+            return_value="",
+        ),
+        patch("idp_common.agents.analytics.agent.strands.Agent") as agent,
+    ):
+        create_analytics_agent(
+            {
+                "aws_region": "us-east-1",
+                "athena_database": "db",
+                "athena_output_location": "s3://b/r/",
+            },
+            MagicMock(),
+            **kwargs,
+        )
+    return agent.call_args.kwargs["system_prompt"]
+
+
+def _error_analyzer_prompt(**kwargs) -> str:
+    from idp_common.agents.error_analyzer import agent as error_analyzer
+    from idp_common.config.models import IDPConfig
+
+    with (
+        patch.object(error_analyzer, "get_config", return_value=IDPConfig()),
+        patch.object(error_analyzer, "get_error_analyzer_model_id", return_value="m"),
+        patch.object(
+            error_analyzer, "create_strands_bedrock_model", return_value=MagicMock()
+        ),
+        patch.object(error_analyzer.strands, "Agent") as agent,
+    ):
+        error_analyzer.create_error_analyzer_agent(session=MagicMock(), **kwargs)
+    return agent.call_args.kwargs["system_prompt"]
+
+
+# A programmatic caller (the idp-monitor extension, the SDK) passes no ui_locale.
+_ENGLISH_CALLS = [
+    {},
+    {"ui_locale": None},
+    {"ui_locale": "en"},
+    {"ui_locale": "fr-ca"},
+    {"ui_locale": "<b>"},
+]
+
+
+@pytest.mark.parametrize("kwargs", _ENGLISH_CALLS)
+def test_analytics_prompt_is_unchanged_for_english_and_unknown_values(kwargs):
+    english = _analytics_prompt()
+    assert _analytics_prompt(**kwargs) == english
+    assert "# Language" not in english
+
+
+@pytest.mark.parametrize("locale", ["fr-CA", "ko"])
+def test_analytics_in_a_translated_language_adds_the_tool_agent_block(locale):
+    from idp_common.ui_language import tool_agent_language_instruction
+
+    assert _analytics_prompt(ui_locale=locale) == (
+        _analytics_prompt() + tool_agent_language_instruction(locale)
+    )
+
+
+@pytest.mark.parametrize("kwargs", _ENGLISH_CALLS)
+def test_error_analyzer_prompt_is_the_configured_one_for_english_and_unknown_values(
+    kwargs,
+):
+    from idp_common.config.models import IDPConfig
+
+    configured = IDPConfig().agents.error_analyzer.system_prompt
+    assert _error_analyzer_prompt(**kwargs) == configured
+
+
+def test_error_analyzer_in_french_adds_the_tool_agent_block():
+    from idp_common.config.models import IDPConfig
+    from idp_common.ui_language import tool_agent_language_instruction
+
+    configured = IDPConfig().agents.error_analyzer.system_prompt
+    assert _error_analyzer_prompt(ui_locale="fr-CA") == (
+        configured + tool_agent_language_instruction("fr-CA")
+    )
