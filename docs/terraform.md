@@ -1544,6 +1544,13 @@ description names no longer exists (`aws lambda get-function --function-name <na
 answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
 same type and status for a short time, which is why the wait matters.
 
+A deployment migrated in place from `genai-idp-terraform` with a private network that
+keeps the old deployment's subnets and security group, as the migration guide's
+procedure does, uses interfaces that upstream's functions created. They carry
+upstream's function names, so the stack-name filter above does not find them; see
+[Network interfaces the new deployment shares with the old
+one](./terraform-migration.md#network-interfaces-the-new-deployment-shares-with-the-old-one).
+
 ## Upgrading
 
 To upgrade, point the module at the new release's URL and apply:
