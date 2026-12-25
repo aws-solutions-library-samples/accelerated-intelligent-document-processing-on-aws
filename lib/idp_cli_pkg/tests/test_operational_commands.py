@@ -982,6 +982,28 @@ class TestRemoveDeletedStackResourcesReporting:
         )
         return client
 
+    def test_a_warning_is_listed_and_does_not_fail_the_command(self):
+        """What the network interface sweep could not resolve is a warning: it is
+        listed under its resource type, and the command still exits 0."""
+        client = self._client(
+            results={
+                "lambda_network_interfaces": {
+                    "deleted": ["eni-1 (stack: IDP-Gone, us-west-2)"],
+                    "skipped": [],
+                    "errors": [],
+                    "warnings": ["IDP-Gone (us-west-2): functions of arn:x not read"],
+                }
+            }
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(cli, ["remove-deleted-stack-resources"])
+
+        assert result.exit_code == 0
+        assert "LAMBDA NETWORK INTERFACES" in result.output
+        assert "Warnings (1):" in result.output
+        assert "functions of arn:x not read" in result.output
+
     def test_the_flags_and_the_region_list_reach_the_sdk(self):
         """Four values decide what the sweep does; none may be dropped in passing."""
         client = self._client()

@@ -830,3 +830,49 @@ def test_the_upgrade_drivers_destroy_stops_crawlers_first(tmp_path, monkeypatch)
     monkeypatch.setattr(run, "idp_cli", lambda *a, **k: order.append("delete"))
     run.phase_destroy()
     assert order == [("stop", "tfup1", state), "delete"]
+
+
+#: Each teardown role and the Resource its ec2:DeleteNetworkInterface may name.
+ENI_SWEEP_ROLES = [
+    ("govcloud-runner.yml", "RunnerRole"),
+]
+
+
+@pytest.mark.parametrize(("template_name", "role"), ENI_SWEEP_ROLES)
+def test_the_govcloud_teardown_role_may_sweep_lambda_interfaces(template_name, role):
+    """The teardown's Lambda network interface sweep lists the interfaces named for
+    the stack's functions and deletes the detached ones. Without both grants it
+    only warned in GovCloud. The delete is bounded to network interfaces of this
+    account and Region, with partition-safe ARNs."""
+    statements = [
+        s
+        for s in _statements_for_role(load_template(CFN_DIR / template_name), role)
+        if s.get("Effect") == "Allow"
+    ]
+
+    def _granting(action):
+        return [
+            s
+            for s in statements
+            if action.lower() in {a.lower() for a in _as_list(s.get("Action"))}
+        ]
+
+    describe = _granting("ec2:DescribeNetworkInterfaces")
+    assert describe, f"{role} does not grant ec2:DescribeNetworkInterfaces"
+    assert all(
+        (s.get("Condition") or {}).get("StringEquals", {}).get("aws:RequestedRegion")
+        for s in describe
+    ), "ec2:DescribeNetworkInterfaces is not bounded to the Region"
+
+    delete = _granting("ec2:DeleteNetworkInterface")
+    assert delete, f"{role} does not grant ec2:DeleteNetworkInterface"
+    for s in delete:
+        resources = [
+            r if isinstance(r, str) else str(r.get("Fn::Sub"))
+            for r in _as_list(s.get("Resource"))
+        ]
+        assert resources == [
+            "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}"
+            ":network-interface/*"
+        ], resources
+        assert len(_as_list(s.get("Action"))) == 1, "keep the delete on its own"

@@ -3219,6 +3219,7 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - CloudWatch Logs resource policy entries
 - S3 buckets (automatically emptied before deletion)
 - DynamoDB tables (PITR disabled before deletion)
+- Lambda network interfaces a stack deployed with `DeployInVPC=true` left in its VPC. Only an `available` interface is deleted, only when its description names exactly a function the deleted stack or one of its nested stacks held (read from CloudFormation by the stack's id, including functions an earlier update replaced), and only when that function no longer exists. An interface is never detached or selected by a name prefix, and one still attached is listed under **Skipped**. What cannot be resolved, such as a stack whose functions could not be read or an orphaned interface no deleted IDP stack names, is listed under **Warnings**, which do not make the command exit 1. See [Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete)
 
 > **Note:** This command targets resources that remain in AWS after IDP stacks have already been deleted. These are typically resources with RetainOnDelete policies or non-empty S3 buckets that CloudFormation couldn't delete. All resources are identified by their naming pattern and verified against the deleted stack registry before deletion.
 
@@ -3229,7 +3230,7 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - `--yes`, `-y`: Auto-approve all deletions (skip confirmations)
 - `--check-stack-regions`: Comma-separated regions to check for stacks (default: `us-east-1,us-west-2,eu-central-1`). Pass `ca-central-1` explicitly to sweep a Canada deployment
 
-**Permissions:** besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1.
+**Permissions:** besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1. The network interface cleanup needs `ec2:DescribeNetworkInterfaces`, `ec2:DeleteNetworkInterface`, `lambda:GetFunction`, `cloudformation:ListStackResources` and `cloudformation:DescribeStackEvents` in each scanned Region.
 
 **Examples:**
 

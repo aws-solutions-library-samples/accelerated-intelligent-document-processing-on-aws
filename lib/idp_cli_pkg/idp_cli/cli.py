@@ -5988,7 +5988,10 @@ def remove_residual_resources_from_deleted_stacks(
     PERMISSIONS:
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
-    enabled region.
+    enabled region. The network interface cleanup needs
+    ec2:DescribeNetworkInterfaces, ec2:DeleteNetworkInterface,
+    lambda:GetFunction, cloudformation:ListStackResources and
+    cloudformation:DescribeStackEvents.
 
     SAFETY FEATURES:
     - Multi-region stack discovery (customizable with --check-stack-regions)
@@ -6005,6 +6008,12 @@ def remove_residual_resources_from_deleted_stacks(
     - AppSync APIs
     - IAM policies
     - CloudWatch Logs resource policy entries
+    - S3 buckets and DynamoDB tables
+    - Lambda network interfaces left in the VPC by a stack deployed with
+      DeployInVPC=true: only an available interface whose description names
+      exactly a function the deleted stack (or a nested stack) held, read from
+      CloudFormation, and whose function no longer exists. Never detached.
+      What cannot be resolved is listed under Warnings
 
     CLOUDFRONT TWO-PHASE CLEANUP:
     CloudFront requires distributions to be disabled before deletion:
@@ -6092,9 +6101,25 @@ def remove_residual_resources_from_deleted_stacks(
                 for item in result["skipped"]:
                     console.print(f"    - {escape(str(item))}")
 
+            # What could not be resolved, such as a deleted stack whose
+            # functions could not be read. Reported, and not a failure.
+            if result.get("warnings"):
+                console.print(
+                    f"  [yellow]Warnings ({len(result['warnings'])}):[/yellow]"
+                )
+                for item in result["warnings"]:
+                    console.print(f"    - {escape(str(item))}")
+
             if not any(
                 result.get(key)
-                for key in ["deleted", "disabled", "updated", "errors", "skipped"]
+                for key in [
+                    "deleted",
+                    "disabled",
+                    "updated",
+                    "errors",
+                    "skipped",
+                    "warnings",
+                ]
             ):
                 console.print("  No resources found")
 

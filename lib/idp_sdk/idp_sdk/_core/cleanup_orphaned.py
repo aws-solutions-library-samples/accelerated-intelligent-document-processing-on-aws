@@ -80,6 +80,12 @@ class OrphanedResourceCleanup:
         # Stack caches populated by discover_idp_stacks()
         self._active_stacks: Dict[str, Dict] = {}  # stack_name -> {id, region, status}
         self._deleted_stacks: Dict[str, Dict] = {}  # stack_name -> {id, region, status}
+        # Every deleted instance of an IDP stack, not only the last one listed per
+        # name: a name deleted and redeployed several times has one id per
+        # deployment, and each may have left network interfaces behind. Each is
+        # {name, id, region, deleted}; cleanup_lambda_enis uses only those whose
+        # name _deleted_stacks still holds, so an active name stays protected.
+        self._deleted_stack_instances: List[Dict] = []
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
         # _still_present_elsewhere.
@@ -177,6 +183,14 @@ class OrphanedResourceCleanup:
                             }
 
                             if stack_status == "DELETE_COMPLETE":
+                                self._deleted_stack_instances.append(
+                                    {
+                                        "name": stack_name,
+                                        "id": stack_id,
+                                        "region": region,
+                                        "deleted": stack_summary.get("DeletionTime"),
+                                    }
+                                )
                                 # Only add to deleted if not already in active
                                 # (CloudFormation can have same-named stacks with different IDs)
                                 stack_name_upper = stack_name.upper()
@@ -1330,6 +1344,182 @@ class OrphanedResourceCleanup:
 
         return results
 
+    def cleanup_lambda_enis(
+        self, dry_run: bool = False, auto_approve: bool = False
+    ) -> Dict:
+        """Delete the Lambda network interfaces deleted IDP stacks left behind.
+
+        A stack whose functions were in a VPC (``DeployInVPC=true``) can leave
+        Lambda's shared network interfaces behind when it is deleted without
+        ``idp-cli delete --wait`` (from the console, or before that command
+        removed them): Lambda releases an interface with the role of the function
+        that created it, and that role went with the stack (#3071). The interface
+        is then ``available`` and nothing removes it.
+
+        The rule is the one ``idp-cli delete`` applies (``lambda_enis``): an
+        interface is deleted only when its description names exactly a function
+        one of the deleted stacks, or its nested stacks, held, read from
+        CloudFormation by the stack's id (its resources, and its events for the
+        functions an earlier update replaced), and only while it is
+        ``available``. It is never detached and never selected by a name prefix,
+        and an interface whose function still exists is left to Lambda. A Region
+        is read only if it has an available Lambda interface whose function is
+        gone, and stacks are read newest first until every such interface is
+        attributed.
+
+        Results are ``deleted``, ``skipped`` (attached, the function still
+        exists, or declined), ``errors`` and ``warnings``: what could not be
+        resolved (a stack whose functions could not be read, or an interface no
+        deleted IDP stack CloudFormation still answers for names). Warnings do
+        not make the command fail.
+        """
+        from idp_sdk._core import lambda_enis
+
+        results: Dict[str, List[str]] = {
+            "deleted": [],
+            "skipped": [],
+            "errors": [],
+            "warnings": [],
+        }
+        deleted_names = {name.upper() for name in self._deleted_stacks}
+        by_region: Dict[str, List[Dict]] = {}
+        for instance in self._deleted_stack_instances:
+            if instance["name"].upper() in deleted_names:
+                by_region.setdefault(instance["region"], []).append(instance)
+
+        for region in sorted(by_region):
+            try:
+                ec2 = self.session.client("ec2", region_name=region)
+                interfaces = lambda_enis.lambda_interfaces(ec2)
+            except Exception as e:
+                results["errors"].append(
+                    f"Failed to list Lambda network interfaces in {region}: {e}"
+                )
+                continue
+            candidates = [
+                (function, eni)
+                for function, eni in interfaces
+                if eni.get("Status") == "available"
+            ]
+            attached = [
+                (function, eni)
+                for function, eni in interfaces
+                if eni.get("Status") != "available"
+            ]
+            if not candidates:
+                continue
+
+            # Leave an interface whose function still exists to Lambda, which
+            # releases it with that function's own role.
+            lam = self.session.client("lambda", region_name=region)
+            gone: List[Tuple[str, Dict]] = []
+            exists: Dict[str, str] = {}
+            for function, eni in candidates:
+                if function not in exists:
+                    try:
+                        lam.get_function(FunctionName=function)
+                        exists[function] = "exists"
+                    except Exception as e:
+                        exists[function] = (
+                            "gone"
+                            if "ResourceNotFoundException" in str(e)
+                            or "Function not found" in str(e)
+                            else f"unknown: {e}"
+                        )
+                verdict = exists[function]
+                if verdict == "gone":
+                    gone.append((function, eni))
+                elif verdict != "exists":
+                    results["warnings"].append(
+                        f"{eni.get('NetworkInterfaceId')} in {region} names "
+                        f"{function}, which could not be checked ({verdict[9:]}), "
+                        "so it was left"
+                    )
+            if not gone:
+                continue
+
+            # Read the deleted stacks newest first, until every interface whose
+            # function is gone is attributed to one of them.
+            cfn = self._get_cfn_client(region)
+            instances = sorted(
+                by_region[region],
+                key=lambda i: str(i.get("deleted") or ""),
+                reverse=True,
+            )
+            wanted = {function for function, _ in gone} | {
+                function for function, _ in attached
+            }
+            owner: Dict[str, Dict] = {}
+            seen: set = set()
+            for instance in instances:
+                if not {f for f, _ in gone} - set(owner):
+                    break
+                functions, findings = lambda_enis.stack_functions(
+                    cfn, instance["id"], seen=seen
+                )
+                for finding in findings:
+                    results["warnings"].append(
+                        f"{instance['name']} ({region}): {finding}"
+                    )
+                for function in functions:
+                    if function in wanted and function not in owner:
+                        owner[function] = instance
+
+            deletable: List[Tuple] = []
+            unattributed: List[str] = []
+            for function, eni in gone:
+                eni_id = eni.get("NetworkInterfaceId") or ""
+                instance = owner.get(function)
+                if instance is None:
+                    unattributed.append(eni_id)
+                    continue
+                stack_info = {
+                    "id": instance["id"],
+                    "region": region,
+                    "status": "DELETE_COMPLETE",
+                }
+                deletable.append((eni_id, instance["name"], stack_info))
+            for function, eni in attached:
+                instance = owner.get(function)
+                if instance is not None:
+                    results["skipped"].append(
+                        f"{eni.get('NetworkInterfaceId')} (stack: {instance['name']} "
+                        "- still attached: another deployment's functions on the "
+                        "same subnets and security groups use it)"
+                    )
+            if unattributed:
+                results["warnings"].append(
+                    f"{len(unattributed)} available Lambda network interface(s) in "
+                    f"{region} name a function that no longer exists and that no "
+                    "deleted IDP stack CloudFormation still answers for held, so "
+                    f"they were left: {', '.join(sorted(unattributed))}. See "
+                    "'Network interfaces after a delete' in "
+                    "docs/deployment-private-network.md"
+                )
+
+            def delete_eni(eni_id: str, stack_name: str, ec2=ec2) -> Tuple[bool, str]:
+                try:
+                    # EC2 refuses to delete an attached interface, so one that
+                    # became attached since it was read is refused, not forced.
+                    ec2.delete_network_interface(NetworkInterfaceId=eni_id)
+                except Exception as e:
+                    if "InvalidNetworkInterfaceID.NotFound" in str(e):
+                        return (True, f"{eni_id} (stack: {stack_name}, already gone)")
+                    return (False, f"Failed to delete network interface {eni_id}: {e}")
+                return (True, f"{eni_id} (stack: {stack_name}, {region})")
+
+            outcome = self._delete_resources_concurrently(
+                "Lambda network interface",
+                deletable,
+                delete_eni,
+                dry_run,
+                auto_approve,
+            )
+            for key in ("deleted", "skipped", "errors"):
+                results[key].extend(outcome[key])
+
+        return results
+
     def run_cleanup(
         self,
         dry_run: bool = False,
@@ -1388,6 +1578,9 @@ class OrphanedResourceCleanup:
             ),
             "s3_buckets": self.cleanup_s3_buckets(dry_run, auto_approve),
             "dynamodb_tables": self.cleanup_dynamodb_tables(dry_run, auto_approve),
+            "lambda_network_interfaces": self.cleanup_lambda_enis(
+                dry_run, auto_approve
+            ),
         }
 
         return results

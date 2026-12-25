@@ -42,6 +42,13 @@ are never touched, and an interface still attached is never forced.
 It never raises: what it cannot do is logged and returned as a finding, and the
 stack delete is not affected.
 
+For a stack already deleted some other way (from the console, without
+``--wait``, or before this existed), ``idp-cli remove-deleted-stack-resources``
+applies the same rule: ``cleanup_lambda_enis`` in ``cleanup_orphaned.py`` reads
+each deleted stack's functions with :func:`stack_functions` by the stack's id,
+which CloudFormation answers for about 90 days, and matches the Region's
+interfaces (:func:`lambda_interfaces`) against them exactly.
+
 The integration-test harness has the same sweep, with the same description
 pattern and bounds, in ``scripts/sdlc/teardown_sweeps.py`` (``sweep_lambda_enis``),
 which does not depend on this package; fix both copies together.
@@ -52,8 +59,8 @@ only the functions the stack still holds, while :func:`stack_functions` also
 reads the stacks' events for functions an earlier update replaced, so the
 harness copy alone does not find an interface named for one of those (its
 teardown runs ``idp-cli delete --wait`` first, which does). They also differ in
-how they report. This copy reports a refused delete once rather than on every
-poll, and reports every interface still attached at the deadline in the same
+how they report. Both report a refused delete once rather than on every poll.
+This copy reports every interface still attached at the deadline in the same
 warning, since it has no later sweep to hand it to; the harness can hand an
 interface Lambda is still releasing to a later sweep, and reports any other
 separately.
@@ -108,7 +115,9 @@ def _stack_events(cfn: Any, stack: str) -> List[Dict[str, Any]]:
         kwargs["NextToken"] = token
 
 
-def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
+def stack_functions(
+    cfn: Any, stack_id: str, seen: Optional[set] = None
+) -> Tuple[List[str], List[str]]:
     """The physical names of every Lambda function the stack tree has held.
 
     That is the functions it holds now and, from its events, every function an
@@ -123,12 +132,19 @@ def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
     stacks were its own. Returns ``(functions, findings)``; a stack whose
     resources or events cannot be read is a finding, and the rest of the tree is
     still read. Never raises.
+
+    ``seen`` holds the ids of stacks already read; pass the same set to several
+    calls so that a nested stack reached from one root is not read again (the
+    caller of ``remove-deleted-stack-resources`` reads every deleted stack of a
+    Region, nested ones included). A stack in it is skipped, and each stack read
+    is added to it.
     """
     functions: List[str] = []
     named = set()
     findings: List[str] = []
     pending = [stack_id]
-    seen = set()
+    if seen is None:
+        seen = set()
 
     def _add(kind: Any, physical: str) -> None:
         if not physical:
@@ -175,11 +191,14 @@ def stack_functions(cfn: Any, stack_id: str) -> Tuple[List[str], List[str]]:
     return functions, findings
 
 
-def _named_enis(ec2: Any, functions: Iterable[str]) -> List[Dict[str, Any]]:
-    """The Region's Lambda interfaces whose description names one of ``functions``
-    exactly."""
-    wanted = set(functions)
-    out = []
+def lambda_interfaces(ec2: Any) -> List[Tuple[str, Dict[str, Any]]]:
+    """Every Lambda network interface in the Region, as ``(function, interface)``.
+
+    ``function`` is the function name the description carries, read with
+    :data:`DESCRIPTION_RE`; an interface whose description does not match it is
+    left out. Raises what the EC2 call raises.
+    """
+    out: List[Tuple[str, Dict[str, Any]]] = []
     kwargs: Dict[str, Any] = {
         "Filters": [{"Name": "description", "Values": [DESCRIPTION_FILTER]}]
     }
@@ -187,12 +206,19 @@ def _named_enis(ec2: Any, functions: Iterable[str]) -> List[Dict[str, Any]]:
         page = ec2.describe_network_interfaces(**kwargs)
         for eni in page.get("NetworkInterfaces") or []:
             match = DESCRIPTION_RE.match(eni.get("Description") or "")
-            if match and match.group("function") in wanted:
-                out.append(eni)
+            if match:
+                out.append((match.group("function"), eni))
         token = page.get("NextToken")
         if not token:
             return out
         kwargs["NextToken"] = token
+
+
+def _named_enis(ec2: Any, functions: Iterable[str]) -> List[Dict[str, Any]]:
+    """The Region's Lambda interfaces whose description names one of ``functions``
+    exactly."""
+    wanted = set(functions)
+    return [eni for function, eni in lambda_interfaces(ec2) if function in wanted]
 
 
 def release_stack_enis(
