@@ -111,6 +111,7 @@ class TestListAndGet:
         assert issue["rootCause"] == "truncation"
         assert "details" not in issue
         assert issue["lowerBound"] is None
+        assert issue["extractedCount"] is None
 
     def test_a_lower_bound_issue_keeps_its_flag(self, mod):
         """A sharded section's multi-instance count is "at least N" (#772); the
@@ -134,6 +135,7 @@ class TestListAndGet:
                                 "code": "extraction_multi_instance_suspected",
                                 "message": "at least 3",
                                 "lowerBound": True,
+                                "extractedCount": 2,
                                 "details": '{"lower_bound": true}',
                             }
                         ],
@@ -144,6 +146,8 @@ class TestListAndGet:
         out = mod.handler(_event("listDocumentVersions", objectKey="k"), None)
         issue = out[0]["Sections"][0]["ProcessingIssues"][0]
         assert issue["lowerBound"] is True
+        # The popover says "2 of at least 3" from it (#753).
+        assert issue["extractedCount"] == 2
         assert "details" not in issue
 
     def test_sections_from_pre_snapshot_runs_default_to_empty_lists(self, mod):

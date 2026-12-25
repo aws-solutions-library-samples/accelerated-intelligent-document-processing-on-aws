@@ -7167,6 +7167,22 @@
     "message": "이 페이지에는 별도의 레코드 {count}개가 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
     "sourceHash": "3120f0ee6ebb6acd"
   },
+  "documents.sections.multiInstance.suspectedBodySome": {
+    "message": "이 페이지에는 별도의 {className} 레코드 {count}개가 포함된 것으로 보이지만 그중 {extracted}개만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "d1a06de4caab2c65"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeast": {
+    "message": "이 페이지에는 별도의 {className} 레코드가 {count}개 이상 포함된 것으로 보이지만 그중 {extracted}개만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "19e44778845040e1"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass": {
+    "message": "이 페이지에는 별도의 레코드가 {count}개 이상 포함된 것으로 보이지만 그중 {extracted}개만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "adc1dfb2bcba2dfa"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeNoClass": {
+    "message": "이 페이지에는 별도의 레코드 {count}개가 포함된 것으로 보이지만 그중 {extracted}개만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "ca16fda603ee3718"
+  },
   "documents.sections.multiInstance.suspectedHeader": {
     "message": "이 섹션에 누락된 레코드가 있을 수 있음",
     "sourceHash": "dfe64ffb147080fc"
