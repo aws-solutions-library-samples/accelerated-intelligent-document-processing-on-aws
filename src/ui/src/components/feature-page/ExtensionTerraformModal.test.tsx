@@ -467,7 +467,7 @@ describe('ExtensionTerraformModal when the release publishes no module', () => {
     );
 
     expect(await screen.findByText(/docs-by-status n’est pas encore offert pour les déploiements Terraform/)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(where.replace(/[.]/g, '\\.')))).toBeInTheDocument();
+    expect(document.body.textContent).toContain(where);
     expect(screen.queryByText(/is not yet available for Terraform deployments/)).not.toBeInTheDocument();
   });
 });
