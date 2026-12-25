@@ -521,6 +521,17 @@ _UNASSESSED_OMITTED_FIELD_REASON = (
 )
 
 
+#: ``confidence_reason`` for a list-row column the confidence response answered
+#: with a bare value (``"hour_ref": "TS09-20270211-HE22"``, a number, or ``null``)
+#: where a confidence object belongs. Measured on Amazon Nova Lite over 12-row batches of a key
+#: column: whole batches came back with that column echoed and the other columns
+#: scored, which read as a scored row, so no recovery rung re-asked for it.
+_UNASSESSED_VALUE_RETURNED_REASON = (
+    "Not individually assessed (the confidence response returned a bare value "
+    "for this field where a confidence object belongs)."
+)
+
+
 def _is_content_filter_block(error: BaseException) -> bool:
     """``bedrock_utils.is_content_filter_block``, imported where it is used."""
     from idp_common.utils.bedrock_utils import is_content_filter_block
@@ -584,6 +595,9 @@ def reconcile_assessment_to_data(
     A populated **non-list** field the response omitted entirely gets the same
     treatment at leaf granularity: a null-confidence placeholder mirroring its
     extracted value, so it is groundable and visible rather than absent (#1474).
+    A list-row column answered with a bare value instead of a confidence object
+    becomes a null-confidence leaf too, so the row is retried rather than read as
+    scored.
     One that already carries a leaf is left alone, null confidence included. A
     field whose extracted value is absent (``None``, blank, empty container) is
     not padded — there is nothing to be confident about.
@@ -608,14 +622,19 @@ def reconcile_assessment_to_data(
         return assessment
 
     def _expand_row_to_per_column(row_assess: Any, data_row: Any) -> Any:
-        """Normalize a per-ROW confidence into per-COLUMN leaves.
+        """Normalize a per-ROW confidence into per-COLUMN leaves, and mark a
+        column answered with a bare value unscored.
 
         Some models (esp. integrated mode) emit ONE ``{"confidence", ...}`` object
         for an entire list row. Downstream (HITL, UI, grounding) index confidence
         per sub-field, so when the data row is a dict but the assessment row is a
         single confidence leaf, fan that one score out across the row's populated
-        scalar columns (preserving the model's confidence/reason on each). Rows
-        that already carry per-column leaves, or scalar row elements, pass through.
+        scalar columns (preserving the model's confidence/reason on each). A row
+        that already carries per-column leaves passes through, except that a
+        populated scalar column answered with a bare value (the extracted value, a
+        number or ``null``) instead of a confidence object is replaced with a
+        null-confidence leaf, so the recovery rungs ask for it again. Scalar row
+        elements pass through.
         """
         if (
             isinstance(row_assess, dict)
@@ -633,6 +652,26 @@ def reconcile_assessment_to_data(
             }
             if cols:
                 return cols
+        if isinstance(row_assess, dict) and isinstance(data_row, dict):
+            # A populated scalar column answered with a bare value is no
+            # assessment of it. Left in place it reads as part of a scored row,
+            # so the row is never re-asked and the value sits where the UI and
+            # grounding expect a confidence object.
+            echoed = [
+                sub
+                for sub, sv in data_row.items()
+                if sv is not None
+                and not isinstance(sv, (dict, list))
+                and sub in row_assess
+                and not isinstance(row_assess[sub], (dict, list))
+            ]
+            if echoed:
+                row_assess = dict(row_assess)
+                for sub in echoed:
+                    row_assess[sub] = {
+                        "confidence": None,
+                        "confidence_reason": _UNASSESSED_VALUE_RETURNED_REASON,
+                    }
         return row_assess
 
     for field, data_val in extraction_results.items():
@@ -1088,6 +1127,12 @@ def _new_split_stats() -> dict[str, Any]:
         # fields riding every list batch left no room for one row under the cap.
         # None when the section was scored the ordinary way.
         "separate_scopes": None,
+        # Lists that were scored in a scope of their own instead of riding every
+        # batch of the section's longest list unsliced, because each is longer
+        # than one confidence call on its own would carry. Unsliced, such a list
+        # bypasses the per-call row ceiling that keeps Nova Lite out of its
+        # repetition loop, and every batch re-emits it.
+        "separated_lists": [],
         # List fields whose recovery was SKIPPED because the data is a list but the
         # class schema does not define them as arrays (off-schema or scalar-typed).
         # A stronger model can't fix a schema mismatch, so escalation is futile —
@@ -1243,6 +1288,9 @@ def split_stats_are_notable(stats: dict[str, Any] | None) -> bool:
         or stats.get("scalar_retry_calls")
         or stats.get("fields_recovered_by_retry")
         or stats.get("unrecoverable_fields")
+        # A section scored in separate scopes is worth reporting even when every
+        # call succeeded: it says which lists were too long to ride together.
+        or stats.get("separate_scopes")
     )
 
 
@@ -1338,6 +1386,12 @@ def merge_split_stats(
     merged["concurrent_batches"] = max(cc) if cc else None
     sc = [v for v in (a.get("separate_scopes"), b.get("separate_scopes")) if v]
     merged["separate_scopes"] = sum(sc) if sc else None
+    merged_separated: list[str] = []
+    for src in (a.get("separated_lists"), b.get("separated_lists")):
+        for fld in src or []:
+            if fld not in merged_separated:
+                merged_separated.append(fld)
+    merged["separated_lists"] = merged_separated
     return merged
 
 
@@ -1390,11 +1444,19 @@ def format_split_stats_report(stats: dict[str, Any] | None) -> str:
             f"  - Confidence list batches: {stats.get('batch_count')} ({mode})"
         )
     if stats.get("separate_scopes"):
-        lines.append(
-            f"  - Scored in {stats.get('separate_scopes')} separate scopes: the "
-            "fields sent with every list batch did not leave room for one row "
-            "under the model's output cap."
-        )
+        if stats.get("separated_lists"):
+            lines.append(
+                f"  - Scored in {stats.get('separate_scopes')} separate scopes: "
+                f"{', '.join(stats.get('separated_lists') or [])} would otherwise "
+                "have been sent unbatched with every batch of a longer list, and "
+                "each is longer than one confidence call carries."
+            )
+        else:
+            lines.append(
+                f"  - Scored in {stats.get('separate_scopes')} separate scopes: the "
+                "fields sent with every list batch did not leave room for one row "
+                "under the model's output cap."
+            )
     return "\n".join(lines)
 
 
@@ -2534,6 +2596,30 @@ class _CallTimer:
         return getattr(self._service, name)
 
 
+def _own_batch_capacity(
+    model_id: str | None, rows: list[Any], geometry_mode: str | None
+) -> int:
+    """Rows of ``rows`` one confidence call on ``model_id`` carries on its own.
+
+    Measured against the model's capacity with no operator ceiling, so a pinned
+    ``list_batch_size: 1`` does not give every two-row list a call of its own.
+    A list whose rows are not objects (strings, numbers) is counted as one leaf a
+    row through ``bedrock.sizing`` directly: the value-length fallback in
+    :func:`compute_token_aware_batch_size` would import the extraction package
+    into the Assessment Lambda for it.
+    """
+    if count_row_columns(rows) is not None:
+        return compute_token_aware_batch_size(model_id, rows, geometry_mode, 0)
+    from idp_common.bedrock.sizing import confidence_rows_per_call
+
+    return max(
+        1,
+        confidence_rows_per_call(
+            _confidence_output_cap(model_id), 1, geometry_mode, model_id=model_id
+        ),
+    )
+
+
 def _assess_in_separate_scopes(
     assess_scope: Callable[[dict[str, Any]], dict[str, Any]],
     *,
@@ -2547,8 +2633,10 @@ def _assess_in_separate_scopes(
     class_label: str,
     class_schema: dict[str, Any] | None,
     default_confidence_threshold: float | None,
+    separated_lists: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Score a section whose fixed part does not fit beside one row of its list.
+    """Score a section whose fixed part does not fit beside one row of its list,
+    or whose fixed part holds a list too long to send unbatched.
 
     ``assess_results_batched`` slices the longest list and sends every other field
     with each slice. When that fixed part alone leaves no room for one row under
@@ -2562,6 +2650,15 @@ def _assess_in_separate_scopes(
     escalation rungs and the scalar rung. Every top-level field is in exactly one
     scope, and only that scope's answer for it is kept, so every field and every
     row is scored once.
+
+    ``separated_lists`` names the second case: lists in the fixed part that are
+    longer than the batch the batcher would give each on its own. Sent with every
+    slice, such a list escapes the per-call row ceiling and is re-emitted by every
+    call; on Amazon Nova Lite a 99-row list sent that way looped past its last row
+    to the output budget on every call, each one-row slice included, so the
+    splitter bisected every batch to single rows and reported an 83-character row
+    as too large for the cap. Scoring it in its own scope batches it like any
+    other list. The scopes are formed the same way in both cases.
 
     Recursion terminates: every scope holds fewer top-level fields than the
     section, and a scope holding only a list has no fixed part to overflow.
@@ -2580,17 +2677,31 @@ def _assess_in_separate_scopes(
     )
     scopes = [{k: fixed[k] for k in group} for group in groups]
     scopes.append({sliced_key: extraction_results[sliced_key]})
-    logger.warning(
-        "assess_results_batched: the fields that ride every '%s' batch leave no "
-        "room for one row under the output cap of %s, so every batch would "
-        "truncate. Scoring the section in %d separate scope(s) instead: %d for "
-        "the other fields and 1 for '%s' on its own (#2805).",
-        sliced_key,
-        confidence_model_id or "the confidence model",
-        len(scopes),
-        len(groups),
-        sliced_key,
-    )
+    if separated_lists:
+        logger.warning(
+            "assess_results_batched: %s would ride every '%s' batch unbatched, and "
+            "each is longer than one confidence call on %s carries on its own. "
+            "Scoring the section in %d separate scope(s) instead: %d for the other "
+            "fields and 1 for '%s' on its own, so every list is batched.",
+            ", ".join(f"'{k}'" for k in separated_lists),
+            sliced_key,
+            confidence_model_id or "the confidence model",
+            len(scopes),
+            len(groups),
+            sliced_key,
+        )
+    else:
+        logger.warning(
+            "assess_results_batched: the fields that ride every '%s' batch leave no "
+            "room for one row under the output cap of %s, so every batch would "
+            "truncate. Scoring the section in %d separate scope(s) instead: %d for "
+            "the other fields and 1 for '%s' on its own (#2805).",
+            sliced_key,
+            confidence_model_id or "the confidence model",
+            len(scopes),
+            len(groups),
+            sliced_key,
+        )
 
     merged_assessment: dict[str, Any] = {}
     merged_alerts: list[dict[str, Any]] = []
@@ -2635,6 +2746,9 @@ def _assess_in_separate_scopes(
     split_stats = stats or _new_split_stats()
     split_stats["configured_batch_size"] = configured_batch_size
     split_stats["separate_scopes"] = scope_count
+    for fld in separated_lists or []:
+        if fld not in split_stats["separated_lists"]:
+            split_stats["separated_lists"].append(fld)
     if deadline_stop:
         split_stats["deadline_reached"] = True
         split_stats["unrecoverable_rows"] = (
@@ -2798,12 +2912,32 @@ def assess_results_batched(
         split_stats["derived_batch_size"] = effective_batch_size
         from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
+        # A list in the fixed part rides every slice UNSLICED, so every call
+        # re-emits all of it and it escapes the per-call row limit: the reliability
+        # ceiling every model gets (``_ABS_MAX_LIST_BATCH``, past which models
+        # under-enumerate) and, on Nova Lite and Micro, the loop ceiling
+        # (``model_list_batch_ceiling``) past which the model repeats rows until
+        # the output budget instead of ending the list. Measured on Nova Lite: a 99-row list riding a 192-row list's 3-row batches made
+        # every call, one-row slices included, run to the budget (~9,700 tokens,
+        # ~65 s), so the splitter bisected all 64 batches to single rows. Any list
+        # in the fixed part longer than the batch it would get on its own is
+        # therefore scored in its own scope.
+        separated_lists = [
+            k
+            for k, v in fixed_results.items()
+            if isinstance(v, list)
+            and v
+            and len(v) > _own_batch_capacity(confidence_model_id, v, geometry_mode)
+        ]
+
         # #2805: the fixed part alone leaves no room for one row, so every slice of
         # the list would carry it and truncate. Score the section as separate
         # scopes instead: the fixed part in groups that each fit, and the list on
         # its own, each through this same function so every scope keeps the
         # batching, retry and escalation rungs. Each field is in exactly one scope.
-        if effective_batch_size == CONFIDENCE_DOES_NOT_FIT:
+        # The same split handles the unsliced long list above: its group's scope
+        # slices it like any other list.
+        if effective_batch_size == CONFIDENCE_DOES_NOT_FIT or separated_lists:
             timed_service = _CallTimer(assessment_service)
 
             def _assess_scope(scope: dict[str, Any]) -> dict[str, Any]:
@@ -2840,6 +2974,7 @@ def assess_results_batched(
                 class_label=class_label,
                 class_schema=class_schema,
                 default_confidence_threshold=default_confidence_threshold,
+                separated_lists=separated_lists,
             )
 
     # Resolve the escalation model once (per-call override handled by caller via
@@ -3030,7 +3165,8 @@ def assess_results_batched(
 
     # Batch by the largest list field; the other list fields ride EVERY batch
     # unsliced (which is why the sizer reserves them), and their assessments are
-    # taken from the first batch.
+    # taken from the first batch. Only lists no longer than their own batch get
+    # here; a longer one was given a scope of its own above.
     big_field = max(list_fields, key=lambda k: len(list_fields[k]))
     rows = extraction_results[big_field]
     merged_assessment: dict[str, Any] = {}
