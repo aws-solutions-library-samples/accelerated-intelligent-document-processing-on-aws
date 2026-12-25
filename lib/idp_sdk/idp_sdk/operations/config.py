@@ -1675,7 +1675,7 @@ class ConfigOperation:
             error = missing_profile_refusal(manager, config_version, direction)
             if error is None:
                 return None
-            error += " Run `idp-cli config-list` to see the profiles that do."
+            error += " Run `idp-cli config-list` to see the profiles on this stack."
 
         cleanup = direction == "cleanup_orphaned"
         return ConfigSyncBdaResult(

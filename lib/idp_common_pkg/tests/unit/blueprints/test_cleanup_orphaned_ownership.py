@@ -576,6 +576,11 @@ def test_a_sync_of_a_profile_that_does_not_exist_writes_nothing(
         svc.create_blueprints_from_custom_configuration(
             version="lendnig", sync_direction=direction, sync_mode=mode
         )
+    # No name at all reads the bare `Config` key, and is refused the same way.
+    with pytest.raises(Exception, match="none was named"):
+        svc.create_blueprints_from_custom_configuration(
+            version=None, sync_direction=direction, sync_mode=mode
+        )
 
     assert _rows(world) == rows
     assert account.projects == projects

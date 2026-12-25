@@ -1489,7 +1489,7 @@ profile for an Admin either: in every direction it refuses a `versionName` that 
 no profile, or none, with an in-band `NOT_FOUND` result before it reads the profile's
 project or writes its tracking row, because the blueprint service would read the missing
 profile as one with no classes, and `cleanup_orphaned` would then delete every blueprint
-the stack owns.
+of the named project that the stack owns.
 
 On a profile an Author may write, an Author may set a label on an unlabelled
 revision, re-send its label and change its notes, but clearing or replacing an

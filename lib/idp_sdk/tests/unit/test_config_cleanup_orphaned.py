@@ -396,13 +396,13 @@ class TestTheProfileMustExist:
             {"versionName": existing_profile, "isActive": active}
         ]
 
-        # `*_args, **_kwargs` on purpose: the SDK guard calls
-        # `get_configuration("Config", version=...)` positionally and the service
-        # calls `get_configuration(config_type="Config", version=...)` by keyword, and
-        # both reads go through this one double. A signature that fitted only one of
-        # them would make the other raise, which the service converts into
-        # `success: False` -- a *refusal-shaped* answer that would let the assertions
-        # below pass for the wrong reason.
+        # `*_args, **_kwargs` on purpose: the SDK guard (through
+        # `missing_profile_refusal`) and the service both call `get_configuration`
+        # by keyword today, and both reads go through this one double. A signature
+        # that fitted only one calling convention would make a future positional
+        # call raise, which the service converts into `success: False` -- a
+        # *refusal-shaped* answer that would let the assertions below pass for the
+        # wrong reason.
         def _get_configuration(*_args, version=None, **_kwargs):
             return config_item if version == existing_profile else None
 

@@ -460,7 +460,8 @@ it. Both methods now read the profile first and refuse a missing one, or a falsy
 answer that deletes nothing, the sync by raising. `missing_profile_refusal(manager,
 version, direction)` is the same check for a caller that has not built a service yet, and
 returns the message; the `syncBdaIdp` resolver and `ConfigOperation.sync_bda` call it
-before they resolve or create a project, so all three give the same message. A profile
+before they resolve or create a project, so all three give the same message for a named
+profile (the SDK words the no-profile case itself, since it means none is active). A profile
 that exists and declares no classes is not refused.
 
 ### The orphaned-blueprint cleanup deletes only what the stack owns
