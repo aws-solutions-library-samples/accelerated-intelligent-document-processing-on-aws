@@ -58,9 +58,10 @@ but are handed different function lists: the harness's ``record_stack`` records
 only the functions the stack still holds, while :func:`stack_functions` also
 reads the stacks' events for functions an earlier update replaced, so the
 harness copy alone does not find an interface named for one of those (its
-teardown runs ``idp-cli delete --wait`` first, which does). They also differ in
-how they report. Both report a refused delete once rather than on every poll.
-This copy reports every interface still attached at the deadline in the same
+teardown runs ``idp-cli delete --wait`` first, which does). Both report a
+refused delete once rather than on every poll. They differ in how they report
+what is still attached: this copy reports every interface still attached at the
+deadline in the same
 warning, since it has no later sweep to hand it to; the harness can hand an
 interface Lambda is still releasing to a later sweep, and reports any other
 separately.

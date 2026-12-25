@@ -47,7 +47,8 @@ def _nested(arn: str) -> Dict[str, str]:
 class FakeCfn:
     """A deleted stack tree: resources per stack id, events per stack id."""
 
-    def __init__(self, tree, events=None, broken=()):
+    def __init__(self, tree, events=None, broken=(), throttled=()):
+        self.throttled = set(throttled)
         self.tree = tree
         self.events = events or {}
         self.broken = set(broken)
@@ -57,6 +58,8 @@ class FakeCfn:
         self.reads.append(StackName)
         if StackName in self.broken:
             raise _ClientError("AccessDenied: not authorized")
+        if StackName in self.throttled:
+            raise _ClientError("Throttling: Rate exceeded")
         return {"StackResourceSummaries": list(self.tree.get(StackName, []))}
 
     def describe_stack_events(self, StackName, NextToken=None):  # noqa: N803
@@ -129,6 +132,7 @@ def _cleanup(cfn, ec2, lam, deleted_names, instances) -> OrphanedResourceCleanup
     c._active_stacks = {}
     c._yes_to_all, c._no_to_all = {}, {}
     c._max_workers = 4
+    c._discovery_complete = True
     return c
 
 
@@ -420,3 +424,32 @@ def test_a_region_whose_orphans_all_have_live_functions_reads_no_stack():
     result = c.cleanup_lambda_enis(auto_approve=True)
 
     assert cfn.reads == [] and ec2.deleted == [] and result["warnings"] == []
+
+
+def test_a_throttled_stack_read_is_an_error_so_the_command_fails_and_can_be_rerun():
+    ec2 = _world()
+    cfn = FakeCfn(TREE, EVENTS, throttled={"arn:IDP-A-PATTERN"})
+    c = _cleanup(cfn, ec2, FakeLambda(), ["IDP-A"], [_instance("IDP-A", "arn:IDP-A")])
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert ec2.deleted == ["eni-root"]
+    assert len(result["errors"]) == 1
+    assert "arn:IDP-A-PATTERN" in result["errors"][0]
+    assert "re-run" in result["errors"][0]
+
+
+def test_called_before_discovery_it_discovers_first(monkeypatch):
+    c = _cleanup(FakeCfn({}), FakeEc2({}), FakeLambda(), [], [])
+    c._discovery_complete = False
+    calls = []
+
+    def discover(regions=None):
+        calls.append(regions)
+        c._discovery_complete = True
+
+    monkeypatch.setattr(c, "discover_idp_stacks", discover)
+
+    c.cleanup_lambda_enis(dry_run=True)
+
+    assert calls == [None]

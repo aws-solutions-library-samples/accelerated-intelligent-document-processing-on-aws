@@ -47,6 +47,16 @@ IDP_REGIONS = [
     "ca-central-1",
 ]
 
+#: Error text of a throttled AWS call. A stack read that failed this way is an
+#: error, not a warning, in ``cleanup_lambda_enis``.
+THROTTLING_MARKERS = (
+    "Throttling",
+    "ThrottlingException",
+    "Rate exceeded",
+    "TooManyRequests",
+    "RequestLimitExceeded",
+)
+
 # IDP solution identifier in CloudFormation Description
 IDP_DESCRIPTION_MARKER = "AWS GenAI IDP Accelerator"
 
@@ -1365,10 +1375,13 @@ class OrphanedResourceCleanup:
         and an interface whose function still exists is left to Lambda. A Region
         is read only if it has an available Lambda interface whose function is
         gone, and stacks are read newest first until every such interface is
-        attributed.
+        attributed. One orphaned interface no deleted stack names (another
+        solution's, or a stack CloudFormation no longer answers for) makes it read
+        every deleted IDP stack of that Region.
 
         Results are ``deleted``, ``skipped`` (attached, the function still
-        exists, or declined), ``errors`` and ``warnings``: what could not be
+        exists, or declined), ``errors`` (including a stack read that was
+        throttled, which a re-run can complete) and ``warnings``: what could not be
         resolved (a stack whose functions could not be read, or an interface no
         deleted IDP stack CloudFormation still answers for names). Warnings do
         not make the command fail.
@@ -1381,6 +1394,8 @@ class OrphanedResourceCleanup:
             "errors": [],
             "warnings": [],
         }
+        if not self._discovery_complete:
+            self.discover_idp_stacks()
         deleted_names = {name.upper() for name in self._deleted_stacks}
         by_region: Dict[str, List[Dict]] = {}
         for instance in self._deleted_stack_instances:
@@ -1458,9 +1473,17 @@ class OrphanedResourceCleanup:
                     cfn, instance["id"], seen=seen
                 )
                 for finding in findings:
-                    results["warnings"].append(
-                        f"{instance['name']} ({region}): {finding}"
-                    )
+                    # A throttled read is not something left unresolved: a re-run
+                    # can attribute what it missed, so it fails the command.
+                    if any(mark in finding for mark in THROTTLING_MARKERS):
+                        results["errors"].append(
+                            f"{instance['name']} ({region}): {finding}; re-run the "
+                            "command to remove the interfaces it may have missed"
+                        )
+                    else:
+                        results["warnings"].append(
+                            f"{instance['name']} ({region}): {finding}"
+                        )
                 for function in functions:
                     if function in wanted and function not in owner:
                         owner[function] = instance
