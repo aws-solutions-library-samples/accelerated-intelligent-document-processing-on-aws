@@ -15297,17 +15297,15 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Allow the authenticated Cognito Identity Pool role to invoke the Function
-  # URL (FunctionUrlAuthType=AWS_IAM requires both the resource permission here
-  # and the lambda:InvokeFunctionUrl grant on the caller's role).
+  # Resource permission for the Function URL. Its principal is the account,
+  # which delegates to the account's IAM, so the caller's identity policy decides
+  # (CognitoAuthorizedRole's ChatStreamInvoke, below, which grants both invoke
+  # actions). A role-ARN principal is not accepted here.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ChatStreamProcessorFunction
       Action: lambda:InvokeFunctionUrl
-      # Principal is the account: for AuthType=AWS_IAM the actual gate is the
-      # caller's IAM identity policy (CognitoAuthorizedRole's ChatStreamInvoke
-      # grant above). A role-ARN principal is not accepted here.
       Principal: !Ref AWS::AccountId
       FunctionUrlAuthType: AWS_IAM
 
@@ -17221,12 +17219,15 @@ Resources:
         # streaming Function URL (AuthType=AWS_IAM) under the httpapi transport.
         # This is the identity-side grant the SigV4-signed browser request needs.
         #
-        # NB: a Function URL invocation requires lambda:InvokeFunction - NOT
-        # lambda:InvokeFunctionUrl. The latter gates the FunctionUrlConfig, not
-        # the invoke; granting only InvokeFunctionUrl yields a 403
-        # AccessDeniedException at invoke time (verified against the live
-        # us-west-2 Function URL: InvokeFunctionUrl alone -> 403,
-        # InvokeFunction -> 200). InvokeFunctionUrl is kept for completeness.
+        # Both actions are required. The Lambda Developer Guide ("Control access
+        # to Lambda function URLs", AWS_IAM auth type) states that a function URL
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
+        # InvokeFunction is required: a live us-west-2 chat function URL returned
+        # 403 for InvokeFunctionUrl alone and 200 for InvokeFunction alone.
+        # InvokeFunctionUrl is required because the guide requires it, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. Neither may be dropped.
+        # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
             Version: 2012-10-17
