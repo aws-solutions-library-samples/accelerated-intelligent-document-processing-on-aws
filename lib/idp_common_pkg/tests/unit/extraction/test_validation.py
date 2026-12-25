@@ -477,6 +477,25 @@ class TestPopulationCompleteness:
         assert "Auto Claims" in result["empty_fields"]
         assert result["below_threshold"] is False  # 5/6 populated
 
+    def test_an_empty_field_inside_a_table_row_is_named_with_its_row(self):
+        svc = self._service()
+        result = svc._check_population_completeness(
+            {
+                "Policy Number": "p",
+                "Primary Applicant Information": {
+                    "Name": "n",
+                    "Date of Birth": "d",
+                    "Marital Status": "m",
+                    "DL State": "s",
+                },
+                "Auto Claims": [{"Num": "1"}, {"Num": None}, {"Num": ""}],
+            },
+            POPULATION_SCHEMA,
+        )
+        assert result["fields_defined"] == 8  # 5 scalars + one leaf per row
+        assert result["fields_populated"] == 6
+        assert result["empty_fields"] == ["Auto Claims[1].Num", "Auto Claims[2].Num"]
+
 
 class _FakeSection:
     """Minimal stand-in for SectionInfo (only class_label is read)."""
