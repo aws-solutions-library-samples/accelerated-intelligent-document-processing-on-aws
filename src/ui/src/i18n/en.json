@@ -1211,6 +1211,10 @@
     "defaultMessage": "Select visible columns",
     "description": "Heading of the column choice in the column preferences."
   },
+  "common.configProfileOptions.active": {
+    "defaultMessage": "{name} (Active)",
+    "description": "An entry of a configuration profile list (Upload Documents, the Reprocess and Skip All Reviews by profile dialogs and others): the active profile, the one newly uploaded documents use. {name} is the profile name, shown as it is."
+  },
   "common.configRevisionSelector.current": {
     "defaultMessage": "Current",
     "description": "Option for the profile’s current configuration when no revision is published, and the selector’s placeholder."
@@ -6503,9 +6507,13 @@
     "defaultMessage": "Add new {label}",
     "description": "Heading of the dialog that adds an entry to a list of the configuration editor. {label} is the name of one entry, such as Class."
   },
-  "configuration.builder.adminOnlySettings": {
-    "defaultMessage": "Only Admins can change review queue settings.",
-    "description": "Notice above the review queue settings of the configuration editor, shown to a user who is not an Admin; the settings below it are read-only."
+  "configuration.builder.adminOnlyField": {
+    "defaultMessage": "Only Admins can change this setting, because it names what the pipeline runs.",
+    "description": "Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks."
+  },
+  "configuration.builder.adminOnlySection": {
+    "defaultMessage": "Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.",
+    "description": "Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings)."
   },
   "configuration.builder.blueprintModeOff": {
     "defaultMessage": "Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.",
@@ -12179,6 +12187,22 @@
     "defaultMessage": "These pages appear to contain {count} separate records, but only the first was extracted — the rest are not in the result.",
     "description": "Text of the popover behind a section's record count when records may be missing, for a section without a class. {count} is the number of records the pages appear to contain (2 or more)."
   },
+  "documents.sections.multiInstance.suspectedBodySome": {
+    "defaultMessage": "Only {extracted} of the {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and more than one record was extracted. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted}); {className} is the section's class."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeast": {
+    "defaultMessage": "Only {extracted} of at least {count} separate {className} records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound: the section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more); {className} is the section's class."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass": {
+    "defaultMessage": "Only {extracted} of at least {count} separate records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing, more than one record was extracted, and the count is a lower bound, for a section without a class. The section was extracted in page-range parts, each part counted only its own pages, and {count} is the largest of those counts. {extracted} is the number of records extracted (2 or more)."
+  },
+  "documents.sections.multiInstance.suspectedBodySomeNoClass": {
+    "defaultMessage": "Only {extracted} of the {count} separate records these pages appear to contain were extracted — the rest are not in the result.",
+    "description": "Text of the popover behind a section's record count when records may be missing and more than one record was extracted, for a section without a class. {extracted} is the number of records extracted (2 or more), {count} the number the pages appear to contain (more than {extracted})."
+  },
   "documents.sections.multiInstance.suspectedHeader": {
     "defaultMessage": "Records may be missing from this section",
     "description": "Heading of the popover behind a section's record count in the Document Sections table, when its pages appear to hold more records than were extracted."
@@ -14966,6 +14990,14 @@
   "featurePage.terraform.unavailableNoModule": {
     "defaultMessage": "{featureId} is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module (its catalog entry does not list ssm in hostValueSources). It can be installed on this host once a release of it reads host values from Parameter Store.",
     "description": "Body of the Not yet available for Terraform deployments notice, on a host deployed with Terraform. {featureId} is the extension ID, such as my-extension; ssm and hostValueSources are a value and a field name of the catalog, kept as written."
+  },
+  "featurePage.terraform.unavailableNoPointer": {
+    "defaultMessage": "{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.",
+    "description": "Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its own bucket. {featureId} is the extension ID, such as my-extension; {location} is the s3:// address of the module pointer that is missing; idp-feature-cli publish --terraform is a command, kept as written."
+  },
+  "featurePage.terraform.unavailableNoPointerUnlistable": {
+    "defaultMessage": "{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.",
+    "description": "Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its seller's bucket, which the host reads without being able to list it, so S3 cannot tell a missing object from a refused one. {featureId} is the extension ID; {location} is the s3:// address of the module pointer; idp-feature-cli publish --terraform is a command, kept as written."
   },
   "featurePage.terraform.uninstall": {
     "defaultMessage": "Uninstall",
@@ -21887,6 +21919,150 @@
     "defaultMessage": "Unknown",
     "description": "Shown in the Classification errors panel of a test run in place of an issue kind or a predicted document class the result does not name."
   },
+  "testStudio.comparison.accuracy.additionalMetrics": {
+    "defaultMessage": "Additional Metrics",
+    "description": "Header of the expandable section under the accuracy table of the page comparing test runs."
+  },
+  "testStudio.comparison.accuracy.empty": {
+    "defaultMessage": "No accuracy or split metrics data available",
+    "description": "Shown in place of the accuracy table when no compared run has accuracy or split metrics."
+  },
+  "testStudio.comparison.accuracy.header": {
+    "defaultMessage": "Average Accuracy and Split Metrics Comparison",
+    "description": "Heading of the table on the page comparing test runs that compares the accuracy and document-split metrics."
+  },
+  "testStudio.comparison.column.context": {
+    "defaultMessage": "Context",
+    "description": "Header of a column of the cost and usage tables on the page comparing test runs: the processing step, such as OCR."
+  },
+  "testStudio.comparison.column.metric": {
+    "defaultMessage": "Metric",
+    "description": "Header of the first column of the metric tables on the page comparing test runs; the other columns are the runs."
+  },
+  "testStudio.comparison.column.serviceApi": {
+    "defaultMessage": "Service/Api",
+    "description": "Header of a column of the cost and usage tables on the page comparing test runs: the AWS service and API called."
+  },
+  "testStudio.comparison.column.unit": {
+    "defaultMessage": "Unit",
+    "description": "Header of a column of the cost and usage tables on the page comparing test runs: the unit measured, such as pages or tokens."
+  },
+  "testStudio.comparison.comparator.column.attribute": {
+    "defaultMessage": "Attribute",
+    "description": "Header of the first column of the Comparator Changes table: the name of a document attribute."
+  },
+  "testStudio.comparison.comparator.description": {
+    "defaultMessage": "Attributes whose applied comparator, threshold or provenance differs between runs. Source: 'configured' means the operator's x-aws-idp-evaluation-method won; 'auto-inferred' means Stickler picked from the field type and name-token.",
+    "description": "Description under the Comparator Changes heading. 'configured' and 'auto-inferred' are the values the table shows in parentheses, kept as written; x-aws-idp-evaluation-method is a schema keyword and Stickler a product name, kept as written."
+  },
+  "testStudio.comparison.comparator.header": {
+    "defaultMessage": "Comparator Changes",
+    "description": "Heading of the table on the page comparing test runs that lists the attributes evaluated differently between runs."
+  },
+  "testStudio.comparison.config.column.setting": {
+    "defaultMessage": "Config",
+    "description": "Header of the first column of the Configuration Comparison table: the name of a configuration setting."
+  },
+  "testStudio.comparison.config.empty": {
+    "defaultMessage": "No configuration differences found - all test runs use identical configurations",
+    "description": "Shown in place of the Configuration Comparison table when every compared run used the same configuration."
+  },
+  "testStudio.comparison.config.header": {
+    "defaultMessage": "Configuration Comparison",
+    "description": "Heading of the table on the page comparing test runs that lists the configuration settings that differ between the runs."
+  },
+  "testStudio.comparison.cost.empty": {
+    "defaultMessage": "No cost breakdown data available",
+    "description": "Shown in place of the cost table when no compared run has a cost breakdown."
+  },
+  "testStudio.comparison.cost.header": {
+    "defaultMessage": "Cost Breakdown Comparison",
+    "description": "Heading of the table on the page comparing test runs that compares the estimated cost per service and unit."
+  },
+  "testStudio.comparison.cost.subtotal": {
+    "defaultMessage": "{context} Subtotal",
+    "description": "Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, such as OCR, shown as it is."
+  },
+  "testStudio.comparison.cost.total": {
+    "defaultMessage": "Total",
+    "description": "Last row of the cost table on the page comparing test runs: the total cost of each run."
+  },
+  "testStudio.comparison.coverageValue": {
+    "defaultMessage": "{percent} ({withConfidence}/{total})",
+    "description": "Value of the Coverage Ratio row on the page comparing test runs. {percent} is the share of fields with a confidence score, already formatted; {withConfidence} of {total} fields have one."
+  },
+  "testStudio.comparison.download": {
+    "defaultMessage": "Download the comparison",
+    "description": "Accessible label of the download menu on the page comparing test runs; its items are the file formats CSV and JSON."
+  },
+  "testStudio.comparison.durationMinutes": {
+    "defaultMessage": "{minutes}m {seconds}s",
+    "description": "How long a test run took, in the Duration row of the page comparing test runs: minutes and seconds."
+  },
+  "testStudio.comparison.durationSeconds": {
+    "defaultMessage": "{seconds}s",
+    "description": "How long a test run took, in the Duration row of the page comparing test runs, when it took less than a minute."
+  },
+  "testStudio.comparison.ecarbValue": {
+    "defaultMessage": "{percent} ({gain}x)",
+    "description": "Value of the ECARB@30 row on the page comparing test runs. {percent} is the share of errors caught, already formatted; {gain} is how many times better than random review, already formatted."
+  },
+  "testStudio.comparison.error": {
+    "defaultMessage": "Error: {error}",
+    "description": "Shown on the page comparing test runs when the comparison failed. {error} is the text the server sent, shown as it is."
+  },
+  "testStudio.comparison.errorFallback": {
+    "defaultMessage": "Error comparing test runs",
+    "description": "Error text on the page comparing test runs when the failure came with no text of its own."
+  },
+  "testStudio.comparison.fieldMetrics.column.fieldName": {
+    "defaultMessage": "Field Name",
+    "description": "Header of the first column of the field table on the page comparing test runs."
+  },
+  "testStudio.comparison.fieldMetrics.description": {
+    "defaultMessage": "Values shown as: Accuracy / Precision / Recall. Color grading based on accuracy.",
+    "description": "Description under the Field Level Metrics Comparison heading: the order of the values in each cell."
+  },
+  "testStudio.comparison.fieldMetrics.descriptionWithConfidence": {
+    "defaultMessage": "Values shown as: Accuracy / Precision / Recall / AUROC / ECE / Brier / ECARB@30. Color grading based on accuracy.",
+    "description": "Description under the Field Level Metrics Comparison heading when the runs have confidence metrics: the order of the values in each cell. AUROC, ECE, Brier and ECARB@30 are kept as written."
+  },
+  "testStudio.comparison.fieldMetrics.header": {
+    "defaultMessage": "Field Level Metrics Comparison",
+    "description": "Heading of the table on the page comparing test runs that compares each field, shown when the runs used the same test set."
+  },
+  "testStudio.comparison.fieldMetrics.viewDetails": {
+    "defaultMessage": "{count, plural, one {View Details (# field)} other {View Details (# fields)}}",
+    "description": "Header of the expandable section holding the field table on the page comparing test runs. {count} is how many fields it lists."
+  },
+  "testStudio.comparison.loading": {
+    "defaultMessage": "Loading comparison...",
+    "description": "Label of the progress bar shown while the comparison of the selected test runs is being computed."
+  },
+  "testStudio.comparison.lowest.empty": {
+    "defaultMessage": "No documents with weighted overall scores found",
+    "description": "Shown in place of the lowest-scores table when no compared run has a scored document."
+  },
+  "testStudio.comparison.lowest.header": {
+    "defaultMessage": "Documents with Lowest Weighted Overall Scores Across Tests",
+    "description": "Heading of the table on the page comparing test runs that lists, per run, its documents with the lowest scores."
+  },
+  "testStudio.comparison.lowest.score": {
+    "defaultMessage": "Score: {score}",
+    "description": "Under a document name in the lowest-scores table of the page comparing test runs. {score} is its weighted overall score."
+  },
+  "testStudio.comparison.lowest.selectCount": {
+    "defaultMessage": "Select count",
+    "description": "Placeholder of the selector that chooses how many lowest-scoring documents to list per run."
+  },
+  "testStudio.comparison.noData": {
+    "defaultMessage": "No comparison data available",
+    "description": "Shown on the page comparing test runs when there is nothing to compare, for example fewer than two runs were selected."
+  },
+  "testStudio.comparison.notAvailable": {
+    "defaultMessage": "N/A",
+    "description": "Value in a table cell of the page comparing test runs when that run has no value for the row (not available)."
+  },
   "testStudio.comparison.omittedDetail.header": {
     "defaultMessage": "Some detailed metrics are not in this comparison",
     "description": "Header of a notice on the page comparing test runs, shown when parts of one or more runs’ metrics are not in the comparison because of their size."
@@ -21902,6 +22078,142 @@
   "testStudio.comparison.omittedDetail.notOnResultsPage": {
     "defaultMessage": "<link>{run}</link>: {count, plural, one {{parts} is too large to store with the run or to return with its results, so its results page does not show it either.} other {{parts} are too large to store with the run or to return with its results, so its results page does not show them either.}}",
     "description": "One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with \"and\"; {count} is how many there are. These parts were too large either to be stored with the run or to be returned with the rest of its results, so the run’s own results page does not show them."
+  },
+  "testStudio.comparison.performance.empty": {
+    "defaultMessage": "No completed test runs available",
+    "description": "Shown in place of the Performance Metrics table when none of the selected test runs has finished."
+  },
+  "testStudio.comparison.performance.header": {
+    "defaultMessage": "Performance Metrics",
+    "description": "Heading of the first table on the page comparing test runs: one row per metric, one column per run."
+  },
+  "testStudio.comparison.performance.incompleteRuns": {
+    "defaultMessage": "Some test runs are not complete. Only showing results for completed test runs.",
+    "description": "Warning under the Performance Metrics heading when some of the selected test runs have not finished."
+  },
+  "testStudio.comparison.preferences.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the preferences dialog on the page comparing test runs that closes it without applying the choices."
+  },
+  "testStudio.comparison.preferences.confirm": {
+    "defaultMessage": "Confirm",
+    "description": "Button of the preferences dialog on the page comparing test runs that applies the choices."
+  },
+  "testStudio.comparison.preferences.title": {
+    "defaultMessage": "Preferences",
+    "description": "Title of the preferences dialog of the tables on the page comparing test runs."
+  },
+  "testStudio.comparison.preferences.wrapLines": {
+    "defaultMessage": "Wrap lines",
+    "description": "Checkbox in the preferences dialog on the page comparing test runs."
+  },
+  "testStudio.comparison.preferences.wrapLinesDescription": {
+    "defaultMessage": "Check to see all the text and wrap the lines",
+    "description": "Help text of the Wrap lines checkbox in the preferences dialog on the page comparing test runs."
+  },
+  "testStudio.comparison.row.auroc": {
+    "defaultMessage": "<group>Confidence:</group> AUROC",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; AUROC is kept as written."
+  },
+  "testStudio.comparison.row.averageAccuracy": {
+    "defaultMessage": "Average Accuracy",
+    "description": "Row of the Performance Metrics table on the page comparing test runs, followed by an information icon."
+  },
+  "testStudio.comparison.row.averageConfidence": {
+    "defaultMessage": "Average Confidence",
+    "description": "Row of the Performance Metrics table on the page comparing test runs, followed by an information icon."
+  },
+  "testStudio.comparison.row.averageWeightedScore": {
+    "defaultMessage": "Average Weighted Overall Score",
+    "description": "Row of the Performance Metrics table on the page comparing test runs, followed by an information icon."
+  },
+  "testStudio.comparison.row.avgCostPerPage": {
+    "defaultMessage": "Avg Cost/Page",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: the average estimated cost per page."
+  },
+  "testStudio.comparison.row.brier": {
+    "defaultMessage": "<group>Confidence:</group> Brier Score",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey."
+  },
+  "testStudio.comparison.row.classificationMetric": {
+    "defaultMessage": "<group>Classification:</group> {name}",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey; {name} is the metric name the server sends, such as Total Pages, shown as it is."
+  },
+  "testStudio.comparison.row.configProfile": {
+    "defaultMessage": "Config Profile",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: the configuration profile each run used."
+  },
+  "testStudio.comparison.row.context": {
+    "defaultMessage": "Context",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: the context text given when each run was started."
+  },
+  "testStudio.comparison.row.coverageRatio": {
+    "defaultMessage": "<group>Confidence:</group> Coverage Ratio",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey."
+  },
+  "testStudio.comparison.row.duration": {
+    "defaultMessage": "Duration",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: how long each run took."
+  },
+  "testStudio.comparison.row.ecarb30": {
+    "defaultMessage": "<group>Confidence:</group> ECARB@30",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; ECARB@30 is kept as written."
+  },
+  "testStudio.comparison.row.ece": {
+    "defaultMessage": "<group>Confidence:</group> ECE",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group; ECE is kept as written."
+  },
+  "testStudio.comparison.row.extractionMetric": {
+    "defaultMessage": "<group>Extraction:</group> {name}",
+    "description": "Row of the Additional Metrics table on the page comparing test runs. <group> marks the metric group, shown in grey; {name} is the metric name the server sends, such as Precision, shown as it is."
+  },
+  "testStudio.comparison.row.filesCompleted": {
+    "defaultMessage": "Files Completed",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: how many files each run completed."
+  },
+  "testStudio.comparison.row.filesFailed": {
+    "defaultMessage": "Files Failed",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: how many files failed in each run."
+  },
+  "testStudio.comparison.row.filesProcessed": {
+    "defaultMessage": "Files Processed",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: how many files each run processed."
+  },
+  "testStudio.comparison.row.pageLevelAccuracy": {
+    "defaultMessage": "<group>Classification:</group> Page Level Accuracy",
+    "description": "Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey."
+  },
+  "testStudio.comparison.row.splitAccuracyWithOrder": {
+    "defaultMessage": "<group>Classification:</group> Split Accuracy With Order",
+    "description": "Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey."
+  },
+  "testStudio.comparison.row.testSet": {
+    "defaultMessage": "Test Set",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: the test set each run used."
+  },
+  "testStudio.comparison.row.totalCost": {
+    "defaultMessage": "Total Cost",
+    "description": "Row of the Performance Metrics table on the page comparing test runs: the estimated cost of each run."
+  },
+  "testStudio.comparison.row.weightedOverallScore": {
+    "defaultMessage": "<group>Extraction:</group> Weighted Overall Score",
+    "description": "Row of the accuracy table on the page comparing test runs. <group> marks the metric group, shown in grey."
+  },
+  "testStudio.comparison.title": {
+    "defaultMessage": "Compare Test Runs",
+    "description": "Title of the Test Studio page that compares two or more test runs side by side, while it loads or when it shows nothing."
+  },
+  "testStudio.comparison.titleWithCount": {
+    "defaultMessage": "Compare Test Runs ({count, number})",
+    "description": "Title of the Test Studio page that compares test runs. {count} is how many completed test runs the page compares."
+  },
+  "testStudio.comparison.usage.empty": {
+    "defaultMessage": "No usage breakdown data available",
+    "description": "Shown in place of the usage table when no compared run has usage data."
+  },
+  "testStudio.comparison.usage.header": {
+    "defaultMessage": "Usage Breakdown Comparison",
+    "description": "Heading of the table on the page comparing test runs that compares how much of each service and unit the runs used."
   },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
@@ -22134,6 +22446,130 @@
   "testStudio.layout.title": {
     "defaultMessage": "Test Studio",
     "description": "Heading of the Test Studio page, above its test sets, test runs and results."
+  },
+  "testStudio.metricInfo.accuracy": {
+    "defaultMessage": "Accuracy - ratio of correct predictions to total predictions: (TP+TN)/(TP+TN+FP+FN)",
+    "description": "Text of the information icon beside the Accuracy metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.ariaLabel": {
+    "defaultMessage": "Information about the {metric} metric",
+    "description": "Accessible label of the information icon beside a metric in the Test Studio tables. {metric} is the metric key in English, such as AUROC or Avg Accuracy."
+  },
+  "testStudio.metricInfo.auroc": {
+    "defaultMessage": "Area Under ROC Curve - how well confidence distinguishes correct from incorrect (1.0 = perfect, 0.5 = random)",
+    "description": "Text of the information icon beside the AUROC metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.aurocIncludingEmpty": {
+    "defaultMessage": "AUROC over every scored field, including fields the extractor returned empty. AUROC above leaves empty predictions out, so a large gap means the confidence scorer ranks missed fields wrongly",
+    "description": "Text of the information icon beside the AUROC_INCLUDING_EMPTY metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.avgAccuracy": {
+    "defaultMessage": "Average Accuracy - mean accuracy across all documents in the test run",
+    "description": "Text of the information icon beside the Avg Accuracy metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.avgConfidence": {
+    "defaultMessage": "Average Confidence - mean confidence score across all predictions. Higher values indicate model certainty",
+    "description": "Text of the information icon beside the Avg Confidence metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.avgWeightedScore": {
+    "defaultMessage": "Average Weighted Overall Score - mean weighted score across all documents, where each document score is weighted by field importance",
+    "description": "Text of the information icon beside the Avg Weighted Score metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.brier": {
+    "defaultMessage": "Brier Score - mean squared error between confidence and correctness (0.0 = perfect)",
+    "description": "Text of the information icon beside the Brier metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.correctlyClassifiedPages": {
+    "defaultMessage": "Correctly Classified Pages - number of pages that were correctly classified into their document types",
+    "description": "Text of the information icon beside the Correctly Classified Pages metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.correctlySplitWithOrder": {
+    "defaultMessage": "Correctly Split With Order - number of document splits that match the expected splits in the correct order",
+    "description": "Text of the information icon beside the Correctly Split With Order metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.correctlySplitWithoutOrder": {
+    "defaultMessage": "Correctly Split Without Order - number of document splits that match the expected splits regardless of order",
+    "description": "Text of the information icon beside the Correctly Split Without Order metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.coverageRatio": {
+    "defaultMessage": "Coverage Ratio - percentage of fields that have confidence scores. Shows how many fields the model provided confidence values for",
+    "description": "Text of the information icon beside the Coverage Ratio metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.ecarb30": {
+    "defaultMessage": "Error Capture at 30% Budget - % errors caught reviewing lowest-confidence 30% of data",
+    "description": "Text of the information icon beside the ECARB@30 metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.ece": {
+    "defaultMessage": "Expected Calibration Error - how far confidence is from actual accuracy (0.0 = perfect)",
+    "description": "Text of the information icon beside the ECE metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.emptyPredictions": {
+    "defaultMessage": "Fields the extractor returned no value for, how many of them were wrong (a value was expected), and the AUROC over those fields alone. Below 0.5 means missed fields score higher than correctly empty ones",
+    "description": "Text of the information icon beside the EMPTY_PREDICTIONS metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.excludedDocs": {
+    "defaultMessage": "Documents excluded from scoring because every section was classified into a class with no extractable schema (either no attributes defined in the config, or the class was auto-classified but never configured). These docs are not included in the histogram, the lowest-scores table, or the run-level average — nothing was extracted and nothing was expected to be extracted, so a 0.000 score would misrepresent extraction quality.",
+    "description": "Text of the information icon beside the Excluded Docs metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.f1": {
+    "defaultMessage": "F1 Score - harmonic mean of precision and recall: 2*(Precision*Recall)/(Precision+Recall). Balances both metrics",
+    "description": "Text of the information icon beside the F1 metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.falseAlarmRate": {
+    "defaultMessage": "False Alarm Rate (False Positive Rate) - ratio of false positives to actual negatives: FP/(FP+TN). Measures incorrect positive predictions",
+    "description": "Text of the information icon beside the False Alarm Rate metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.falseDiscoveryRate": {
+    "defaultMessage": "False Discovery Rate - ratio of false positives to predicted positives: FP/(FP+TP). Measures unreliability of positive predictions",
+    "description": "Text of the information icon beside the False Discovery Rate metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.fn": {
+    "defaultMessage": "False Negatives - number of incorrect negative predictions (predicted non-match, actual match)",
+    "description": "Text of the information icon beside the FN metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.fp": {
+    "defaultMessage": "False Positives - number of incorrect positive predictions (predicted match, actual non-match)",
+    "description": "Text of the information icon beside the FP metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "External link at the end of the text of a metric information icon in Test Studio; it opens a page explaining the metric."
+  },
+  "testStudio.metricInfo.pageLevelAccuracy": {
+    "defaultMessage": "Page Level Accuracy - percentage of pages correctly classified into document types",
+    "description": "Text of the information icon beside the Page Level Accuracy metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.precision": {
+    "defaultMessage": "Precision - ratio of true positives to predicted positives: TP/(TP+FP). Measures how many predicted matches are correct",
+    "description": "Text of the information icon beside the Precision metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.recall": {
+    "defaultMessage": "Recall (Sensitivity) - ratio of true positives to actual positives: TP/(TP+FN). Measures how many actual matches were found",
+    "description": "Text of the information icon beside the Recall metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.splitAccuracyWithOrder": {
+    "defaultMessage": "Split Accuracy With Order - percentage of document splits that are correct including the order of splits",
+    "description": "Text of the information icon beside the Split Accuracy With Order metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.splitAccuracyWithoutOrder": {
+    "defaultMessage": "Split Accuracy Without Order - percentage of document splits that are correct ignoring the order",
+    "description": "Text of the information icon beside the Split Accuracy Without Order metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.tn": {
+    "defaultMessage": "True Negatives - number of correct negative predictions (predicted non-match, actual non-match)",
+    "description": "Text of the information icon beside the TN metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.totalPages": {
+    "defaultMessage": "Total Pages - total number of pages processed in the document splitting task",
+    "description": "Text of the information icon beside the Total Pages metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.totalSplits": {
+    "defaultMessage": "Total Splits - total number of document splits identified in the processing",
+    "description": "Text of the information icon beside the Total Splits metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.tp": {
+    "defaultMessage": "True Positives - number of correct positive predictions (predicted match, actual match)",
+    "description": "Text of the information icon beside the TP metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
   },
   "testStudio.metrics.notScored": {
     "defaultMessage": "Not scored",
@@ -22786,6 +23222,18 @@
   "testStudio.resultsList.abortFailed": {
     "defaultMessage": "Abort failed: {message}",
     "description": "Notification when the service refused to abort the selected test runs. {message} is its reason, often in English."
+  },
+  "testStudio.resultsList.abortIncomplete": {
+    "defaultMessage": "The abort could not confirm that every document stopped, so some may still be processing. {details}",
+    "description": "Warning on the Test Studio results list after an abort that could not confirm every document of the runs stopped. The runs are still marked aborted. {details} is the per-run detail the server sent, in English, shown as it is."
+  },
+  "testStudio.resultsList.aborted": {
+    "defaultMessage": "{aborted, plural, one {Successfully aborted # test run} other {Successfully aborted # test runs}}",
+    "description": "Success notice on the Test Studio results list after the selected test runs were aborted. {aborted} is how many."
+  },
+  "testStudio.resultsList.abortedWithFailures": {
+    "defaultMessage": "{aborted, plural, one {Successfully aborted # test run} other {Successfully aborted # test runs}}, {failed, number} failed",
+    "description": "Success notice on the Test Studio results list after an abort, when some of the selected test runs could not be aborted. {aborted} is how many were aborted and {failed} how many could not be."
   },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",

@@ -781,6 +781,22 @@ again within those ten minutes; any other refusal is reported at once. If a craw
 cannot be stopped, or is not `READY` in time, the CLI logs a warning and still attempts
 the delete.
 
+**Lambda network interfaces:** in a stack with `DeployInVPC=true`, Lambda releases
+a network interface after the last function using it is deleted, with the role of the
+function that created it. When that function went first, in an earlier update or in
+the delete, its role is gone and the interface was left behind in the subnet. When
+`delete` waits for the delete (`--wait`, which `--force-delete-all` implies), it reads
+first the names of every function the stack and its nested stacks hold or, according
+to their events, held, and once the stack is `DELETE_COMPLETE` it deletes each
+interface whose description names one of them exactly once it is `available`, waiting
+up to 25 minutes while one is still attached; after a failed delete it makes one pass
+without waiting. It runs last, after the `--force-delete-all` cleanup, and not at all
+for a stack with `DeployInVPC=false`. This needs `cloudformation:DescribeStackEvents`,
+`ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`, and what it cannot
+do is printed as a warning. Without `--wait` it warns that interfaces may be left
+behind. See
+[Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete).
+
 **Textract Insights projects and blueprints:** a configuration profile in Blueprint
 mode with `blueprint_service: textract-insights` gets an Amazon Textract Insights
 project from the blueprint sync, named `<stack>-<version>`, and one blueprint per

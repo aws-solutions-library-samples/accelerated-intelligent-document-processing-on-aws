@@ -584,7 +584,23 @@ const terraformMessages = defineMessages<{
   cloudFormationInstall: NoMessageValues;
   cloudFormationInstallHelp: NoMessageValues;
   unavailableNoModule: { readonly featureId: string };
+  unavailableNoPointer: { readonly featureId: string; readonly location: string };
+  unavailableNoPointerUnlistable: { readonly featureId: string; readonly location: string };
 }>({
+  unavailableNoPointer: {
+    id: 'featurePage.terraform.unavailableNoPointer',
+    defaultMessage:
+      '{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.',
+    description:
+      'Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its own bucket. {featureId} is the extension ID, such as my-extension; {location} is the s3:// address of the module pointer that is missing; idp-feature-cli publish --terraform is a command, kept as written.',
+  },
+  unavailableNoPointerUnlistable: {
+    id: 'featurePage.terraform.unavailableNoPointerUnlistable',
+    defaultMessage:
+      '{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.',
+    description:
+      "Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its seller's bucket, which the host reads without being able to list it, so S3 cannot tell a missing object from a refused one. {featureId} is the extension ID; {location} is the s3:// address of the module pointer; idp-feature-cli publish --terraform is a command, kept as written.",
+  },
   unavailableNoModule: {
     id: 'featurePage.terraform.unavailableNoModule',
     defaultMessage:
@@ -648,10 +664,29 @@ const terraformMessages = defineMessages<{
 const TERRAFORM_NO_MODULE_REASON =
   /^(\S+) is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module \(its catalog entry does not list ssm in hostValueSources\)\. It can be installed on this host once a release of it reads host values from Parameter Store\.$/;
 
-/** The reason a Terraform host cannot install the release, in the UI's language when the server sent the known sentence. */
-const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
-  const match = TERRAFORM_NO_MODULE_REASON.exec(reason.trim());
-  return match ? <FormattedMessage {...terraformMessages.unavailableNoModule} values={{ featureId: match[1] }} /> : <>{reason}</>;
+/**
+ * The server's other such reason: the release lists `ssm`, but its module pointer is not
+ * in S3, as `load_verified_module` in the same SDK module writes it when the Terraform
+ * dialog reads the configuration. The third group is present when the bucket is a seller's,
+ * which the host reads unsigned and cannot list.
+ */
+const TERRAFORM_NO_POINTER_REASON =
+  /^(\S+) is not yet available for Terraform deployments: its current release publishes no Terraform module \(S3 answered that (s3:\/\/\S+) does not exist( or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list)?\)\. It can be installed here once a release of it is published with idp-feature-cli publish --terraform\.$/;
+
+/**
+ * The reason a Terraform host cannot install the release, in the UI's language when the
+ * server sent one of the known sentences, and as the server sent it otherwise.
+ */
+export const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
+  const text = reason.trim();
+  const noModule = TERRAFORM_NO_MODULE_REASON.exec(text);
+  if (noModule) return <FormattedMessage {...terraformMessages.unavailableNoModule} values={{ featureId: noModule[1] }} />;
+  const noPointer = TERRAFORM_NO_POINTER_REASON.exec(text);
+  if (noPointer) {
+    const message = noPointer[3] ? terraformMessages.unavailableNoPointerUnlistable : terraformMessages.unavailableNoPointer;
+    return <FormattedMessage {...message} values={{ featureId: noPointer[1], location: noPointer[2] }} />;
+  }
+  return <>{reason}</>;
 };
 
 /** Installable (not yet installed) — admin sees this.
@@ -738,7 +773,7 @@ export const InstallPrompt: React.FC<{
           <>
             {errorMessage && (
               <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
-                {errorMessage}
+                <TerraformUnavailableReason reason={errorMessage} />
               </Alert>
             )}
             <Box>
