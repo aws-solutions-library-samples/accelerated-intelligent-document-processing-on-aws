@@ -124,6 +124,8 @@ _WHOLE_NUMBERS_HINT = "(whole numbers)"
 
 # The warning ``type`` of a class that was not sent to BDA at all, because its
 # blueprint would have had no properties (see _skip_if_nothing_to_send).
+EMPTY_BLUEPRINT_WARNING = "empty_blueprint"
+
 #: The tracking-row attribute (``BdaProject#<version>``,
 #: ``TextractInsightsProject#<version>``) recording the blueprints a replace-mode
 #: sync removed from that project but could not delete. It is what ties such a
@@ -132,8 +134,6 @@ ORPHANED_BLUEPRINTS_ATTRIBUTE = "OrphanedBlueprintArns"
 
 #: An AWS-managed (public) blueprint's ARN carries this; one is never deleted.
 AWS_MANAGED_BLUEPRINT_MARKER = ":aws:blueprint/"
-
-EMPTY_BLUEPRINT_WARNING = "empty_blueprint"
 
 
 def collapse_nullable_types(node: Any) -> None:
@@ -3313,11 +3313,13 @@ class BlueprintService:
             projects, recorded_orphans = self._recorded_ownership()
             project_arn = self.dataAutomationProjectArn
             candidates: Dict[str, Any] = {}
+            project_blueprints: List[Dict[str, Any]] = []
             if project_arn and project_arn in projects:
                 listing = (
                     self.blueprint_creator.list_blueprints(project_arn, "LIVE") or {}
                 )
-                for item in listing.get("blueprints") or []:
+                project_blueprints = list(listing.get("blueprints") or [])
+                for item in project_blueprints:
                     if item.get("blueprintArn"):
                         candidates[item["blueprintArn"]] = item.get("blueprintVersion")
             elif project_arn:
@@ -3411,14 +3413,11 @@ class BlueprintService:
                 return self._cleanup_answer(True, "No orphaned blueprints found")
 
             # 5. Remove them from the profile's project first: BDA refuses to
-            #    delete an associated blueprint.
+            #    delete an associated blueprint. The listing read in step 1 is
+            #    the one the candidates came from, so it is the one rewritten.
             orphaned_arns = {bp["blueprintArn"] for bp in orphaned_blueprints}
             if project_arn and project_arn in projects:
                 try:
-                    response = self.blueprint_creator.list_blueprints(
-                        project_arn, "LIVE"
-                    )
-                    project_blueprints = (response or {}).get("blueprints", [])
                     updated_blueprints = [
                         bp
                         for bp in project_blueprints

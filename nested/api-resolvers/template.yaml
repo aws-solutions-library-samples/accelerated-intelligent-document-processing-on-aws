@@ -4154,7 +4154,7 @@ Resources:
           - id: W92
             reason: Lambda function does not need reserved concurrency
           - id: W11
-            reason: CloudWatch does not support resource-level permissions
+            reason: CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"

@@ -2373,7 +2373,7 @@ class TestSyncDirectionAndMode:
         """The delete is attempted only after the project's blueprint list has been
         rewritten without it — BDA refuses to delete a blueprint a project still
         associates — so a failure leaves one that no project-scoped read can see and
-        that only the account-wide cleanup will remove. It used to be logged and
+        that only the orphaned-blueprint cleanup will remove. It used to be logged and
         nothing else, so the sync reported success and the user was never told that
         cleanup was outstanding."""
         self._config(service, [_idp_class(class_id="Invoice")])
@@ -2997,7 +2997,7 @@ class TestSynchronizeDeletes:
         """`BDABlueprintCreator.delete_blueprint` reports failure by returning `False`
         rather than raising, so the return value is the only signal there is — and it
         was discarded. An orphan left behind here is disassociated already, so the
-        caller has to be told to run the account-wide cleanup."""
+        caller has to be told to run the orphaned-blueprint cleanup."""
         service.blueprint_creator.list_blueprints.return_value = {
             "blueprints": [{"blueprintArn": bp["blueprintArn"]} for bp in orphans]
         }

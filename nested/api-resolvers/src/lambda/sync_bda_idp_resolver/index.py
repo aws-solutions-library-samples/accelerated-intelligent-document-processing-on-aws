@@ -427,7 +427,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
         # A replace-mode sync removes a blueprint from the project before deleting it,
         # so a delete that fails leaves one in the account that no project-scoped read
-        # can see and only the account-wide cleanup will find. It belongs to no
+        # can see. The sync records it on the profile's tracking row, and only the
+        # orphaned-blueprint cleanup, which reads that record, will find it. It belongs to no
         # document class, so it is absent from the per-class result above; without
         # this it reached CloudWatch and nowhere the user looks.
         #
@@ -449,8 +450,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 f". WARNING: {len(orphaned_arns)} blueprint(s) were removed from the "
                 f"{service} project but could not be deleted, so they remain in the "
                 f"account, "
-                f"count against the blueprint limit and can still be matched by name "
-                f"prefix. They are removed by the orphaned-blueprint cleanup — this "
+                f"and count against the blueprint limit. They are removed by the "
+                f"orphaned-blueprint cleanup — this "
                 f"same operation with direction 'cleanup_orphaned'. Affected: "
                 f"{listed}"
             )

@@ -8,7 +8,7 @@
 the ``syncBdaIdp`` operation) used to delete every blueprint in the account whose
 name started with ``<stack>-`` and that the named profile's classes did not
 account for. ``IDP1-`` also starts every blueprint of a stack named ``IDP1-TF``,
-so cleaning up ``IDP1`` deleted the other deployment's blueprints (#3061).
+so cleaning up ``IDP1`` deleted the other deployment's blueprints (#3101).
 
 These tests put three stacks whose names prefix each other (``IDP1``,
 ``IDP1-TF``, ``IDP10``) into one account: two real configuration tables on moto's

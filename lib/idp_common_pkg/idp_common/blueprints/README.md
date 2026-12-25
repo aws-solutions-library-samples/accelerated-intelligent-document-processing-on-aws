@@ -439,6 +439,15 @@ only when that row records the project the sync ran against), and
 raising, so its return value is the signal to read. Only a blueprint named `<stack>-`
 is a delete candidate, with the hyphen.
 
+`create_blueprints_from_custom_configuration` puts that list on
+`self.orphaned_blueprint_arns`, clearing it at the start of every sync so a caller cannot
+read a previous sync's orphans as this one's. Each of its three callers surfaces it: the
+`syncBdaIdp` resolver appends it to the response `message` (with the literal `WARNING`,
+which is what stops the UI auto-dismissing the message), and the SDK returns it as
+`ConfigSyncBdaResult.orphaned_blueprint_arns` and
+`ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
+`config-activate` print.
+
 ### The orphaned-blueprint cleanup deletes only what the stack owns
 
 `cleanup_orphaned_blueprints(version)` deletes a blueprint only when all of these hold:
@@ -459,15 +468,6 @@ place, because nothing that can be read ties it to this stack rather than to one
 name extends it. Every read the decision needs fails the cleanup closed: nothing is
 deleted. A recorded orphan is cleared from the row once it is deleted or no longer
 listed, and one whose delete fails is recorded again.
-
-`create_blueprints_from_custom_configuration` puts that list on
-`self.orphaned_blueprint_arns`, clearing it at the start of every sync so a caller cannot
-read a previous sync's orphans as this one's. Each of its three callers surfaces it: the
-`syncBdaIdp` resolver appends it to the response `message` (with the literal `WARNING`,
-which is what stops the UI auto-dismissing the message), and the SDK returns it as
-`ConfigSyncBdaResult.orphaned_blueprint_arns` and
-`ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
-`config-activate` print.
 
 ⚠️ **`cleanup_orphaned_blueprints` is reached by a direction that is not a sync, and it
 has two callers now rather than one.** `ConfigOperation.sync_bda` takes
