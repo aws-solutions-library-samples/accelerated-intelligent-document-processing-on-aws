@@ -6075,6 +6075,7 @@ def remove_residual_resources_from_deleted_stacks(
        (exit 1).
 
     PERMISSIONS:
+    Discovery needs cloudformation:ListStacks in every region it checks.
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
     enabled region. The network interface cleanup needs

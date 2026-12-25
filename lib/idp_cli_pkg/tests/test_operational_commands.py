@@ -1012,6 +1012,42 @@ class TestRemoveDeletedStackResourcesReporting:
         assert "Warnings (1):" in result.output
         assert "functions of arn:x not read" in result.output
 
+    def test_a_region_whose_listing_failed_fails_the_command_when_there_was_work(
+        self,
+    ):
+        client = self._client(
+            results={
+                "stack_discovery": {
+                    "errors": ["Not every CloudFormation stack in us-east-1 ..."]
+                },
+                "s3_buckets": {"deleted": [], "skipped": [], "errors": []},
+            },
+            has_errors=True,
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(cli, ["remove-deleted-stack-resources"])
+
+        assert result.exit_code == 1
+        assert "STACK DISCOVERY" in result.output
+        assert "Errors (1):" in result.output
+
+    def test_a_region_whose_listing_failed_is_a_warning_when_nothing_was_found(self):
+        client = self._client(
+            results={
+                "stack_discovery": {
+                    "warnings": ["Not every CloudFormation stack in us-east-1 ..."]
+                }
+            }
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(cli, ["remove-deleted-stack-resources"])
+
+        assert result.exit_code == 0
+        assert "STACK DISCOVERY" in result.output
+        assert "Warnings (1):" in result.output
+
     def test_the_flags_and_the_region_list_reach_the_sdk(self):
         """Four values decide what the sweep does; none may be dropped in passing."""
         client = self._client()
