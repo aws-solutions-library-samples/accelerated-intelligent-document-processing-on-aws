@@ -398,6 +398,58 @@ def test_an_attached_eni_is_waited_on_then_deleted():
     assert findings == [] and ec2.deleted == ["eni-1"] and len(sleeps) == 2
 
 
+class _RefusingEc2(_Ec2):
+    """One interface that stays available and whose delete is always refused,
+    beside one that stays attached, so the sweep keeps polling."""
+
+    def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+        return {
+            "NetworkInterfaces": [
+                {
+                    "NetworkInterfaceId": "eni-refused",
+                    "Status": "available",
+                    "Description": _eni_description(FUNCTION),
+                },
+                {
+                    "NetworkInterfaceId": "eni-held",
+                    "Status": "in-use",
+                    "Description": _eni_description(FUNCTION),
+                },
+            ]
+        }
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        raise ClientError(
+            {"Error": {"Code": "UnauthorizedOperation", "Message": "denied"}},
+            "DeleteNetworkInterface",
+        )
+
+
+def test_a_refused_eni_delete_is_one_finding_however_many_polls():
+    """The refused interface is listed again on every poll while the other one is
+    waited for; each poll used to add the same finding again."""
+    now = [0.0]
+    sleeps = []
+
+    def _sleep(s):
+        sleeps.append(s)
+        now[0] += s
+
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    findings = ts.sweep_lambda_enis(
+        record,
+        _RefusingEc2(polls=0),
+        log=lambda _m: None,
+        wait_seconds=300,
+        poll_seconds=30,
+        sleep=_sleep,
+        clock=lambda: now[0],
+    )
+    assert len(sleeps) >= 5, "the sweep must have polled several times"
+    refused = [f for f in findings if "eni-refused" in f]
+    assert len(refused) == 1, findings
+
+
 def test_an_eni_still_attached_at_the_deadline_is_a_finding():
     ec2 = _Ec2(polls=10**6)
     now = [0.0]
