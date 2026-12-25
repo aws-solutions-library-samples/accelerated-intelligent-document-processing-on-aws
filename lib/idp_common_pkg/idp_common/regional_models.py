@@ -18,7 +18,8 @@ the swap tables for every id in that set, and
 ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py`` asserts the second
 by reading every call in the tree.
 
-Standard library only, so a Lambda carrying just the base layer can import it.
+Standard library plus ``idp_common.deployment_env``, which is itself standard library
+only, so a Lambda carrying just the base layer can import it.
 """
 
 from __future__ import annotations

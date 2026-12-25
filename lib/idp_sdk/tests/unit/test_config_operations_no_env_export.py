@@ -248,7 +248,9 @@ def test_every_public_method_of_a_binding_class_runs_in_its_own_context():
 
 @pytest.mark.unit
 def test_every_class_that_binds_is_decorated():
-    """Found from the source, so a new caller of the binding is covered."""
+    """Every class in ``idp_sdk/operations/`` that calls the binding, found from
+    the source, so a new one there is covered. A private caller outside that
+    package (the CLI's ``bootstrap`` command) binds in its own context by design."""
     import ast
     import inspect
 

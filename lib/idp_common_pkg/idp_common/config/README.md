@@ -1609,7 +1609,13 @@ classes' Region fallback in `ClassesDiscovery`, `RulesDiscovery` and
 `deployment_env.deployment_scope(configuration_table=…, configuration_bucket=…,
 region=…)` binds for the current thread or task, and with the environment outside
 one. A bound empty bucket means "this stack has none" and does not fall through to
-the environment. The SDK binds a scope per call and never writes `os.environ`.
+the environment. The SDK's configuration operations bind a scope per call and do
+not write `os.environ` (the publish still sets `AWS_DEFAULT_REGION` for the tools
+it runs). A scope does not reach boto3's own Region resolution, so a client built
+with no Region inside one uses the environment's; the reachable ones
+(`ConfigurationManager`, `BlueprintService`, `BedrockClient`, the bootstrap's
+test-set upload in `synthesis.packet_io`) take `deployment_env.bound_region()`
+explicitly.
 
 `ConfigurationManager(table_name=…, region=…, bucket=…)` and
 `BlueprintService(…, configuration_table_name=…, configuration_bucket=…)` take

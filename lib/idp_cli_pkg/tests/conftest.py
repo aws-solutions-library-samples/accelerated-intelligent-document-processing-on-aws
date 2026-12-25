@@ -131,7 +131,7 @@ def _no_leftover_deployment_binding():
     """
     from idp_common import deployment_env
 
-    deployment_env._BOUND.set(None)
+    deployment_env.clear()
     yield
 
 

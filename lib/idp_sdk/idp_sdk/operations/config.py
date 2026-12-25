@@ -207,7 +207,11 @@ class ConfigOperation:
         the Region's inference profile for every model key a configuration leaves
         out (`RegionalModelDefaults`). Both read the bound Region before the
         environment, so `config-download` from an EU stack resolves those keys for
-        the EU even when the shell's `AWS_REGION` names another Region.
+        the EU even when the shell's `AWS_REGION` names another Region. So do
+        `BedrockClient`, the discovery classes and the bootstrap's test-set upload
+        (`synthesis.packet_io`) when they are given no Region. boto3's own Region
+        resolution does not see the binding, so each of those passes it
+        explicitly (`idp_common/config/README.md` lists them).
 
         The Region bound is `idp_sdk.resolve_region`'s answer: `--region` when
         given, otherwise the Region boto3's default session resolves, which is the

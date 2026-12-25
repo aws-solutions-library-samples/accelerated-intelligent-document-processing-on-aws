@@ -31,10 +31,12 @@ import os
 from contextlib import contextmanager
 from typing import Iterator, Mapping, Optional
 
-#: The variables a scope can bind. The two Region variables are bound together,
-#: because the library's readers prefer different ones
-#: (``regional_models.stack_region`` reads ``AWS_REGION`` first; boto3 consults
-#: ``AWS_DEFAULT_REGION`` for a client built with no Region).
+#: The variables a scope can bind. The two Region variables are bound together so
+#: that ``getenv`` answers the same for either spelling
+#: (``regional_models.stack_region`` reads ``AWS_REGION`` first, then
+#: ``AWS_DEFAULT_REGION``). A scope does not reach boto3's own Region resolution,
+#: which reads ``os.environ``: a client that must use the bound Region is built
+#: with ``region_name=bound_region()`` (or ``getenv("AWS_REGION")``) explicitly.
 SCOPED_VARIABLES = (
     "CONFIGURATION_TABLE_NAME",
     "CONFIGURATION_BUCKET",
@@ -96,6 +98,15 @@ def bind(
 def reset(token: contextvars.Token) -> None:
     """Undo the :func:`bind` that returned ``token``."""
     _BOUND.reset(token)
+
+
+def clear() -> None:
+    """Drop any binding in the current context, so ``getenv`` reads the environment.
+
+    For a test harness that runs code which binds in the harness's own context
+    (a private SDK helper driven directly, or a CLI command run in-process).
+    """
+    _BOUND.set(None)
 
 
 @contextmanager

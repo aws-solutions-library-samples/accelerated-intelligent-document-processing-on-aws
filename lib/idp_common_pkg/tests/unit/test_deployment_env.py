@@ -163,3 +163,36 @@ def test_model_limits_are_cached_per_table_and_region(ambient, monkeypatch):
     assert first == again and first[0]["pattern"] == "a"
     assert second[0]["pattern"] == "b"
     assert reads == [("a", "us-east-1"), ("b", "eu-west-1")]
+
+
+@pytest.mark.unit
+def test_the_bootstrap_test_set_upload_uses_the_bound_region(ambient, monkeypatch):
+    """boto3 cannot see a scope, so the upload passes the bound Region itself."""
+    from idp_common.synthesis import packet_io
+
+    monkeypatch.delenv("AWS_DEFAULT_REGION")
+    built = []
+
+    def client(service, **kwargs):
+        built.append((service, kwargs.get("region_name")))
+        return MagicMock()
+
+    with patch("boto3.client", client):
+        with deployment_env.deployment_scope(
+            configuration_table="t", region="eu-west-1"
+        ):
+            packet_io.upload_packet_to_test_set([], "ts", "bucket")
+        packet_io.upload_packet_to_test_set([], "ts", "bucket")
+
+    assert built == [("s3", "eu-west-1"), ("s3", None)]
+
+
+@pytest.mark.unit
+def test_clear_drops_a_binding_left_in_the_current_context(ambient):
+    token = deployment_env.bind(configuration_table="left-behind", region="eu-west-1")
+    try:
+        deployment_env.clear()
+        assert deployment_env.getenv("CONFIGURATION_TABLE_NAME") == "ambient-table"
+        assert deployment_env.bound_region() is None
+    finally:
+        deployment_env.reset(token)
