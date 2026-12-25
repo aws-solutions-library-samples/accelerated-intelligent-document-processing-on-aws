@@ -1198,9 +1198,9 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
-                if self._delete_notes:
-                    result.setdefault("warnings", []).extend(self._delete_notes)
-                    self._delete_notes = []
+                notes = self.__dict__.pop("_delete_notes", None)
+                if notes:
+                    result.setdefault("warnings", []).extend(notes)
 
                 self._delete_owned_bda_projects(
                     stack_name, bda_projects, result.get("status")
@@ -2456,10 +2456,13 @@ class StackDeployer:
         except Exception as e:
             logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
             return
+        # setdefault: a deployer built without __init__ has neither attribute.
+        settled_roles = self.__dict__.setdefault("_settled_logging_roles", set())
+        notes = self.__dict__.setdefault("_delete_notes", [])
         for role in roles:
-            if role in self._settled_logging_roles:
+            if role in settled_roles:
                 continue
-            self._settled_logging_roles.add(role)
+            settled_roles.add(role)
             settled = apigw_logging_role.settle(
                 boto3.client("apigateway", region_name=self.region),
                 boto3.client("iam", region_name=self.region),
@@ -2467,10 +2470,10 @@ class StackDeployer:
                 str(self.region or boto3.session.Session().region_name),
             )
             if settled.action == apigw_logging_role.DELETED:
-                self._deleted_retained_roles.add(role)
+                self.__dict__.setdefault("_deleted_retained_roles", set()).add(role)
             if settled.note:
                 logger.warning(settled.note)
-                self._delete_notes.append(settled.note)
+                notes.append(settled.note)
 
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.
@@ -2676,13 +2679,6 @@ class StackDeployer:
             except Exception as e:
                 logger.warning(f"Failed to delete retained roles: {e}")
 
-            # The retained API Gateway logging role: kept while the Region's
-            # account setting names it, deleted once nothing does.
-            try:
-                self._settle_api_gateway_logging_role(stack_identifier)
-            except Exception as e:
-                logger.warning(f"Failed to settle the API Gateway logging role: {e}")
-
             # Clean up this stack's CloudFront distributions -- and only this
             # stack's. See _disable_or_delete_own_distributions for why the
             # account-wide comment match that used to live here was removed.
@@ -2716,6 +2712,14 @@ class StackDeployer:
                             )
             except Exception as e:
                 logger.warning(f"Failed to cleanup IAM custom policies: {e}")
+
+            # The retained API Gateway logging role: kept while the Region's
+            # account setting names it, deleted once nothing does. Last, so its
+            # reads of the deleted stacks cannot come before another step's.
+            try:
+                self._settle_api_gateway_logging_role(stack_identifier)
+            except Exception as e:
+                logger.warning(f"Failed to settle the API Gateway logging role: {e}")
 
             # The stack's Bedrock Data Automation projects and blueprints are
             # not cleaned up here: this runs after the configuration table that
