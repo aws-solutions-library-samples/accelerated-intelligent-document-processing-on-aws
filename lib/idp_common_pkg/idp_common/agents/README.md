@@ -391,7 +391,16 @@ The system includes several specialized agents:
 2. **Analytics Agent**: Queries and visualizes data from Athena
 3. **Error Analyzer Agent**: Diagnoses errors in CloudWatch logs
 4. **Sample Calculator Agent**: Performs calculations and data analysis
-5. **External MCP Agents**: Connects to external MCP servers
+5. **External MCP Agents**: Connects to external MCP servers. These are not
+   registered at import: the factory asks `external_mcp.registration` for the
+   agents of the stack the current call serves (`IDPAgentFactory(dynamic_agents=...)`),
+   which reads that stack's `<stack>/external-mcp-agents/credentials` secret once
+   per process, keyed by the secret's Region and name. A process serving several
+   stacks through `deployment_env.agent_scope` (the SDK's chat) gives each stack
+   only its own agents and server configurations; a Lambda, outside any scope,
+   reads the one its environment names. Look an agent up with
+   `agent_factory.agent_info(agent_id)` rather than the private registry, which
+   holds only the agents registered at import
 6. **Quick Start Agent** (`quick_start/`): Drafts a document-class schema from a
    description, saves it as a configuration profile and activates it; see
    [Quick Start](../../../../docs/quick-start.md)

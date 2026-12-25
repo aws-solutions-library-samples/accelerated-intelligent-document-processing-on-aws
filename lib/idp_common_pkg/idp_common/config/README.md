@@ -1629,10 +1629,12 @@ step of a turn's stream, and the agents' tools read them through
 binding, because Strands copies the invoking context. Readers that cache per
 process key the cache by the binding (the CloudWatch log-group settings cache,
 the Analytics agent's section-table listing, and the Step Functions and
-CloudWatch metrics client caches), or by Region only (the Bedrock session, which
+CloudWatch metrics client caches, and the External MCP agents, read per stack
+secret), or by Region only (the Bedrock session, which
 holds the most recent Region's and is rebuilt when it changes).
-The publish passes its Region to the tools it runs in a copy of the environment
-rather than setting `AWS_DEFAULT_REGION`. A scope does not reach boto3's own
+The publish passes its Region, its mirror settings, `BUILDKIT_IMAGE` and `PYTHON`
+to the tools it runs in a copy of the environment rather than setting them in
+the process. A scope does not reach boto3's own
 Region resolution, so a client built with no Region inside one uses the
 environment's; the agents' clients pass `region_name=deployment_env.bound_region()`. The reachable ones pass the Region explicitly:
 `ConfigurationManager`, `BlueprintService` and the bootstrap's test-set upload in

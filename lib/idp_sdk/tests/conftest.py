@@ -156,6 +156,57 @@ def _no_leftover_deployment_binding():
     yield
 
 
+#: Process-wide caches keyed by Region, stack or secret, as ``(module, attribute)``:
+#: the SDK's own (a Lambda client per Region, a resolver function ARN per stack and
+#: Region, the caller's principal per Region, the bootstrap handler's clients) and
+#: those of ``idp_common`` the SDK's chat reaches (``tests/conftest.py`` of
+#: ``idp_common_pkg`` does not apply here: this package has its own rootdir). A
+#: client or answer one test cached for a Region or stack another test reuses would
+#: answer that test, with whatever stub or credentials built it. Each is a dict,
+#: emptied in place; a module that adds such a cache adds it here.
+PER_REGION_CACHES = (
+    ("idp_sdk._core.resolver_invoke", "_LAMBDA_CLIENTS"),
+    ("idp_sdk._core.resolver_invoke", "_FUNCTION_ARNS"),
+    ("idp_sdk._core.reprocess", "_PRINCIPALS"),
+    ("idp_sdk._core.image_bootstrap_handler", "_CLIENTS"),
+    ("idp_common.metrics", "_cloudwatch_clients_by_region"),
+    ("idp_common.monitoring.stepfunctions_service", "_sf_clients"),
+    ("idp_common.monitoring.cloudwatch_logs_service", "_scoped_settings_caches"),
+    ("idp_common.agents.analytics.schema_provider", "_section_table_cache"),
+    ("idp_common.agents.external_mcp.registration", "_AGENTS"),
+    ("idp_common.agents.external_mcp.registration", "_KEY_LOCKS"),
+)
+
+
+def reset_per_region_caches() -> int:
+    """Empty every cache in :data:`PER_REGION_CACHES` whose module is imported.
+
+    Also drops the Bedrock session ``idp_common.bedrock.session`` keeps for its
+    Region, through its own reset. A module not imported yet has nothing cached
+    and is not imported here. Returns how many caches were emptied.
+    """
+    cleared = 0
+    for module_name, attr in PER_REGION_CACHES:
+        module = sys.modules.get(module_name)
+        cache = getattr(module, attr, None) if module is not None else None
+        if isinstance(cache, dict):
+            cache.clear()
+            cleared += 1
+    session = sys.modules.get("idp_common.bedrock.session")
+    if session is not None:
+        session.reset_cached_session()
+        cleared += 1
+    return cleared
+
+
+@pytest.fixture(autouse=True)
+def _isolated_per_region_caches():
+    """Start and end every test with the per-Region and per-stack caches empty."""
+    reset_per_region_caches()
+    yield
+    reset_per_region_caches()
+
+
 @pytest.fixture(scope="session")
 def stack_name():
     """Get stack name from environment."""
