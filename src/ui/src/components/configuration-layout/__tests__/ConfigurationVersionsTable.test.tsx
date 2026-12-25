@@ -22,12 +22,20 @@
 
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import ConfigurationVersionsTable from '../ConfigurationVersionsTable';
+
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 const SOURCE = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../ConfigurationVersionsTable.tsx'), 'utf8');
 
@@ -102,7 +110,8 @@ describe('ConfigurationVersionsTable — default columns', () => {
   it('still offers Created in the preferences gear', () => {
     // Hidden by default is not the same as removed — someone auditing when a
     // profile was first created still needs it.
-    expect(SOURCE).toMatch(/id: 'createdAt', label: 'Created'/);
+    expect(SOURCE).toMatch(/id: 'createdAt', label: messages\.columnCreated/);
+    expect(SOURCE).toMatch(/defaultMessage: 'Created',/);
     const defaults = SOURCE.match(/visibleContent: \[([^\]]+)\]/);
     expect(defaults?.[1]).not.toContain('createdAt');
   });
@@ -158,7 +167,8 @@ describe('ConfigurationVersionsTable — create profile action', () => {
   it('does not make the destructive Delete action the primary button', () => {
     // Delete was variant="primary", making the visual default on a table whose
     // main job is creating and opening profiles a destructive one.
-    const labelAt = SOURCE.indexOf('Delete Selected ({selectedVersionsForCompare.length})');
+    const labelAt = SOURCE.indexOf('{...messages.deleteSelected}');
+    expect(labelAt).toBeGreaterThan(0);
     const deleteButton = SOURCE.slice(SOURCE.lastIndexOf('<Button', labelAt), labelAt);
     expect(deleteButton).toContain('variant="normal"');
     expect(deleteButton).not.toContain('variant="primary"');

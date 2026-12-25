@@ -393,8 +393,9 @@ def test_oss_policies(schema):
     assert 'type = "data"' in data
     assert 'policy = "[{\\"Rules\\": [], \\"Principal\\": [\\"x\\"]}]"' in data
     # A literal name is a real template choice: a change replaces, as in
-    # CloudFormation.
-    assert "lifecycle" not in data
+    # CloudFormation, so only the description the index custom resource writes
+    # at run time is kept.
+    assert "lifecycle { ignore_changes = [description] }" in data
 
 
 def test_oss_policy_ref_is_its_name(schema):
