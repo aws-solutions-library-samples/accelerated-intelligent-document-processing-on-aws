@@ -228,7 +228,9 @@ class _Library:
         #: ``agent_factory.register_agent(creator_func=create_quick_start_agent)``.
         self.carriers: Set[Symbol] = set()
         #: ``_attribute_types`` per (module, class). The fixed point asks for the same
-        #: class once per method per pass, and the answer depends on neither set above.
+        #: class once per method per pass. That pair is the whole key: the answer depends
+        #: on neither set above, and ``local_classes`` comes from the import table and
+        #: class names of the module, which every scope in it shares.
         self._class_attributes: Dict[Symbol, Dict[str, Symbol]] = {}
         self._fixed_point()
 

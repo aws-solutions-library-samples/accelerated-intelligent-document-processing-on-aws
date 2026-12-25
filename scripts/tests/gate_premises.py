@@ -173,8 +173,8 @@ def load_template(rel_path: str, root: Path | None = None) -> dict:
 
     Every caller in the process gets the same object for the same content, so treat it
     as read-only: a change to it would reach every later test. The file is read on each
-    call and the parse is kept per content, not per path, because two gates write a
-    temporary template into the checkout and delete it.
+    call and the parse is kept per content, not per path, so a file that a test rewrites
+    is never answered from its old content.
     """
     path = (root or REPO_ROOT) / rel_path
     return _parse_template(path.read_text(encoding="utf-8"))

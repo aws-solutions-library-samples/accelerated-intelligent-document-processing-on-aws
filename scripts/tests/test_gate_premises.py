@@ -177,8 +177,7 @@ def test_two_loads_of_one_template_share_one_parse(tmp_path: Path) -> None:
 
 
 def test_a_rewritten_template_is_read_again(tmp_path: Path) -> None:
-    """Two gates write a temporary template into the checkout and delete it, so an
-    answer kept per path would describe a file that is no longer there."""
+    """An answer kept per path would describe a file that is no longer there."""
     template = tmp_path / "template.yaml"
     template.write_text(_TEMPLATE, encoding="utf-8")
     gate_premises.load_template("template.yaml", tmp_path)
