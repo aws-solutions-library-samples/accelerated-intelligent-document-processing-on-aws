@@ -7,8 +7,10 @@ Orphaned resources cleanup module for IDP CLI.
 Safely identifies and cleans up orphaned IDP resources from deleted stacks.
 
 Safety features:
-- Only touches resources belonging to verified IDP stacks (identified by
-  CloudFormation Description containing "AWS GenAI IDP Accelerator")
+- Only touches resources belonging to verified IDP stacks, identified by a
+  CloudFormation Description beginning with "AWS GenAI IDP Accelerator" and
+  never by the stack's name
+- A live stack of any solution protects the resources named after it
 - Only deletes resources from stacks in DELETE_COMPLETE state
 - Multi-region stack discovery for global resources (CloudFront, IAM)
 - Confirmation prompts by default (use --yes to skip)
@@ -58,8 +60,27 @@ THROTTLING_MARKERS = (
     "RequestLimitExceeded",
 )
 
-# IDP solution identifier in CloudFormation Description
+# IDP solution identifier in CloudFormation Description. Every template the
+# solution deploys as a stack of its own (the root template and each nested
+# stack) begins its Description with it, the --headless and --govcloud
+# transforms only append to it, and CloudFormation keeps it in ListStacks for a
+# deleted stack as well.
 IDP_DESCRIPTION_MARKER = "AWS GenAI IDP Accelerator"
+
+
+def is_idp_stack_summary(stack_summary: Dict[str, Any]) -> bool:
+    """Whether a ``ListStacks`` summary describes a stack the solution deployed.
+
+    The only test is the template's Description, which must *begin* with
+    ``IDP_DESCRIPTION_MARKER``. The stack's name is deliberately not consulted:
+    a name is chosen by whoever deploys a stack, so a rule such as "starts with
+    ``IDP-``" also accepts another solution's stack, and everything this module
+    does to a deleted IDP stack's leftovers would then be done to that stack's.
+    A stack whose template had no Description, or another one, is not an IDP
+    stack, whatever it is called.
+    """
+    description = stack_summary.get("TemplateDescription") or ""
+    return description.lstrip().startswith(IDP_DESCRIPTION_MARKER)
 
 
 class OrphanedResourceCleanup:
@@ -98,6 +119,10 @@ class OrphanedResourceCleanup:
         # live stack holds again: cleanup_lambda_enis attributes by stack id, and
         # every other sweep, which matches by name, still uses _deleted_stacks.
         self._deleted_stack_instances: List[Dict] = []
+        # Live stacks that are not IDP stacks, by name. They are never cleaned
+        # up, but a name in here protects resources named after it; see
+        # discover_idp_stacks.
+        self._live_other_stacks: Dict[str, Dict] = {}
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
         # _still_present_elsewhere.
@@ -132,8 +157,10 @@ class OrphanedResourceCleanup:
     def discover_idp_stacks(self, regions: Optional[List[str]] = None) -> Dict:
         """Discover all IDP stacks (active AND deleted) across regions.
 
-        Identifies IDP stacks by checking if the CloudFormation Description
-        contains "AWS GenAI IDP Accelerator".
+        Identifies IDP stacks by their CloudFormation Description, which must
+        begin with "AWS GenAI IDP Accelerator" (``is_idp_stack_summary``), never
+        by their name. A live stack that is not an IDP stack is recorded too, in
+        ``_live_other_stacks``, so that the resources named after it are kept.
 
         Args:
             regions: List of regions to check (defaults to IDP_REGIONS)
@@ -163,33 +190,7 @@ class OrphanedResourceCleanup:
                         stack_id = stack_summary.get("StackId", "")
                         stack_status = stack_summary.get("StackStatus", "")
 
-                        # Check if it's an IDP stack by description or name patterns
-                        # Note: Deleted stacks may not have full details, so also check name patterns
-                        is_idp_stack = False
-
-                        # Try to get description from template metadata
-                        template_desc = stack_summary.get("TemplateDescription", "")
-                        if IDP_DESCRIPTION_MARKER in template_desc:
-                            is_idp_stack = True
-
-                        # Also check for IDP naming patterns as fallback
-                        # (deleted stacks may not retain full metadata)
-                        if not is_idp_stack and stack_name.upper().startswith("IDP-"):
-                            # Additional validation: check for IDP-specific nested stacks
-                            if any(
-                                pattern in stack_name
-                                for pattern in [
-                                    "PATTERN1",
-                                    "PATTERN2",
-                                    "-p1-",
-                                    "-p2-",
-                                    "-p3-",
-                                ]
-                            ):
-                                is_idp_stack = True
-                            # Main IDP stacks (not nested) also qualify
-                            elif stack_name.count("-") <= 2:
-                                is_idp_stack = True
+                        is_idp_stack = is_idp_stack_summary(stack_summary)
 
                         if is_idp_stack:
                             stack_info = {
@@ -224,13 +225,26 @@ class OrphanedResourceCleanup:
                                 # - Transient states: DELETE_IN_PROGRESS, UPDATE_IN_PROGRESS, etc.
                                 # We protect ALL of these to prevent accidental resource deletion.
                                 self._active_stacks[stack_name] = stack_info
+                        elif stack_status != "DELETE_COMPLETE":
+                            # A live stack that is not IDP's still protects its
+                            # name: every name-matched sweep attributes a
+                            # resource to a stack by name alone, so a deleted IDP
+                            # stack whose name a live stack of another solution
+                            # holds must not have "its" resources swept.
+                            self._live_other_stacks[stack_name] = {
+                                "id": stack_id,
+                                "region": region,
+                                "status": stack_status,
+                            }
 
             except Exception as e:
                 logger.warning(f"Error checking region {region}: {e}")
 
         # CRITICAL SAFETY: Remove any stacks from deleted that have an active version
         # This handles the case where active stack is discovered AFTER deleted stack
-        active_names_upper = {name.upper() for name in self._active_stacks}
+        active_names_upper = {name.upper() for name in self._active_stacks} | {
+            name.upper() for name in self._live_other_stacks
+        }
         stacks_to_remove = [
             name for name in self._deleted_stacks if name.upper() in active_names_upper
         ]
@@ -274,6 +288,12 @@ class OrphanedResourceCleanup:
         stack_name_upper = stack_name.upper()
 
         for name, info in self._active_stacks.items():
+            if name.upper() == stack_name_upper:
+                return ("ACTIVE", info)
+
+        # A live stack of another solution under this name: its resources are
+        # not IDP's, but they are live, so they are reported as ACTIVE and kept.
+        for name, info in self._live_other_stacks.items():
             if name.upper() == stack_name_upper:
                 return ("ACTIVE", info)
 

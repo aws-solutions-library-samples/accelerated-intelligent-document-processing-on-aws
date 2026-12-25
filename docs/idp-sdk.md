@@ -1972,7 +1972,7 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`.
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources).
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)
