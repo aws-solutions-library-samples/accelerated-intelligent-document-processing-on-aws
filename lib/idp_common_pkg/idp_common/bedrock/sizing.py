@@ -884,9 +884,11 @@ def correction_output_reserve(model_id: str | None, targets: int) -> int:
     ``targets`` is the number of empty paths and conflicts the prompt lists. The
     figure is never above the model's output cap. For a model with no limits row
     that cap is the fallback 8,000, below the measured reasoning base, so such a
-    model books less for its answer than a listed one; what keeps it inside its
-    window is the fallback image rule, which prices six pages at 74,880 tokens
-    where a Claude model behind an inference profile counts at most 28,704.
+    model books less for its answer than a listed one. Its images are still priced
+    by its own family's rule (a new Claude id with no row gets the Anthropic rule),
+    so what keeps it inside its window is that the sizing assumes the fallback
+    window of 180,000 input tokens, which is smaller than the real window of every
+    current model.
     """
     _, max_out, _ = _resolve_limits(model_id)
     expected = (
