@@ -335,6 +335,7 @@
         "idp_common/prompt_comments.py": 100.0,
         "idp_common/regional_models.py": 100.0,
         "idp_common/reporting/__init__.py": 100.0,
+        "idp_common/reporting/document_objects.py": 91.21,
         "idp_common/reporting/object_names.py": 100.0,
         "idp_common/reporting/pricing.py": 100.0,
         "idp_common/reporting/save_reporting_data.py": 88.83,
