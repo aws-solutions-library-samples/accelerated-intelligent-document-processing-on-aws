@@ -210,6 +210,15 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     (f"/aws/lambda/{LG_DEAD}-agentcore-mcp-handler", LG_DEAD),
     (f"/aws/lambda/{LG_DEAD}-fp-register-feature", LG_DEAD),
     (f"/aws/lambda/GENAIIDP-{LG_DEAD}-MultiDocPrepare-img", LG_DEAD),
+    # A fixed name under a nested stack CloudFormation no longer lists.
+    (
+        f"/aws/lambda/{LG_DEAD}-APIRESOLVERSTACK-ALHEGKDOPZC5-AgentRequestHandler",
+        LG_DEAD,
+    ),
+    (
+        f"/aws/vendedlogs/states/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0-workflows",
+        LG_DEAD,
+    ),
     # ...and generated function names, which CloudFormation truncates.
     (f"/aws/lambda/{LG_DEAD}-DashboardMergerFunction-a6cNYlBIMkFj", LG_DEAD),
     (
@@ -258,6 +267,7 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     (f"/{LG_DEAD_EXTENSION}/lambda/PiiAnonymizerHookFunction", ""),
     # A rest that is not a shape the deleted stack's own groups have.
     (f"/aws/codebuild/{LG_DEAD}-autotune-agent-build", ""),
+    (f"/aws/codebuild/{LG_DEAD}-main-docker-build", ""),
     (f"/{LG_DEAD}/api/access", ""),
     (f"/{LG_DEAD}/lambda", ""),
     (f"/{LG_DEAD}-custom/lambda/Fn", ""),
@@ -380,6 +390,43 @@ def _template_function_suffixes() -> List[Tuple[str, str, str]]:
     return found
 
 
+def _released_fixed_names() -> List[Tuple[str, str, str]]:
+    """``(source, shape, suffix)`` for every function and CodeBuild-logged build
+    project name a release an upgrade starts from gave as ``<stack name>-<suffix>``.
+
+    ``scripts/upgrade_source_releases.json`` records those releases' functions
+    and build projects, so a name the current templates no longer carry, whose
+    log group a deleted deployment of that release still leaves, is checked too.
+    """
+    root = Path(__file__).resolve().parents[4]
+    record = json.loads(
+        (root / "scripts/upgrade_source_releases.json").read_text(encoding="utf-8")
+    )
+    prefix = re.compile(r"^(?:GENAIIDP-)?\$\{(?:AWS::StackName|StackName)\}-(.+)$")
+    found: List[Tuple[str, str, str]] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            name = node.get("functionName")
+            if isinstance(name, str) and (match := prefix.match(name)):
+                found.append(("upgrade_source_releases.json", "function", match[1]))
+            name = node.get("name")
+            if (
+                node.get("defaultLogGroup")
+                and isinstance(name, str)
+                and (match := prefix.match(name))
+            ):
+                found.append(("upgrade_source_releases.json", "codebuild", match[1]))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(record["releases"])
+    return found
+
+
 @pytest.mark.unit
 def test_every_fixed_function_and_state_machine_name_is_attributed():
     """A name a template gives a function must be recognised after the stack's.
@@ -390,6 +437,9 @@ def test_every_fixed_function_and_state_machine_name_is_attributed():
     """
     found = _template_function_suffixes()
     assert len({suffix for _, _, suffix in found}) >= 10, found
+    released = _released_fixed_names()
+    assert {shape for _, shape, _ in released} == {"function", "codebuild"}, released
+    found += released
     missing = [
         (rel, shape, suffix)
         for rel, shape, suffix in found

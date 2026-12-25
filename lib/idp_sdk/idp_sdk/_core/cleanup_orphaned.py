@@ -99,7 +99,8 @@ _GENERATED_FUNCTION_REMAINDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*-[A-Za-z0-9
 # `<MainStackName>-<FeatureId>-runtime-manager`, are deliberately absent: they
 # carry the main stack's name but belong to the extension's stack, which can
 # outlive it. test_cleanup_orphaned_name_extraction.py derives the names from the
-# templates and fails on one missing here.
+# templates and from scripts/upgrade_source_releases.json, which records the
+# releases an upgrade starts from, and fails on one missing here.
 LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
     {
         "AgentProcessor",
@@ -116,6 +117,7 @@ LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
         "FinetuningListDocuments",
         "FinetuningMergeData",
         "FinetuningProcessDocument",
+        "MultiDocBuildRun",
         "MultiDocPrepare",
         "OcrBenchmarkDeployer",
         "RvlCdipNmpDeployer",
@@ -135,15 +137,16 @@ LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
 LOG_GROUP_STATE_MACHINE_SUFFIXES = frozenset(
     {"FinetuningStateMachine", "data-mart-migration", "workflows"}
 )
-# Build projects of releases before 0.7, named `<stack name>-<suffix>`, which
-# logged to `/aws/codebuild/<project name>`, a group CodeBuild created outside
-# the stack and that outlived it (the root template's UpgradeNeutraliser deletes
-# it on upgrade, see LegacyBuildProjects). The pattern stack's was
-# `<root>-PATTERNSTACK-<suffix>-docker-build`.
-LOG_GROUP_BUILD_PROJECT_SUFFIXES = frozenset(
-    {"webui-build", "main-docker-build", "docker-build"}
-)
-_NESTED_DOCKER_BUILD_REMAINDER = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-docker-build")
+# Build projects of releases before 0.7 that logged to the group CodeBuild
+# creates itself, `/aws/codebuild/<project name>`, outside the stack, so that it
+# outlived it (the root template's UpgradeNeutraliser deletes it on upgrade, see
+# LegacyBuildProjects): the root's UICodeBuildProject, `<stack>-webui-build`,
+# and the pattern stack's DockerBuildProject, `<pattern stack>-docker-build`.
+LOG_GROUP_BUILD_PROJECT_SUFFIXES = frozenset({"webui-build", "docker-build"})
+# `<LogicalId>-<suffix>-` of a nested stack CloudFormation no longer lists, ahead
+# of a fixed function, state machine or build project name the nested template
+# gives it, such as `<root>-APIRESOLVERSTACK-<suffix>-AgentRequestHandler`.
+_UNLISTED_NESTED_PREFIX = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-")
 # The second segment of `/<StackName>/<service>/<name>`.
 _STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs"})
 
@@ -201,6 +204,19 @@ def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
     return log_group_name, "generated"
 
 
+def _fixed_name_fits(remainder: str, names: frozenset) -> bool:
+    """Whether ``remainder`` is one of ``names``, directly or under an unlisted
+    nested stack's ``<LogicalId>-<suffix>-``, with or without ``-img``."""
+    candidates = [remainder]
+    nested = _UNLISTED_NESTED_PREFIX.match(remainder)
+    if nested and nested.end() < len(remainder):
+        candidates.append(remainder[nested.end() :])
+    return any(
+        name in names or (name.endswith("-img") and name[: -len("-img")] in names)
+        for name in candidates
+    )
+
+
 def _remainder_fits(shape: str, remainder: str) -> bool:
     """Whether ``remainder`` is what a stack's own log group puts after its name."""
     if shape == "exact":
@@ -208,16 +224,13 @@ def _remainder_fits(shape: str, remainder: str) -> bool:
     if shape == "path":
         return remainder == "" or bool(_NESTED_STACK_REMAINDER.fullmatch(remainder))
     if shape == "function":
-        base = remainder[: -len("-img")] if remainder.endswith("-img") else remainder
-        return base in LOG_GROUP_FUNCTION_SUFFIXES or bool(
+        return _fixed_name_fits(remainder, LOG_GROUP_FUNCTION_SUFFIXES) or bool(
             _GENERATED_FUNCTION_REMAINDER.fullmatch(remainder)
         )
     if shape == "states":
-        return remainder in LOG_GROUP_STATE_MACHINE_SUFFIXES
+        return _fixed_name_fits(remainder, LOG_GROUP_STATE_MACHINE_SUFFIXES)
     if shape == "codebuild":
-        return remainder in LOG_GROUP_BUILD_PROJECT_SUFFIXES or bool(
-            _NESTED_DOCKER_BUILD_REMAINDER.fullmatch(remainder)
-        )
+        return _fixed_name_fits(remainder, LOG_GROUP_BUILD_PROJECT_SUFFIXES)
     if shape == "waf":
         return remainder == "api"
     if shape == "generated":
@@ -289,6 +302,8 @@ class OrphanedResourceCleanup:
         # A Region whose listing failed, or that was not scanned, is absent, so
         # nothing in it is attributed; cleanup_log_groups reports that.
         self._stacks_by_region: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        # The Regions discovery tried to list, whether or not the listing worked.
+        self._regions_scanned: List[str] = []
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
         # _still_present_elsewhere.
@@ -338,6 +353,7 @@ class OrphanedResourceCleanup:
         """
         if regions is None:
             regions = IDP_REGIONS
+        self._regions_scanned.extend(regions)
 
         console.print("[bold blue]Discovering IDP stacks across regions...[/bold blue]")
 
@@ -1058,10 +1074,18 @@ class OrphanedResourceCleanup:
         if self.region not in self._stacks_by_region:
             # Without the Region's stack listing no log group can be attributed,
             # and an empty result would read as a Region with nothing to clean.
+            if self.region in self._regions_scanned:
+                reason = (
+                    "its CloudFormation stacks could not be listed (see the "
+                    "warning above; re-run once the listing succeeds)"
+                )
+            else:
+                reason = (
+                    "it is not among the Regions checked for stacks: include it "
+                    "in --check-stack-regions"
+                )
             results["errors"].append(
-                f"No CloudFormation stack listing for {self.region}, so no log "
-                f"group there was examined: include {self.region} in the "
-                "Regions checked for stacks (--check-stack-regions)"
+                f"No log group in {self.region} was examined: {reason}"
             )
             return results
 
