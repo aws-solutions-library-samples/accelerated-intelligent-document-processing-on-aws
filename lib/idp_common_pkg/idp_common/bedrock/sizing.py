@@ -18,9 +18,12 @@ Two independent budgets are derived:
 
 - **Input (shard) budget** — how much OCR text + images one agent/shard may hold.
   ``usable_input = max_input_tokens × (1 - context_buffer)``; from that we
-  subtract an output reserve (the model may emit up to its output cap) and an
-  image reserve (page images cost ~1600 tokens each), and what remains is the
-  per-shard OCR-text budget. Pages are then grouped to fit.
+  subtract an output reserve (the model may emit up to its output cap) and a
+  flat image reserve (``_TOKENS_PER_IMAGE`` per image, which is NOT what an image
+  costs on every model; see that constant), and what remains is the per-shard
+  OCR-text budget, held under a hard cap: the window less the prompt overhead
+  and the images at their real per-family cost (:func:`image_window_tokens`).
+  Pages are then grouped to fit.
 - **Output (list-batch) budget** — how many list rows one confidence call may
   score. ``usable_output = max_output_tokens × (1 - context_buffer)``; divided
   by an estimated per-row confidence-output cost (bigger for bbox geometry).
@@ -37,16 +40,97 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Approx Claude vision tokens per attached page image at typical resolution.
-# Deliberately generous so the input reserve does not under-count images (the
-# failure mode that overflows the window). Anthropic's own estimate is
-# ~(w*h)/750; a full-page image lands around this figure.
+# Flat input tokens reserved per page image one agent may attach. This is NOT a
+# per-image cost on every model, and it is not the rule
+# ``model_utils.estimate_image_tokens`` applies: it is the standard-tier Claude
+# cap (1,568, Sonnet 4.6 and earlier) rounded up. On the models with a larger
+# rule it under-states one image, measured for a 300-dpi page as sent to an agent
+# (us-west-2, 2026-12-25): Claude Sonnet 5 reported 4,761 tokens at full size and
+# 3,999 at the 2,000 px the many-image cap clamps a 20-image request to; GPT-6
+# Astra's rule gives 9,984 and 3,705 for the same two sizes; Nova Pro's is 2,610.
+#
+# It does not overflow the window in practice because the reserve beside it is
+# far larger than what a request uses. The output reserve (89,600 on a 200K
+# Claude) is subtracted from the input side, but Bedrock does not count
+# ``maxTokens`` against the input window: Sonnet 5 accepted a 111,176-token
+# prompt with ``maxTokens`` 128,000, measured. So on the shipped defaults a
+# Sonnet 5 section that one agent reads with 20 attached pages sent at most
+# 110,296 prompt tokens (55% of the window, two agent requests, in-process
+# through ``ExtractionService.process_document_section``), although the plan had
+# booked 32,000 for its images. The case that comes nearest the window is a
+# conversation that adds a ``view_image`` copy of every attached page: 40 page
+# images at 2,000 px plus 16,000 tokens of text measured 175,920 on Sonnet 5,
+# before the system prompt and the agent's own turns, which is conversation
+# growth this reserve does not bound for any figure (the distinct-page limit and
+# the conversation manager do).
+#
+# Replacing the figure with ``estimate_image_tokens`` for the extraction model is
+# not the safe change it looks like: with 20 images at 4,000 to 4,784 each beside
+# the 89,600 output reserve, Sonnet 5's shard budget would fall from 12,000 to
+# 18,000 OCR tokens (by prompt size) to the ``_MIN_SHARD_TOKEN_BUDGET`` floor and
+# ``single_agent_token_limit`` would clamp to 0, re-sharding every default
+# deployment against an overflow that was not observed.
+#
+# The one place nothing absorbs the shortfall is a model the limits file does not
+# know (an application inference profile ARN, say): its fallback limits carry an
+# 8,000-token output cap, so there is almost no output reserve, and its images are
+# priced by the legacy (w*h)/750 rule. Ten 300-dpi A4 pages there come to about
+# 116,000 tokens beside an 88,000-token shard, over its 180,000-token window. So
+# the shard budget is ALSO held under a hard window cap,
+# :func:`image_window_tokens`, which prices the images one agent can carry with
+# ``estimate_image_tokens`` at the size they are sent. That cap binds for no model
+# in ``model_config_limits.yaml`` (their plans are unchanged), and it is what
+# keeps the property ``test_sizing_image_reserve.py`` pins true for every model.
 _TOKENS_PER_IMAGE = 1600
 
 
 def image_reserve_tokens(images: int) -> int:
     """Input tokens to reserve for ``images`` attached page images."""
     return int(images) * _TOKENS_PER_IMAGE
+
+
+# The largest page image the shipped OCR settings produce: pages render at 300 dpi
+# and are then fitted inside this box (``ocr.service.DEFAULT_TARGET_WIDTH`` and
+# ``DEFAULT_TARGET_HEIGHT``, asserted equal by a test). US Letter and A4 at 300 dpi
+# fit inside it, so pricing this box never under-prices a default page. A
+# configuration that renders larger pages is priced as this box, which for Claude
+# changes nothing (its tier cap binds first).
+_MAX_DEFAULT_PAGE_PX = (2600, 3600)
+# Above this many image blocks Bedrock caps every image at 2,000 px per side, and
+# the loader fits pages for TWICE the attached count, because a ``view_image``
+# result can add a copy of a page to the same request (see
+# ``ExtractionService._load_document_images``).
+_VIEW_IMAGE_COPY_FACTOR = 2
+
+
+def image_window_tokens(model_id: str | None, images: int) -> int:
+    """Real input tokens of up to ``images`` page images in one request.
+
+    Each image is priced by ``model_utils.estimate_image_tokens`` for
+    ``model_id`` at the size it is sent: the largest default page
+    (:data:`_MAX_DEFAULT_PAGE_PX`), reduced to the many-image dimension cap when
+    the request is sized for more than that many blocks. The result is the worst
+    over every count from 1 to ``images``, because a smaller count is sent at
+    full size and can cost more in total (ten full-size pages against twenty
+    clamped ones on the legacy rule). 0 for a text-only model. Used as a hard
+    cap beside the flat :func:`image_reserve_tokens`, never in place of it.
+    """
+    from idp_common.bedrock.model_utils import (
+        estimate_image_tokens,
+        model_accepts_images,
+    )
+    from idp_common.image import max_dimension_for_image_count
+
+    if not model_accepts_images(model_id):
+        return 0
+    worst = 0
+    w0, h0 = _MAX_DEFAULT_PAGE_PX
+    for count in range(1, max(0, int(images)) + 1):
+        cap = max_dimension_for_image_count(count * _VIEW_IMAGE_COPY_FACTOR)
+        scale = min(1.0, cap / max(w0, h0))
+        w, h = int(w0 * scale), int(h0 * scale)
+        worst = max(worst, count * estimate_image_tokens(w, h, model_id))
+    return worst
 
 
 # --- Per-row confidence OUTPUT token estimate -------------------------------
@@ -194,6 +278,10 @@ class SizingPlan:
     # that was SUBTRACTED from the shard budget. 0 when the caller could not
     # measure it (then the blanket buffer alone absorbs it, as before #775).
     prompt_overhead_tokens: int = 0
+    # Real tokens of the images one agent can carry, priced per model family
+    # (:func:`image_window_tokens`). The shard budget never exceeds what the
+    # input window leaves after these and the prompt overhead.
+    image_window_tokens: int = 0
     # Whether each value was auto-derived (True) or came from an explicit override.
     overrides: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
@@ -211,6 +299,7 @@ class SizingPlan:
             "list_batch_size": self.list_batch_size,
             "geometry_mode": self.geometry_mode,
             "prompt_overhead_tokens": self.prompt_overhead_tokens,
+            "image_window_tokens": self.image_window_tokens,
             "overrides": self.overrides,
         }
 
@@ -542,9 +631,21 @@ def compute_sizing_plan(
     )
     image_reserve = image_reserve_tokens(max_images_per_agent)
     prompt_overhead = max(0, int(prompt_overhead_tokens or 0))
+    # The hard cap: the page text, the prompt and the images at their real cost
+    # must fit the window itself. ``max_images_per_agent: 0`` (no limit) is
+    # priced at the page ceiling, which bounds an ordinary shard.
+    window_images = image_window_tokens(
+        model_id,
+        max_images_per_agent
+        if max_images_per_agent > 0
+        else max(0, int(default_max_pages_per_shard or 0)),
+    )
     derived_shard_budget = max(
         _MIN_SHARD_TOKEN_BUDGET,
-        usable_input - output_reserve - image_reserve - prompt_overhead,
+        min(
+            usable_input - output_reserve - image_reserve - prompt_overhead,
+            max_in - window_images - prompt_overhead,
+        ),
     )
     shard_token_budget = (
         int(shard_token_budget_override)
@@ -603,6 +704,7 @@ def compute_sizing_plan(
         list_batch_size=list_batch_size,
         geometry_mode=geometry_mode,
         prompt_overhead_tokens=prompt_overhead,
+        image_window_tokens=window_images,
         overrides=overrides,
     )
 
@@ -611,7 +713,8 @@ def compute_sizing_plan(
     logger.info(
         "Model-aware sizing (%s): model=%s resolved=%s buffer=%.2f "
         "input_window=%d output_cap=%d | usable_in=%d usable_out=%d "
-        "image_reserve=%d(%dimg) output_reserve=%d prompt_overhead=%d "
+        "image_reserve=%d(%dimg) image_window=%d output_reserve=%d "
+        "prompt_overhead=%d "
         "-> shard_token_budget=%d "
         "max_pages_per_shard=%d | confidence_model=%s(cap=%d resolved=%s) "
         "cols=%s per_row_out=%d(geometry=%s) -> list_batch_size=%d(estimate) "
@@ -626,6 +729,7 @@ def compute_sizing_plan(
         usable_output,
         image_reserve,
         max_images_per_agent,
+        window_images,
         output_reserve,
         prompt_overhead,
         shard_token_budget,

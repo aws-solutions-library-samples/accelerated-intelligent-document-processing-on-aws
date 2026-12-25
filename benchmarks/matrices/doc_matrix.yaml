@@ -80,33 +80,34 @@ synthetic:
   # ~100,000 tokens and watched every model reject it. What Simple mode actually
   # sends is dominated by PAGE IMAGES, not OCR text:
   #
-  #   a 300-DPI Letter page image = 2550 x 3300 / 750 = ~11,220 tokens
-  #   the OCR text of that same page                  =     ~600 tokens
+  # A page image's cost is each model family's rule
+  # (bedrock.model_utils.estimate_image_tokens, checked against reported usage on
+  # 2026-12-25; the table is in docs/benchmarking/index.md). For a 300-DPI Letter
+  # page:
   #
-  # (750 px/token is Bedrock's own image formula, which
-  # ExtractionService._estimate_simple_input applies.) So the pipeline costs
-  # ~12,000 tokens PER PAGE, ~19x the text, and the practical Simple-mode ceiling
-  # is a PAGE count:
+  #                                     Sonnet 5   GPT-6 Astra
+  #   image, 20 pages or fewer             4,784         9,984
+  #   image, more than 20 (2,000 px cap)   4,032         3,705
+  #   OCR text of the page                  ~600          ~600
   #
-  #   Sonnet 5   (200K window, 140,000 usable at the 0.30 buffer) -> ~11 pages
-  #   Astra      (1.05M window, 735,000 usable)                   -> ~61 pages
-  #
-  # That estimate is conservative for Sonnet 5 on v0.6.14, where every image in a
-  # many-image request is clamped (#994): Sonnet 5 simple mode completed every run on
+  # So a page costs several times its text, and the Simple-mode ceiling is a PAGE
+  # count: about 43 pages against Sonnet 5's 200K window and about 240 against
+  # Astra's 1.05M. Measured on v0.6.14, Sonnet 5 simple mode completed every run on
   # the 17-page large_narrow (all 800 rows on 5 of 13 coresynth runs, a partial list
-  # on the other 8) and returned all rows of the 26-page dense_250 on 5 of 5, and the
-  # measured refusal is at 66 pages (astracap). See config-guidance.md section 5.2.
+  # on the other 8), returned all rows of the 26-page dense_250 on 5 of 5, and
+  # refused the 66-page scale_3200 (astracap). See config-guidance.md section 5.2.
   #
-  # Measured live on IDP1 (2026-09-11), which is where those numbers come from:
-  # an 81-page doc estimated 964,223 tokens and a 164-page doc 1,971,931 — both
-  # rejected by Astra as well as Sonnet 5. The discriminating band for a
-  # "big window earns its price" cell is therefore roughly 12-61 PAGES, and three
-  # pre-existing fixtures already sit in it: large_narrow (17pp, ~203K),
-  # scale_1200 (25pp, ~299K) and scale_1600 (33pp, ~395K). Only a DIFFICULTY
-  # fixture had to be added.
+  # Measured live on IDP1 (2026-09-11): an 81-page and a 164-page doc were rejected
+  # by Astra as well as Sonnet 5. Their logged estimates (964,223 and 1,971,931)
+  # used the retired (w*h)/750 figure of ~11,220 a page; by Astra's rule the 81-page
+  # request is ~350,000 tokens, inside its window, so that refusal was not the token
+  # window (the request byte limit is the likelier cause; not re-measured).
+  # By these figures, at ~600 OCR tokens a page, scale_1200 (25pp, ~116K on Sonnet
+  # 5) and scale_1600 (33pp, ~153K) fit both windows (denser text costs more), and only the 66-page scale_3200 (~306K) is past Sonnet
+  # 5's. Only a DIFFICULTY fixture had to be added.
   #
-  # `dense_250` — every hard knob at once at a size Astra can actually hold
-  # (26 pages, ~304,000 est. tokens): 8 columns, 4 interleaved lists, long
+  # `dense_250` — every hard knob at once (26 pages, ~120,000 tokens on Sonnet 5
+  # and ~112,000 on Astra by their image rules): 8 columns, 4 interleaved lists, long
   # free-text descriptions, 15% OCR noise, and value_noise so per-row truth is
   # TYPED (currency symbols, accounting negatives, both thousands conventions,
   # named months). It was sized on the belief that Sonnet 5 cannot take it in one
@@ -163,21 +164,23 @@ groups:
   # astra_docs: the model-premium study (see the `astravalue` suite). Ordered by
   # PAGE COUNT, because pages — not rows and not text — are what decides whether a
   # document fits (see the sizing note above the `dense_250` entry):
-  #   small_narrow  3pp  ~35K   both models fit: the control where a premium model
-  #                             should NOT pay for itself
-  #   med_narrow    9pp  ~108K  both still fit, at 3x the size: still a control
-  #   large_narrow 17pp  ~203K  Sonnet 5 takes it in one request but returns a partial
-  #                             list on most simple runs (5 of 13 complete on v0.6.14
-  #                             coresynth); Astra returned all 800 rows on 10 of 10
-  #   dense_250    26pp  ~304K  Astra-only AND maximally difficult (8 cols, 4 lists,
-  #                             long text, OCR noise, typed value truth)
-  # `scale_3200` (66pp, ~790K) is deliberately excluded — it exceeds ASTRA too, so
-  # it belongs to `astracap`, where that ceiling is the finding.
+  # (token sizes are Sonnet 5 / Astra by their image rules, ~600 OCR tokens a page)
+  #   small_narrow  3pp  ~16K/~32K    both models fit: the control where a premium
+  #                                   model should NOT pay for itself
+  #   med_narrow    9pp  ~48K/~95K    both still fit, at 3x the size: still a control
+  #   large_narrow 17pp  ~92K/~180K   Sonnet 5 takes it in one request but returns a
+  #                                   partial list on most simple runs (5 of 13
+  #                                   complete on v0.6.14 coresynth); Astra returned
+  #                                   all 800 rows on 10 of 10
+  #   dense_250    26pp  ~120K/~112K  maximally difficult (8 cols, 4 lists, long
+  #                                   text, OCR noise, typed value truth)
+  # `scale_3200` (66pp, ~306K/~284K) is deliberately excluded — both models fail it
+  # in simple mode, so it belongs to `astracap`, where that ceiling is the finding.
   astra_docs:     [small_narrow, med_narrow, large_narrow, dense_250]
   # opus_docs: the Opus 5.5 vs Opus 5 pair (see the `opus55value` suite). A SUBSET
   # of astra_docs, and the two it drops are dropped for a reason that would
-  # otherwise waste the whole suite: `large_narrow` (17pp ~203K) and `dense_250`
-  # (26pp ~304K) were put in astra_docs on the belief that Astra's window reaches
+  # otherwise waste the whole suite: `large_narrow` (17pp) and `dense_250`
+  # (26pp) were put in astra_docs on the belief that Astra's window reaches
   # them and Sonnet 5's does not. Opus 5 and Opus 5.5 share one window and one
   # sizing budget, so they were dropped here on the expectation that simple mode
   # would refuse both arms on both documents, and an A/B whose two arms fail

@@ -2286,6 +2286,36 @@ Key behaviors:
   which more pages carry under `_LOW_TEXT_PAGE_TOKENS` (100) than
   `max_images_per_agent` lets one agent open. Each refusal is logged.
   Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
+- **The image reserve is flat; a window cap prices the images for real.**
+  `compute_sizing_plan` books `bedrock.sizing._TOKENS_PER_IMAGE` (1,600) for each of
+  `max_images_per_agent` images, which under-states a page on several families.
+  Measured for a 300-dpi page on 2026-12-25 (us-west-2): Claude Sonnet 5 reported
+  4,761 tokens at full size and 3,999 at the 2,000 px the many-image cap clamps a
+  20-image request to; GPT-6 Astra's rule gives 9,984 and 3,705; Nova Pro's 2,610.
+  On every model in `model_config_limits.yaml` the output reserve absorbs the
+  difference, because it is subtracted from the input side although Bedrock does
+  not count `maxTokens` against the input window (Sonnet 5 accepted a
+  111,176-token prompt with `maxTokens` 128,000). In-process, a 27-page Sonnet 5
+  section sent to one agent with 20 attached pages sent at most 110,296 prompt
+  tokens, 55% of the window, against the 32,000 the plan had booked for its images.
+  Replacing the flat figure with the real one would put Sonnet 5's shard budget on
+  the 2,000-token floor and clamp `single_agent_token_limit` to 0, so the figure
+  stays. What is added is a hard cap, `sizing.image_window_tokens`: the shard budget
+  and `_single_agent_token_limit` never exceed the window less the prompt overhead
+  and the images one agent can carry, priced by
+  `model_utils.estimate_image_tokens` at the size they are sent (the OCR render
+  ceiling of 2,600 x 3,600 px, clamped to 2,000 px when the request is sized for
+  more than 20 blocks; the worst over every image count; 0 for the text-only Nova
+  Micro). It changes no plan for a model the limits file knows. It binds for a
+  model the file does not know, such as an application inference profile ARN,
+  whose fallback limits carry an 8,000-token output cap and whose images are
+  priced by the legacy (w*h)/750 rule: there a full shard with ten 300-dpi pages
+  came to about 204,000 tokens against a 180,000-token window, and the default
+  shard budget falls from 88,399 to 55,200. The case that comes nearest the window
+  on Sonnet 5 is a conversation that adds a `view_image` copy of every attached
+  page (40 images at 2,000 px with 16,000 tokens of text measured 175,920); that is
+  conversation growth, which the distinct-page limit and the conversation manager
+  bound, not the plan. Tests: `tests/unit/bedrock/test_sizing_image_reserve.py`.
 - **The opt-in correction pass** (#2876, `extraction.agentic.correction_pass`).
   After a sharded section's merge, `ExtractionService._run_correction_pass` runs one
   more agent (`structured_output` with `correction_pass.CorrectionPassResult` as the
@@ -3471,9 +3501,10 @@ signals make both loud without changing what is extracted:
   `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
   replies), input as the preflight's text tokens plus its image tokens when
   `bedrock.model_utils.image_token_estimate_is_exact` holds for the model (Claude,
-  Nova 2, OpenAI). For Nova 1 the image figure is an upper bound and for a model with no
-  documented rule it is the legacy (width x height)/750, so there the input is the text
-  tokens only, a lower bound. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  Nova 2, and GPT-5.4, GPT-5.5, GPT-5.6 and GPT-6 Astra). For Nova 1 the image figure is an
+  upper bound, for any other OpenAI model it is the largest OpenAI rule's figure, and for a
+  model with no documented rule it is the legacy (width x height)/750, so there the input is
+  the text tokens only, a lower bound. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
   characters) for each of four further runs at temperature 0 without the stop; the
   seventh re-emitted its list

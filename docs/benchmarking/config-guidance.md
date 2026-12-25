@@ -1428,9 +1428,13 @@ default, so this is the comparison a user who changes only the model gets.
 #### Sonnet 5 compared with GPT-6 Astra: does the larger context window extract more?
 
 Four documents chosen so that the window is the variable. `small_narrow` (3 pp) and
-`med_narrow` (9 pp) fit both models; `large_narrow` (17 pp, ~203K tokens) is the first document
-Sonnet 5 cannot reliably take in one request; `dense_250` (26 pp, ~304K, 8 columns, 4
-interleaved lists, OCR noise) is the one Astra's window reaches most comfortably. 5 repeats per
+`med_narrow` (9 pp) fit both models; `large_narrow` (17 pp, about 92,000 tokens on Sonnet 5 by its image rule) is the first
+document Sonnet 5 cannot reliably extract whole in one request; `dense_250` (26 pp, 8 columns, 4
+interleaved lists, OCR noise) is the hardest. The documents were chosen when every page
+image was estimated at about 11,220 tokens, which made `large_narrow` and `dense_250` look
+too large for Sonnet 5's window; by the per-family rules both fit it
+([Is a premium model worth it?](index.md#is-a-premium-model-worth-it)), which the results
+below bear out. 5 repeats per
 cell, 100 runs, **100 completed**.
 
 | cell | 3 pp / 100 rows | 9 pp / 400 rows | **17 pp / 800 rows** | **26 pp / 250 rows, dense** |
