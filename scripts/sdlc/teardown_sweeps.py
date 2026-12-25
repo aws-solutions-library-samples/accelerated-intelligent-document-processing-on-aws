@@ -503,6 +503,9 @@ def sweep_lambda_enis(
     deadline = clock() + wait_seconds
     findings: List[str] = []
     deleted = 0
+    # An interface whose delete is refused is still listed on the next poll, so
+    # without this each poll repeated the same finding.
+    refused = set()
     while True:
         attached = []
         for eni in _lambda_enis(ec2, record.functions):
@@ -517,7 +520,9 @@ def sweep_lambda_enis(
             except Exception as e:  # noqa: BLE001 - reported per interface
                 if "InvalidNetworkInterfaceID.NotFound" in str(e):
                     continue
-                findings.append(f"Lambda ENI {eni_id} not deleted: {e}")
+                if eni_id not in refused:
+                    refused.add(eni_id)
+                    findings.append(f"Lambda ENI {eni_id} not deleted: {e}")
         if not attached or clock() >= deadline:
             break
         sleep(poll_seconds)

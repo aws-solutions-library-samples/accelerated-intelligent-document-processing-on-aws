@@ -216,17 +216,25 @@ export type RunFilterValueLabels = Partial<Record<(typeof SUGGESTED_RUN_FILTER_K
 /**
  * The distinct values of the suggested fields across the loaded runs. A field in `labels`
  * shows each value through it, and the filter still matches the value itself.
+ *
+ * Each field's values are in the order the user reads them: by the text shown (the label
+ * where there is one), collated for `locale`, the UI's language. Ordering by the stored value
+ * would list French statuses in the order of their English codes.
  */
 export const runFilteringOptions = (
   runs: readonly Record<string, unknown>[],
   labels: RunFilterValueLabels = {},
-): { propertyKey: string; value: string; label?: string }[] =>
-  SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) => {
+  locale?: string,
+): { propertyKey: string; value: string; label?: string }[] => {
+  const collator = new Intl.Collator(locale);
+  return SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) => {
     const labelOf = labels[propertyKey];
     return [...new Set(runs.map((run) => asText(run[propertyKey])).filter((value) => value !== ''))]
-      .sort((a, b) => a.localeCompare(b))
-      .map((value) => (labelOf ? { propertyKey, value, label: labelOf(value) } : { propertyKey, value }));
+      .map((value) => ({ value, shown: labelOf ? labelOf(value) : value }))
+      .sort((a, b) => collator.compare(a.shown, b.shown) || collator.compare(a.value, b.value))
+      .map(({ value, shown }) => (labelOf ? { propertyKey, value, label: shown } : { propertyKey, value }));
   });
+};
 
 // ---------------------------------------------------------------------------
 // The filter in the URL

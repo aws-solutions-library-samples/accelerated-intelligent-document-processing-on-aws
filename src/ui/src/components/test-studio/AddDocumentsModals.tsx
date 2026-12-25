@@ -41,6 +41,7 @@ import {
   splitPatternMatches,
   type PatternPreview,
 } from './patternPreview';
+import { colorBackgroundCellShaded } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -434,7 +435,7 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
               <Box margin={{ bottom: 's' }}>
                 <pre
                   style={{
-                    backgroundColor: '#f8f9fa',
+                    backgroundColor: colorBackgroundCellShaded,
                     padding: '12px',
                     borderRadius: '4px',
                     fontSize: '12px',

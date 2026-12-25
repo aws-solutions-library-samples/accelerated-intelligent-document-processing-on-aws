@@ -3,6 +3,7 @@
 import React from 'react';
 import { Link } from '@cloudscape-design/components';
 import { configurationProfileHref } from '../../../routes/constants';
+import { colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 export interface ConfigVersion {
   version?: string;
@@ -47,7 +48,7 @@ export const formatConfigVersionLink = (
   // If version not found in current versions list, show as deleted
   if (!versionFromList) {
     return (
-      <span style={{ textDecoration: 'line-through', color: '#687078' }}>
+      <span style={{ textDecoration: 'line-through', color: colorTextStatusInactive }}>
         {configVersion}
         {suffix}
       </span>

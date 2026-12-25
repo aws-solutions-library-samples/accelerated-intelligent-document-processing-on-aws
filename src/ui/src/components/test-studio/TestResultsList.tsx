@@ -44,6 +44,7 @@ import {
   serializeRunFilter,
   type RunFilterKey,
 } from './runFilter';
+import { colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -168,7 +169,7 @@ const TestRunIdCell = ({ item, onSelect }: { item: TestRunItem; onSelect: (testR
     type="button"
     style={{
       cursor: 'pointer',
-      color: '#0073bb',
+      color: colorTextLinkDefault,
       textDecoration: 'underline',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
@@ -558,10 +559,11 @@ const TestResultsList = ({
       ),
     [intl, valuesLabel],
   );
-  // A status suggestion reads as the Status column shows it; the filter matches the value.
+  // A status suggestion reads as the Status column shows it, in that text's order for the UI's
+  // language; the filter matches the value.
   const filteringOptions = useMemo(
-    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }),
-    [testRuns, statusLabel],
+    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }, intl.locale),
+    [testRuns, statusLabel, intl.locale],
   );
 
   const list = useCollection(testRuns, {

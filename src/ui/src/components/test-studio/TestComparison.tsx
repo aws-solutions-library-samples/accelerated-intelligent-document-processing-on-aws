@@ -37,6 +37,7 @@ import {
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
 import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
+import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -483,7 +484,7 @@ const messages = defineMessages<{
 });
 
 /** The metric group in a row label, in grey before the metric's name. */
-const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: '#687078' }}>{chunks}</span>;
+const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
 
 interface TestComparisonProps {
   preSelectedTestRunIds?: string[];
@@ -735,7 +736,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       return (
         <span
           title={testRunId}
-          style={{ cursor: 'pointer', color: '#0073bb' }}
+          style={{ cursor: 'pointer', color: colorTextLinkDefault }}
           role="button"
           tabIndex={0}
           onClick={() => {
@@ -1860,7 +1861,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         >
                           {doc.docId}
                         </Button>
-                        <div style={{ fontSize: '12px', color: '#666' }}>
+                        <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                           <FormattedMessage {...messages.lowestScore} values={{ score: formatFixed(doc.score, 3) }} />
                         </div>
                       </div>
@@ -1982,7 +1983,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         <span title={why || undefined}>
                           {method}
                           {threshold}
-                          <span style={{ color: '#687078' }}>{source}</span>
+                          <span style={{ color: colorTextBodySecondary }}>{source}</span>
                         </span>
                       );
                     },
@@ -2614,7 +2615,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         <span
                           style={{
                             fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? '#0073bb' : 'inherit',
+                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
                           }}
                         >
                           {item.serviceApi}
@@ -2635,7 +2636,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         <span
                           style={{
                             fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? '#0073bb' : 'inherit',
+                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
                           }}
                         >
                           {(item[testRunId] as string) || formatUsDollars(0, { fractionDigits: 4 })}
