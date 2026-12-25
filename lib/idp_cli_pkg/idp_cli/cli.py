@@ -2795,14 +2795,15 @@ def _process_impl(
                 "[yellow]Upload the file as a configuration profile, then process "
                 "under that profile:[/yellow]"
             )
+            where = escape(f" --region {region}" if region else "")
             console.print(
                 f"   [cyan]idp-cli config-upload --stack-name {escape(stack_name)}"
-                f" --config-file {escape(str(config))}"
+                f"{where} --config-file {escape(str(config))}"
                 " --config-profile <name>[/cyan]"
             )
             console.print(
-                f"   [cyan]idp-cli process --stack-name {escape(stack_name)} ..."
-                " --config-profile <name>[/cyan]"
+                f"   [cyan]idp-cli process --stack-name {escape(stack_name)}{where}"
+                " ... --config-profile <name>[/cyan]"
             )
             sys.exit(1)
 
@@ -2904,7 +2905,13 @@ def _process_impl(
                 client=client,
                 batch_id=result_batch_id,
                 refresh_interval=refresh_interval,
+                region=region,
             )
+
+        # A test run is scored once its documents finish, and its scores are read
+        # by its id with `test-result`, which `status` does not show.
+        if test_set:
+            display.show_test_result_instructions(stack_name, result_batch_id, region)
 
     except Exception as e:
         logger.error(f"Error processing batch: {e}", exc_info=True)
@@ -3650,6 +3657,7 @@ def _rerun_inference_impl(
                 batch_id=batch_id,
                 refresh_interval=refresh_interval,
                 document_ids=queued_ids,
+                region=region,
             )
 
     except Exception as e:
@@ -3890,6 +3898,7 @@ def status(
                     batch_id=None if document_id else identifier,
                     refresh_interval=refresh_interval,
                     document_id=document_id,
+                    region=region,
                 )
             )
         else:
@@ -5233,7 +5242,7 @@ def _monitor_progress(
     client,
     batch_id: Optional[str],
     refresh_interval: int,
-    # stack_name, region and resources are legacy, kept for callers not yet
+    # stack_name and resources are legacy, kept for callers not yet
     # migrated; document_ids and document_id say which documents to watch.
     stack_name: Optional[str] = None,
     document_ids: Optional[list] = None,
@@ -5255,7 +5264,9 @@ def _monitor_progress(
             ``batch.get_documents_status``. A document id is never passed to
             ``batch.get_status``, which reads it as a batch id and answers
             "Batch not found" (#2961, #3008).
-        region: (legacy) AWS region
+        region: The Region the command was given. The hints printed when the
+            watch stops name it, so they read the same stack; a legacy caller
+            passing ``stack_name`` instead of a client also builds the client in it
         resources: (legacy, unused) kept for signature compatibility
         document_id: Watch this one document (``status --document-id --wait``);
             the same as ``document_ids=[document_id]``
@@ -5302,9 +5313,11 @@ def _monitor_progress(
 
     def show_hints() -> None:
         if batch_id:
-            display.show_monitoring_instructions(hint_stack_name, batch_id)
+            display.show_monitoring_instructions(hint_stack_name, batch_id, region)
         else:
-            display.show_document_monitoring_instructions(hint_stack_name, watched)
+            display.show_document_monitoring_instructions(
+                hint_stack_name, watched, region
+            )
 
     display.show_monitoring_header(label, kind=kind)
     # The stack the hints below name. Every current caller passes a client and no

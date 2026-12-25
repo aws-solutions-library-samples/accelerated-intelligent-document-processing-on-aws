@@ -1526,6 +1526,19 @@ copied yet is shown as queued, so the monitor keeps waiting while the run is in
 progress; press Ctrl+C to stop watching, and the run continues. See
 [batch.get_status()](./idp-sdk.md#batchget_status).
 
+`--monitor` shows document progress only. A test run is scored after its
+documents finish, so a `--test-set` run ends, with or without `--monitor`, by
+printing the [`test-result`](#test-result) command that reads its scores, which
+takes the run's id as `--test-run-id`:
+
+```bash
+idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-20261225-042357 --wait
+```
+
+Every follow-up command the command prints (that one, and the `idp-cli status`
+commands shown when a watch stops) names the same stack and, when the command
+was given one, the same `--region`.
+
 **Examples:**
 
 ```bash
