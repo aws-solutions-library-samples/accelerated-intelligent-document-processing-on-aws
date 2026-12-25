@@ -147,10 +147,12 @@ def _load(region: str, secret_name: str) -> Dict[str, Dict[str, Any]]:
             # sends its query to a server outside the deployment.
             opt_in=OPT_IN_EXTERNAL_MCP,
         )
-        logger.info(
-            f"External MCP Agent '{agent_name}' registered successfully with ID "
-            f"'{agent_id}' for {secret_name}"
-        )
+    # A count only: the names and ids come from the secret's contents.
+    logger.info(
+        "Registered %d External MCP agent(s) in %s",
+        len(stack_factory._registry),
+        region,
+    )
     return dict(stack_factory._registry)
 
 
