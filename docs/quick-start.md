@@ -170,6 +170,26 @@ You can review or switch configurations at any time from
 **Configuration › View/Edit Configuration** (see
 [Configuration Profiles](configuration-profiles.md)).
 
+### In French (Canada) or Korean
+
+Quick Start answers in the language the web UI is in (see
+[Interface language](web-ui.md#interface-language)), and names screens, menu items,
+settings and extensions as that language shows them. In French (Canada), for
+example, it points to **Configuration › Afficher/modifier la configuration**, to
+**Studio de test › Jeux de tests** for a generated test set, and to the
+**Générateur de jeux de tests** extension. Where the Korean UI still shows a label in
+English, such as the configuration editor's section headings, Quick Start uses the
+English label too. Names that come from your work, such as profile, document class,
+field and sample names, are kept as they are. If you ask it to use another
+language, it does.
+
+The panel sends the UI's language with each message. The agent uses it only when it
+is exactly one of the languages the UI ships translated; any other value is treated
+as English, and in English the agent's instructions are unchanged. The labels the
+agent is given are read from the UI's own message catalogs and from the extension
+catalog's translations when the release is built, so they match what the screens
+show.
+
 ### Turning Quick Start off
 
 Set `EnableQuickStartWidget=false` at deploy time to turn Quick Start off in the

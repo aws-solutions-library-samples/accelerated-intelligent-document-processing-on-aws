@@ -934,6 +934,43 @@ edges:
     flows:
       - QS.1
 
+  agents-name-screens-in-the-ui-language:
+    between: [quick-start, navigation]
+    summary: >-
+      For a French (Canada) or Korean turn, Quick Start and the Agent Chat
+      orchestrator are given the label the UI shows for each screen, menu item and
+      setting their prompts name, and the catalog name of each extension, from
+      idp_common/ui_language/labels.json. scripts/generate_agent_ui_labels.py writes
+      that file from the UI's message catalogs and from the translations in each
+      catalogued extension's feature.yaml and in extensions-marketplace.yaml, so
+      renaming or retranslating one of those labels, or changing an extension's
+      catalog name or translations, needs the script run again, and a renamed
+      English label needs the prompt changed too.
+    contract:
+      - kind: prompt
+        detail: >-
+          the agents' prompts name screens and extensions in English, and the
+          language block maps each to the label the UI shows in that language
+    sides:
+      quick-start:
+        - lib/idp_common_pkg/idp_common/agents/quick_start/agent.py
+        - lib/idp_common_pkg/idp_common/agents/orchestrator/agent.py
+        - lib/idp_common_pkg/idp_common/ui_language/**
+        - scripts/generate_agent_ui_labels.py
+      navigation:
+        - src/ui/src/i18n/*.json
+        - src/ui/src/i18n/locales.ts
+        - feature-platform/*/feature.yaml
+        - config_library/extensions-marketplace.yaml
+        - config_library/extensions-oss.yaml
+    docs:
+      - docs/quick-start.md#in-french-canada-or-korean
+    tests:
+      - scripts/tests/test_agent_ui_labels.py
+      - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py
+    stories:
+      - draft-setup-from-a-description
+
   section-search-vectors-follow-documents:
     between: [processing-pipeline, agent-analysis, profile-scoping, test-studio]
     summary: >-

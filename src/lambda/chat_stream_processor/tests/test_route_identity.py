@@ -609,3 +609,31 @@ def test_document_chat_refuses_a_document_getdocument_refuses_before_the_stream(
     assert not env.doc.events
     _document(env, _as(A, groups=("Viewer",)), sessionId="s-scope", s3Uri="in/a.pdf")
     assert env.doc.events[-1]["s3Uri"] == "in/a.pdf"
+
+
+# --- the language the web UI is in ----------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("route", ["agent", "document"])
+def test_the_ui_language_reaches_the_processor(env, route):
+    # The route bounds the value and passes it on; the processor decides whether
+    # it is a translated UI language (idp_common.ui_language.resolve_ui_locale).
+    if route == "agent":
+        _agent(env, _as(A), sessionId="s-l", locale="fr-CA")
+        (event,) = env.agent.events
+    else:
+        _document(env, _as(A), sessionId="s-l", s3Uri="s3://b/k", locale="fr-CA")
+        (event,) = env.doc.events
+    assert event["locale"] == "fr-CA"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", ["AgentChatRequest", "DocumentChatRequest"])
+def test_an_overlong_ui_language_is_refused_by_the_request_model(env, model):
+    from pydantic import ValidationError
+
+    request_model = getattr(env.app, model)
+    assert request_model(prompt="hi").locale == ""
+    with pytest.raises(ValidationError):
+        request_model(prompt="hi", locale="x" * 36)
