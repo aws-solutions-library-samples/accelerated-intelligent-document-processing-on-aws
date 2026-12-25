@@ -103,8 +103,9 @@ synthetic:
   # request is ~350,000 tokens, inside its window, so that refusal was not the token
   # window (the request byte limit is the likelier cause; not re-measured).
   # By these figures, at ~600 OCR tokens a page, scale_1200 (25pp, ~116K on Sonnet
-  # 5) and scale_1600 (33pp, ~153K) fit both windows (denser text costs more), and only the 66-page scale_3200 (~306K) is past Sonnet
-  # 5's. Only a DIFFICULTY fixture had to be added.
+  # 5) and scale_1600 (33pp, ~153K) fit both windows (denser text costs more), and
+  # only the 66-page scale_3200 (~306K) is past Sonnet 5's. Only a DIFFICULTY
+  # fixture had to be added.
   #
   # `dense_250` — every hard knob at once (26 pages, ~120,000 tokens on Sonnet 5
   # and ~112,000 on Astra by their image rules): 8 columns, 4 interleaved lists, long

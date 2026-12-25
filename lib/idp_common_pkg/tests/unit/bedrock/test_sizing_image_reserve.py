@@ -152,3 +152,26 @@ def test_the_cap_changes_no_plan_for_a_model_the_limits_file_knows(model_id):
             usable - plan.output_reserve_tokens - plan.image_reserve_tokens - overhead,
         )
         assert plan.shard_token_budget == flat
+
+
+def test_the_mirrored_many_image_constants_match_the_image_module():
+    """sizing keeps its own copy so it imports no PIL or boto3; they must agree."""
+    from idp_common import image
+    from idp_common.bedrock import sizing
+
+    assert (
+        sizing._MANY_IMAGE_COUNT_THRESHOLD == image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD
+    )
+    assert sizing._MANY_IMAGE_MAX_DIMENSION == image.BEDROCK_MANY_IMAGE_MAX_DIMENSION
+
+
+def test_with_both_ceilings_off_the_cap_still_prices_images():
+    """``max_images_per_agent: 0`` and ``max_pages_per_shard: 0`` leave the image
+    count unbounded; the cap then prices the many-image threshold, not nothing."""
+    from idp_common.bedrock.sizing import image_window_tokens
+
+    plan = compute_sizing_plan(
+        model_id=None, max_images_per_agent=0, default_max_pages_per_shard=0
+    )
+    assert plan.image_window_tokens == image_window_tokens(None, 20) > 0
+    assert plan.shard_token_budget == 180_000 - plan.image_window_tokens

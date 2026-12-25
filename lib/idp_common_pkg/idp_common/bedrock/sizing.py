@@ -28,7 +28,9 @@ Two independent budgets are derived:
   score. ``usable_output = max_output_tokens × (1 - context_buffer)``; divided
   by an estimated per-row confidence-output cost (bigger for bbox geometry).
 
-Pure/importable (no boto3/PIL); safe to call from any path.
+Importing this module loads no boto3 or PIL, and it never imports PIL; looking up
+a model's limits imports ``bedrock.model_utils``, which loads boto3. Safe to call
+from any path.
 """
 
 from __future__ import annotations
@@ -42,9 +44,10 @@ logger = logging.getLogger(__name__)
 
 # Flat input tokens reserved per page image one agent may attach. This is NOT a
 # per-image cost on every model, and it is not the rule
-# ``model_utils.estimate_image_tokens`` applies: it is the standard-tier Claude
-# cap (1,568, Sonnet 4.6 and earlier) rounded up. On the models with a larger
-# rule it under-states one image, measured for a 300-dpi page as sent to an agent
+# ``model_utils.estimate_image_tokens`` applies. It was chosen as a generous
+# full-page figure before the per-family rules existed, and happens to sit just
+# above the standard-tier Claude cap (1,568, Sonnet 4.6 and earlier). On the
+# models with a larger rule it under-states one image, measured for a 300-dpi page as sent to an agent
 # (us-west-2, 2026-12-25): Claude Sonnet 5 reported 4,761 tokens at full size and
 # 3,999 at the 2,000 px the many-image cap clamps a 20-image request to; GPT-6
 # Astra's rule gives 9,984 and 3,705 for the same two sizes; Nova Pro's is 2,610.
@@ -96,10 +99,14 @@ def image_reserve_tokens(images: int) -> int:
 # configuration that renders larger pages is priced as this box, which for Claude
 # changes nothing (its tier cap binds first).
 _MAX_DEFAULT_PAGE_PX = (2600, 3600)
-# Above this many image blocks Bedrock caps every image at 2,000 px per side, and
-# the loader fits pages for TWICE the attached count, because a ``view_image``
-# result can add a copy of a page to the same request (see
-# ``ExtractionService._load_document_images``).
+# Above this many image blocks Bedrock caps every image at 2,000 px per side
+# (``image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD`` and
+# ``image.BEDROCK_MANY_IMAGE_MAX_DIMENSION``, mirrored here so this module stays
+# free of PIL and boto3; a test asserts they are equal). The loader fits pages for
+# TWICE the attached count, because a ``view_image`` result can add a copy of a
+# page to the same request (see ``ExtractionService._load_document_images``).
+_MANY_IMAGE_COUNT_THRESHOLD = 20
+_MANY_IMAGE_MAX_DIMENSION = 2000
 _VIEW_IMAGE_COPY_FACTOR = 2
 
 
@@ -119,15 +126,16 @@ def image_window_tokens(model_id: str | None, images: int) -> int:
         estimate_image_tokens,
         model_accepts_images,
     )
-    from idp_common.image import max_dimension_for_image_count
 
     if not model_accepts_images(model_id):
         return 0
     worst = 0
     w0, h0 = _MAX_DEFAULT_PAGE_PX
     for count in range(1, max(0, int(images)) + 1):
-        cap = max_dimension_for_image_count(count * _VIEW_IMAGE_COPY_FACTOR)
-        scale = min(1.0, cap / max(w0, h0))
+        if count * _VIEW_IMAGE_COPY_FACTOR > _MANY_IMAGE_COUNT_THRESHOLD:
+            scale = min(1.0, _MANY_IMAGE_MAX_DIMENSION / max(w0, h0))
+        else:
+            scale = 1.0
         w, h = int(w0 * scale), int(h0 * scale)
         worst = max(worst, count * estimate_image_tokens(w, h, model_id))
     return worst
@@ -633,12 +641,14 @@ def compute_sizing_plan(
     prompt_overhead = max(0, int(prompt_overhead_tokens or 0))
     # The hard cap: the page text, the prompt and the images at their real cost
     # must fit the window itself. ``max_images_per_agent: 0`` (no limit) is
-    # priced at the page ceiling, which bounds an ordinary shard.
+    # priced at the page ceiling, which bounds an ordinary shard; with the page
+    # ceiling off as well nothing bounds the count, so it is priced at the
+    # many-image threshold, past which each image is cheaper (it is clamped).
     window_images = image_window_tokens(
         model_id,
         max_images_per_agent
         if max_images_per_agent > 0
-        else max(0, int(default_max_pages_per_shard or 0)),
+        else (int(default_max_pages_per_shard or 0) or _MANY_IMAGE_COUNT_THRESHOLD),
     )
     derived_shard_budget = max(
         _MIN_SHARD_TOKEN_BUDGET,
