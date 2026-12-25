@@ -1220,7 +1220,7 @@ Look for:
   ownership checks against the caller's Cognito `sub`. The REST authorizer only
   authenticates; it does not evaluate any group policy.
 - **Encryption**: KMS encryption for DynamoDB tables
-- **TTL**: Messages expire after 30 days (configurable)
+- **TTL**: Messages expire on the stack's retention period (`DataRetentionInDays`, default 365 days)
 - **VPC**: Not required (uses AWS service APIs)
 
 ## Monitoring
