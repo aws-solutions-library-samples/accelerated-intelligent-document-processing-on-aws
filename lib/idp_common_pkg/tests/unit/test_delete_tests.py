@@ -376,7 +376,10 @@ def test_the_cleanup_leaves_a_run_that_still_exists():
     index.dynamodb.Table.return_value = mock_table
     mock_table.get_item.return_value = {"Item": {"PK": f"testrun#{_RUN}"}}
     with patch.object(index, "delete_document_objects") as deleting:
-        assert index.lambda_handler(_cleanup_event(), Mock()) == {"deleted": 0}
+        assert index.lambda_handler(_cleanup_event(), Mock()) == {
+            "deleted": 0,
+            "unverified": 0,
+        }
     deleting.assert_not_called()
 
 
@@ -407,7 +410,7 @@ def test_a_failed_cleanup_raises_so_the_invocation_is_retried():
 
 
 @pytest.mark.unit
-def test_an_aborted_runs_window_runs_to_today():
+def test_an_aborted_runs_window_has_no_upper_bound():
     """Documents in flight at an abort go on writing rows after CompletedAt."""
     since, until = index._reporting_window(dict(_RUN_ITEM, Status="ABORTED"))
     assert (since, until) == ("2026-12-23", None)

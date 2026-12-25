@@ -61,7 +61,7 @@ def _reporting_window(item):
     """``(since, until)`` ISO dates of the partitions a run's rows can be in."""
     created = _record_date(item.get("CreatedAt") or item.get("InitialEventTime"))
     # An aborted run's CompletedAt is the abort, and documents already in flight
-    # go on writing rows after it, so its window runs to today.
+    # go on writing rows after it, so its window has no upper bound.
     completed = (
         None
         if item.get("Status") == "ABORTED"
@@ -137,7 +137,7 @@ def _run_reporting_cleanup(event):
         if str(key).startswith(prefix) and len(str(key)) > len(prefix)
     ]
     if not (test_run_id and reporting_bucket and keys):
-        return {"deleted": 0}
+        return {"deleted": 0, "unverified": 0}
     table = dynamodb.Table(os.environ.get("TRACKING_TABLE_NAME"))  # type: ignore[attr-defined]
     if "Item" in table.get_item(
         Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
@@ -148,7 +148,7 @@ def _run_reporting_cleanup(event):
             f"Not deleting the reporting rows of test run {test_run_id}: the run "
             "still exists"
         )
-        return {"deleted": 0}
+        return {"deleted": 0, "unverified": 0}
     since = event.get("since")
     until = event.get("until")
     result = delete_document_objects(

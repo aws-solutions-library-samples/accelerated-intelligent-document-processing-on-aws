@@ -15,8 +15,8 @@ Two call paths hit this resolver:
    message through so the AppSync subscription fan-out delivers it to the UI.
    The resolver does not invoke the processor again. Only an invocation with no
    identity at all is the processor's own; any other must carry a verifiable
-   ``sub`` and is refused unless that user already owns the session id. It does
-   not create an owner record for a session nobody owns.
+   ``sub`` and is refused unless the owner registry already records that user as
+   the session's owner. It never creates an owner record.
 
 Model choice:
   * ``modelId`` must be one of the chat models the configuration schema offers,
@@ -202,8 +202,9 @@ def _check_session_ownership(
 
     With ``allow_new`` (a chat turn, which stores a message), registers the id to
     the caller when nobody owns it and nothing is stored under it; without it (a
-    processor-method publish, which stores nothing), an id the caller does not
-    already own, by an owner record or the earlier ownership table, is refused. An identity-less invocation is the IAM-gated backend
+    processor-method publish, which stores nothing), the check writes no owner
+    record: an id the registry does not already record the caller as owning is
+    refused. An identity-less invocation is the IAM-gated backend
     path and is not checked. Fails **closed**: an unconfigured table, a caller
     with no ``sub``, or a DynamoDB error refuses the turn.
     """
@@ -226,8 +227,12 @@ def _check_session_ownership(
             has_stored_messages=lambda: has_stored_messages(
                 messages_table, session_id
             ),
-            holds_earlier_record=lambda: _earlier_document_owner(
-                session_id, caller_sub
+            # A pass-through claims nothing: only an owner already recorded in
+            # the registry is admitted.
+            holds_earlier_record=(
+                (lambda: _earlier_document_owner(session_id, caller_sub))
+                if allow_new
+                else (lambda: False)
             ),
         )
     except ClientError as e:
@@ -297,8 +302,8 @@ def handler(event, _context):  # noqa: ANN001
     # --- Processor-originated publish: pass through ----------------------
     if method in _PROCESSOR_METHODS:
         # The owner check comes first, so a publish carrying a user identity can
-        # only reach a session that caller already owns. It creates no owner
-        # record for a session nobody owns.
+        # only reach a session the registry already records that caller as
+        # owning. It never creates an owner record.
         _check_session_ownership(session_id, event, allow_new=False)
         return _build_response(
             session_id=session_id,

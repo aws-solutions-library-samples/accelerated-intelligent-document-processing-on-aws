@@ -308,7 +308,6 @@ def _delete(s3_client: Any, bucket: str, keys: List[str]) -> List[str]:
                 len(failed),
                 errors[0].get("Code"),
             )
-            deleted.extend(key for key in batch if key not in failed)
             raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
         deleted.extend(batch)
     return deleted
@@ -331,7 +330,7 @@ def delete_document_objects(
     its rows are confirmed to be these documents' (see the module docstring).
     ``since`` and ``until`` bound the ``date=`` partitions listed. With
     ``dry_run`` nothing is deleted and :attr:`CleanupResult.deleted` lists what
-    would be. A failed delete raises after the objects already deleted.
+    would be. A failed delete raises; deleting again is safe.
     """
     ids = {str(document_id) for document_id in document_ids if document_id}
     result = CleanupResult()

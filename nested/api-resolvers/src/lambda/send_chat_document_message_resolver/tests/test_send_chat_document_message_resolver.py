@@ -417,6 +417,37 @@ class TestResolverProcessorPassthroughOwnership:
         table.put_item.assert_not_called()
 
     @pytest.mark.unit
+    def test_an_earlier_ownership_record_is_not_turned_into_an_owner_record(
+        self, monkeypatch
+    ):
+        """A chat turn registers a caller the earlier table names; a pass-through
+        claims nothing, so it is refused and writes no owner record."""
+        import index
+
+        monkeypatch.setattr(index, "SESSIONS_TABLE", "earlier-sessions")
+        owners, earlier, messages = MagicMock(), MagicMock(), MagicMock()
+        owners.get_item.return_value = {}
+        earlier.get_item.return_value = {
+            "Item": {"sessionId": "s-1", "ownerSub": "caller-sub"}
+        }
+        messages.query.return_value = {"Items": [{"PK": "s-1"}]}
+        tables = {
+            index.OWNERS_TABLE: owners,
+            "earlier-sessions": earlier,
+            index.MESSAGES_TABLE: messages,
+        }
+        dyn = MagicMock()
+        dyn.Table.side_effect = lambda name: tables[name]
+        with (
+            patch.object(index, "_dynamodb", dyn),
+            patch.object(index, "_lambda", MagicMock()),
+            pytest.raises(PermissionError, match="another user"),
+        ):
+            index.handler(_make_event(dict(self._ARGS)), None)
+        owners.put_item.assert_not_called()
+        owners.update_item.assert_not_called()
+
+    @pytest.mark.unit
     def test_an_identity_without_a_sub_is_refused(self):
         import index
 
