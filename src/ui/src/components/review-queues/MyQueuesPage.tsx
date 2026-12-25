@@ -19,6 +19,7 @@ import usePolling from '../../hooks/use-polling';
 import useUserRole from '../../hooks/use-user-role';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
 import { productionQueuePath, testSetQueuePath } from '../../routes/constants';
@@ -244,6 +245,11 @@ const MyQueuesPage = (): React.JSX.Element => {
         header: intl.formatMessage(messages.columnSource),
         width: 140,
         sortingField: 'source',
+        sortingComparator: compareByShownText(
+          (row: MyQueueRow) => workSourceLabel(row.source, intl),
+          intl.locale,
+          (row) => row.source,
+        ),
         cell: (row) => <Badge color={row.source === 'production' ? 'blue' : 'grey'}>{workSourceLabel(row.source, intl)}</Badge>,
       },
       { id: 'items', header: intl.formatMessage(messages.columnItems), cell: (row) => count(row.items), sortingComparator: byItems },
