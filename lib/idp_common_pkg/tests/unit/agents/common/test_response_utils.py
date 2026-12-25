@@ -12,12 +12,15 @@ such reply, recorded from a French (Canada) run; the English one below is the
 same shape, cut down to two rows.
 """
 
+import inspect
 import json
 from pathlib import Path
 
 import pytest
 
 from idp_common.agents.common import response_utils
+
+pytestmark = pytest.mark.unit
 
 _DATA = Path(__file__).parent / "data"
 
@@ -59,11 +62,16 @@ class _Result:
         return self._text
 
 
+def _parse_anywhere(text):
+    """Parse a reply from an agent that is told the result format."""
+    return response_utils.parse_agent_response(_Result(text), find_result_anywhere=True)
+
+
 def test_the_recorded_french_reply_with_a_sentence_before_the_fence_is_a_table():
     reply = (_DATA / "analytics_reply_prose_before_fence_fr.txt").read_text("utf-8")
     assert reply.startswith("Perfect! Let me extract")
 
-    result = response_utils.parse_agent_response(_Result(reply))
+    result = _parse_anywhere((reply))
 
     assert result["responseType"] == "table"
     assert [h["label"] for h in result["headers"]] == [
@@ -78,24 +86,22 @@ def test_the_recorded_french_reply_with_a_sentence_before_the_fence_is_a_table()
 
 
 def test_the_english_reply_with_a_sentence_before_the_fence_is_a_table():
-    assert (
-        response_utils.parse_agent_response(_Result(_EN_PROSE_BEFORE_FENCE)) == _TABLE
-    )
+    assert _parse_anywhere((_EN_PROSE_BEFORE_FENCE)) == _TABLE
 
 
 def test_an_unfenced_object_after_a_sentence_is_found():
     reply = "Perfect! Let me extract just the JSON output: " + _TABLE_JSON
-    assert response_utils.parse_agent_response(_Result(reply)) == _TABLE
+    assert _parse_anywhere((reply)) == _TABLE
 
 
 def test_prose_after_the_object_is_ignored():
     reply = _TABLE_JSON + "\n\nThe table lists every document class."
-    assert response_utils.parse_agent_response(_Result(reply)) == _TABLE
+    assert _parse_anywhere((reply)) == _TABLE
 
 
 def test_a_text_result_after_a_sentence_is_its_content_alone():
     reply = 'Here it is: {"responseType": "text", "content": "There are 5 documents."}'
-    assert response_utils.parse_agent_response(_Result(reply)) == {
+    assert _parse_anywhere((reply)) == {
         "responseType": "text",
         "content": "There are 5 documents.",
     }
@@ -148,14 +154,14 @@ def test_markdown_prose_quoting_a_log_event_stays_the_whole_text():
         "## Root cause\n\nThe Lambda logged "
         '`{"level": "ERROR", "message": "TaskTimedOut"}` three times.'
     )
-    assert response_utils.parse_agent_response(_Result(reply)) == {
+    assert _parse_anywhere((reply)) == {
         "responseType": "text",
         "content": reply,
     }
 
 
 def test_a_reply_with_no_valid_object_keeps_the_text_fallback():
-    assert response_utils.parse_agent_response(_Result(_MALFORMED_PLOT)) == {
+    assert _parse_anywhere((_MALFORMED_PLOT)) == {
         "responseType": "text",
         "content": _MALFORMED_PLOT,
     }
@@ -164,7 +170,7 @@ def test_a_reply_with_no_valid_object_keeps_the_text_fallback():
 def test_a_json_reply_outside_the_result_format_is_returned_as_parsed():
     # As before the change: a reply that is JSON is returned as it parses.
     reply = '{"responseType": "custom", "value": 1}'
-    assert response_utils.parse_agent_response(_Result(reply)) == {
+    assert _parse_anywhere((reply)) == {
         "responseType": "custom",
         "value": 1,
     }
@@ -172,7 +178,7 @@ def test_a_json_reply_outside_the_result_format_is_returned_as_parsed():
 
 def test_nothing_in_the_reply_is_evaluated():
     reply = "{__import__('os').system('false')} then {'responseType': 'text'}"
-    assert response_utils.parse_agent_response(_Result(reply)) == {
+    assert _parse_anywhere((reply)) == {
         "responseType": "text",
         "content": reply,
     }
@@ -187,3 +193,50 @@ def test_the_scan_stops_after_the_failure_bound(monkeypatch):
 
 def test_a_non_string_is_not_searched():
     assert response_utils.find_agent_response_json(None) is None
+
+
+_FORMAT_EXAMPLE = {
+    "responseType": "table",
+    "headers": [{"id": "documentId", "label": "Document ID", "sortable": True}],
+    "rows": [{"data": {"documentId": "doc-001"}, "id": "doc-001"}],
+}
+
+
+def test_an_agent_not_told_the_format_keeps_its_prose_answer():
+    # The Code Intelligence agent explaining how the Analytics agent formats a
+    # table may quote the format's example; its answer must stay its answer.
+    reply = (
+        "The Analytics agent returns a table as an object like this:\n\n```json\n"
+        + json.dumps(_FORMAT_EXAMPLE, indent=2)
+        + "\n```\n\nThe UI renders `headers` as columns."
+    )
+    assert response_utils.parse_agent_response(_Result(reply)) == {
+        "responseType": "text",
+        "content": reply,
+    }
+    assert _parse_anywhere(reply) == _FORMAT_EXAMPLE
+
+
+def test_an_empty_table_or_chart_skeleton_is_not_a_result():
+    assert not response_utils.is_valid_agent_response(
+        {"responseType": "table", "headers": [], "rows": []}
+    )
+    assert not response_utils.is_valid_agent_response(
+        {"responseType": "plotData", "data": {"datasets": []}}
+    )
+    assert response_utils.is_valid_agent_response(
+        {"responseType": "table", "headers": [{"id": "a"}], "rows": []}
+    )
+
+
+def test_the_result_format_agents_are_the_agents_whose_prompt_has_the_format():
+    # Derived from the code: an agent is in RESULT_FORMAT_AGENT_IDS exactly when
+    # the module of its creator function loads the result format description.
+    from idp_common.agents.factory.registry import agent_factory
+
+    told = set()
+    for agent_id, info in agent_factory._registry.items():
+        source = inspect.getsource(inspect.getmodule(info["creator_func"]))
+        if "load_result_format_description()" in source:
+            told.add(agent_id)
+    assert told == set(response_utils.RESULT_FORMAT_AGENT_IDS)

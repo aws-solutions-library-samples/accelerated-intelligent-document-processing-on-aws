@@ -879,11 +879,20 @@ returns the last JSON object in the reply that `is_valid_agent_response` accepts
 (the type's fields are present: a string `content`, `headers` and `rows` lists, or
 a `data` object with `datasets`), ignoring the prose around it. It only parses,
 with the standard JSON decoder, and nothing in the reply is evaluated.
-`parse_agent_response`, which the Document Analytics and Troubleshoot jobs use,
-returns that object; with none, a reply that starts with `{` or a code fence is
-parsed as it is, and any other reply is a text response holding the whole reply.
-The orchestrator uses the same search on each sub-agent's result, so a table or
-chart in a prose-wrapped reply is still sent to Agent Chat as structured data.
+
+Only a reply from an agent that is told the result format is searched: the agents
+in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent) and the orchestrator, whose
+prompt defines it too. Any other agent answers in prose, and a result-format example
+it quotes, such as the Code Intelligence agent explaining how this repository
+formats a table, is part of its answer. `test_response_utils.py` derives that set
+from the agents' code, so an agent that starts loading the format fails there until
+it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+Document Analytics and Troubleshoot jobs use, returns the object found; with none,
+or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
+and any other reply is a text response holding the whole reply. The orchestrator's
+sub-agent tool does the same for each sub-agent's result, so an Analytics table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
+prose answer holding a code block is handed on whole.
 
 ### A system prompt names only tools its agent registers
 

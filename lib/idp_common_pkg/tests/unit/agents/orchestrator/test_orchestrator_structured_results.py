@@ -35,7 +35,7 @@ class _SubAgent:
             yield event
 
 
-def _events(monkeypatch, reply):
+def _events(monkeypatch, reply, agent_id="Analytics-Agent"):
     from idp_common.agents.factory import agent_factory
     from idp_common.agents.orchestrator import agent as orch
 
@@ -56,9 +56,7 @@ def _events(monkeypatch, reply):
         patch.object(orch, "get_chat_companion_model_id", lambda: "model"),
         patch.object(orch.strands, "Agent", fake_agent),
     ):
-        orch.create_orchestrator_agent(
-            config={}, session=None, agent_ids=["Analytics-Agent"]
-        )
+        orch.create_orchestrator_agent(config={}, session=None, agent_ids=[agent_id])
     tool = captured["tools"][0]
 
     async def run():
@@ -114,4 +112,30 @@ def test_fenced_json_outside_the_result_format_is_handed_on_as_json(monkeypatch)
     events = _events(monkeypatch, reply)
 
     assert events[-1] == '{"responseType": "table", "tableData": "rows"}'
+    assert {"structured_data_detected": True, "responseType": "table"} in events
+
+
+@pytest.mark.unit
+def test_a_format_example_quoted_by_code_intelligence_stays_its_answer(monkeypatch):
+    # That agent is never told the result format, so an example it quotes while
+    # explaining this repository is part of its answer, not a result.
+    reply = (
+        "The Analytics agent returns a table like this:\n\n```json\n"
+        + json.dumps(_TABLE)
+        + "\n```\n\nThe UI renders `headers` as columns."
+    )
+    events = _events(monkeypatch, reply, agent_id="Code-Intelligence-Agent")
+
+    assert events[-1] == reply
+    assert not any(
+        isinstance(e, dict) and "structured_data_detected" in e for e in events
+    )
+
+
+@pytest.mark.unit
+def test_a_bare_json_reply_from_another_agent_is_handled_as_before(monkeypatch):
+    reply = "```json\n" + json.dumps(_TABLE) + "\n```"
+    events = _events(monkeypatch, reply, agent_id="Code-Intelligence-Agent")
+
+    assert json.loads(events[-1]) == _TABLE
     assert {"structured_data_detected": True, "responseType": "table"} in events

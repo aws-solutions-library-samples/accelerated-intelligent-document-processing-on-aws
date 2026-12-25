@@ -173,30 +173,39 @@ def create_orchestrator_agent(
                                     import json
 
                                     from ..common.response_utils import (
+                                        RESULT_FORMAT_AGENT_IDS,
                                         extract_json_from_markdown,
                                         find_agent_response_json,
                                     )
 
-                                    # The result object wherever it is in the
-                                    # reply, so a sentence before it or a code
-                                    # fence around it does not hide it. With no
-                                    # valid result object, a reply whose first
-                                    # code fence holds JSON is handed on as that
-                                    # JSON, and any other reply as it is: the
-                                    # fence pattern matches every fence, so taking
-                                    # its body unconditionally would hand on only
-                                    # the first code block of a prose answer.
-                                    found = find_agent_response_json(response_text)
+                                    # For an agent told the result format, the
+                                    # result object wherever it is in the reply,
+                                    # so a sentence before it or a code fence
+                                    # around it does not hide it; another agent's
+                                    # prose may quote a format example, which must
+                                    # not replace its answer. With no valid
+                                    # result object, a reply that starts with a
+                                    # code fence or a brace and parses as JSON is
+                                    # handed on as that JSON, as
+                                    # parse_agent_response does, and any other
+                                    # reply as it is: the fence pattern matches
+                                    # every fence, so taking its body from any
+                                    # reply would hand on only the first code
+                                    # block of a prose answer.
+                                    found = (
+                                        find_agent_response_json(response_text)
+                                        if aid in RESULT_FORMAT_AGENT_IDS
+                                        else None
+                                    )
                                     parsed = found
                                     cleaned_response = response_text
+                                    stripped = response_text.strip()
                                     if found is not None:
                                         cleaned_response = json.dumps(
                                             found, ensure_ascii=False
                                         )
-                                    else:
-                                        extracted = extract_json_from_markdown(
-                                            response_text
-                                        )
+                                    elif stripped.startswith(("{", "```")):
+                                        extracted = extract_json_from_markdown(stripped)
                                         try:
                                             parsed = json.loads(extracted)
                                             cleaned_response = extracted
