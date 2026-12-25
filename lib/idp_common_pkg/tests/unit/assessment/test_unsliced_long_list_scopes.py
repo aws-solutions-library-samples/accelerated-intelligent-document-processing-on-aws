@@ -281,3 +281,34 @@ def test_a_pinned_batch_size_of_one_does_not_separate_a_short_list():
     )
     assert result["split_stats"]["separated_lists"] == []
     assert all(len(c["site_events"]) == 3 for c in svc.calls)
+
+
+@pytest.mark.unit
+def test_a_long_list_of_opaque_rows_is_not_sized_by_the_probe(monkeypatch):
+    """Sizing a list of strings takes the opaque-row path, which imports the
+    extraction package; the probe leaves such a list riding instead."""
+    from idp_common.assessment import batching as mod
+
+    sized: list[Any] = []
+    real = mod.compute_token_aware_batch_size
+
+    def recording(model_id, rows, *a, **kw):
+        sized.append(rows)
+        return real(model_id, rows, *a, **kw)
+
+    monkeypatch.setattr(mod, "compute_token_aware_batch_size", recording)
+    notes = [f"note {i}" for i in range(60)]
+    section = {"customer": "x", "event_hours": _event_hours(200), "notes": notes}
+    svc = LoopsPastTheCeiling()
+    assess_results_batched(
+        svc,
+        class_label="demand_response_settlement",
+        extraction_results=section,
+        document_text="...",
+        page_images=[],
+        batch_size=25,
+        confidence_model_id=NOVA_LITE,
+        geometry_mode="ocr_only",
+        escalation_enabled=False,
+    )
+    assert not any(rows is notes for rows in sized)

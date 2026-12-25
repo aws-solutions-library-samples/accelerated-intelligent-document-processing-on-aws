@@ -2903,6 +2903,10 @@ def assess_results_batched(
             for k, v in fixed_results.items()
             if isinstance(v, list)
             and v
+            # Only rows whose width can be counted: sizing an opaque-row list
+            # would import the extraction package into the Assessment Lambda
+            # (see the comment above) for a list this check cannot judge.
+            and count_row_columns(v) is not None
             # Against the model's capacity (no operator ceiling): a pinned
             # ``list_batch_size: 1`` must not give every two-row list a call.
             and len(v)
