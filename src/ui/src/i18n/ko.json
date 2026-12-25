@@ -16615,6 +16615,14 @@
     "message": "구성 파일 {file}의 {field} 값은 {expected, select, boolean {true 또는 false} url {절대 http 또는 https URL} other {텍스트}}(이)어야 합니다.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.canvas.readOnlyAttributes": {
+    "message": "속성을 클릭하면 해당 속성의 설정을 볼 수 있고, 펼치기 화살표를 클릭하면 중첩된 내용을 미리 볼 수 있습니다.",
+    "sourceHash": "b4c27a480215f53d"
+  },
+  "schemaBuilder.canvas.readOnlyRules": {
+    "message": "규칙을 클릭하면 해당 규칙의 설정을 볼 수 있고, 펼치기 화살표를 클릭하면 중첩된 내용을 미리 볼 수 있습니다.",
+    "sourceHash": "55ef864604a87b89"
+  },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "message": "의사 결정 모델이 섹션의 이름을 정할 때 클래스 설명 대신 사용합니다. 첫 페이지의 모양을 이 클래스를 다른 클래스와 구분하는 짧은 구절로 설명하세요.",
     "sourceHash": "476e4ceeaa062e72"

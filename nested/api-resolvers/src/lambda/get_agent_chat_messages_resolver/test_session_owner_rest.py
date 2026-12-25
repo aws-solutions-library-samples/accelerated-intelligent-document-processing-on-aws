@@ -108,6 +108,9 @@ def world(monkeypatch):
         delete = _load("delete_agent_chat_session_resolver")
         doc = _load("send_chat_document_message_resolver")
         doc._lambda = MagicMock(name="lambda")
+        # Session ownership is the subject here; the document check a turn also
+        # passes is send_chat_document_message_resolver's own suite's.
+        doc._check_document_access = lambda _event, _key: None
         yield {"send": send, "read": read, "delete": delete, "doc": doc, **tables}
 
 
