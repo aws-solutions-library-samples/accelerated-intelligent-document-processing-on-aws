@@ -411,11 +411,26 @@ def test_nothing_to_clean_is_still_an_error_with_a_failed_region(aws, monkeypatc
 
 
 @pytest.mark.unit
-def test_nothing_to_clean_with_every_region_listed_is_empty(aws):
+def test_nothing_to_clean_in_a_limited_list_still_names_the_regions_not_checked(aws):
+    """Every Region given was listed in full and nothing was found, so this is
+    not an error; but the enabled Regions the list left out are reported, so
+    the result does not read as a clean account."""
     seed_stack(REGION, LIVE)
     instance = OrphanedResourceCleanup(region=REGION)
 
-    assert instance.run_cleanup(auto_approve=True, regions=[REGION]) == {}
+    results = instance.run_cleanup(auto_approve=True, regions=[REGION])
+
+    assert list(results) == ["stack_discovery"]
+    assert list(results["stack_discovery"]) == ["warnings"]
+    assert OTHER_REGION in results["stack_discovery"]["warnings"][0]
+
+
+@pytest.mark.unit
+def test_nothing_to_clean_with_every_enabled_region_listed_is_empty(aws):
+    seed_stack(REGION, LIVE)
+    instance = OrphanedResourceCleanup(region=REGION)
+
+    assert instance.run_cleanup(auto_approve=True) == {}
 
 
 @pytest.mark.unit
@@ -588,9 +603,9 @@ def test_a_global_resource_is_refused_while_an_enabled_region_is_unlisted(
     case_variant_elsewhere,
 ):
     """Without a caller's Region list, a global resource is deleted only when
-    every enabled Region was listed in full. Here discovery is made to read one
-    Region only, as an earlier fixed default did, and the refusal names the
-    Regions it did not list."""
+    every enabled Region was listed in full. Here discovery is narrowed to one
+    Region, as a caller-chosen list would, and then treated as a default run;
+    the refusal names the Regions it did not list."""
     instance = OrphanedResourceCleanup(region=REGION)
     instance.discover_idp_stacks(regions=[REGION])
     instance._regions_limited = False  # as if no list had been given

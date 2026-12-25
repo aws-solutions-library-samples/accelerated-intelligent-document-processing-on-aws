@@ -951,7 +951,10 @@ class TestRemoveDeletedStackResourcesScope:
                 ],
             )
             assert without_eu.exit_code == 0
-            assert "No deleted IDP stacks found" in without_eu.output
+            assert "No deleted IDP stacks found in the Regions checked" in (
+                without_eu.output
+            )
+            assert "Not checked: the stacks in" in without_eu.output
             assert _log_groups("eu-west-1") == [orphan]
             assert api_calls.of("DeleteLogGroup") == []
 

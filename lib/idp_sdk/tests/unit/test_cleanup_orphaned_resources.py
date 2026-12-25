@@ -70,7 +70,7 @@ def cleanup(aws) -> OrphanedResourceCleanup:
     """A cleanup object with ``IDP-live`` active and ``IDP-dead`` deleted.
 
     Discovery is run eagerly over a single region so that the lazy discovery
-    inside ``get_stack_state`` — which would sweep all six of ``IDP_REGIONS`` —
+    inside ``get_stack_state`` — which would sweep every Region enabled for the account —
     does not run during the tests. ``run_cleanup`` performs the same step itself.
     """
     cfn = boto3.client("cloudformation", region_name="us-east-1")
@@ -1688,7 +1688,14 @@ def test_a_declined_resource_policy_change_writes_nothing(cleanup, monkeypatch):
     results = cleanup.cleanup_logs_resource_policies()
 
     assert len(asked) == 1 and DEAD_STACK in asked[0]
-    assert results == {"updated": [], "deleted": [], "errors": []}
+    assert results == {
+        "updated": [],
+        "deleted": [],
+        "skipped": [
+            f"{VENDEDLOGS_POLICY_NAME} (1 entries of deleted IDP stacks - user declined)"
+        ],
+        "errors": [],
+    }
     assert stored_resource_policy() == original
 
 
@@ -1728,7 +1735,7 @@ def test_a_resource_policy_with_another_name_is_left_alone(cleanup, no_confirm):
 
     results = cleanup.cleanup_logs_resource_policies(auto_approve=True)
 
-    assert results == {"updated": [], "deleted": [], "errors": []}
+    assert results == {"updated": [], "deleted": [], "skipped": [], "errors": []}
 
 
 @pytest.mark.unit
@@ -1812,7 +1819,11 @@ def test_run_cleanup_does_nothing_when_no_stack_has_been_deleted(aws, monkeypatc
             lambda *a, _name=name, **k: called.append(_name) or {},
         )
 
-    assert instance.run_cleanup(regions=["us-east-1"]) == {}
+    results = instance.run_cleanup(regions=["us-east-1"])
+
+    # Only the Regions the list left out are reported; no sweep ran.
+    assert list(results) == ["stack_discovery"]
+    assert list(results["stack_discovery"]) == ["warnings"]
     assert called == []
 
 

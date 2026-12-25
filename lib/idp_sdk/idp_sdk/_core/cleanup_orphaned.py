@@ -1663,7 +1663,7 @@ class OrphanedResourceCleanup:
         Region's listing. A statement left with no entry is removed, and a
         policy left with no statement is deleted.
         """
-        results = {"updated": [], "deleted": [], "errors": []}
+        results = {"updated": [], "deleted": [], "skipped": [], "errors": []}
 
         if not self._discovery_complete:
             self.discover_idp_stacks()
@@ -1769,6 +1769,11 @@ class OrphanedResourceCleanup:
                                 f"{policy_name} (its {count} entries all belonged "
                                 f"to deleted IDP stacks: {', '.join(removed)})"
                             )
+                    else:
+                        results["skipped"].append(
+                            f"{policy_name} ({count} entries of deleted IDP stacks - "
+                            "user declined)"
+                        )
 
                 except Exception as e:
                     results["errors"].append(f"Failed to update {policy_name}: {e}")
@@ -2255,6 +2260,15 @@ class OrphanedResourceCleanup:
                     # A partial scan cannot show there is nothing to clean: a
                     # deleted stack may be among the stacks never read. So the gap
                     # is an error (the CLI exits 1), not a warning.
+                    return discovery
+                if discovery:
+                    # Only the caller's Region list left Regions out: nothing was
+                    # found in the Regions checked, and the result says which
+                    # were not.
+                    console.print(
+                        "[yellow]No deleted IDP stacks found in the Regions "
+                        "checked.[/yellow]"
+                    )
                     return discovery
                 console.print(
                     "[green]No deleted IDP stacks found - nothing to clean up![/green]"
