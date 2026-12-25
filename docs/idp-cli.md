@@ -3663,6 +3663,9 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 **Restrictions:**
 - Cannot delete the 'default' configuration profile
 - Cannot delete the currently active profile (activate another profile first)
+- Cannot delete a profile that a configuration prefix mapping or attribute mapping
+  names, enabled or disabled: delete or repoint the mapping first. The refusal and its
+  message are the Web UI's, and a profile whose mappings cannot be read is refused too
 - Includes confirmation prompt unless `--force` is used
 - Unlike the Web UI, it can delete a stack-managed profile, after a warning
 
@@ -3681,10 +3684,9 @@ for it: `bedrock:GetDataAutomationProject`, `bedrock:DeleteDataAutomationProject
 `bedrock:ListBlueprints` and `bedrock:DeleteBlueprint` for a Bedrock Data Automation
 project, or `textract:GetProject`, `textract:DeleteProject`, `textract:ListBlueprints`
 and `textract:DeleteBlueprint` for a Textract Insights project. Without them the profile
-is still deleted, and the project or its blueprints are left in place with a warning. Two of the Web UI's refusals are not applied here: a
-stack-managed profile is deleted after a warning, and a profile that a configuration
-prefix mapping or attribute mapping still names is not refused, so delete or repoint
-such a mapping first. For full details on configuration profiles, see
+is still deleted, and the project or its blueprints are left in place with a warning.
+The Web UI's refusal of a stack-managed profile is the one refusal not applied here: such
+a profile is deleted after a warning. For full details on configuration profiles, see
 [configuration-profiles.md](configuration-profiles.md).
 
 ---

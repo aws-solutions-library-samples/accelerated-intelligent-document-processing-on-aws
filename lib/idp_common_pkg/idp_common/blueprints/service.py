@@ -222,6 +222,7 @@ class BlueprintService:
         dataAutomationProjectArn: Optional[str] = None,
         region: Optional[str] = None,
         backend: Optional[str] = None,
+        stack_name: Optional[str] = None,
     ):
         """
         Args:
@@ -231,6 +232,12 @@ class BlueprintService:
                 (``blueprint_service`` in the configuration). When omitted it is read
                 from ``dataAutomationProjectArn``, and with neither it is BDA,
                 so every existing caller is unchanged.
+            stack_name: The stack whose name starts every project and blueprint
+                name this service creates or recognises. When omitted it is read
+                from ``STACK_NAME``, which every Lambda in the stack has. A caller
+                serving several stacks in one process (the SDK) passes it, because
+                a process-wide variable would carry one stack's name into the next
+                stack's call.
         """
         self.dataAutomationProjectArn = dataAutomationProjectArn
         self.region = region
@@ -244,7 +251,7 @@ class BlueprintService:
             if self.backend == BACKEND_TEXTRACT_INSIGHTS
             else BDABlueprintCreator(region=region)
         )
-        self.blueprint_name_prefix = os.environ.get("STACK_NAME", "")
+        self.blueprint_name_prefix = stack_name or os.environ.get("STACK_NAME", "")
         # This service WRITES the BDA-derived document classes back to the
         # configuration table, so the region matters as much here as on the read:
         # `idp-cli config-sync-blueprints --region eu-west-1` resolved the table name in
@@ -3268,6 +3275,7 @@ class BlueprintService:
                         self.config_manager,
                         self.dataAutomationProjectArn,
                         region=getattr(self, "region", None),
+                        stack_name=getattr(self, "blueprint_name_prefix", None) or None,
                     )
                 except Exception as e:  # noqa: BLE001 - fail closed
                     logger.warning(
