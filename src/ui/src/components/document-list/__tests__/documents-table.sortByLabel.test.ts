@@ -43,3 +43,16 @@ describe('the Documents table in French (Canada)', () => {
     expect(sortedKeys('hitlStatus', docs)).toEqual(['review-failed.pdf', 'reviewed.pdf']);
   });
 });
+
+describe('the Documents table test view in French (Canada)', () => {
+  it('sorts the test run column in the UI language', () => {
+    // French (Canada) orders accents from the end of the word: "côte" before "coté".
+    const column = COLUMN_DEFINITIONS_MAIN([], 'TEST', false, intl).find((c) => c.id === 'testRunId');
+    if (!column?.sortingComparator) throw new Error('no sortable testRunId column');
+    const docs = [doc('coté-20260101-000000/a.pdf', {}), doc('côte-20260101-000000/a.pdf', {})];
+    expect([...docs].sort(column.sortingComparator).map((d) => d.objectKey)).toEqual([
+      'côte-20260101-000000/a.pdf',
+      'coté-20260101-000000/a.pdf',
+    ]);
+  });
+});

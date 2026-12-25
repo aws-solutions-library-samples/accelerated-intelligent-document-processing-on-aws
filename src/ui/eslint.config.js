@@ -190,6 +190,28 @@ export default tseslint.config(
     },
   },
 
+  // Tables sort through src/hooks/use-locale-collection.ts, which collates a column's text in
+  // the UI's language; useCollection on its own collates in the browser's. The wrapper is the
+  // one file that may import it; tests may too, since they reproduce what the hook does.
+  {
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/hooks/use-locale-collection.ts', 'src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test-utils/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@cloudscape-design/collection-hooks',
+              importNames: ['useCollection'],
+              message: 'Use useLocaleCollection from src/hooks/use-locale-collection, which sorts text in the UI language.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // Prettier config last (disables conflicting rules)
   prettierConfig,
 );

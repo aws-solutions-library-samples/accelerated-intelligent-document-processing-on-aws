@@ -10,10 +10,12 @@ import {
   colorTextStatusError,
   colorTextStatusSuccess,
 } from '@cloudscape-design/design-tokens';
-import { Table, Box, SpaceBetween, Badge, Header, ButtonDropdown } from '@cloudscape-design/components';
+import { Table, Box, SpaceBetween, Badge, Header, ButtonDropdown, type TableProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import useElementWidth from '../../hooks/use-element-width';
 import { useDebounce } from '../../hooks/useDebounce';
+import useLocaleCollection from '../../hooks/use-locale-collection';
+import { compareByShownText } from '../../i18n/collate';
 
 interface ConfigurationComparisonProps {
   versions: string[];
@@ -199,6 +201,21 @@ const VALUE_COLUMN_MIN = 160;
 const TABLE_CHROME = 40;
 const REFIT_DELAY_MS = 200;
 
+/** One configuration path whose value differs between the versions compared. */
+interface Difference {
+  field: string;
+  values: Record<string, string>;
+}
+
+/**
+ * The differences table, sorted in the browser by the column the user clicks. `remountKey`
+ * remounts the inner table, not this component, so a new column fit keeps the sort.
+ */
+const DifferencesTable = ({ items, remountKey, ...props }: TableProps<Difference> & { remountKey: string }): React.JSX.Element => {
+  const { items: sorted, collectionProps } = useLocaleCollection(items, { sorting: {} });
+  return <Table key={remountKey} {...props} {...collectionProps} items={sorted} />;
+};
+
 export const fitColumnWidths = (available: number, valueColumns: number): { field: number; value: number } | null => {
   if (available <= 0 || valueColumns <= 0) return null;
   const usable = Math.max(available - TABLE_CHROME, 0);
@@ -230,7 +247,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
 
   // Find differences between configurations with deep diff support for classes and rules
   const findDifferences = (configsToCompare: Record<string, unknown>) => {
-    const differences: { field: string; values: Record<string, string> }[] = [];
+    const differences: Difference[] = [];
     const ignoredFields = IGNORED_FIELDS;
 
     // Check if an array contains identity-keyed objects (e.g., classes, rule_classes with $id fields)
@@ -360,7 +377,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
       }
     });
 
-    return differences.sort((a, b) => a.field.localeCompare(b.field));
+    return differences.sort(compareByShownText((d: Difference) => d.field, intl.locale));
   };
 
   // Pretty-print a stored comparison string: if it's JSON, expand it with
@@ -470,7 +487,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
       id: 'field',
       header: intl.formatMessage(messages.columnField),
       // Config paths are long and dotted, with no natural break points.
-      cell: (item: { field: string; values: Record<string, string> }) => <span style={{ overflowWrap: 'anywhere' }}>{item.field}</span>,
+      cell: (item: Difference) => <span style={{ overflowWrap: 'anywhere' }}>{item.field}</span>,
       sortingField: 'field',
       width: widths?.field,
       minWidth: 140,
@@ -478,7 +495,7 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
     ...versions.map((version, index) => ({
       id: version,
       header: version,
-      cell: (item: { field: string; values: Record<string, string> }) =>
+      cell: (item: Difference) =>
         isPairwiseDiff ? renderDiffCell(item, index === 0 ? 'left' : 'right') : formatValue(item.values[version]),
       width: widths?.value,
       minWidth: 160,
@@ -500,15 +517,14 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
             </SpaceBetween>
           </Box>
         ) : (
-          <Table
+          <DifferencesTable
             // Remount on a new fit so the fitted widths apply (Cloudscape reads column
             // widths when the table mounts).
-            key={widths ? `${widths.field}-${widths.value}` : 'unmeasured'}
+            remountKey={widths ? `${widths.field}-${widths.value}` : 'unmeasured'}
             resizableColumns
             wrapLines={true}
             columnDefinitions={columnDefinitions}
             items={differences}
-            sortingDisabled={false}
             header={
               <Header
                 actions={

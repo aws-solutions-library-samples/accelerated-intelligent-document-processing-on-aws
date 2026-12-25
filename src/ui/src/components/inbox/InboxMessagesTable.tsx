@@ -6,7 +6,7 @@
 // reloads whenever the shared poll reports a change — unless the user has rows
 // selected, in which case it only flags the list as out of date.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { SelectProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -523,7 +523,7 @@ const InboxMessagesTable = (): React.JSX.Element => {
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(filtered, {
+  } = useLocaleCollection(filtered, {
     filtering: {
       empty: <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyBody)} />,
       noMatch: <TableNoMatchState onClearFilter={clearFilters} />,

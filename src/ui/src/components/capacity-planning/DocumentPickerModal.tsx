@@ -14,7 +14,7 @@ import {
   ButtonDropdown,
   Badge,
 } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { formatNumber, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
@@ -208,7 +208,7 @@ const DocumentPickerModal = ({
     return matchingItem?.text || '1 day';
   };
 
-  const { items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps } = useCollection(recentDocuments, {
+  const { items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps } = useLocaleCollection(recentDocuments, {
     filtering: {
       empty: (
         <Box textAlign="center" color="text-body-secondary">

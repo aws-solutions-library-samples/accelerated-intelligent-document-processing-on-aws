@@ -597,7 +597,7 @@ const testRunColumn = (intl?: IntlShape): TableProps.ColumnDefinition<MappedDocu
     if (!testRunId) return '-';
     return <Link href={testRunResultsHref(testRunId)}>{testRunId}</Link>;
   },
-  sortingComparator: (a, b) => (testRunIdFromObjectKey(a.objectKey) ?? '').localeCompare(testRunIdFromObjectKey(b.objectKey) ?? ''),
+  sortingComparator: compareByShownText((item: MappedDocument) => testRunIdFromObjectKey(item.objectKey) ?? '', intl?.locale ?? 'en'),
   width: 260,
 });
 

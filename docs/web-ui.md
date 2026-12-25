@@ -1299,8 +1299,13 @@ account.
 and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
 
 **Sorting follows the language too.** A table column that shows a translated status, type,
-mode or source, such as a document's or a test run's **Status**, sorts by the text it shows,
-in that language's alphabetical order, not by the English value stored behind it.
+mode, source or role, such as a document's or a test run's **Status**, sorts by the text it
+shows, in that language's alphabetical order, not by the English value stored behind it. A
+column of names, e-mail addresses or file names is in that language's alphabetical order as
+well, rather than the browser's (French (Canada) puts `côte` before `coté`, for one). Numbers
+and dates keep their numeric and chronological order. Switching the language while a table is
+sorted can return the table to its default order; click the column header again to sort it
+once more.
 
 **What stays English.** These are not translated:
 

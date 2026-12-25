@@ -28,11 +28,12 @@ const require = createRequire(import.meta.url);
 
 const packageDir = (name: string): string => dirname(require.resolve(`${name}/package.json`));
 
-const sourceFiles = (dir: string): string[] =>
+/** The UI's files under `dir` whose names match `extensions`, leaving out tests. */
+const sourceFiles = (dir: string, extensions: RegExp = /\.(ts|tsx)$/): string[] =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === '__tests__' ? [] : sourceFiles(path);
-    return /\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [path] : [];
+    if (statSync(path).isDirectory()) return name === '__tests__' ? [] : sourceFiles(path, extensions);
+    return extensions.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [path] : [];
   });
 
 /** The token names each source file imports from the design-tokens package. */
@@ -109,13 +110,6 @@ describe('custom properties named after a Cloudscape token', () => {
       ).tokens,
     ),
   );
-  const stylesAndCode = (dir: string): string[] =>
-    readdirSync(dir).flatMap((name) => {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) return name === '__tests__' ? [] : stylesAndCode(path);
-      return /\.(ts|tsx|css|scss)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [path] : [];
-    });
-
   /** Each `var(--<token name>` in the text, at its line. */
   const unhashed = (text: string): string[] =>
     text
@@ -131,7 +125,9 @@ describe('custom properties named after a Cloudscape token', () => {
   });
 
   it('are never referenced unhashed in the UI source or its stylesheets', () => {
-    const found = stylesAndCode(SRC).flatMap((path) => unhashed(readFileSync(path, 'utf8')).map((hit) => `${relative(SRC, path)}:${hit}`));
+    const found = sourceFiles(SRC, /\.(ts|tsx|css|scss)$/).flatMap((path) =>
+      unhashed(readFileSync(path, 'utf8')).map((hit) => `${relative(SRC, path)}:${hit}`),
+    );
     expect(found).toEqual([]);
   });
 });
