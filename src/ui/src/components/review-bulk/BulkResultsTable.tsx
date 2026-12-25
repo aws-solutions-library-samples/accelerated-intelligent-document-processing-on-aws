@@ -22,6 +22,7 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 
 import { exportToExcel } from '../common/download-func';
 import { documentDetailHref } from '../../routes/constants';
+import { compareByShownText } from '../../i18n/collate';
 import { BULK_OUTCOMES, detailLabel, outcomeView } from './bulk-outcomes';
 
 export interface BulkResultRow {
@@ -229,6 +230,11 @@ const BulkResultsTable = ({ results, loading = false, exportName, header, footer
             return <StatusIndicator type={view.type}>{view.label}</StatusIndicator>;
           },
           sortingField: 'outcome',
+          sortingComparator: compareByShownText(
+            (r: BulkResultRow) => outcomeView(r.outcome, intl).label,
+            intl.locale,
+            (r) => r.outcome,
+          ),
         },
         { id: 'detail', header: intl.formatMessage(messages.detailColumn), cell: (r) => detailLabel(r.detail, intl) || '-' },
       ]}
