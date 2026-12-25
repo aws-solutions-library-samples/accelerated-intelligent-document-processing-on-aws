@@ -577,6 +577,29 @@ const SchemaInspector = ({
   const typeLabel = isRuleSchema ? 'policy' : 'document';
   const TypeLabel = isRuleSchema ? 'Policy' : 'Document';
 
+  // Every hook runs before the early returns below, so that selecting a class after an
+  // attribute (or the reverse) renders the same hooks in the same order.
+  const [attributeLabel, setAttributeLabel] = useState(selectedAttributeName || '');
+
+  useEffect(() => {
+    setAttributeLabel(selectedAttributeName || '');
+  }, [selectedAttributeName]);
+
+  // When loading an existing schema with an invalid validation engine value,
+  // overwrite it with "llm" (Requirement 8.6). Only for a selected attribute: the
+  // class view below edits the class, not this attribute.
+  useEffect(() => {
+    if (isRuleSchema && selectedAttribute && selectedAttributeName && !readOnly) {
+      const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
+      if (currentValue !== undefined && currentValue !== null) {
+        const isValid = VALIDATION_ENGINE_OPTIONS.some((opt) => opt.value === currentValue);
+        if (!isValid) {
+          onUpdate({ [X_AWS_IDP_VALIDATION_ENGINE]: 'llm' });
+        }
+      }
+    }
+  }, [isRuleSchema, selectedAttribute, selectedAttributeName, onUpdate, readOnly]);
+
   // Show class-level settings when class is selected but no attribute is selected
   if (selectedClass && (!selectedAttribute || !selectedAttributeName)) {
     // Find where this class is being used
@@ -906,26 +929,6 @@ const SchemaInspector = ({
       </Box>
     );
   }
-
-  const [attributeLabel, setAttributeLabel] = useState(selectedAttributeName || '');
-
-  useEffect(() => {
-    setAttributeLabel(selectedAttributeName || '');
-  }, [selectedAttributeName]);
-
-  // When loading an existing schema with an invalid validation engine value,
-  // overwrite it with "llm" (Requirement 8.6)
-  useEffect(() => {
-    if (isRuleSchema && selectedAttribute && !readOnly) {
-      const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
-      if (currentValue !== undefined && currentValue !== null) {
-        const isValid = VALIDATION_ENGINE_OPTIONS.some((opt) => opt.value === currentValue);
-        if (!isValid) {
-          onUpdate({ [X_AWS_IDP_VALIDATION_ENGINE]: 'llm' });
-        }
-      }
-    }
-  }, [isRuleSchema, selectedAttribute, onUpdate, readOnly]);
 
   const handleRenameSubmit = (): void => {
     const trimmed = attributeLabel.trim();
