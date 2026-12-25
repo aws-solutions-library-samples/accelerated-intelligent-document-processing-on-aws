@@ -302,6 +302,8 @@ class TestTheCountsAreReportedAsBlueprints:
             result = ops.sync_bda(direction="cleanup_orphaned", config_version="v1")
 
         assert result.success is False
+        # Failed after it started, so it may have changed something: not a refusal.
+        assert result.refused is False
         assert "boom" in (result.error or "")
 
 
@@ -460,6 +462,7 @@ class TestTheProfileMustExist:
 
         assert deleted == [], "not one blueprint may be deleted"
         assert result.success is False
+        assert result.refused is True
         assert result.cleanup_deleted_count == 0
         assert "lendnig" in (result.error or "")
         assert "does not exist" in (result.error or "")
@@ -683,6 +686,8 @@ class TestASyncOfAProfileThatDoesNotExist:
         result, service, linked = self._run(ops, direction, exists=False)
 
         assert result.success is False
+        # Refused before anything ran, which is what lets a caller say so.
+        assert result.refused is True
         assert "'lendnig' does not exist" in (result.error or "")
         assert "config-list" in (result.error or "")
         # Not reported as a cleanup.
@@ -698,6 +703,7 @@ class TestASyncOfAProfileThatDoesNotExist:
         )
 
         assert result.success is False
+        assert result.refused is True
         assert "needs a configuration profile" in (result.error or "")
         linked.assert_not_called()
         service.get_or_create_project_for_version.assert_not_called()
@@ -710,3 +716,4 @@ class TestASyncOfAProfileThatDoesNotExist:
         linked.assert_called_once()
         service.create_blueprints_from_custom_configuration.assert_called_once()
         assert "does not exist" not in (result.error or "")
+        assert result.refused is False

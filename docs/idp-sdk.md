@@ -2681,7 +2681,12 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to sync (default: active profile)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, and `error`
+**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, `refused`, and `error`
+
+`refused` is `True` when the call was refused before it read or wrote anything: the
+named configuration profile does not exist, or none was named and none is active. Nothing
+changed then. A failure after the sync started has `refused` `False`, because by then it
+may already have deleted blueprints.
 
 `processed_classes` names every document class the sync processed — the ones that
 succeeded and the ones that failed alike, so its length is `classes_synced +

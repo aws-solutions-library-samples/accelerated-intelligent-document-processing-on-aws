@@ -7569,6 +7569,17 @@ def config_sync_blueprints(
             _print_orphaned_blueprints(
                 result.orphaned_blueprint_arns, stack_name, region, config_version
             )
+        elif result.refused:
+            # Refused before anything was read or written (a profile that does not
+            # exist, or none): nothing ran, so there are no counts to report, and
+            # "completed with issues" over two zeros read as a sync that had run. A
+            # sync that failed after it started keeps the branch below: it may have
+            # deleted blueprints by then, so "nothing was changed" would be wrong.
+            console.print(
+                "[red]✗ Blueprint sync did not run; nothing was changed[/red]"
+            )
+            console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+            sys.exit(1)
         else:
             console.print("[yellow]⚠ Blueprint sync completed with issues[/yellow]")
             console.print(f"  Classes synced: {escape(str(result.classes_synced))}")

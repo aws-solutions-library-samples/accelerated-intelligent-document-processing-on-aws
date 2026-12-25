@@ -4370,8 +4370,8 @@ idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
 **A profile that does not exist is refused.** A sync of a name that is not a profile —
-a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile and
-changes nothing, and so does running with no profile at all (you named none and none is
+a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile,
+says the sync did not run, and changes nothing, and so does running with no profile at all (you named none and none is
 active). Before 0.7.1 such a sync created a blueprint project for the mistyped name, and
 `bda-to-idp` in `replace` mode wrote a profile record under it. A profile that exists
 and declares no classes is synced as it is.

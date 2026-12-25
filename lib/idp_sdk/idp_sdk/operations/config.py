@@ -1704,6 +1704,7 @@ class ConfigOperation:
             mode=mode,
             cleanup_deleted_count=0 if cleanup else None,
             cleanup_failed_count=0 if cleanup else None,
+            refused=True,
             error=error,
         )
 

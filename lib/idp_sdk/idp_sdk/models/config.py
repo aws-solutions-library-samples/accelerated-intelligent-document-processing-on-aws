@@ -380,6 +380,15 @@ class ConfigSyncBdaResult(BaseModel):
     processed_classes: List[str] = Field(
         default_factory=list, description="Names of processed classes"
     )
+    refused: bool = Field(
+        default=False,
+        description=(
+            "True when the sync or cleanup was refused before it read or wrote "
+            "anything (a configuration profile that does not exist, or none), so "
+            "nothing changed. A failure after the sync started is `False`: by then "
+            "it may already have deleted blueprints."
+        ),
+    )
     unsent_classes: List[str] = Field(
         default_factory=list,
         description=(
