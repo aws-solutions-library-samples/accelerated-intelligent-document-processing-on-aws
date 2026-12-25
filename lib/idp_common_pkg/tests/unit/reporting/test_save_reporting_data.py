@@ -404,6 +404,25 @@ class TestSaveReportingDataSections:
         assert "Successfully saved 2 document sections" in result["body"]
 
     @patch("idp_common.reporting.save_reporting_data.get_json_content")
+    def test_a_refusal_and_an_error_in_one_call_are_both_reported(
+        self, mock_get_json, mock_s3_client, document_with_sections
+    ):
+        """One section refused and one failing: the 409 names both counts."""
+        reporter = SaveReportingData("test-bucket")
+        mock_get_json.return_value = "Simple text result"
+
+        with patch.object(
+            reporter,
+            "_save_records_as_parquet",
+            side_effect=[False, RuntimeError("write failed")],
+        ):
+            result = reporter.save_document_sections(document_with_sections)
+
+        assert result["statusCode"] == 409
+        assert "1 not saved because their objects hold" in result["body"]
+        assert "1 not saved because of errors" in result["body"]
+
+    @patch("idp_common.reporting.save_reporting_data.get_json_content")
     def test_save_document_sections_s3_error(
         self, mock_get_json, mock_s3_client, document_with_sections
     ):

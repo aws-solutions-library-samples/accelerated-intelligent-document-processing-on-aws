@@ -125,12 +125,37 @@ def _sql_table_name(table_name: str) -> str:
     return '"' + table_name.replace('"', '""') + '"'
 
 
-def _table_listing_entry(table_name: str, locations: Optional[Dict[str, str]]) -> str:
-    """How the prompt names a section table, noting one not created yet."""
+def _table_listing_entry(
+    table_name: str,
+    locations: Optional[Dict[str, str]],
+    shared: bool = False,
+) -> str:
+    """How the prompt names a section table, noting one not created yet.
+
+    ``shared`` says another class in the same listing resolved to the same
+    name. That happens only while neither class has a table: the first of
+    them to be reported takes the name and the other gets a suffixed one.
+    """
     entry = f"`{_sql_table_name(table_name)}`"
     if locations is not None and table_name not in locations:
-        entry += " (not created yet: no section of this class has been reported)"
+        if shared:
+            entry += (
+                " (not created yet, and another class listed here has the same "
+                "name: the first of them to be reported takes it, and the other "
+                "gets a suffixed name)"
+            )
+        else:
+            entry += " (not created yet: no section of this class has been reported)"
     return entry
+
+
+def _shared_names(section_tables: List[Tuple[Dict[str, Any], str, str]]) -> set:
+    """The table names more than one class in a listing resolved to."""
+    seen: set = set()
+    shared: set = set()
+    for _schema, _class_name, table_name in section_tables:
+        (shared if table_name in seen else seen).add(table_name)
+    return shared
 
 
 def get_metering_table_description() -> str:
@@ -895,10 +920,12 @@ def get_dynamic_document_sections_description(
 
         # The names the reporting writer gives these classes' tables.
         section_tables, locations = _section_tables(classes)
+        shared = _shared_names(section_tables)
 
         description += "### Known Document Sections Tables:\n\n"
         for _schema, _class_name, table_name in section_tables:
-            description += f"- {_table_listing_entry(table_name, locations)}\n"
+            entry = _table_listing_entry(table_name, locations, table_name in shared)
+            description += f"- {entry}\n"
 
         description += "\n### Complete Table Schemas:\n\n"
         description += "Each table has the following structure:\n\n"
@@ -1207,12 +1234,13 @@ Table name: `attribute_evaluations` - Detailed attribute-level comparisons
         if classes:
             overview += "**Configuration-based tables in your deployment:**\n"
             section_tables, locations = _section_tables(classes)
+            shared = _shared_names(section_tables)
             for schema, _class_name, table_name in section_tables:
                 class_desc = schema.get("description", "")
-                overview += (
-                    f"Table name: {_table_listing_entry(table_name, locations)}"
-                    f" - {class_desc}\n"
+                entry = _table_listing_entry(
+                    table_name, locations, table_name in shared
                 )
+                overview += f"Table name: {entry} - {class_desc}\n"
             overview += "Write a table name in double quotes when it is shown quoted.\n"
         overview += """
 **Use for**: Extracted document content, classification results, specific field values

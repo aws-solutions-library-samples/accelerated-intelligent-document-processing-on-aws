@@ -834,6 +834,19 @@ def handler(event, context):
     }
 ```
 
+That is the shape of the success response. When a writer declines or fails a data
+set (a result whose `statusCode` is not 2xx), the deployed Lambda
+(`src/lambda/save_reporting_data/index.py`) still answers 200, names the data sets in
+`notSaved` and changes the body:
+
+```python
+{
+    'statusCode': 200,
+    'body': "Saved data to reporting bucket, except: sections",
+    'notSaved': ['sections'],
+}
+```
+
 ## Dependencies
 
 The reporting module has the following dependencies:

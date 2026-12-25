@@ -206,3 +206,16 @@ def test_a_class_whose_names_both_hold_other_classes_is_left_out(glue):
     assert "`document_sections_a_b` - A-B documents" in overview
     assert alternate_section_table_name("a_b") not in overview
     assert "a_b documents" not in overview
+
+
+def test_two_classes_with_one_free_name_are_told_it_is_shared(glue):
+    # Neither class has a table, so both resolve to the same first free name;
+    # the prompt says the name goes to whichever is reported first.
+    classes = ["Bank-Statement", "bank_statement"]
+    overview = get_database_overview(_config(classes))
+    sections = get_dynamic_document_sections_description(_config(classes))
+    for text in (overview, sections):
+        assert text.count("`document_sections_bank_statement`") >= 2
+        assert text.count("another class listed here has the same name") == 2
+    alone = get_database_overview(_config(["Bank-Statement"]))
+    assert "another class listed here" not in alone

@@ -2037,12 +2037,21 @@ class SaveReportingData:
             f"{total_records_saved} total records saved"
         )
 
+        # A refused section is counted in sections_with_errors as well; the
+        # others failed for another reason, and are named beside the refusals
+        # so a call with both reports both.
+        sections_failed = sections_with_errors - sections_refused
+        errors_note = (
+            f"; {sections_failed} not saved because of errors"
+            if sections_failed
+            else ""
+        )
         if sections_refused:
             return {
                 "statusCode": 409,
                 "body": f"Saved {sections_processed} document sections; "
                 f"{sections_refused} not saved because their objects hold "
-                f"another document's rows",
+                f"another document's rows{errors_note}",
             }
 
         # A section that could not be read or written is a data set not saved,
