@@ -4,7 +4,8 @@
 
 Losing the sharing breaks no test. It only makes the suites slower, so without this file
 a new package with its own `pytest.ini`, or a botocore upgrade that renames the attribute
-`shared_botocore_cache.py` sets, would go unnoticed. Issue #3073.
+`shared_botocore_cache.py` sets, would go unnoticed. A test that changes the shared data
+has to fail its run, because the tests it breaks run later. Issue #3073.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 import boto3
 import botocore.session
 import pytest
+import shared_botocore_cache
 from conftest_chain import conftest_chain, rootdir_for
 from repo_files import tracked_paths
 
@@ -46,6 +48,23 @@ def _new_session() -> botocore.session.Session:
     return session
 
 
+def _run_python(
+    *arguments: str, cwd: Path, first_on_path: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run this interpreter in a new process that imports this checkout's packages."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+        from first_party_paths import pinned_environment
+    finally:
+        sys.path.pop(0)
+    env = pinned_environment(REPO_ROOT, dict(os.environ))
+    if first_on_path:
+        env["PYTHONPATH"] = f"{first_on_path}{os.pathsep}{env['PYTHONPATH']}"
+    return subprocess.run(
+        [sys.executable, *arguments], cwd=cwd, env=env, capture_output=True, text=True
+    )
+
+
 def test_every_directory_of_tests_loads_the_sharing():
     directories = {
         path.parent
@@ -63,8 +82,8 @@ def test_every_directory_of_tests_loads_the_sharing():
         f"these directories load no conftest.py that shares botocore's parsed data, so "
         f"each new AWS session in them reads it from disk again: {missing}. pytest does "
         f"not load the repository's root conftest.py for a package with its own "
-        f"pytest.ini. Copy `_share_botocore_cache` from the root conftest.py into that "
-        f"package's conftest.py."
+        f"pytest.ini. Copy `_share_botocore_cache`, and the line that calls it, from the "
+        f"root conftest.py into that package's conftest.py."
     )
 
 
@@ -107,19 +126,75 @@ def test_each_conftest_shares_parsed_data_and_not_the_loader(conftest: Path):
     The loader has to stay separate because boto3 adds its data directory to the
     loader's search paths once per session, so a shared loader slows down over a run.
     """
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    try:
-        from first_party_paths import pinned_environment
-    finally:
-        sys.path.pop(0)
-    result = subprocess.run(
-        [sys.executable, "-c", _PROBE, str(conftest)],
-        cwd=REPO_ROOT,
-        env=pinned_environment(REPO_ROOT, dict(os.environ)),
-        capture_output=True,
-        text=True,
-    )
+    result = _run_python("-c", _PROBE, str(conftest), cwd=REPO_ROOT)
     assert result.returncode == 0, result.stderr[-3000:]
+
+
+_CHANGES_A_MODEL = """
+import botocore.session
+
+
+def test_that_changes_a_model():
+    model = botocore.session.Session().get_service_data("sts")
+    model["metadata"]["protocol"] = "changed"
+
+
+def test_that_does_not():
+    pass
+"""
+
+
+@pytest.mark.parametrize(
+    "conftest",
+    _sharing_conftests(),
+    ids=lambda path: path.relative_to(REPO_ROOT).as_posix(),
+)
+def test_each_conftest_fails_a_run_that_changed_the_shared_data(
+    conftest: Path, tmp_path
+):
+    """A run with that conftest, in which every test passes but one changes a model."""
+    (tmp_path / "test_changes.py").write_text(_CHANGES_A_MODEL, encoding="utf-8")
+    result = _run_python(
+        "-m", "pytest", "-p", "conftest", "-p", "no:cacheprovider", "test_changes.py",
+        cwd=tmp_path, first_on_path=conftest.parent,
+    )  # fmt: skip
+    assert "2 passed, 1 error" in result.stdout, result.stdout[-3000:] + result.stderr
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED
+    assert "service-2: metadata.protocol" in result.stdout
+
+
+def test_what_botocore_changes_itself_is_accepted():
+    """The premise first: these calls do change the shared data."""
+    client = boto3.Session(
+        aws_access_key_id="unused",
+        aws_secret_access_key="unused",
+        region_name="us-east-1",
+    ).client("s3")
+    client.generate_presigned_url("get_object", Params={"Bucket": "b", "Key": "k"})
+    get_object = _new_session().get_service_data("s3")["operations"]["GetObject"]
+    assert "authPath" in get_object["http"]
+    assert shared_botocore_cache.changed_data() == []
+
+
+@pytest.mark.parametrize("operation", ["GetObject", "PutObject"])
+def test_a_change_to_a_field_botocore_also_changes_is_reported(operation, monkeypatch):
+    http = _new_session().get_service_data("s3")["operations"][operation]["http"]
+    monkeypatch.setitem(http, "requestUri", "/changed")
+    changed = shared_botocore_cache.changed_data()
+    assert any(f"operations.{operation}.http.requestUri" in line for line in changed)
+
+
+def test_a_change_to_an_endpoint_is_reported(monkeypatch):
+    endpoints = _new_session().get_component("data_loader").load_data("endpoints")
+    monkeypatch.setitem(endpoints["partitions"][0]["defaults"], "hostname", "changed")
+    changed = shared_botocore_cache.changed_data()
+    assert "endpoints: partitions.0.defaults.hostname" in changed
+
+
+def test_checking_the_shared_data_keeps_it():
+    before = _new_session().get_service_data("sts")
+    shared_botocore_cache.changed_data()
+    assert _new_session().get_service_data("sts") is before
 
 
 def test_loading_a_second_conftest_keeps_the_shared_data():
