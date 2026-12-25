@@ -23,8 +23,9 @@ Standard library only, so a Lambda carrying just the base layer can import it.
 
 from __future__ import annotations
 
-import os
 from typing import Optional
+
+from idp_common.deployment_env import getenv
 
 #: Multi-document discovery's embedding model.
 EMBEDDING_MODEL_ID = "us.cohere.embed-v4:0"
@@ -99,8 +100,12 @@ def stack_region() -> str:
     SDK or CLI session usually carries instead. With neither set the answer is
     empty, and :func:`regional_default` then returns the US model, as it does for
     any Region the deploy-time swap leaves alone.
+
+    Both are read through ``idp_common.deployment_env.getenv``, so a process that
+    serves several stacks (the SDK binds a scope per call) gets the Region of the
+    stack the current call is for rather than whichever the environment names.
     """
-    return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or ""
+    return getenv("AWS_REGION") or getenv("AWS_DEFAULT_REGION") or ""
 
 
 def regional_default(model_id: str, region: Optional[str] = None) -> str:
@@ -113,7 +118,7 @@ def regional_default(model_id: str, region: Optional[str] = None) -> str:
 
 
 def _translate(model_id: str, region: Optional[str]) -> str:
-    region = region or os.environ.get("AWS_REGION", "")
+    region = region or getenv("AWS_REGION") or ""
     for prefix, row in REGIONAL_DEFAULT_MODELS.items():
         if region.startswith(prefix):
             return row.get(model_id, model_id)

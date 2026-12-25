@@ -1,0 +1,112 @@
+"""Deployment values bound to one call rather than to the process.
+
+A Lambda serves one stack, so it reads its configuration table, its configuration
+bucket and its Region from its environment, and that is correct there. The SDK, the
+CLI, a notebook or the MCP server can serve several stacks, or one stack in several
+Regions, from one process, and two of those calls can run at once on different
+threads. A process-wide environment variable cannot carry a per-call value in that
+setting: one call's write lands under the other call's reads.
+
+``deployment_scope`` binds the values for the current thread (or asyncio task) only,
+through a :class:`contextvars.ContextVar`, and :func:`getenv` is what the library's
+readers call instead of ``os.environ.get`` for the variables in
+:data:`SCOPED_VARIABLES`. Inside a scope a bound value wins, including a bound empty
+value, which means "this stack has none" and must not fall through to whatever the
+environment holds for another stack. Outside a scope ``getenv`` is
+``os.environ.get``, so a Lambda behaves exactly as it did.
+
+A thread started inside a scope does not inherit it (Python starts a thread with an
+empty context), so a library pool that reads these values must capture them before
+it fans out, as ``ConfigurationManager`` does by holding its table, bucket and Region
+on the instance.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import os
+from contextlib import contextmanager
+from typing import Iterator, Mapping, Optional
+
+#: The variables a scope can bind. The two Region variables are bound together,
+#: because the library's readers prefer different ones
+#: (``regional_models.stack_region`` reads ``AWS_REGION`` first; boto3 consults
+#: ``AWS_DEFAULT_REGION`` for a client built with no Region).
+SCOPED_VARIABLES = (
+    "CONFIGURATION_TABLE_NAME",
+    "CONFIGURATION_BUCKET",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+)
+
+_BOUND: contextvars.ContextVar[Optional[Mapping[str, str]]] = contextvars.ContextVar(
+    "idp_common_deployment_env", default=None
+)
+
+
+def getenv(name: str, default: Optional[str] = None) -> Optional[str]:
+    """``name`` as the current scope binds it, else as the environment holds it."""
+    bound = _BOUND.get()
+    if bound is not None and name in bound:
+        return bound[name]
+    return os.environ.get(name, default)
+
+
+def bound_region() -> Optional[str]:
+    """The Region the current scope binds, or ``None`` outside a scope.
+
+    For a client builder whose ``region=None`` means "let boto3 resolve it": inside
+    a scope it is this value, and outside one it stays ``None``, so a Lambda's
+    resolution is unchanged.
+    """
+    bound = _BOUND.get()
+    if bound is None:
+        return None
+    return bound.get("AWS_REGION") or None
+
+
+def bind(
+    *,
+    configuration_table: str,
+    configuration_bucket: Optional[str] = None,
+    region: Optional[str] = None,
+) -> contextvars.Token:
+    """Bind one stack's values in the current context and return the reset token.
+
+    ``configuration_bucket`` is always bound, as ``""`` when the stack has none, so
+    a bucket another stack left in the environment is never read for this one.
+    ``region`` is bound only when known; with none, the Region variables are read
+    from the environment as before.
+    """
+    values = {
+        "CONFIGURATION_TABLE_NAME": configuration_table,
+        "CONFIGURATION_BUCKET": configuration_bucket or "",
+    }
+    if region:
+        values["AWS_REGION"] = region
+        values["AWS_DEFAULT_REGION"] = region
+    return _BOUND.set(values)
+
+
+def reset(token: contextvars.Token) -> None:
+    """Undo the :func:`bind` that returned ``token``."""
+    _BOUND.reset(token)
+
+
+@contextmanager
+def deployment_scope(
+    *,
+    configuration_table: str,
+    configuration_bucket: Optional[str] = None,
+    region: Optional[str] = None,
+) -> Iterator[None]:
+    """Bind one stack's values for the duration of the ``with`` block."""
+    token = bind(
+        configuration_table=configuration_table,
+        configuration_bucket=configuration_bucket,
+        region=region,
+    )
+    try:
+        yield
+    finally:
+        reset(token)

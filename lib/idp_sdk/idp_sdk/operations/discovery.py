@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from idp_sdk._core.call_scope import isolated_calls
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import IDPConfigurationError
 from idp_sdk.models.discovery import (
@@ -23,6 +24,7 @@ from idp_sdk.models.discovery import (
 logger = logging.getLogger(__name__)
 
 
+@isolated_calls
 class DiscoveryOperation:
     """Document class discovery operations.
 
@@ -1049,7 +1051,8 @@ class DiscoveryOperation:
         save with no `CONFIGURATION_BUCKET` cannot record that profile's revision:
         for a profile that already has history it is refused, and for a new one it
         is saved with no history (#1778). Delegates to the config operations, which
-        own the lookup of both and the region bridge.
+        own the lookup of both and bind them, with the Region, for the current
+        call only (never in ``os.environ``).
         """
         return self._client.config._configure_config_env(stack_name)
 
