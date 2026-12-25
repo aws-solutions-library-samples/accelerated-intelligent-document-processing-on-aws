@@ -825,6 +825,12 @@ _OPENAI_AUTO_DETAIL_RULES: tuple[tuple[re.Pattern[str], int, Optional[int]], ...
     (re.compile(r"gpt-5\.5", re.I), 6000, 10000),
     (re.compile(r"gpt-", re.I), 65535, None),
 )
+# The OpenAI models whose image rule is known: the provider documents each one's
+# `auto` detail level, and gpt-6-astra's was checked against reported usage. Any
+# other OpenAI id (``openai.o5``, a future ``openai.gpt-7``) still gets the last
+# rule's figure above, but nothing says that is what it reports, so its estimate is
+# not exact (see image_token_estimate_is_exact).
+_OPENAI_DOCUMENTED_MODEL_PATTERN = re.compile(r"gpt-(5\.[456]|6-astra)", re.I)
 # Any other model (xAI Grok, which documents no image token rule, or a model this
 # file does not know) keeps the legacy (w*h)/750 figure. It is the conservative
 # choice for a page-sized image: no documented rule above charges more per pixel
@@ -837,6 +843,16 @@ def visual_token_cap_for_model(model_id: Optional[str]) -> int:
     if model_id and _HIGH_RES_MODEL_PATTERN.search(model_id):
         return _HIGH_RES_VISUAL_TOKEN_CAP
     return _STANDARD_VISUAL_TOKEN_CAP
+
+
+# Amazon Nova Micro takes text only, so a request to it carries no image and its
+# images cost nothing to plan for (the same request with an image is refused).
+_TEXT_ONLY_MODEL_PATTERN = re.compile(r"nova-micro", re.I)
+
+
+def model_accepts_images(model_id: Optional[str]) -> bool:
+    """False for a model that takes text only (Amazon Nova Micro)."""
+    return not _TEXT_ONLY_MODEL_PATTERN.search(model_id or "")
 
 
 def image_token_rule(model_id: Optional[str]) -> str:
@@ -861,15 +877,20 @@ def image_token_estimate_is_exact(model_id: Optional[str]) -> bool:
     """Whether ``estimate_image_tokens`` tracks what the model reports, rather
     than bounding it from above.
 
-    True for Claude, Nova 2 and OpenAI. The Claude and Nova 2 estimates matched
-    the reported usage within 5% (Claude's tier cap over-states a downscaled image
-    by up to that), and the OpenAI rule matched it exactly on GPT-6 Astra; the
-    GPT-5.4, GPT-5.5 and GPT-5.6 rules are the provider's documented ones, applied
-    but not checked against reported usage. False for Nova 1 (its largest
-    measured figure) and for an unknown model. A caller writing an estimate into
-    metering includes images only when True.
+    True for Claude, Nova 2, and the OpenAI models with a documented rule. The
+    Claude and Nova 2 estimates matched the reported usage within 5% (Claude's
+    tier cap over-states a downscaled image by up to that), and the OpenAI rule
+    matched it exactly on GPT-6 Astra; the GPT-5.4, GPT-5.5 and GPT-5.6 rules are
+    the provider's documented ones, applied but not checked against reported
+    usage. False for Nova 1 (its largest measured figure), for an OpenAI model no
+    documented rule names (it is priced by the largest rule, which is a guess
+    about that model, not its rule), and for an unknown model. A caller writing
+    an estimate into metering includes images only when True.
     """
-    return image_token_rule(model_id) in ("anthropic", "nova-2", "openai")
+    rule = image_token_rule(model_id)
+    if rule == "openai":
+        return bool(_OPENAI_DOCUMENTED_MODEL_PATTERN.search(model_id or ""))
+    return rule in ("anthropic", "nova-2")
 
 
 def _openai_image_tokens(width: int, height: int, model_id: str) -> int:
