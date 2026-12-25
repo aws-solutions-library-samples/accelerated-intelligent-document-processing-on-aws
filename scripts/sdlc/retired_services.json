@@ -178,7 +178,7 @@
       "justification": "Asserts absence directly. 'no current template creates|declares' is the phrasing iam-roles/cloudformation-management/README.md uses in its Actions-Granted table to say the retained grant has nothing left to act on."
     },
     {
-      "pattern": "vestigial|kept only|retained for (upgrades|backward)|Legacy, retained|backward compatibility",
+      "pattern": "vestigial|retained for (upgrades|backward)|Legacy, retained|backward compatibility",
       "justification": "Marks a surviving name or grant as compatibility-only, which is bucket (c) by definition."
     },
     {
