@@ -381,13 +381,12 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The Lambdas that write the
-      bucket's Parquet files (the reporting writer, the data-mart rollup and the MeteringHour
-      migration) are granted kms:Decrypt/GenerateDataKey on this key. The analytics agent and
-      the other functions that query the bucket through Athena are not, so their queries
-      against a bucket encrypted with this key fail until the key policy grants their roles
-      kms:Decrypt and kms:GenerateDataKey. Leave blank if using the auto-created reporting
-      bucket or if the existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      key different from this stack's CustomerManagedEncryptionKey. The functions that write the
+      bucket's Parquet files and the ones that query it through Athena (the analytics agent, the
+      Test Results resolver) are granted kms:Decrypt/GenerateDataKey on this key, and the
+      reporting crawler kms:Decrypt, each only through Amazon S3. Leave blank if using the
+      auto-created reporting bucket or if the existing bucket uses SSE-S3 / a key this stack's
+      role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -3378,6 +3377,23 @@ Resources:
             # No s3:DeleteObject: nothing this function runs deletes an object. A
             # reprocess is the reprocess resolver's work, under its own role, and
             # the MCP content bucket expires its objects by lifecycle rule.
+            #
+            # An existing ReportingBucketName encrypted with a key of its own: the
+            # Analytics agent's Athena queries read the Parquet data and the query
+            # results with this function's credentials (kms:Decrypt) and write the
+            # results under the bucket's default encryption (kms:GenerateDataKey).
+            # S3 makes both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:GetTable
@@ -4564,6 +4580,8 @@ Resources:
           - !Ref KnowledgeBaseModelId
         ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
         ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
+        # TestResultsResolverFunction queries the reporting bucket through Athena.
+        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
         # Every function in this stack is an image ImageBootstrap has copied here.
         ImageRepositoryUri: !If
@@ -9132,6 +9150,18 @@ Resources:
                   - kms:Decrypt
                   - kms:DescribeKey
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              # An existing ReportingBucketName encrypted with a key of its own:
+              # the crawler reads the Parquet objects it catalogs and writes
+              # nothing there, so kms:Decrypt only, through S3 in this Region.
+              - !If
+                - HasReportingBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ReportingBucketKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
 
   EvaluationBaselineBucket:
     Type: AWS::S3::Bucket
@@ -14668,6 +14698,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -15089,6 +15135,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             # OpenAI GPT-5.x models are served via the bedrock-mantle endpoint.
             - Effect: Allow
@@ -16106,6 +16168,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
