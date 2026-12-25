@@ -56,6 +56,10 @@ synthetic:
   # case, since the boundary rules then have their primary evidence and still have
   # to read it per statement.
   - {id: twodocs_2x20,    gen: bank_statement, rows: 20,   cols: 3, lists: 1, documents: 2, tag: shape=twodocs}
+  # The same shape long enough to shard in Advanced mode (#772): two and three
+  # complete statements in one file, for the sharded detection A/B (`midetectadv`).
+  - {id: twodocs_2x600,   gen: bank_statement, rows: 600,  cols: 3, lists: 1, documents: 2, tag: shape=twodocs}
+  - {id: threedocs_3x400, gen: bank_statement, rows: 400,  cols: 3, lists: 1, documents: 3, tag: shape=threedocs}
   # Boundary detection with PAGINATION — the signal the #653 rules check FIRST.
   # `small_narrow` deliberately has none, which makes it the hard case; real
   # statements paginate, so this is the COMMON case and the pair isolates whether
