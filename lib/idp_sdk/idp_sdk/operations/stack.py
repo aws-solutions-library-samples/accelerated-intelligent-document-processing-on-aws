@@ -255,12 +255,21 @@ class StackOperation:
                 stack_name=name,
                 empty_buckets=empty_buckets,
                 wait=effective_wait,
+                defer_eni_release=True,
             )
 
             cleanup_result = None
-            if force_delete_all:
-                stack_identifier = result.get("stack_id", name)
-                cleanup_result = deployer.cleanup_retained_resources(stack_identifier)
+            try:
+                if force_delete_all:
+                    stack_identifier = result.get("stack_id", name)
+                    cleanup_result = deployer.cleanup_retained_resources(
+                        stack_identifier
+                    )
+            finally:
+                # Last, because it can wait up to 25 minutes for Lambda to release
+                # the functions' network interfaces (#3071), and the cleanup above
+                # is quick; and whatever that cleanup does, since the stack is gone.
+                deployer.release_lambda_enis(name, result)
 
             # When deletion was only initiated (no wait), success is not set in the
             # underlying result dict.  Treat INITIATED as a successful initiation so
@@ -275,6 +284,7 @@ class StackOperation:
                 stack_id=result.get("stack_id"),
                 error=result.get("error"),
                 cleanup_result=cleanup_result,
+                warnings=list(result.get("warnings") or []),
             )
 
         except Exception as e:
@@ -1165,11 +1175,14 @@ class StackOperation:
         Returns:
             StackMonitorResult with final success/status/outputs/error
 
-        A DELETE that completes is followed by the cleanup a waited
-        :meth:`delete` runs (``StackDeployer._cleanup_additional_resources``), among
-        it the retained Knowledge Base roles (#2964), for the stack this call saw
-        being deleted, so ``idp-cli delete --wait`` after a delete that did not wait
-        leaves the same as one that did.
+        A DELETE that completes is followed by the part of a waited
+        :meth:`delete`'s cleanup that the deleted stack's resource list can establish
+        (``StackDeployer._cleanup_additional_resources``), among it the retained
+        Knowledge Base roles (#2964), for the stack this call saw being deleted. The
+        Bedrock Data Automation and Amazon Textract Insights projects and blueprints
+        the stack's blueprint syncs created are not among it: they are known only
+        from configuration-table rows read before the delete, which are gone by now,
+        so delete with ``wait`` from the start to have them removed (#3058).
         """
         import time
 

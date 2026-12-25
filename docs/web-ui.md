@@ -1301,10 +1301,10 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
   Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. That text includes the
-  configuration editor's help text;
-- `(Active)`, which marks the active configuration profile in the profile lists of the
-  **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
+  item's edit page and on a test set's queue page in Review Studio. The configuration editor's
+  settings, help text and options are translated in French (Canada) and show their English in
+  Korean until they are translated; a setting the UI does not know, such as one an extension
+  adds, shows its English in every language;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page, and the error shown when the grouping cannot be saved on the document page
   or on a document's edit page;
@@ -1316,7 +1316,10 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
-  fallbacks shown when an error has no text of its own, such as `Unknown error`;
+  fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
+  the per-run detail after a Test Studio abort that could not confirm every document stopped:
+  the warning's first sentence is translated, and the list of runs and reasons after it is the
+  backend's;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types and for the review queues, such as the **Default** queue;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
@@ -1330,7 +1333,13 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
   the control itself is still English, such as the configuration page's **Processing
   Settings** tab;
-- extensions that do not translate their own text, and the names extensions are listed under.
+- extensions that do not translate their own text, and the name and description of an extension
+  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  side navigation list each extension under the name and description in its catalog entry, in
+  the chosen language where the entry translates them; the extensions bundled with the solution
+  have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
+  English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
+  whose names are kept as their AWS Marketplace listings give them.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;

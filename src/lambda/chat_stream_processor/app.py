@@ -28,8 +28,9 @@ are reused unchanged — only the source of the events differs.
 Auth model
 ----------
 The Function URL is ``AuthType=AWS_IAM``; the browser signs the request with
-SigV4 using the authenticated Cognito Identity Pool role, which is granted
-``lambda:InvokeFunction`` on this function. That proves the caller is a signed-in
+SigV4 using the authenticated Cognito Identity Pool role, which is granted the
+pair ``lambda:InvokeFunctionUrl`` and ``lambda:InvokeFunction`` on this function,
+as the Lambda guide requires for a function URL caller. That proves the caller is a signed-in
 user of this deployment and nothing more: the credentials are the same for every
 user of the pool (see the measured note in ``sse.py``), and the transport forwards
 no Cognito claims.

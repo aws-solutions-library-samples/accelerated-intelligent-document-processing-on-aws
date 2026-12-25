@@ -1406,9 +1406,9 @@ aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-"
     --query "logGroups[].logGroupName" --output text
 ```
 
-The Terraform delete does not remove the Amazon Textract Insights projects and
-blueprints that the blueprint sync created for a Blueprint-mode profile using
-`blueprint_service: textract-insights`; on a CloudFormation deployment,
+The Terraform delete does not remove the Amazon Textract Insights or Bedrock Data
+Automation projects and blueprints that the blueprint sync created for a
+Blueprint-mode profile; on a CloudFormation deployment,
 `idp-cli delete --wait` does (see [`delete`](./idp-cli.md#delete)), and a stack
 delete made any other way does not. They are named `<stack_name>-<version>` (projects)
 and `<stack_name>-<class>-<hash>` (blueprints). Delete a project before the blueprints
@@ -2301,7 +2301,8 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `F3` | bedrock-agentcore:* covers the AgentCore Gateway and gateway target lifecycle (list, get, create, update, delete); the CloudWatch Logs actions are the deletes that remove the log group and delivery resources older gateways created, and are not wildcards | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `F38` | PassRole is required to delegate the execution role to the Bedrock AgentCore Gateway service, and is scoped to the single AgentCoreGatewayExecutionRole ARN | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `W11` | CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group | `WORKFLOWSSTACK/WorkflowStateMachineRole` |
-| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions | `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions, and Bedrock should support any enabled Bedrock model_id or inference profile | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W11` | Every statement is scoped to the InputBucket, the CMK, or the GuardDuty-managed rule name prefix; no wildcard resources | `MalwareScanRole` |

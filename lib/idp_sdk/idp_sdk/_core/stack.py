@@ -14,7 +14,7 @@ import string
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import boto3
 
@@ -1052,6 +1052,7 @@ class StackDeployer:
         stack_name: str,
         empty_buckets: bool = False,
         wait: bool = True,
+        defer_eni_release: bool = False,
     ) -> Dict:
         """
         Delete CloudFormation stack
@@ -1060,6 +1061,10 @@ class StackDeployer:
             stack_name: Name of stack to delete
             empty_buckets: Whether to empty S3 buckets before deletion
             wait: Whether to wait for deletion to complete
+            defer_eni_release: Leave the wait for the network interfaces Lambda
+                releases after the delete to the caller, who runs
+                :meth:`release_lambda_enis` with the result once its own quick
+                cleanups are done. Without it the wait runs last in this call.
 
         Returns:
             Dictionary with deletion result including stack_id
@@ -1074,9 +1079,17 @@ class StackDeployer:
         try:
             response = self.cfn.describe_stacks(StackName=stack_name)
             stack_id = response["Stacks"][0]["StackId"]
+            # True or False from the stack's DeployInVPC; None when unknown, which
+            # is treated like True so that an unreadable stack is still swept.
+            in_vpc: Optional[bool] = any(
+                p.get("ParameterKey") == "DeployInVPC"
+                and p.get("ParameterValue") == "true"
+                for p in response["Stacks"][0].get("Parameters") or []
+            )
         except Exception as e:
             logger.warning(f"Could not get stack ID: {e}")
             stack_id = stack_name  # Fallback to name
+            in_vpc = None
 
         # Get stack resources to find buckets
         bucket_info = self._get_stack_buckets(stack_name)
@@ -1120,6 +1133,36 @@ class StackDeployer:
         for finding in ti_findings:
             logger.warning(finding)
 
+        # The Bedrock Data Automation projects the syncs created are recorded the
+        # same way, and are deleted by the same rules: only what the stack's
+        # table records, never by name prefix alone (#3058).
+        from idp_sdk._core import bda_cleanup
+
+        bda_projects, bda_findings = bda_cleanup.read_owned_projects(
+            self.cfn,
+            lambda: boto3.client("dynamodb", region_name=self.region),
+            stack_name,
+        )
+        for finding in bda_findings:
+            logger.warning(finding)
+
+        # The stack's functions, read now because the stack's resource list is
+        # the record of which network interfaces are its own: Lambda releases a
+        # VPC function's interface after the delete, with a role the delete has
+        # already removed, and the interface is then left behind (#3071). A
+        # stack outside a VPC has none, and a delete not waited for does not use
+        # them, so nothing is read for either.
+        functions: List[str] = []
+        function_findings: List[str] = []
+        if wait and in_vpc is not False:
+            from idp_sdk._core import lambda_enis
+
+            functions, function_findings = lambda_enis.stack_functions(
+                self.cfn, stack_id
+            )
+            for finding in function_findings:
+                logger.warning(finding)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
@@ -1144,6 +1187,9 @@ class StackDeployer:
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
 
+                self._delete_owned_bda_projects(
+                    stack_name, bda_projects, result.get("status")
+                )
                 if ti_projects and result.get("status") == "DELETE_COMPLETE":
                     try:
                         # The client the blueprint sync uses: adaptive retries for
@@ -1174,19 +1220,122 @@ class StackDeployer:
                         f"{stack_name} and their blueprints are left in place: "
                         + ", ".join(p.name for p in ti_projects)
                     )
-            elif ti_projects:
-                logger.warning(
-                    f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
-                    f"Textract Insights project(s) of {stack_name} and their "
-                    "blueprints are left in place: "
-                    + ", ".join(p.name for p in ti_projects)
-                )
+                # Last: it can wait up to lambda_enis.DEFAULT_WAIT_SECONDS, and the
+                # cleanups above take seconds.
+                result["eni_release"] = {
+                    "functions": functions,
+                    "complete": result.get("status") == "DELETE_COMPLETE",
+                    "status": result.get("status"),
+                    "findings": function_findings,
+                }
+                if not defer_eni_release:
+                    self.release_lambda_enis(stack_name, result)
+            else:
+                if in_vpc is not False:
+                    logger.warning(
+                        "Not waiting for the delete, so the network interfaces "
+                        f"Lambda releases after it for {stack_name}'s functions "
+                        "may be left behind in the VPC; see 'Network interfaces "
+                        "after a delete' in docs/deployment-private-network.md"
+                    )
+                if bda_projects:
+                    logger.warning(
+                        f"Not waiting for the delete, so the {len(bda_projects)} "
+                        f"Bedrock Data Automation project(s) of {stack_name} and "
+                        "their blueprints are left in place: "
+                        + ", ".join(p.name for p in bda_projects)
+                    )
+                if ti_projects:
+                    logger.warning(
+                        f"Not waiting for the delete, so the {len(ti_projects)} "
+                        f"Amazon Textract Insights project(s) of {stack_name} and "
+                        "their blueprints are left in place: "
+                        + ", ".join(p.name for p in ti_projects)
+                    )
 
             return result
 
         except Exception as e:
             logger.error(f"Error deleting stack: {e}")
             raise
+
+    def release_lambda_enis(self, stack_name: str, result: Dict) -> None:
+        """Delete the network interfaces Lambda left behind for the functions
+        :meth:`delete_stack` recorded in ``result["eni_release"]``.
+
+        After a complete delete it waits for those still attached to come free
+        (lambda_enis.DEFAULT_WAIT_SECONDS at most, and only while one of them is
+        still there); after a failed one it makes one pass, because functions the
+        stack still holds keep theirs. Findings go to ``result["warnings"]``.
+        Runs once per result. Never raises: the stack delete is done either way.
+        """
+        record = result.pop("eni_release", None) or {}
+        functions = record.get("functions") or []
+        # What the function list may lack (a nested stack or event history that
+        # could not be read) belongs with the sweep's own findings.
+        warnings = list(record.get("findings") or [])
+        if warnings:
+            result.setdefault("warnings", []).extend(warnings)
+        if not functions:
+            return
+        from idp_sdk._core import lambda_enis
+
+        try:
+            ec2 = boto3.client("ec2", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - the stack is deleted
+            finding = f"Lambda network interfaces not checked: {e}"
+            logger.warning(finding)
+            result.setdefault("warnings", []).append(finding)
+            return
+        complete = bool(record.get("complete"))
+        findings = lambda_enis.release_stack_enis(
+            ec2,
+            stack_name,
+            functions,
+            wait_seconds=lambda_enis.DEFAULT_WAIT_SECONDS if complete else 0,
+            held_by_stack=None if complete else str(record.get("status") or "failed"),
+        )
+        if findings:
+            result.setdefault("warnings", []).extend(findings)
+
+    def _delete_owned_bda_projects(
+        self, stack_name: str, projects: List[Any], status: Optional[str]
+    ) -> None:
+        """Delete the BDA projects ``projects`` names, and their blueprints, once
+        the stack is ``DELETE_COMPLETE``; otherwise name them. Never raises."""
+        if not projects:
+            return
+        names = ", ".join(p.name for p in projects)
+        if status != "DELETE_COMPLETE":
+            # A failed delete may already have removed the table that records
+            # them, so name them now or the record is lost.
+            logger.warning(
+                f"The delete ended {status}, so the {len(projects)} Bedrock Data "
+                f"Automation project(s) of {stack_name} and their blueprints are "
+                f"left in place: {names}"
+            )
+            return
+        from idp_sdk._core import bda_cleanup
+
+        try:
+            from botocore.config import Config
+
+            # Adaptive retries stated here rather than inherited from the
+            # environment: a throttle while the account's projects are read
+            # means no blueprint is deleted at all.
+            bda = boto3.client(
+                "bedrock-data-automation",
+                region_name=self.region,
+                config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
+            )
+        except Exception as e:  # noqa: BLE001 - the stack is deleted
+            logger.warning(
+                f"Bedrock Data Automation cleanup skipped ({e}), so the "
+                f"{len(projects)} project(s) of {stack_name} and their blueprints "
+                f"are left in place: {names}"
+            )
+            return
+        bda_cleanup.delete_owned_projects(bda, stack_name, projects)
 
     def _get_stack_buckets(self, stack_name: str) -> List[Dict]:
         """
@@ -2490,61 +2639,12 @@ class StackDeployer:
             except Exception as e:
                 logger.warning(f"Failed to cleanup IAM custom policies: {e}")
 
-            # Clean up BDA projects and blueprints associated with this stack
-            try:
-                bda_client = boto3.client(
-                    "bedrock-data-automation", region_name=self.region
-                )
-
-                # Delete BDA projects first (blueprints are referenced by projects)
-                try:
-                    for p in bda_client.list_data_automation_projects().get(
-                        "projects", []
-                    ):
-                        if p.get("projectName", "").startswith(f"{stack_name}-"):
-                            try:
-                                bda_client.delete_data_automation_project(
-                                    projectArn=p["projectArn"]
-                                )
-                                logger.info(f"Deleted BDA project: {p['projectName']}")
-                            except Exception as proj_error:
-                                logger.warning(
-                                    f"Failed to delete BDA project {p['projectName']}: {proj_error}"
-                                )
-                except Exception as e:
-                    logger.warning(f"Failed to cleanup BDA projects: {e}")
-
-                # Delete blueprints (versions first, then base)
-                paginator = bda_client.get_paginator("list_blueprints")
-                deleted_count = 0
-                for page in paginator.paginate(blueprintStageFilter="LIVE"):
-                    for blueprint in page.get("blueprints", []):
-                        bp_name = blueprint.get("blueprintName", "")
-                        bp_arn = blueprint.get("blueprintArn", "")
-                        # Skip AWS-managed blueprints
-                        if "aws:blueprint" in bp_arn:
-                            continue
-                        if bp_name.startswith(f"{stack_name}-"):
-                            try:
-                                try:
-                                    bda_client.delete_blueprint(
-                                        blueprintArn=bp_arn, blueprintVersion="1"
-                                    )
-                                except Exception:
-                                    pass
-                                bda_client.delete_blueprint(blueprintArn=bp_arn)
-                                deleted_count += 1
-                                logger.info(f"Deleted BDA blueprint: {bp_name}")
-                            except Exception as bp_error:
-                                logger.warning(
-                                    f"Failed to delete BDA blueprint {bp_name}: {bp_error}"
-                                )
-                if deleted_count > 0:
-                    logger.info(
-                        f"Deleted {deleted_count} BDA blueprints for stack {stack_name}"
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to cleanup BDA blueprints: {e}")
+            # The stack's Bedrock Data Automation projects and blueprints are
+            # not cleaned up here: this runs after the configuration table that
+            # records them is gone, and a match on the `<stack>-` name prefix
+            # alone also matched every stack whose name extends this one
+            # (#3058). delete_stack reads the records before the delete instead
+            # (bda_cleanup).
 
         except Exception as e:
             logger.warning(f"Additional resource cleanup failed: {e}")

@@ -25,6 +25,7 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
+import TestRunStatusLabel, { useTestRunStatusLabel } from './TestRunStatusLabel';
 import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -49,17 +50,75 @@ type GqlResult = { data: Record<string, any> };
 
 const client = generateClient();
 
-const TIME_PERIOD_OPTIONS = [
-  { id: 'refresh-2h', hours: 2, text: '2 hrs' },
-  { id: 'refresh-4h', hours: 4, text: '4 hrs' },
-  { id: 'refresh-8h', hours: 8, text: '8 hrs' },
-  { id: 'refresh-1d', hours: 24, text: '1 day' },
-  { id: 'refresh-2d', hours: 48, text: '2 days' },
-  { id: 'refresh-1w', hours: 168, text: '1 week' },
-  { id: 'refresh-2w', hours: 336, text: '2 weeks' },
-  { id: 'refresh-1m', hours: 720, text: '30 days' },
-  { id: 'custom-range', hours: -1, text: 'Custom range...' },
-].map((option) => ({ ...option, text: option.text }));
+const timePeriodMessages = defineMessages<{
+  hours2: NoMessageValues;
+  hours4: NoMessageValues;
+  hours8: NoMessageValues;
+  day1: NoMessageValues;
+  days2: NoMessageValues;
+  week1: NoMessageValues;
+  weeks2: NoMessageValues;
+  days30: NoMessageValues;
+  customRange: NoMessageValues;
+}>({
+  hours2: {
+    id: 'testStudio.resultsList.load.hours2',
+    defaultMessage: '2 hrs',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 2 hours.',
+  },
+  hours4: {
+    id: 'testStudio.resultsList.load.hours4',
+    defaultMessage: '4 hrs',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 4 hours.',
+  },
+  hours8: {
+    id: 'testStudio.resultsList.load.hours8',
+    defaultMessage: '8 hrs',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 8 hours.',
+  },
+  day1: {
+    id: 'testStudio.resultsList.load.day1',
+    defaultMessage: '1 day',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last day.',
+  },
+  days2: {
+    id: 'testStudio.resultsList.load.days2',
+    defaultMessage: '2 days',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 2 days.',
+  },
+  week1: {
+    id: 'testStudio.resultsList.load.week1',
+    defaultMessage: '1 week',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last week.',
+  },
+  weeks2: {
+    id: 'testStudio.resultsList.load.weeks2',
+    defaultMessage: '2 weeks',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 2 weeks.',
+  },
+  days30: {
+    id: 'testStudio.resultsList.load.days30',
+    defaultMessage: '30 days',
+    description: 'Load menu option of the Test Studio list of test runs: the runs of the last 30 days.',
+  },
+  customRange: {
+    id: 'testStudio.resultsList.load.customRange',
+    defaultMessage: 'Custom range...',
+    description: 'Load menu option of the Test Studio list of test runs that opens the date range dialog.',
+  },
+});
+
+const TIME_PERIOD_OPTIONS: { id: string; hours: number; message: (typeof timePeriodMessages)['hours2'] }[] = [
+  { id: 'refresh-2h', hours: 2, message: timePeriodMessages.hours2 },
+  { id: 'refresh-4h', hours: 4, message: timePeriodMessages.hours4 },
+  { id: 'refresh-8h', hours: 8, message: timePeriodMessages.hours8 },
+  { id: 'refresh-1d', hours: 24, message: timePeriodMessages.day1 },
+  { id: 'refresh-2d', hours: 48, message: timePeriodMessages.days2 },
+  { id: 'refresh-1w', hours: 168, message: timePeriodMessages.week1 },
+  { id: 'refresh-2w', hours: 336, message: timePeriodMessages.weeks2 },
+  { id: 'refresh-1m', hours: 720, message: timePeriodMessages.days30 },
+  { id: 'custom-range', hours: -1, message: timePeriodMessages.customRange },
+];
 
 interface TestRunItem {
   testRunId: string;
@@ -166,8 +225,116 @@ const messages = defineMessages<
     refresh: NoMessageValues;
     download: NoMessageValues;
     deleteSelected: NoMessageValues;
+    loadPeriod: { readonly period: string };
+    loadRange: { readonly start: string; readonly end: string };
+    draftVersion: { readonly version: number };
+    notAvailable: NoMessageValues;
+    loadFailed: NoMessageValues;
+    loadingRuns: NoMessageValues;
+    loadError: { readonly error: string };
+    deleted: { readonly count: number };
+    abortFailed: { readonly message: string };
+    abortError: NoMessageValues;
+    clearSelection: NoMessageValues;
+    compare: { readonly count: number };
+    preferencesTitle: NoMessageValues;
+    preferencesConfirm: NoMessageValues;
+    preferencesCancel: NoMessageValues;
+    pageSize: NoMessageValues;
+    pageSizeOption: { readonly count: number };
   }
 >({
+  loadPeriod: {
+    id: 'testStudio.resultsList.load.button',
+    defaultMessage: 'Load: {period}',
+    description:
+      'Menu button of the Test Studio list of test runs that picks how far back to load. {period} is the chosen period, such as 2 weeks.',
+  },
+  loadRange: {
+    id: 'testStudio.resultsList.load.range',
+    defaultMessage: 'Load: {start} → {end}',
+    description:
+      'Menu button of the Test Studio list of test runs after a custom date range was chosen. {start} and {end} are the first and last dates, as YYYY-MM-DD.',
+  },
+  draftVersion: {
+    id: 'testStudio.resultsList.draftVersion',
+    defaultMessage: 'current → v{version}',
+    description:
+      'Badge beside the test set name of a run that scored the set’s current labels while an annotation pass was heading toward a new version. {version} is that version number (shown after a v, as v3). "current" means the current labels.',
+  },
+  notAvailable: {
+    id: 'testStudio.resultsList.notAvailable',
+    defaultMessage: 'N/A',
+    description: 'Context or Completed At cell of the Test Studio list of test runs when the run has no context or has not finished.',
+  },
+  loadFailed: {
+    id: 'testStudio.resultsList.loadFailed',
+    defaultMessage: 'Failed to load test runs',
+    description: 'Error shown in place of the Test Studio list of test runs when the request failed without a message of its own.',
+  },
+  loadingRuns: {
+    id: 'testStudio.resultsList.loading',
+    defaultMessage: 'Loading test runs...',
+    description: 'Shown in place of the Test Studio list of test runs while it loads.',
+  },
+  loadError: {
+    id: 'testStudio.resultsList.loadError',
+    defaultMessage: 'Error loading test runs: {error}',
+    description:
+      'Shown in place of the Test Studio list of test runs when it could not load. {error} is the error message, often in English.',
+  },
+  deleted: {
+    id: 'testStudio.resultsList.deleted',
+    defaultMessage: 'Successfully deleted {count, plural, one {# test run} other {# test runs}}',
+    description: 'Notification after test runs were deleted from the Test Studio list. {count} is how many.',
+  },
+  abortFailed: {
+    id: 'testStudio.resultsList.abortFailed',
+    defaultMessage: 'Abort failed: {message}',
+    description: 'Notification when the service refused to abort the selected test runs. {message} is its reason, often in English.',
+  },
+  abortError: {
+    id: 'testStudio.resultsList.abortError',
+    defaultMessage: 'Error aborting test runs',
+    description: 'Notification when the request to abort the selected test runs failed.',
+  },
+  clearSelection: {
+    id: 'testStudio.resultsList.clearSelection',
+    defaultMessage: 'Clear selection',
+    description: 'Button above the Test Studio list of test runs that deselects every selected run.',
+  },
+  compare: {
+    id: 'testStudio.resultsList.compare',
+    defaultMessage: 'Test Comparison ({count, number})',
+    description:
+      'Button above the Test Studio list of test runs that compares the selected runs. {count} is how many are selected (two or more).',
+  },
+  preferencesTitle: {
+    id: 'testStudio.resultsList.preferences.title',
+    defaultMessage: 'Preferences',
+    description: 'Title of the Preferences dialog of the Test Studio list of test runs.',
+  },
+  preferencesConfirm: {
+    id: 'testStudio.resultsList.preferences.confirm',
+    defaultMessage: 'Confirm',
+    description: 'Button that saves the Preferences dialog of the Test Studio list of test runs.',
+  },
+  preferencesCancel: {
+    id: 'testStudio.resultsList.preferences.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the Preferences dialog of the Test Studio list of test runs without saving.',
+  },
+  pageSize: {
+    id: 'testStudio.resultsList.preferences.pageSize',
+    defaultMessage: 'Rows per page',
+    description: 'Heading of the page-size choices in the Preferences dialog of the Test Studio list of test runs.',
+  },
+  pageSizeOption: {
+    id: 'testStudio.resultsList.preferences.pageSizeOption',
+    defaultMessage: '{count, plural, one {# row} other {# rows}}',
+    description:
+      'A page-size choice in the Preferences dialog of the Test Studio list of test runs. {count} is the number of rows per page.',
+  },
   title: {
     id: 'testStudio.resultsList.title',
     defaultMessage: 'Test Results',
@@ -302,6 +469,7 @@ const TestResultsList = ({
   const paginationLabels = usePaginationLabels();
   const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
   const valuesLabel = usePropertyFilterValuesLabel();
+  const statusLabel = useTestRunStatusLabel();
   const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -390,7 +558,11 @@ const TestResultsList = ({
       ),
     [intl, valuesLabel],
   );
-  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+  // A status suggestion reads as the Status column shows it; the filter matches the value.
+  const filteringOptions = useMemo(
+    () => runFilteringOptions(testRuns as unknown as Record<string, unknown>[], { status: statusLabel }),
+    [testRuns, statusLabel],
+  );
 
   const list = useCollection(testRuns, {
     propertyFiltering: {
@@ -467,11 +639,11 @@ const TestResultsList = ({
       {item.testSetVersion != null ? (
         <Badge color="grey">v{item.testSetVersion}</Badge>
       ) : item.testSetDraftVersion != null ? (
-        <Badge color="blue">current &rarr; v{item.testSetDraftVersion}</Badge>
+        <Badge color="blue">{intl.formatMessage(messages.draftVersion, { version: item.testSetDraftVersion })}</Badge>
       ) : null}
     </SpaceBetween>
   );
-  const getContextCell = (item: TestRunItem) => <TextCell text={item.context || 'N/A'} />;
+  const getContextCell = (item: TestRunItem) => <TextCell text={item.context || intl.formatMessage(messages.notAvailable)} />;
 
   const getStatusCell = (item: TestRunItem) => {
     const terminalStatuses = ['COMPLETE', 'PARTIAL_COMPLETE', 'FAILED', 'ABORTED'];
@@ -489,7 +661,7 @@ const TestResultsList = ({
         />
       );
     }
-    return item.status;
+    return <TestRunStatusLabel status={item.status} />;
   };
 
   const fetchTestRuns = async () => {
@@ -517,7 +689,8 @@ const TestResultsList = ({
         filesCount: run.filesCount || 0,
         createdAt: run.startTime.toISOString(),
         completedAt: null as string | null,
-        context: run.context || 'N/A',
+        // Empty rather than a placeholder, so the cell shows its own "N/A" in the user's language.
+        context: run.context || '',
         configVersion: run.configVersion || null,
       }));
 
@@ -535,7 +708,7 @@ const TestResultsList = ({
       const fetchErrorMsg =
         typedErr.errors?.length && typedErr.errors.length > 0
           ? typedErr.errors.map((e: { message: string }) => e.message).join('; ')
-          : 'Failed to load test runs';
+          : intl.formatMessage(messages.loadFailed);
       setError(fetchErrorMsg);
     } finally {
       setLoading(false);
@@ -596,7 +769,7 @@ const TestResultsList = ({
       })) as GqlResult;
 
       const count = selectedItems.length;
-      setSuccessMessage(`Successfully deleted ${count} test run${count > 1 ? 's' : ''}`);
+      setSuccessMessage(intl.formatMessage(messages.deleted, { count }));
       setSelectedItems([]);
       setIsDeleteModalVisible(false);
       fetchTestRuns(); // Refresh the list
@@ -626,7 +799,7 @@ const TestResultsList = ({
 
       const abortResult = result.data.abortTestRuns;
       if (abortResult.success) {
-        const { success, warning } = abortSuccessMessages(abortResult);
+        const { success, warning } = abortSuccessMessages(abortResult, intl);
         setSuccessMessage(success);
         if (warning) {
           // Documents the abort could not confirm stopped may still be running.
@@ -640,13 +813,13 @@ const TestResultsList = ({
         // Clear success message after 5 seconds
         setTimeout(() => setSuccessMessage(null), 5000);
       } else {
-        setErrorMessage(`Abort failed: ${abortResult.message}`);
+        setErrorMessage(intl.formatMessage(messages.abortFailed, { message: String(abortResult.message ?? '') }));
         setTimeout(() => setErrorMessage(null), 5000);
       }
 
       return abortResult;
     } catch (err) {
-      setErrorMessage('Error aborting test runs');
+      setErrorMessage(intl.formatMessage(messages.abortError));
       setTimeout(() => setErrorMessage(null), 5000);
       return null;
     } finally {
@@ -654,8 +827,11 @@ const TestResultsList = ({
     }
   };
 
-  if (loading) return <div>Loading test runs...</div>;
-  if (error) return <div>Error loading test runs: {error}</div>;
+  if (loading) return <div>{intl.formatMessage(messages.loadingRuns)}</div>;
+  if (error) return <div>{intl.formatMessage(messages.loadError, { error })}</div>;
+
+  const timePeriodItems = TIME_PERIOD_OPTIONS.map(({ id, message }) => ({ id, text: intl.formatMessage(message) }));
+  const selectedTimePeriod = TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours);
 
   return (
     <SpaceBetween size="s">
@@ -694,16 +870,18 @@ const TestResultsList = ({
         counter={intl.formatMessage(messages.counter, { count: testRuns.length })}
         actionButtons={
           <SpaceBetween direction="horizontal" size="xs">
-            <ButtonDropdown loading={loading} onItemClick={handleTimePeriodChange} items={TIME_PERIOD_OPTIONS}>
+            <ButtonDropdown loading={loading} onItemClick={handleTimePeriodChange} items={timePeriodItems}>
               {customDateRange
                 ? (() => {
                     const s = new Date(customDateRange.startDateTime);
                     const e = new Date(customDateRange.endDateTime);
                     const fmt = (d: Date) =>
                       `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-                    return `Load: ${fmt(s)} → ${fmt(e)}`;
+                    return intl.formatMessage(messages.loadRange, { start: fmt(s), end: fmt(e) });
                   })()
-                : `Load: ${TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours)?.text || ''}`}
+                : intl.formatMessage(messages.loadPeriod, {
+                    period: selectedTimePeriod ? intl.formatMessage(selectedTimePeriod.message) : '',
+                  })}
             </ButtonDropdown>
             <Button
               iconName="refresh"
@@ -736,12 +914,12 @@ const TestResultsList = ({
               // wanted; without this the only ways to clear were the
               // per-row checkboxes or reloading the page.
               <Button variant="normal" onClick={() => setSelectedItems([])}>
-                Clear selection
+                {intl.formatMessage(messages.clearSelection)}
               </Button>
             )}
             {selectedItems.length > 1 && (
               <Button iconName={'compare' as unknown as IconProps.Name} variant="normal" onClick={handleCompare}>
-                Test Comparison ({selectedItems.length})
+                {intl.formatMessage(messages.compare, { count: selectedItems.length })}
               </Button>
             )}
           </SpaceBetween>
@@ -809,7 +987,7 @@ const TestResultsList = ({
           {
             id: 'completedAt',
             header: intl.formatMessage(column('completedAt')),
-            cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : 'N/A'),
+            cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
             sortingField: 'completedAt',
           },
         ]}
@@ -853,13 +1031,13 @@ const TestResultsList = ({
         }
         preferences={
           <CollectionPreferences
-            title="Preferences"
-            confirmLabel="Confirm"
-            cancelLabel="Cancel"
+            title={intl.formatMessage(messages.preferencesTitle)}
+            confirmLabel={intl.formatMessage(messages.preferencesConfirm)}
+            cancelLabel={intl.formatMessage(messages.preferencesCancel)}
             preferences={{ pageSize }}
             pageSizePreference={{
-              title: 'Rows per page',
-              options: PAGE_SIZE_OPTIONS.map((v) => ({ value: v, label: `${v} rows` })),
+              title: intl.formatMessage(messages.pageSize),
+              options: PAGE_SIZE_OPTIONS.map((v) => ({ value: v, label: intl.formatMessage(messages.pageSizeOption, { count: v }) })),
             }}
             onConfirm={({ detail }) => {
               const nextPageSize = detail.pageSize ?? pageSize;

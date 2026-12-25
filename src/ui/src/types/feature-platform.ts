@@ -19,6 +19,16 @@ export type FeatureEntitlementState = 'NONE' | 'ACTIVE' | 'EXPIRED';
  * closed-source extension requiring an AWS Marketplace subscription. */
 export type CatalogFeatureSource = 'oss' | 'marketplace';
 
+/** A catalog feature's name and description in one other language. */
+export interface CatalogFeatureTranslation {
+  /** Language tag, such as `fr-CA` or `ko`. */
+  locale: string;
+  /** Null when this language translates only the description. */
+  displayName: string | null;
+  /** Null when this language translates only the name. */
+  description: string | null;
+}
+
 /**
  * A feature listed in the catalog manifest (catalog.json), whether or not this
  * IDP stack has it installed. Drives the nav section's catalog entries and the
@@ -31,6 +41,19 @@ export interface CatalogFeature {
   iconUrl: string | null;
   /** Short description shown on nav hover and the not-yet-installed page. */
   description: string | null;
+  /**
+   * The name and description in other languages, one item per language tag (catalog
+   * schema 1.2). Null, empty or absent from an older host or catalog, which shows the
+   * English. `useCatalogFeatures` applies the one for the UI's language to
+   * `displayName` and `description`.
+   */
+  translations?: CatalogFeatureTranslation[] | null;
+  /**
+   * Set by `useCatalogFeatures`, never by the API: true when `displayName` is a
+   * translation, so it is preferred over the English name an installed extension
+   * registered (`extensionDisplayName`).
+   */
+  localizedDisplayName?: boolean;
   /** "Learn more" link. OSS: a docs-site slug (e.g. "extensions/sample-document-status")
    * or absolute URL. Empty for marketplace (falls back to marketplaceListingUrl). */
   docsUrl: string | null;

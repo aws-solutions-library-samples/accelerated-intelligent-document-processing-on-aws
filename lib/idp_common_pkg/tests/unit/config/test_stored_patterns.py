@@ -158,6 +158,7 @@ def _policy(policy_type: str, **patterns: str) -> dict:
     [
         "policy name",
         "policy content",
+        "legacy policy content",
         "class name",
         "class content",
         "page type",
@@ -172,6 +173,12 @@ def test_every_pattern_position_is_read(where, pattern):
         },
         "policy content": {
             "policy_classes": [_policy("P", **{X_AWS_IDP_PAGE_CONTENT_REGEX: pattern})]
+        },
+        # Rule validation reads this misspelling on a policy class (#2974).
+        "legacy policy content": {
+            "policy_classes": [
+                _policy("P", **{"x-aws-idp-page-content-regex": pattern})
+            ]
         },
         "class name": {
             "classes": [

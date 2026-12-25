@@ -62,9 +62,11 @@ const tabLabels = (): (string | null)[] =>
 describe('the configuration editor tabs', () => {
   it('are Processing Settings and Document Schema, with no Prompt Preview tab', () => {
     render(
-      <MemoryRouter>
-        <ConfigBuilder schema={{ type: 'object', properties: {} }} formValues={{}} />
-      </MemoryRouter>,
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter>
+          <ConfigBuilder schema={{ type: 'object', properties: {} }} formValues={{}} />
+        </MemoryRouter>
+      </IntlProvider>,
     );
     const tabs = createWrapper(document.body).findTabs()!;
     expect(tabs.findTabLinks().map((t) => t.getElement().textContent)).toEqual(['Processing Settings', 'Document Schema']);

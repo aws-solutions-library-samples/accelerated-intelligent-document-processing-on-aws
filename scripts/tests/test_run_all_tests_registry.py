@@ -116,13 +116,13 @@ def test_a_root_quarantined_for_collecting_nothing_really_collects_nothing(
     nobody runs them, which is the direction that costs something.
     """
     reason = _run_all_tests_module().QUARANTINE[root]
-    holds, explanation = gate_premises.collects_zero_tests(root)
 
     # `scripts` is quarantined for MIS-collection (its live RBAC harness has a
     # `test_email()` helper pytest picks up), not for collecting nothing. Its reason
     # matches the pattern above because it opens "Not a test suite", so the claim it
     # actually makes is about what pytest does with it, which this predicate cannot
-    # judge. Named explicitly so the pattern match cannot quietly acquire it.
+    # judge. Named explicitly so the pattern match cannot quietly acquire it,
+    # and answered before the collector runs: collecting `scripts` takes minutes.
     if root == "scripts":
         assert "mis-collect" in reason, (
             "the 'scripts' exemption no longer says it is mis-collected, so the reason "
@@ -130,6 +130,7 @@ def test_a_root_quarantined_for_collecting_nothing_really_collects_nothing(
         )
         return
 
+    holds, explanation = gate_premises.collects_zero_tests(root)
     assert holds, (
         f"QUARANTINE excludes {root!r} from `make test` on the stated ground that "
         f"{reason!r}, but {explanation}. Either the tests are real and belong in "

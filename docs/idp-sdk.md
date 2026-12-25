@@ -1746,7 +1746,7 @@ Delete an IDP CloudFormation stack.
 - `force_delete_all` (bool, optional): Force delete all retained resources after deletion (default: False)
 - `wait` (bool, optional): Wait for deletion to complete (default: True)
 
-**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, and `cleanup_result`
+**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`
 
 Before the delete, any running Glue crawler in the stack or its nested stacks is
 stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
@@ -1764,12 +1764,25 @@ and what cannot be done is logged and the delete is attempted anyway
 (`idp_sdk._core.kb_ingestion`). `delete_terraform` does both from the state (the
 crawlers it names, and its schedules and data sources), before it empties any bucket.
 
-With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights
-projects its configuration table records as created by the stack's blueprint syncs
-are deleted, and then the blueprints they pinned that are named for the stack and
-that no other project still pins, versions first. Nothing is deleted when the stack
+With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights and
+Bedrock Data Automation projects its configuration table records as created by the
+stack's blueprint syncs are deleted, and then the blueprints they pinned that are
+named for the stack and that no other project still pins, versions first. Nothing
+is matched by the `<stack>-` name prefix alone, which another stack's name can
+share. Nothing is deleted when the stack
 delete fails or is not waited for. The permissions are listed under
 [`delete`](./idp-cli.md#delete) in the CLI reference.
+
+With `wait`, and `DeployInVPC=true` on the stack, the network interfaces Lambda left
+behind for the stack's functions are deleted too, last, after the `force_delete_all`
+cleanup: the functions the stack and its nested stacks hold, and from their events
+those an earlier update replaced or removed, are read before the delete, and once the
+stack is `DELETE_COMPLETE` the interfaces whose description names one of them exactly
+are deleted as each becomes `available`, waiting up to 25 minutes while one is still
+attached; after a failed delete, one pass is made without waiting
+(`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one that
+would not delete, is listed in `warnings`. See
+[Network interfaces after a delete](./deployment-private-network.md#network-interfaces-after-a-delete).
 
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
 
@@ -2699,21 +2712,26 @@ deletes run before the last steps of a sync. `config.activate()` reports the sam
 as `bda_orphaned_blueprint_arns`.
 
 ⚠️ The remedy is **`config.sync_bda(direction="cleanup_orphaned")`** — the same call as a
-sync, with a direction that is not one. It deletes every blueprint carrying the stack's
-name prefix that the named profile's classes do not account for, **account-wide**, which
-is what makes it the only thing that can reach a blueprint no project-scoped read can
-see. A blueprint that another project uses (one a profile links, or one this deployment
-created and still records) is kept, and when that cannot be read nothing is deleted and
-`success` is False. Because the scope is the account and the survivors are otherwise
-decided by the profile you name, naming the wrong profile can still delete blueprints you
-wanted. It reports
+sync, with a direction that is not one. It deletes the blueprints this stack owns that
+the named profile's classes do not account for: those the profile's project associates,
+when the stack's configuration table records that project, and those a replace-mode sync
+recorded there after removing them from the project and failing to delete them, which is
+what makes it the only thing that can reach a blueprint no project-scoped read can see.
+A blueprint is deleted only when it is also named `<stack>-`, is not AWS-managed and no
+other project in the account associates it in either stage; a matching name alone is not
+ownership, because `<stack>-` also starts every blueprint of a stack whose name extends
+this one. When any of that cannot be read, nothing is deleted and `success` is False, and
+so it is when the profile's project is not one the stack created: its blueprints are not
+examined.
+Because the survivors are otherwise decided by the profile you name, naming the wrong
+profile can still delete blueprints you wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
 processes no classes. It returns `success=False` without deleting anything unless the
 profile **exists** — a name that is not a profile is refused, and so is having none at
 all (you passed none and none is active) — because either yields an empty set of classes
-to keep, which is indistinguishable from "keep nothing" and would delete every prefixed
-blueprint in the account. A profile that exists with no classes *is* honoured, and does
-delete them all. The `syncBdaIdp` API operation with
+to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
+the stack owns. A profile that exists with no classes *is* honoured, and does delete them
+all. The `syncBdaIdp` API operation with
 `direction: "cleanup_orphaned"` is the same operation through the resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.

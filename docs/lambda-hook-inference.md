@@ -39,8 +39,11 @@ Each row names the setting that selects the model and the
 the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 The function may be named by full ARN, ARN with an alias, bare name or
 `name:alias`, and in every form its name must start with `GENAIIDP-`. A web UI save
-that sets or changes a `model_lambda_hook_arn` is refused unless the caller is an
-Admin, because the pipeline's own roles invoke it; an Author may select
+that sets or changes a `model_lambda_hook_arn` to a name without the prefix is
+refused, naming the setting, rather than failing on the first document. A web UI
+save that sets or changes a `model_lambda_hook_arn` is also refused unless the caller
+is an Admin, because the pipeline's own roles invoke it, and the Configuration editor
+shows the field read-only to other roles; an Author may select
 `LambdaHook` as the model once an Admin has set the function (see
 [Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)).
 

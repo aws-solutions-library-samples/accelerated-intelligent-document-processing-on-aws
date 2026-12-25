@@ -314,8 +314,9 @@ entries:
     endpoint: glue
     type: Interface
     boto3: [glue]
-    purpose: Reporting catalog partitions and data-mart rollup
+    purpose: Reporting catalog partitions, data-mart rollup and the analytics agent's table names
     used_by:
+      - lib/idp_common_pkg/idp_common/agents/analytics
       - lib/idp_common_pkg/idp_common/reporting
       - src/lambda/data_mart_rollup
     template: {parameter: CreateGlueEndpoint, default: false}

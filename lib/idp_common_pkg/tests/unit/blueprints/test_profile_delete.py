@@ -62,6 +62,16 @@ class FakeCreator:
             if name.startswith(prefix)
         ]
 
+    def blueprints_associated_by_projects(self, except_live_of=None):
+        found: set = set()
+        for arn, blueprints in self.world.projects.items():
+            if arn == except_live_of:
+                continue
+            if arn in self.world.unreadable:
+                raise RuntimeError("AccessDenied")
+            found.update(blueprints)
+        return found
+
     def delete_blueprint(self, blueprint_arn: str, blueprint_version: Any = None):
         self.world.deleted_blueprints.append((blueprint_arn, blueprint_version))
         return blueprint_arn not in self.world.undeletable

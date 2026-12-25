@@ -194,7 +194,27 @@ def close_stream(events: Any) -> None:
             logger.debug("Closing the Bedrock event stream failed: %s", e)
 
 
-def assemble_converse_stream(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+def _watch_says_stop(watch: Any, piece: str) -> Optional[bool]:
+    """``watch.feed(piece)``, or None when the watch raised: a fault in a watch
+    must not fail a reply that would assemble fine, so the caller stops
+    consulting it and reads the reply to its end."""
+    try:
+        return bool(watch.feed(piece))
+    except Exception:  # noqa: BLE001 - a watch is advisory, the reply is not
+        logger.warning(
+            "Stream watch failed; reading the reply to its end", exc_info=True
+        )
+        return None
+
+
+#: The ``stopReason`` of a reply the caller's watch stopped (see
+#: :func:`assemble_converse_stream`). Not a value Bedrock sends.
+STOPPED_BY_WATCH = "stopped_by_watch"
+
+
+def assemble_converse_stream(
+    events: Iterable[Dict[str, Any]], watch: Optional[Any] = None
+) -> Dict[str, Any]:
     """Consume a ``converse_stream`` event stream and return a ``converse``-shaped
     response.
 
@@ -204,6 +224,14 @@ def assemble_converse_stream(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]
     carries no text, tool use or reasoning; alongside any of those it is dropped.
     Raises :class:`StreamIncomplete` when the stream ends without a
     ``messageStop`` event.
+
+    ``watch``, when given, is an object whose ``feed(text)`` is called with each
+    text and tool-input delta of the reply (never with reasoning) and returns
+    True to stop reading. The reply assembled so far is then returned with the
+    ``stopReason`` :data:`STOPPED_BY_WATCH`, no ``usage`` (Bedrock reports usage
+    in the stream's last event, which is never read) and ``stoppedByWatch``
+    holding the watch's ``fired`` attribute. The caller closes the stream, which
+    ends the generation.
     """
     role = "assistant"
     blocks: Dict[int, _Block] = {}
@@ -218,9 +246,19 @@ def assemble_converse_stream(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]
             )
         elif "contentBlockDelta" in event:
             delta = event["contentBlockDelta"]
-            blocks.setdefault(delta["contentBlockIndex"], _Block()).delta(
-                delta.get("delta", {})
-            )
+            body = delta.get("delta", {})
+            blocks.setdefault(delta["contentBlockIndex"], _Block()).delta(body)
+            if watch is not None:
+                piece = body.get("text")
+                if piece is None and "toolUse" in body:
+                    piece = body["toolUse"].get("input")
+                verdict = _watch_says_stop(watch, piece) if piece else False
+                if verdict is None:
+                    watch = None
+                elif verdict:
+                    response["stopReason"] = STOPPED_BY_WATCH
+                    response["stoppedByWatch"] = getattr(watch, "fired", None)
+                    break
         elif "messageStop" in event:
             stop = event["messageStop"]
             response["stopReason"] = stop.get("stopReason")

@@ -210,13 +210,23 @@ export const runFilteringProperties = (labels: RunFilterLabels, dateForm: Proper
     return { key, propertyLabel, groupValuesLabel: labels.valuesOf(propertyLabel), operators };
   });
 
-/** The distinct values of the suggested fields across the loaded runs. */
-export const runFilteringOptions = (runs: readonly Record<string, unknown>[]): { propertyKey: string; value: string }[] =>
-  SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) =>
-    [...new Set(runs.map((run) => asText(run[propertyKey])).filter((value) => value !== ''))]
+/** How a suggested value reads, when it is not the value itself (a run status in the UI's language). */
+export type RunFilterValueLabels = Partial<Record<(typeof SUGGESTED_RUN_FILTER_KEYS)[number], (value: string) => string>>;
+
+/**
+ * The distinct values of the suggested fields across the loaded runs. A field in `labels`
+ * shows each value through it, and the filter still matches the value itself.
+ */
+export const runFilteringOptions = (
+  runs: readonly Record<string, unknown>[],
+  labels: RunFilterValueLabels = {},
+): { propertyKey: string; value: string; label?: string }[] =>
+  SUGGESTED_RUN_FILTER_KEYS.flatMap((propertyKey) => {
+    const labelOf = labels[propertyKey];
+    return [...new Set(runs.map((run) => asText(run[propertyKey])).filter((value) => value !== ''))]
       .sort((a, b) => a.localeCompare(b))
-      .map((value) => ({ propertyKey, value })),
-  );
+      .map((value) => (labelOf ? { propertyKey, value, label: labelOf(value) } : { propertyKey, value }));
+  });
 
 // ---------------------------------------------------------------------------
 // The filter in the URL

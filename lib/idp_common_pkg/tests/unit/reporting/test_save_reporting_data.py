@@ -145,7 +145,9 @@ class TestSaveReportingData:
 
         # Verify calls
         mock_save_eval.assert_called_once_with(document_with_evaluation_uri)
-        assert results == [{"statusCode": 200, "body": "Success"}]
+        assert results == [
+            {"statusCode": 200, "body": "Success", "data_type": "evaluation_results"}
+        ]
 
     def test_save_evaluation_results_no_uri(
         self, mock_s3_client, document_without_evaluation_uri
@@ -402,6 +404,25 @@ class TestSaveReportingDataSections:
         assert "Successfully saved 2 document sections" in result["body"]
 
     @patch("idp_common.reporting.save_reporting_data.get_json_content")
+    def test_a_refusal_and_an_error_in_one_call_are_both_reported(
+        self, mock_get_json, mock_s3_client, document_with_sections
+    ):
+        """One section refused and one failing: the 409 names both counts."""
+        reporter = SaveReportingData("test-bucket")
+        mock_get_json.return_value = "Simple text result"
+
+        with patch.object(
+            reporter,
+            "_save_records_as_parquet",
+            side_effect=[False, RuntimeError("write failed")],
+        ):
+            result = reporter.save_document_sections(document_with_sections)
+
+        assert result["statusCode"] == 409
+        assert "1 not saved because their objects hold" in result["body"]
+        assert "1 not saved because of errors" in result["body"]
+
+    @patch("idp_common.reporting.save_reporting_data.get_json_content")
     def test_save_document_sections_s3_error(
         self, mock_get_json, mock_s3_client, document_with_sections
     ):
@@ -413,9 +434,10 @@ class TestSaveReportingDataSections:
 
         result = reporter.save_document_sections(document_with_sections)
 
-        # Should still return success but with 0 sections processed due to errors
-        assert result["statusCode"] == 200
-        assert "No sections with extraction results found" in result["body"]
+        # A section that could not be read is a data set not saved, so the
+        # reporting Lambda can report it, not "no sections to save".
+        assert result["statusCode"] == 500
+        assert "not saved because of errors" in result["body"]
 
     @patch.object(SaveReportingData, "save_document_sections")
     def test_save_with_sections(
@@ -431,7 +453,9 @@ class TestSaveReportingDataSections:
 
         # Verify calls
         mock_save_sections.assert_called_once_with(document_with_sections)
-        assert results == [{"statusCode": 200, "body": "Success"}]
+        assert results == [
+            {"statusCode": 200, "body": "Success", "data_type": "sections"}
+        ]
 
     @patch.object(SaveReportingData, "save_document_sections")
     @patch.object(SaveReportingData, "save_metering_data")

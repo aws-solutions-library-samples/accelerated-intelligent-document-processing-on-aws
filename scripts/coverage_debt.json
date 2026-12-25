@@ -162,6 +162,7 @@
         "idp_common/config/constants.py": 100.0,
         "idp_common/config/feature_flags.py": 100.0,
         "idp_common/config/flags.py": 94.74,
+        "idp_common/config/hook_function_names.py": 94.83,
         "idp_common/config/hook_only.py": 97.97,
         "idp_common/config/hook_point_reachability.py": 100.0,
         "idp_common/config/hook_reachability.py": 93.75,
@@ -786,6 +787,7 @@
         "idp_sdk/_core/assessment_analyzer.py": 100.0,
         "idp_sdk/_core/async_utils.py": 100.0,
         "idp_sdk/_core/batch_processor.py": 100.0,
+        "idp_sdk/_core/bda_cleanup.py": 83.33,
         "idp_sdk/_core/cfn_yaml.py": 100.0,
         "idp_sdk/_core/chat_processor.py": 100.0,
         "idp_sdk/_core/cleanup_orphaned.py": 98.35,
@@ -825,6 +827,7 @@
         "idp_sdk/_core/images/terraform_tools.py": 91.46,
         "idp_sdk/_core/images/tools.py": 91.4,
         "idp_sdk/_core/kb_ingestion.py": 95.21,
+        "idp_sdk/_core/lambda_enis.py": 98.13,
         "idp_sdk/_core/load_test.py": 100.0,
         "idp_sdk/_core/manifest_parser.py": 98.88,
         "idp_sdk/_core/naming.py": 100.0,
@@ -977,7 +980,8 @@
         "idp_feature_sdk/seller_service.py": 100.0,
         "idp_feature_sdk/simulator_auth.py": 90.57,
         "idp_feature_sdk/stack_parameters.py": 96.34,
-        "idp_feature_sdk/terraform.py": 100.0
+        "idp_feature_sdk/terraform.py": 100.0,
+        "idp_feature_sdk/translations.py": 100.0
       }
     },
     "seller_entitlement": {
