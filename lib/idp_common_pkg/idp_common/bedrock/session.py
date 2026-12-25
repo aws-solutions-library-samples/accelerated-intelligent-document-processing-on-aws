@@ -61,7 +61,8 @@ def get_bedrock_session(region: Optional[str] = None) -> boto3.Session:
         used in CloudTrail. Defaults to ``AWS_LAMBDA_FUNCTION_NAME`` for
         easy attribution.
 
-    The returned session is cached per-process keyed on ``region``.
+    The returned session is cached per process for the most recent ``region``:
+    a call for another Region builds (and caches) a new one.
 
     Args:
         region: AWS region for the session and STS call. Defaults to

@@ -136,7 +136,7 @@ def bind(
     return _BOUND.set(values)
 
 
-def bind_values(values: Mapping[str, str]) -> contextvars.Token:
+def bind_values(values: Mapping[str, Optional[str]]) -> contextvars.Token:
     """Bind ``values`` (names from :data:`BINDABLE_VARIABLES`) as the whole binding.
 
     For a caller that binds more than the configuration values :func:`bind`
@@ -158,7 +158,7 @@ def bind_values(values: Mapping[str, str]) -> contextvars.Token:
 
 
 @contextmanager
-def agent_scope(values: Mapping[str, str]) -> Iterator[None]:
+def agent_scope(values: Mapping[str, Optional[str]]) -> Iterator[None]:
     """Bind ``values`` (see :func:`bind_values`) for the duration of the block."""
     token = bind_values(values)
     try:

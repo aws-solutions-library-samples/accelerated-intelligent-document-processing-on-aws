@@ -155,6 +155,8 @@ class ChatProcessor:
         """Bind this processor's stack values for the block (see the module doc)."""
         from idp_common import deployment_env
 
+        if not self._env:
+            return contextlib.nullcontext()
         return deployment_env.agent_scope(self._env)
 
     def open_session(
@@ -328,7 +330,8 @@ class ChatProcessor:
         operator's. No per-user limit applies, and a tool that refuses a turn
         with no recorded caller runs. The scope is entered and left within each
         step rather than held across a ``yield``, so it never covers the
-        caller's own code between events. Both scopes are.
+        caller's own code between events. The stack binding is entered and
+        left the same way.
         """
         if self._orchestrator is None:
             raise RuntimeError("No chat session is open; call open_session first.")
@@ -438,18 +441,26 @@ async def _operator_events(
     from idp_common.agents.common.caller_context import operator_scope
 
     values = stack_values or {}
-    with deployment_env.agent_scope(values), operator_scope():
+
+    def stack_scope():
+        # No recorded values (stack discovery skipped): bind nothing, so the
+        # readers see exactly what they would outside a chat.
+        return (
+            deployment_env.agent_scope(values) if values else contextlib.nullcontext()
+        )
+
+    with stack_scope(), operator_scope():
         stream = orchestrator.stream_async(prompt)
     try:
         while True:
-            with deployment_env.agent_scope(values), operator_scope():
+            with stack_scope(), operator_scope():
                 try:
                     event = await stream.__anext__()
                 except StopAsyncIteration:
                     return
             yield event
     finally:
-        with deployment_env.agent_scope(values), operator_scope():
+        with stack_scope(), operator_scope():
             await stream.aclose()
 
 

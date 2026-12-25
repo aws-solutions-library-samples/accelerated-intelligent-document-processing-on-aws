@@ -360,6 +360,19 @@ def reset_cached_aws_clients() -> int:
             if attr.startswith("_") and isinstance(value, frozen_credential_holders):
                 setattr(module, attr, None)
                 cleared += 1
+            # A per-Region cache (``stepfunctions_service._sf_clients``,
+            # ``metrics._cloudwatch_clients_by_region``): a dict of nothing but
+            # clients is emptied, which costs one reconstruction per Region.
+            elif (
+                attr.startswith("_")
+                and isinstance(value, dict)
+                and value
+                and all(
+                    isinstance(v, frozen_credential_holders) for v in value.values()
+                )
+            ):
+                value.clear()
+                cleared += 1
     return cleared
 
 

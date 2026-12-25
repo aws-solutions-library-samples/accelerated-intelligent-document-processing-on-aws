@@ -1628,8 +1628,9 @@ step of a turn's stream, and the agents' tools read them through
 `deployment_env.getenv`. A tool Strands runs on a worker thread inherits the
 binding, because Strands copies the invoking context. Readers that cache per
 process key the cache by the binding (the CloudWatch log-group settings cache,
-the Analytics agent's section-table listing, the Step Functions client cache, the
-Bedrock session) or do not cache inside a scope (the CloudWatch metrics client).
+the Analytics agent's section-table listing, and the Step Functions and
+CloudWatch metrics client caches), or by Region only (the Bedrock session, which
+holds the most recent Region's and is rebuilt when it changes).
 The publish passes its Region to the tools it runs in a copy of the environment
 rather than setting `AWS_DEFAULT_REGION`. A scope does not reach boto3's own
 Region resolution, so a client built with no Region inside one uses the

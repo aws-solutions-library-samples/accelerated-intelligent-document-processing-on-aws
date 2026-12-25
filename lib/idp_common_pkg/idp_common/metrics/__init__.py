@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 # Initialize clients
 _cloudwatch_client = None
+#: The clients of the Regions ``deployment_env`` scopes bind, one per Region.
+_cloudwatch_clients_by_region: Dict[str, Any] = {}
 _client_lock = threading.Lock()
 _metric_lock = threading.Lock()
 
@@ -27,12 +29,16 @@ def get_cloudwatch_client():
     """
     global _cloudwatch_client
     region = deployment_env.bound_region()
-    if region:
-        # A call inside a ``deployment_env`` scope (the SDK's chat, which can
-        # serve stacks in several Regions from one process) gets a client in its
-        # bound Region; the cached client is the environment's.
-        return boto3.client("cloudwatch", region_name=region)
     with _client_lock:
+        if region:
+            # A call inside a ``deployment_env`` scope (the SDK's chat, which can
+            # serve stacks in several Regions from one process) gets the client of
+            # its bound Region; ``_cloudwatch_client`` is the environment's.
+            client = _cloudwatch_clients_by_region.get(region)
+            if client is None:
+                client = boto3.client("cloudwatch", region_name=region)
+                _cloudwatch_clients_by_region[region] = client
+            return client
         if _cloudwatch_client is None:
             _cloudwatch_client = boto3.client("cloudwatch")
         return _cloudwatch_client
