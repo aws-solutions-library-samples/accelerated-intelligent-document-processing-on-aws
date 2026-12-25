@@ -23,10 +23,10 @@ bound failed on a loaded runner with the code unchanged.
 - Long text of every shape is read at two sizes, and the test bounds the
   **ratio** of the CPU times. A linear reader takes about ``SCALE`` times as
   long on text ``SCALE`` times longer, a quadratic one about ``SCALE**2`` times.
-  The bound, one and a half times the linear ratio, holds on a fast or slow
+  The bound, twice the linear ratio, holds on a fast or slow
   machine alike, because both sizes are timed on the same one. Writing the cost
   at the large size as a linear part ``A`` plus a quadratic part ``B``, the
-  ratio is ``64(A+B) / (8A+B)``, so the test fails once ``B`` reaches about 0.6
+  ratio is ``64(A+B) / (8A+B)``, so the test fails once ``B`` reaches about 1.3
   times ``A``. The large size is also held under a generous CPU-time ceiling, so
   a slowdown that stays linear but multiplies the cost many times over fails
   too.
@@ -58,8 +58,10 @@ CPU_SECONDS = 1.0
 SCALE = 8
 #: The bound on large-over-small CPU time. Linear cost measures 7.6 to 9.4, on an
 #: idle host, on one running five other copies and under coverage; a cost that
-#: grows with the square of the length measures about 64.
-MAX_RATIO = 3 * SCALE / 2
+#: grows with the square of the length measures about 64. Twice the linear ratio
+#: leaves 1.7 times the worst linear measurement, because contention that touches
+#: the longer timings more often than the shorter ones raises the ratio.
+MAX_RATIO = 2 * SCALE
 #: The CPU time the large input of each shape must be read within. The slowest
 #: shape needs about 0.09 s on an idle host, so this fails a linear slowdown of
 #: fifty times or more without timing the machine as closely as a tight bound.
