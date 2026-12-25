@@ -11,6 +11,12 @@
  * or chart was shown as raw text, or an earlier draft object was rendered instead of
  * the answer. These tests drive the real hook and context with the stream mocked, and
  * read the message the chat renders.
+ *
+ * The server searches a reply for the result object only when it comes from an agent told
+ * to reply in the result format, and says on the final message and the stored reply
+ * whether such an agent returned a result in the turn (`resultFormat`). A reply it marks
+ * false is text whatever it quotes, so a Code Intelligence answer quoting the format's
+ * example table is not shown as that table; a stored reply without the mark is searched.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,10 +28,10 @@ import { AgentChatProvider, useAgentChatContext } from '../../contexts/agentChat
 import { renderHookWithIntl } from '../../test-utils/renderWithIntl';
 import type { ChatMessage } from '../../types/agent-chat';
 
-const { streamChat } = vi.hoisted(() => ({ streamChat: vi.fn() }));
+const { streamChat, graphql } = vi.hoisted(() => ({ streamChat: vi.fn(), graphql: vi.fn() }));
 
 vi.mock('virtual:i18n-catalogs', () => import('../../test-utils/i18nCatalogsMock'));
-vi.mock('../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
+vi.mock('../../api/client-shim', () => ({ generateClient: () => ({ graphql }) }));
 vi.mock('../../api/stream-client', () => ({ streamChat }));
 vi.mock('../../api/chat-poll', () => ({ fetchAssistantKeys: vi.fn(), pollForAssistantReply: vi.fn() }));
 vi.mock('../../aws-exports', () => ({ streamUrl: 'https://stream.example/' }));
@@ -49,8 +55,11 @@ const renderChat = () =>
     wrapper: AgentChatProvider,
   });
 
-/** Sends a question, answers it with `reply`, and returns the final assistant message. */
-const finalMessageFor = async (reply: string): Promise<ChatMessage> => {
+/**
+ * Sends a question, answers it with `reply` and the server's `resultFormat` mark (an
+ * Analytics result unless given), and returns the final assistant message.
+ */
+const finalMessageFor = async (reply: string, resultFormat: boolean | undefined = true): Promise<ChatMessage> => {
   const view = renderChat();
   const sid = view.result.current.ctx.agentChatState.sessionId;
   let sending: Promise<unknown> = Promise.resolve();
@@ -66,6 +75,7 @@ const finalMessageFor = async (reply: string): Promise<ChatMessage> => {
       messageType: 'assistant_final_response',
       isProcessing: false,
       timestamp: 200,
+      resultFormat,
     }),
   );
   await act(async () => {
@@ -93,7 +103,40 @@ const PLOT = {
   type: 'bar',
 };
 
+/** Loads a stored session holding `reply`, and returns the assistant message it shows. */
+const storedMessageFor = async (reply: string, resultFormat: boolean | undefined): Promise<ChatMessage> => {
+  graphql.mockResolvedValue({
+    data: {
+      getChatMessages: [
+        { role: 'user', content: 'show me the table', timestamp: '1', isProcessing: false, sessionId: 's-1' },
+        { role: 'assistant', content: reply, timestamp: '2', isProcessing: false, sessionId: 's-1', resultFormat },
+      ],
+    },
+  });
+  const view = renderChat();
+  await act(async () => {
+    await view.result.current.chat.loadChatSession('s-1');
+  });
+  const assistant = view.result.current.ctx.agentChatState.messages.filter((m) => m.role === 'assistant');
+  expect(assistant).toHaveLength(1);
+  return assistant[0];
+};
+
+// A Code Intelligence answer explaining the Analytics agent, quoting the result format's
+// example table in a fence the way the orchestrator's prompt writes it.
+const EXAMPLE_TABLE = {
+  responseType: 'table',
+  headers: [{ id: 'col1', label: 'Column 1', sortable: true }],
+  rows: [{ id: 'row1', data: { col1: 'value1' } }],
+};
+const CODE_INTELLIGENCE_REPLY = `The Analytics agent answers with a table like this:\n\n\`\`\`json\n${JSON.stringify(
+  EXAMPLE_TABLE,
+  null,
+  2,
+)}\n\`\`\`\n\nThe chat renders \`headers\` as the columns.`;
+
 beforeEach(() => {
+  graphql.mockReset();
   streamChat.mockReset();
   streamChat.mockImplementation(
     ({ onEvent }: { onEvent: OnEvent }) =>
@@ -141,5 +184,38 @@ describe('the result in the final reply', () => {
     const message = await finalMessageFor(reply);
     expect(message.parsedData).toBeUndefined();
     expect(message.content).toBe(reply);
+  });
+});
+
+describe('a reply the server marks as holding no result-format result', () => {
+  it('is text when it quotes the format example table (streamed)', async () => {
+    const message = await finalMessageFor(CODE_INTELLIGENCE_REPLY, false);
+    expect(message.parsedData).toBeUndefined();
+    expect(message.content).toBe(CODE_INTELLIGENCE_REPLY);
+  });
+
+  it('is text when it quotes the format example table (stored)', async () => {
+    const message = await storedMessageFor(CODE_INTELLIGENCE_REPLY, false);
+    expect(message.parsedData).toBeUndefined();
+    expect(message.content).toBe(CODE_INTELLIGENCE_REPLY);
+  });
+});
+
+describe('a reply the server marks as holding an Analytics result', () => {
+  it('is a table (streamed)', async () => {
+    const message = await finalMessageFor(JSON.stringify(TABLE), true);
+    expect(message.parsedData).toMatchObject({ responseType: 'table', data: TABLE });
+  });
+
+  it('is a table (stored)', async () => {
+    const message = await storedMessageFor(JSON.stringify(TABLE), true);
+    expect(message.parsedData).toMatchObject({ responseType: 'table', data: TABLE });
+  });
+});
+
+describe('a stored reply from before the server marked replies', () => {
+  it('is still searched for its result', async () => {
+    const message = await storedMessageFor(JSON.stringify(TABLE), undefined);
+    expect(message.parsedData).toMatchObject({ responseType: 'table', data: TABLE });
   });
 });

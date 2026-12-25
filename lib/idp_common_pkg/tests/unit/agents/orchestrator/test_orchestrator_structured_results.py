@@ -108,11 +108,14 @@ def test_a_prose_reply_with_a_code_block_is_handed_on_whole(monkeypatch):
 
 @pytest.mark.unit
 def test_fenced_json_outside_the_result_format_is_handed_on_as_json(monkeypatch):
+    # Not a valid result, so Agent Chat will show it as text: no placeholder.
     reply = '```json\n{"responseType": "table", "tableData": "rows"}\n```'
     events = _events(monkeypatch, reply)
 
     assert events[-1] == '{"responseType": "table", "tableData": "rows"}'
-    assert {"structured_data_detected": True, "responseType": "table"} in events
+    assert not any(
+        isinstance(e, dict) and "structured_data_detected" in e for e in events
+    )
 
 
 @pytest.mark.unit
@@ -133,9 +136,54 @@ def test_a_format_example_quoted_by_code_intelligence_stays_its_answer(monkeypat
 
 
 @pytest.mark.unit
-def test_a_bare_json_reply_from_another_agent_is_handled_as_before(monkeypatch):
+def test_a_bare_json_reply_from_another_agent_is_handed_on_without_a_placeholder(
+    monkeypatch,
+):
+    # Handed on as its JSON, as before, but Agent Chat renders it as text (no
+    # result-format mark), so it is not announced as a table either.
     reply = "```json\n" + json.dumps(_TABLE) + "\n```"
     events = _events(monkeypatch, reply, agent_id="Code-Intelligence-Agent")
 
     assert json.loads(events[-1]) == _TABLE
-    assert {"structured_data_detected": True, "responseType": "table"} in events
+    assert not any(
+        isinstance(e, dict) and "structured_data_detected" in e for e in events
+    )
+
+
+def _result_format_events(events):
+    from idp_common.agents.common.response_utils import RESULT_FORMAT_EVENT
+
+    return [e for e in events if isinstance(e, dict) and e.get(RESULT_FORMAT_EVENT)]
+
+
+@pytest.mark.unit
+def test_an_analytics_result_marks_the_turn_for_agent_chat(monkeypatch):
+    # Agent Chat searches the final reply for a result object only in a turn the
+    # processor saw this event in, because the final reply is the orchestrator's.
+    reply = "Here it is: " + json.dumps(_TABLE)
+    (event,) = _result_format_events(_events(monkeypatch, reply))
+    assert event["agent_id"] == "Analytics-Agent"
+    assert event["responseType"] == "table"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reply, agent_id",
+    [
+        # Code Intelligence quoting the format's example while explaining it.
+        (
+            "The Analytics agent returns a table like this:\n\n```json\n"
+            + json.dumps(_TABLE)
+            + "\n```",
+            "Code-Intelligence-Agent",
+        ),
+        # A bare JSON reply from an agent never told the format.
+        ("```json\n" + json.dumps(_TABLE) + "\n```", "Code-Intelligence-Agent"),
+        # The Analytics agent answering in prose, with no result object.
+        ("There were 750 invoices processed.", "Analytics-Agent"),
+    ],
+)
+def test_a_turn_with_no_result_format_result_is_not_marked(
+    monkeypatch, reply, agent_id
+):
+    assert _result_format_events(_events(monkeypatch, reply, agent_id=agent_id)) == []

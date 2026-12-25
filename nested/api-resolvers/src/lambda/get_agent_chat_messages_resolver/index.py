@@ -232,6 +232,10 @@ def handler(event, context):
                 "isProcessing": item.get("isProcessing", False),
                 "sessionId": item.get("PK", ""),  # PK is the sessionId
             }
+            # Stored on an assistant reply by the agent chat processor; absent on
+            # one stored before it was recorded, which the client reads as unknown.
+            if "resultFormat" in item:
+                message["resultFormat"] = bool(item["resultFormat"])
             messages.append(message)
 
         logger.info(f"Returning {len(messages)} messages for session {session_id}")
