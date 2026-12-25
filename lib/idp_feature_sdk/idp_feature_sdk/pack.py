@@ -1087,7 +1087,8 @@ def _put_new_bucket_public_access_block(
 
 
 def public_read_sid(prefix: str) -> str:
-    """The Sid of the public-read statement for ``prefix``: one per prefix, so a
+    """The Sid of the public-read statement for ``prefix``, a published prefix or
+    one object key (the two share this namespace): one per prefix or key, so a
     re-publish replaces its own statement and leaves every other one alone."""
     import hashlib
 
@@ -1135,6 +1136,167 @@ def grant_public_read_on_prefix(
             f"refusing a public-read grant on prefix {prefix!r}: it must name one "
             "published prefix, with no wildcard"
         )
+    _put_public_read_statements(
+        s3,
+        bucket,
+        grants=[(public_read_sid(clean), f"{clean}/*")],
+        what=f"{clean}/",
+        outcome=(
+            f"The artifacts under {clean}/ are uploaded but not public; grant read "
+            "and publish again, or delete them."
+            if already_uploaded
+            else "Nothing was uploaded."
+        ),
+        # A caller that uploads first (the host accelerator, through `idp-cli
+        # publish`) cannot be helped by a new --bucket-basename: that command
+        # creates the bucket with Block Public Access on. The default artifacts
+        # bucket, which --public sets up, is the alternative there.
+        elsewhere=(
+            "omit --bucket-basename to use this account's default artifacts "
+            "bucket, which --public sets up"
+            if already_uploaded
+            else "publish to a new --bucket-basename (created ready for --public)"
+        ),
+        console=cons,
+    )
+
+
+def grant_public_read_on_objects(
+    s3: Any,
+    bucket: str,
+    keys: List[str],
+    *,
+    console: Optional[Console] = None,
+    requested_by: str = "seller-service publish-endpoint",
+    opt_out: str = "pass --private",
+) -> None:
+    """Grant anonymous ``s3:GetObject`` on each object ``s3://bucket/<key>`` of
+    ``keys`` and nothing wider, through the bucket policy, before the objects are
+    written (#3059). One statement per key, all written in a single policy update:
+    a bucket policy read straight after a write may not show it yet, so one
+    read-modify-write per key could write back a policy without the previous
+    key's statement.
+
+    The same rules as :func:`grant_public_read_on_prefix`: no object ACL, so it
+    works on buckets with ``BucketOwnerEnforced`` Object Ownership; Block Public
+    Access is never changed, and a bucket whose ``BlockPublicPolicy`` or
+    ``RestrictPublicBuckets`` is on is refused before anything is written; the
+    statement's Sid is :func:`public_read_sid` of its key, so a re-publish
+    replaces only its own statements. Used for the activation pointers
+    ``seller-service publish-endpoint`` writes, which is public while the
+    extension's other artifacts beside it may not be.
+
+    Raises ``ValueError`` for no keys, an empty key, a key ending in ``/`` or one
+    holding a wildcard, and ``RuntimeError`` when the grant cannot be made.
+    """
+    cleaned = []
+    for key in keys:
+        clean = key.lstrip("/")
+        if not clean or clean.endswith("/") or any(ch in clean for ch in "*?"):
+            raise ValueError(
+                f"refusing a public-read grant on object {key!r}: it must name one "
+                "object, with no wildcard"
+            )
+        if clean not in cleaned:
+            cleaned.append(clean)
+    if not cleaned:
+        raise ValueError("refusing a public-read grant that names no object")
+    _put_public_read_statements(
+        s3,
+        bucket,
+        grants=[(public_read_sid(clean), clean) for clean in cleaned],
+        what=", ".join(cleaned),
+        outcome="Nothing was written.",
+        elsewhere="publish to a bucket that allows a public policy",
+        console=console or Console(),
+        requested_by=requested_by,
+        opt_out=opt_out,
+    )
+
+
+def revoke_public_read_on_objects(
+    s3: Any, bucket: str, keys: List[str], *, console: Optional[Console] = None
+) -> List[str]:
+    """Remove the statements :func:`grant_public_read_on_objects` added for
+    ``keys``, and nothing else; returns the Sids removed.
+
+    An object ACL used to carry the grant, so rewriting the object without one
+    made it private again. The grant now lives in the bucket policy, which a
+    rewrite does not touch, so a caller that wants the object private removes its
+    statement explicitly. A policy left with no statement is deleted. A wider
+    statement that also covers a key (an extension's ``--public`` prefix grant)
+    is left as it is. Each removed statement is printed, because this edits a
+    policy the operator may also maintain. Like every policy edit here it is a
+    read-modify-write: a change another writer makes to the policy between the
+    read and the write is lost, as S3 offers no conditional policy write. Raises
+    ``RuntimeError`` when the policy cannot be read or written.
+    """
+    sids = {public_read_sid(key.lstrip("/")) for key in keys}
+    try:
+        try:
+            existing = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+        except Exception as exc:
+            if "NoSuchBucketPolicy" not in str(exc):
+                raise
+            return []
+        statements = _statement_list(existing)
+        kept = [
+            st
+            for st in statements
+            if not (isinstance(st, dict) and st.get("Sid") in sids)
+        ]
+        removed = [
+            st["Sid"]
+            for st in statements
+            if isinstance(st, dict) and st.get("Sid") in sids
+        ]
+        if not removed:
+            return []
+        if kept:
+            s3.put_bucket_policy(
+                Bucket=bucket,
+                Policy=json.dumps(
+                    {
+                        "Version": existing.get("Version", "2012-10-17"),
+                        "Statement": kept,
+                    }
+                ),
+            )
+        else:
+            s3.delete_bucket_policy(Bucket=bucket)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not remove the public-read statement for "
+            f"{', '.join(k.lstrip('/') for k in keys)} from the policy of "
+            f"{bucket!r}: {exc}. Nothing was written."
+        ) from exc
+    cons = console or Console()
+    for sid in removed:
+        cons.log(
+            f"removed public-read statement {sid} from the policy of {bucket}"
+            + ("" if kept else "; the policy held nothing else and was deleted")
+        )
+    return removed
+
+
+def _put_public_read_statements(
+    s3: Any,
+    bucket: str,
+    *,
+    grants: List[Any],
+    what: str,
+    outcome: str,
+    elsewhere: str,
+    console: Console,
+    requested_by: str = "--public",
+    opt_out: str = "publish without --public",
+) -> None:
+    """Add (or replace, by Sid) one statement per ``(sid, resource)`` of
+    ``grants``, each granting anonymous ``s3:GetObject`` on ``bucket/<resource>``,
+    in one policy update, after checking that the bucket's Block Public Access
+    lets a public policy take effect. ``what`` names the
+    grant in messages; ``outcome``, ``elsewhere`` and ``opt_out`` finish a
+    refusal, which opens with ``requested_by``, the option that asked for it."""
     try:
         pab = s3.get_public_access_block(Bucket=bucket)[
             "PublicAccessBlockConfiguration"
@@ -1143,43 +1305,34 @@ def grant_public_read_on_prefix(
         if "NoSuchPublicAccessBlockConfiguration" not in str(exc):
             raise RuntimeError(
                 f"Could not read Block Public Access on {bucket!r} before granting "
-                f"public read on {clean}/: {exc}"
+                f"public read on {what}: {exc}"
             ) from exc
         pab = {}
     blocking = [k for k in ("BlockPublicPolicy", "RestrictPublicBuckets") if pab.get(k)]
-    outcome = (
-        f"The artifacts under {clean}/ are uploaded but not public; grant read "
-        "and publish again, or delete them."
-        if already_uploaded
-        else "Nothing was uploaded."
-    )
-    # A caller that uploads first (the host accelerator, through `idp-cli
-    # publish`) cannot be helped by a new --bucket-basename: that command creates
-    # the bucket with Block Public Access on. The default artifacts bucket, which
-    # --public sets up, is the alternative there.
-    elsewhere = (
-        "omit --bucket-basename to use this account's default artifacts bucket, "
-        "which --public sets up"
-        if already_uploaded
-        else "publish to a new --bucket-basename (created ready for --public)"
-    )
     if blocking:
         raise RuntimeError(
-            f"--public cannot make s3://{bucket}/{clean}/ readable: the bucket has "
+            f"{requested_by} cannot make s3://{bucket}/{what} readable: the bucket "
+            "has "
             f"{' and '.join(blocking)} on, and this tool does not change Block "
             "Public Access on a bucket it did not create, since that would also "
             "give effect to any other public statement in its policy. Turn "
             f"{' and '.join(blocking)} off on {bucket} yourself (the grant this "
-            f"publish adds covers only {clean}/*), {elsewhere}, or publish "
-            f"without --public. {outcome}"
+            f"publish adds covers only {', '.join(r for _s, r in grants)}), "
+            f"{elsewhere}, or {opt_out}. "
+            f"{outcome}"
         )
-    statement = {
-        "Sid": public_read_sid(clean),
-        "Effect": "Allow",
-        "Principal": "*",
-        "Action": "s3:GetObject",
-        "Resource": f"arn:{_partition_for_client(s3)}:s3:::{bucket}/{clean}/*",
-    }
+    partition = _partition_for_client(s3)
+    new_statements = [
+        {
+            "Sid": sid,
+            "Effect": "Allow",
+            "Principal": "*",
+            "Action": "s3:GetObject",
+            "Resource": f"arn:{partition}:s3:::{bucket}/{resource}",
+        }
+        for sid, resource in grants
+    ]
+    new_sids = {st["Sid"] for st in new_statements}
     try:
         try:
             existing = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
@@ -1190,9 +1343,9 @@ def grant_public_read_on_prefix(
         statements = [
             st
             for st in _statement_list(existing)
-            if not (isinstance(st, dict) and st.get("Sid") == statement["Sid"])
+            if not (isinstance(st, dict) and st.get("Sid") in new_sids)
         ]
-        statements.append(statement)
+        statements.extend(new_statements)
         merged = {
             "Version": (existing or {}).get("Version", "2012-10-17"),
             "Statement": statements,
@@ -1201,13 +1354,14 @@ def grant_public_read_on_prefix(
             s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(merged))
     except Exception as exc:
         raise RuntimeError(
-            f"Could not grant public read on s3://{bucket}/{clean}/ through the "
+            f"Could not grant public read on s3://{bucket}/{what} through the "
             f"bucket policy: {exc}. {outcome}"
         ) from exc
-    cons.log(
-        f"[green]✓[/green] public read granted on s3://{bucket}/{clean}/* "
-        f"(statement {statement['Sid']})"
-    )
+    for statement, (_sid, resource) in zip(new_statements, grants):
+        console.log(
+            f"[green]✓[/green] public read granted on s3://{bucket}/{resource} "
+            f"(statement {statement['Sid']})"
+        )
 
 
 def apply_public_artifacts_policy(

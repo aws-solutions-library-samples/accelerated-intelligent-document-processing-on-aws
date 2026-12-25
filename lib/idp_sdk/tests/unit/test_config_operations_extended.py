@@ -2076,12 +2076,15 @@ class TestActivate:
         assert _item(aws_credentials, "Config#real").get("IsActive") is not True
 
     @mock_aws
-    def test_the_stack_name_is_exported_for_downstream_bda_lookups(
+    def test_activating_does_not_export_the_stack_name(
         self, aws_credentials, config_env, tmp_path
     ):
-        """`STACK_NAME` is how BDA project naming finds the deployment."""
-        import os
+        """The stack name is passed to the blueprint service, never exported.
 
+        `STACK_NAME` in `os.environ` outlives the call, so a long-lived process
+        serving several stacks carried one stack's name into code working for
+        another. `TestTheStackNameIsPassedNotExported` covers the blueprint paths.
+        """
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
@@ -2092,7 +2095,7 @@ class TestActivate:
 
         operation.activate(config_profile="p")
 
-        assert os.environ["STACK_NAME"] == STACK
+        assert "STACK_NAME" not in os.environ
 
     @mock_aws
     def test_a_manager_failure_is_returned_rather_than_raised(
@@ -2565,10 +2568,10 @@ class TestDelete:
                 return True
 
         class _Service:
-            def __init__(self, arn, region):
+            def __init__(self, arn, region, stack_name=None):
                 calls.append(("service", arn, region))
                 self.blueprint_creator = _Creator()
-                self.blueprint_name_prefix = os.environ.get("STACK_NAME", "")
+                self.blueprint_name_prefix = stack_name
 
             def delete_project(self, arn):
                 calls.append(("delete_project", arn))
@@ -2624,6 +2627,215 @@ class TestDelete:
 
         with pytest.raises(IDPResourceNotFoundError, match="no such profile"):
             _client(aws_credentials).config.delete(config_profile="ghost")
+
+
+@pytest.mark.unit
+@pytest.mark.config
+class TestTheStackNameIsPassedNotExported:
+    """Two stacks in one process do not cross.
+
+    `activate`, `sync_bda` and `delete` used to set `STACK_NAME` in `os.environ`
+    for the blueprint service to read, and the variable stayed set after the call.
+    A process that is itself a stack's (a Lambda, with its own `STACK_NAME`) or
+    that serves several stacks then named the last stack the SDK touched in
+    everything that read it afterwards: project names, the blueprint-name prefix
+    the profile delete and the orphan cleanup use to decide which blueprints
+    this stack created. Each test starts with the host's own `STACK_NAME` set
+    to another stack and checks that the call used its own stack's name and left
+    the host's in place.
+    """
+
+    HOST = "host-stack"
+
+    @staticmethod
+    def _bda_profile(region, tmp_path, name=STACK):
+        _create_stack(region, name=name)
+        operation = IDPClient(stack_name=name, region=region).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / f"{name}.yaml", classes=[], use_aws_blueprints=True
+            ),
+            config_profile="bda",
+            validate=False,
+        )
+        return operation
+
+    @mock_aws
+    def test_activate(self, aws_credentials, config_env, tmp_path, monkeypatch):
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        operation = self._bda_profile(aws_credentials, tmp_path)
+        service = _bda_service([{"status": "success", "class": "Invoice"}])
+
+        with patch(
+            "idp_common.blueprints.service.BlueprintService", return_value=service
+        ) as constructor:
+            operation.activate(config_profile="bda")
+
+        assert constructor.call_args.kwargs["stack_name"] == STACK
+        assert os.environ["STACK_NAME"] == self.HOST
+
+    @mock_aws
+    def test_sync_bda(self, aws_credentials, config_env, tmp_path, monkeypatch):
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        operation = self._bda_profile(aws_credentials, tmp_path)
+        service = _bda_service(_real_sync_entries("Invoice"))
+
+        with patch(
+            "idp_common.blueprints.service.BlueprintService", return_value=service
+        ) as constructor:
+            operation.sync_bda(config_profile="bda")
+
+        assert constructor.call_args.kwargs["stack_name"] == STACK
+        assert os.environ["STACK_NAME"] == self.HOST
+
+    @mock_aws
+    def test_delete_on_two_stacks(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        """One process deletes a profile on each of two stacks: each delete
+        recognises its own stack's blueprints, and the host's name survives."""
+        from idp_common.blueprints import profile_delete
+        from idp_common.blueprints.service import BlueprintService
+
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        prefixes: list = []
+
+        def _service(arn, region, stack_name=None):
+            # The real constructor, with the AWS clients it builds doubled, so
+            # what is asserted is the prefix BlueprintService itself derives.
+            module = "idp_common.blueprints.service"
+            with (
+                patch(f"{module}.BDABlueprintCreator"),
+                patch(f"{module}.ConfigurationManager"),
+            ):
+                service = BlueprintService(
+                    dataAutomationProjectArn=arn,
+                    region=region,
+                    stack_name=stack_name,
+                )
+            prefixes.append(service.blueprint_name_prefix)
+            service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+            service.delete_project = lambda project_arn: True
+            return service
+
+        monkeypatch.setattr(profile_delete, "_service_for", _service)
+        project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p"
+        for name in ("stack-one", "stack-two"):
+            operation = self._bda_profile(aws_credentials, tmp_path, name=name)
+            table = boto3.resource("dynamodb", region_name=aws_credentials).Table(
+                os.environ["CONFIGURATION_TABLE_NAME"]
+            )
+            table.put_item(
+                Item={"Configuration": "BdaProject#bda", "ProjectArn": project}
+            )
+            table.update_item(
+                Key={"Configuration": "Config#bda"},
+                UpdateExpression="SET BdaProjectArn = :a",
+                ExpressionAttributeValues={":a": project},
+            )
+
+            result = operation.delete(config_profile="bda")
+
+            assert result.success is True, result.error
+            assert result.project_deleted is True
+            assert prefixes[-1] == name
+            assert os.environ["STACK_NAME"] == self.HOST
+
+        # The host's own service, built after both calls, still names the host.
+        with (
+            patch("idp_common.blueprints.service.BDABlueprintCreator"),
+            patch("idp_common.blueprints.service.ConfigurationManager"),
+        ):
+            assert BlueprintService().blueprint_name_prefix == self.HOST
+
+
+@pytest.mark.unit
+@pytest.mark.config
+class TestDeleteRefusesAMappedProfile:
+    """`idp-cli config-delete` refuses what the web UI refuses.
+
+    A configuration prefix mapping or an attribute mapping that names the profile
+    would resolve to nothing once it is gone, so every document routed by it
+    would process under the default configuration. The refusal lives in
+    `idp_common.blueprints.profile_delete`, which both run, so the message is the
+    web UI's word for word.
+    """
+
+    @mock_aws
+    def test_a_prefix_mapping_refuses_the_delete(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="routed",
+            validate=False,
+        )
+        PrefixMappingStore(_table(aws_credentials)).put("acme/", "routed")
+
+        result = operation.delete(config_profile="routed")
+
+        assert result.success is False
+        assert result.error == (
+            "Cannot delete profile 'routed': it is assigned by 1 configuration "
+            "mapping(s) (acme/). Delete or repoint them first on the Prefix "
+            "Mappings page, which lists both kinds."
+        )
+        assert _item(aws_credentials, "Config#routed") is not None
+
+    @mock_aws
+    def test_an_attribute_mapping_refuses_the_delete(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.attribute_mappings import AttributeMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="claims",
+            validate=False,
+        )
+        AttributeMappingStore(_table(aws_credentials)).put(
+            "document_type", "bordereau", "claims"
+        )
+
+        result = operation.delete(config_profile="claims")
+
+        assert result.success is False
+        assert result.error is not None
+        assert "attribute 'document_type'" in result.error
+        # Named by key only: the mapped value is document data.
+        assert "bordereau" not in result.error
+        assert _item(aws_credentials, "Config#claims") is not None
+
+    @mock_aws
+    def test_unreadable_mappings_refuse_the_delete(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="unsure",
+            validate=False,
+        )
+
+        def _unreadable(self, *, consistent=True):
+            raise RuntimeError("throttled")
+
+        monkeypatch.setattr(PrefixMappingStore, "list", _unreadable)
+
+        result = operation.delete(config_profile="unsure")
+
+        assert result.success is False
+        assert result.error is not None and "Could not confirm" in result.error
+        assert _item(aws_credentials, "Config#unsure") is not None
 
 
 # --------------------------------------------------------------------------

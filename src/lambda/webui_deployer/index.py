@@ -27,9 +27,10 @@ Properties:
 Create and Update, in this order:
 
 1. Every file of the bundle is uploaded with its content type and cache class:
-   ``public, max-age=31536000, immutable`` for the hashed files under ``assets/``,
+   ``public, max-age=31536000, immutable`` for the hashed files under ``assets/``
+   and the Monaco editor's files under ``monaco/<version>/``,
    ``no-cache`` for everything else (``index.html``, the PWA ``manifest.json``,
-   ``webui-manifest.json``, favicons, ``robots.txt``). Hashed assets go first and
+   ``webui-manifest.json``, favicons, ``robots.txt``). Immutable files go first and
    ``index.html`` last, so the live ``index.html`` never names a file that is not
    there yet. ``runtime-config.json`` is written just before ``index.html``.
 2. ``.idp-webui-manifest.json`` records this deployment's file list (``current``)
@@ -141,6 +142,14 @@ CACHE_NO_CACHE = "no-cache"
 CACHE_CLASSES = {"immutable": CACHE_IMMUTABLE, "no-cache": CACHE_NO_CACHE}
 #: A hashed Vite asset: ``assets/<name>-<8 base64url characters>.<extension>``.
 HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+#: A file of the Monaco editor the UI build copies in under its npm version:
+#: ``monaco/<x.y.z>/...``. A published npm version never changes its contents and
+#: another version is another path, so these never change in place either. The
+#: build also puts the package's own LICENSE and ThirdPartyNotices.txt there; a
+#: change to what it copies into that directory needs a new editor version.
+VERSIONED_EDITOR_ASSET = re.compile(
+    r"^monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*$"
+)
 #: A digest as the publisher writes it: lowercase SHA-256 hex.
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
@@ -149,7 +158,7 @@ BUNDLE_SCHEMA = 1
 RUNTIME_CONFIG_SCHEMA = 1
 
 #: Limits on the bundle, far above today's (about 29 MB in about 160 files, most of
-#: them the Monaco editor under monaco/vs/).
+#: them the Monaco editor under monaco/<version>/).
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
 MAX_FILES = 5000
@@ -281,10 +290,13 @@ def cache_control(path: str, cache_class: Any) -> str:
     """The ``Cache-Control`` a file is written with.
 
     The bundle manifest's class is applied only where it is safe: nothing outside
-    the hashed files under ``assets/`` is ever immutable, whatever the manifest says,
-    because an immutable ``index.html`` would pin a browser to one release.
+    the hashed files under ``assets/`` and the versioned editor files under
+    ``monaco/<version>/`` is ever immutable, whatever the manifest says, because an
+    immutable ``index.html`` would pin a browser to one release.
     """
-    if cache_class == "immutable" and HASHED_ASSET.match(path):
+    if cache_class == "immutable" and (
+        HASHED_ASSET.match(path) or VERSIONED_EDITOR_ASSET.match(path)
+    ):
         return CACHE_IMMUTABLE
     return CACHE_NO_CACHE
 
