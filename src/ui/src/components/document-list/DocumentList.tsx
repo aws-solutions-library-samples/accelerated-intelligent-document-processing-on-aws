@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useState, useMemo } from 'react';
 import { Alert, Button, Table, Pagination, TextFilter, Box, Link, SpaceBetween } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { fetchSharedAuthSession } from '../../api/auth-session';
@@ -402,7 +402,7 @@ const DocumentList = (): React.JSX.Element => {
   // prettier-ignore
   const {
     items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps,
-  } = useCollection(filteredDocumentList, {
+  } = useLocaleCollection(filteredDocumentList, {
     filtering: {
       empty: emptyState,
       noMatch: <TableNoMatchState onClearFilter={() => actions.setFiltering('')} />,

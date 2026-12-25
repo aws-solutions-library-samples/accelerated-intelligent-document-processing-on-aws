@@ -25,7 +25,7 @@ import {
   Tabs,
   TextFilter,
 } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { generateClient } from '../../api/client-shim';
@@ -974,7 +974,7 @@ const McpConfigurationLayout = (): React.JSX.Element => {
     filterProps,
     paginationProps,
     filteredItemsCount,
-  } = useCollection(items, {
+  } = useLocaleCollection(items, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit">

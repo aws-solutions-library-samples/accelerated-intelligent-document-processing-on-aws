@@ -14,7 +14,8 @@ import {
   CollectionPreferences,
 } from '@cloudscape-design/components';
 import type { IconProps } from '@cloudscape-design/components';
-import { useCollection, type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import { type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
@@ -567,7 +568,7 @@ const TestResultsList = ({
     [testRuns, statusLabel, intl.locale],
   );
 
-  const list = useCollection(testRuns, {
+  const list = useLocaleCollection(testRuns, {
     propertyFiltering: {
       filteringProperties,
       defaultQuery: parseRunFilter(urlFilter) ?? EMPTY_RUN_FILTER,
@@ -590,7 +591,7 @@ const TestResultsList = ({
     const loaded = new Map(testRuns.map((run) => [run.testRunId, run]));
     return selectedItems.map((item) => loaded.get(item.testRunId) ?? item);
   }, [testRuns, selectedItems]);
-  const selectedOnly = useCollection(selectedRuns, {
+  const selectedOnly = useLocaleCollection(selectedRuns, {
     pagination: { pageSize },
     sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
   });
@@ -972,7 +973,9 @@ const TestResultsList = ({
             header: intl.formatMessage(column('status')),
             cell: getStatusCell,
             sortingField: 'status',
-            // By the status as the column shows it, in the UI's language, not by the stored code.
+            // By the status label in the UI's language, not by the stored code. That label is what the
+            // column shows once a run has finished; a running run sorts by its status label too, not by
+            // the live progress text it shows meanwhile, which changes on every poll.
             sortingComparator: compareByShownText(
               (item: TestRunItem) => statusLabel(item.status),
               intl.locale,

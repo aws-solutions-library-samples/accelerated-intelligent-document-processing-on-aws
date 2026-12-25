@@ -35,6 +35,7 @@ import { generateClient } from '../../api/client-shim';
 
 import { uploadDiscoveryDocument, listDiscoveryJobs, deleteDiscoveryJob, autoDetectSections } from '../../graphql/generated';
 import { parseMultiInstanceHint } from './multiInstanceHint';
+import { sortJobs } from './sortJobs';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { isReplaceOnActive, REPLACE_ON_ACTIVE_MESSAGE } from './replaceGuard';
@@ -692,25 +693,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     return stripped || fileName;
   };
 
-  // Sort jobs by the selected column
-  const sortedJobs = [...discoveryJobs].sort((a, b) => {
-    const field = sortingColumn.sortingField as keyof DiscoveryJob;
-    const valA = a[field];
-    const valB = b[field];
-
-    // Handle date fields
-    if (field === 'createdAt' || field === 'updatedAt') {
-      const dateA = valA ? new Date(valA as string).getTime() : 0;
-      const dateB = valB ? new Date(valB as string).getTime() : 0;
-      return sortingDescending ? dateB - dateA : dateA - dateB;
-    }
-
-    // Handle string fields
-    const strA = (valA as string) || '';
-    const strB = (valB as string) || '';
-    const cmp = strA.localeCompare(strB);
-    return sortingDescending ? -cmp : cmp;
-  });
+  // Sort jobs by the selected column, text in the UI's language
+  const sortedJobs = sortJobs(discoveryJobs, sortingColumn.sortingField, sortingDescending, intl.locale);
 
   // Compute time range cutoff
   const timeRangeCutoff = selectedTimeRange.value === 'all'
