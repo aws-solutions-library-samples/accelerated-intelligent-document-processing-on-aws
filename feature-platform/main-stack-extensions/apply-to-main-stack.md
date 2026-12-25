@@ -113,9 +113,9 @@ and `END` marker comments, so the block can be lifted back out. The Query and
 Mutation fields are not in that block: they are inlined into the main
 `type Query` and `type Mutation` declarations, under the
 `Feature Platform (optional) — queries` and `— mutations` markers, because an
-`extend type` block in the same file was rejected when the schema was still
-served by AppSync. There is no separate copy of these definitions; change them
-in the schema of record.
+`extend type` block in the same file was rejected by the service that used to
+serve it (AppSync, which has since been removed). There is no separate copy of
+these definitions; change them in the schema of record.
 
 Nothing serves this schema at runtime any more; it is the source of truth for
 two build-time gates. `scripts/sdlc/scan_api_rbac.py` derives each field's
