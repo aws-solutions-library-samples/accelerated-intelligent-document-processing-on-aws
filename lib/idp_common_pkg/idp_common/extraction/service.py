@@ -1382,7 +1382,9 @@ class ExtractionService:
         """``extraction.agentic.single_agent_token_limit``, clamped to the model (#2873).
 
         0 means off. A positive limit is lowered to the page-text room the
-        extraction model's context window leaves (the shard budget's derivation,
+        extraction model's context window leaves, and never above the window less
+        the prompt and the page images at their real cost (the shard budget's
+        derivation,
         ignoring any ``shard_token_budget`` override, which bounds a SHARD and is
         not a statement about what one agent can read), so a configured 150,000
         on a 200K-context model does not send one agent more than it can read.
@@ -1393,11 +1395,15 @@ class ExtractionService:
             return 0
         try:
             plan = self._get_sizing_plan()
-            room = (
+            room = min(
                 int(plan.max_input_tokens * (1.0 - plan.context_buffer))
                 - plan.output_reserve_tokens
                 - plan.image_reserve_tokens
-                - plan.prompt_overhead_tokens
+                - plan.prompt_overhead_tokens,
+                # The window itself, less the images at their real cost.
+                plan.max_input_tokens
+                - plan.image_window_tokens
+                - plan.prompt_overhead_tokens,
             )
         except Exception as e:  # noqa: BLE001 - sizing must never break extraction
             logger.warning(
@@ -8547,10 +8553,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
           :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
         - input: this call's preflight estimate. Its image tokens are included
           only when the model's image rule tracks reported usage
-          (``image_token_estimate_is_exact``: Claude, Nova 2 and OpenAI); for
-          Nova 1 the image figure is an upper bound and for an unknown model the
-          legacy (width x height)/750, so there only the text tokens are written,
-          a lower bound.
+          (``image_token_estimate_is_exact``: Claude, Nova 2, and the OpenAI
+          models with a documented rule); for Nova 1 the image figure is an upper
+          bound, for any other OpenAI model the largest OpenAI rule's figure, and
+          for an unknown model the legacy (width x height)/750, so there only the
+          text tokens are written, a lower bound.
         """
         from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
 

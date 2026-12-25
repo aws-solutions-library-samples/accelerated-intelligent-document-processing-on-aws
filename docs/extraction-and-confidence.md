@@ -610,9 +610,9 @@ extraction:
 > this value's spelling first. The environment variable `EXTRACTION_RUNTIME` is
 > read the same way when the config key is unset.
 
-- **Model-aware auto-sizing (default).** `shard_token_budget: 0` means the per-shard OCR-token budget is derived from the extraction model's context window minus `context_buffer`, minus an output reserve and an image reserve, **minus the estimated prompt overhead** for the class (system prompt, the task prompt with the schema rendered in, few-shot text, the tool schema and the Advanced-path restatement; the other agent tool specs are not counted; #775) — a 1M-context model (`:1m`) shards much larger than a 200K one, automatically, and a prompt-heavy class shards smaller instead of failing at the window. The confidence list-batch size is also derived, but from the **confidence** model's *output* cap, the row's width in confidence leaves, the geometry mode and the other fields every batch repeats — **not** from `context_buffer`, which governs only the input-window budgets. The derived sizes, including `prompt_overhead_tokens`, are logged and shown in the **Processing Report**. Non-zero values pin an explicit override.
+- **Model-aware auto-sizing (default).** `shard_token_budget: 0` means the per-shard OCR-token budget is derived from the extraction model's context window minus `context_buffer`, minus an output reserve and a flat image reserve of 1,600 tokens per page image one agent may attach, **minus the estimated prompt overhead** for the class (system prompt, the task prompt with the schema rendered in, few-shot text, the tool schema and the Advanced-path restatement; the other agent tool specs are not counted; #775) — a 1M-context model (`:1m`) shards much larger than a 200K one, automatically, and a prompt-heavy class shards smaller instead of failing at the window. The confidence list-batch size is also derived, but from the **confidence** model's *output* cap, the row's width in confidence leaves, the geometry mode and the other fields every batch repeats — **not** from `context_buffer`, which governs only the input-window budgets. The budget is also held under the model's whole input window less the prompt overhead and the page images priced by the model family's own rule (the table under the Simple-mode pre-flight estimate below), logged as `image_window_tokens` (it is in the section's `sizing_plan` metadata, not in the Processing Report panel). At the default `context_buffer` that cap changes nothing for a model the solution lists, whose larger output reserve already leaves the room: a Claude Sonnet 5 section read by one agent with 20 attached pages measured at most 110,296 prompt tokens, 55% of its window. It lowers the budget for a model the solution does not list, such as an application inference profile ARN, which is sized with small fallback limits. The derived sizes, including `prompt_overhead_tokens`, are logged and shown in the **Processing Report**. Non-zero values pin an explicit override.
 - **`max_pages_per_shard` is the timeout lever.** It stays a small fixed default (5) rather than model-derived: the 900s Lambda limit is about *sequential agent turns per shard* (wall-clock), not context tokens, so a roomy token budget must not collapse a large doc back into one giant shard. Fewer pages/shard ⇒ fewer turns ⇒ each shard Lambda finishes well under 900s.
-- **`single_agent_token_limit` keeps a short section whole (default `12000`).** Sharding gives each agent its own pages only, so a value that depends on two parts of a section, such as a total governed by a rule stated on another page, has no agent that can work it out. With a limit set, a section whose whole OCR text is estimated at no more than that many tokens goes to one agent, within the two page rules below; a longer section is sharded as before. The limit is lowered to the room the extraction model's context window leaves for page text after the output and image reserves (the derivation the shard budget uses), so on a 200K-context model such as Claude Sonnet 5 it is a few tens of thousands of tokens at most, while a 1M-context model such as Claude Sonnet 5.5 can take the 150,000 used in the ExtractBench Pro prototype. `0` shards every section as before.
+- **`single_agent_token_limit` keeps a short section whole (default `12000`).** Sharding gives each agent its own pages only, so a value that depends on two parts of a section, such as a total governed by a rule stated on another page, has no agent that can work it out. With a limit set, a section whose whole OCR text is estimated at no more than that many tokens goes to one agent, within the two page rules below; a longer section is sharded as before. The limit is lowered to the room the extraction model's context window leaves for page text after the output and image reserves, and never above the window less the prompt and the page images at their real cost (the derivation the shard budget uses), so on a 200K-context model such as Claude Sonnet 5 it is a few tens of thousands of tokens at most, while a 1M-context model such as Claude Sonnet 5.5 can take the 150,000 used in the ExtractBench Pro prototype. `0` shards every section as before.
 
   **What the default rests on.** Measured on the 26-document ExtractBench Pro stratified sample with confidence on, two runs per arm (#2873). Cell accuracy is the share of the evaluator's compared values that match.
 
@@ -2856,12 +2856,14 @@ marked not measured use the provider's rule unchecked:
 | Amazon Nova Lite and Pro (Nova 1) | 2,610 (reported 1,611) | the largest figure measured for any image size |
 | OpenAI GPT-5.5, GPT-5.6 and GPT-6 Astra | 9,984 (reported 9,984 on GPT-6 Astra; GPT-5.5 and GPT-5.6 not measured) | 32 px patches times 1.2, at the size sent |
 | OpenAI GPT-5.4 | 2,890 (not measured) | 32 px patches times 1.2, after resizing to 2,048 px and 2,500 patches |
+| any other OpenAI model | 9,984 (an estimate, never metered) | the largest OpenAI rule above |
 | any other model, such as xAI Grok | 11,220 | width x height / 750 |
 
-Two of those figures are deliberately high. The Nova 1 figure is an upper bound,
+Three of those figures are deliberately high. The Nova 1 figure is an upper bound,
 because those models resize each image to one of a fixed set of shapes and the count
-does not follow from its size, and the last row is a conservative fallback for a model
-that documents no rule.
+does not follow from its size; the OpenAI figure for a model no rule names is the
+largest OpenAI rule; and the last row is a conservative fallback for a model that
+documents no rule.
 
 Bedrock also refuses a request whose total **size** is too large, with the same
 *Input is too long* wording and whatever its token count. The accelerator therefore
@@ -3379,8 +3381,10 @@ call, and its invocation log recorded 0 input and 0 output tokens; the solution'
 token metrics receive nothing for it either. The solution therefore meters the call
 with estimates: the characters received at 3 per token (Nova 2 Lite's measured ratio on
 these replies), and the prompt's text tokens plus its page images priced as described
-under the pre-flight estimate above. For Amazon Nova 1 models and for a model whose
-image token rule is not documented, the images are left out, so the input figure is a
+under the pre-flight estimate above. For Amazon Nova 1 models, for an OpenAI model other than GPT-5.4,
+GPT-5.5, GPT-5.6 and GPT-6 Astra (whose images are estimated by the largest OpenAI rule,
+9,984 for the page above, because no rule names it), and for a model whose image token
+rule is not documented, the images are left out, so the input figure is a
 lower bound. Whether Bedrock bills the tokens generated before the stop could not be
 measured from the account.
 
