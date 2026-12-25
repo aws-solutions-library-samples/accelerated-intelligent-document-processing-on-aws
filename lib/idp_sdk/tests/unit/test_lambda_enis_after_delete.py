@@ -610,3 +610,22 @@ def test_the_harness_copy_of_the_sweep_selects_and_waits_the_same_way(monkeypatc
     )
     assert module.DEFAULT_ENI_WAIT_SECONDS == lambda_enis.DEFAULT_WAIT_SECONDS
     assert module.ENI_POLL_SECONDS == lambda_enis.POLL_SECONDS
+
+
+def test_what_the_cleanup_must_tell_the_user_reaches_the_result(monkeypatch):
+    """A waited delete hands the cleanup's notes (the API Gateway logging role
+    kept because the Region's setting names it, #3135) to ``result["warnings"]``,
+    which ``idp-cli delete`` prints, and once only."""
+    ec2 = _world()
+    deployer, _events, _clock = _deployer(
+        monkeypatch, "DELETE_COMPLETE", ec2, in_vpc=False
+    )
+    note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+    monkeypatch.setattr(
+        deployer,
+        "_cleanup_additional_resources",
+        lambda sid: deployer.__dict__.setdefault("_delete_notes", []).append(note),
+    )
+    result = deployer.delete_stack("S1", wait=True)
+    assert result.get("warnings") == [note]
+    assert "_delete_notes" not in deployer.__dict__

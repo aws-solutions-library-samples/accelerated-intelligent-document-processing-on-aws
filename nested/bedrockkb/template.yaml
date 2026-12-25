@@ -860,7 +860,9 @@ Resources:
       # role). It calls no OpenSearch Serverless control-plane API, so it holds none:
       # with aoss:CreateAccessPolicy it could add a data access policy admitting any
       # principal to the collection. The name stays Part2, the inline policy
-      # earlier releases deployed, so an update edits it in place.
+      # earlier releases deployed, so an update edits it in place. The grant names
+      # this stack's collection only, as KnowledgeBaseServiceRole's does: the ARN
+      # comes from the collection itself, so it carries the partition.
       - PolicyName: AOSSPermissionsPart2 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
         PolicyDocument:
           Version: '2012-10-17'
@@ -868,8 +870,7 @@ Resources:
           - Effect: Allow
             Action:
             - aoss:APIAccessAll
-            Resource:
-              Fn::Sub: arn:${AWS::Partition}:aoss:${AWS::Region}:${AWS::AccountId}:collection/*
+            Resource: !GetAtt OSSCollection.Arn
 
   CreateOSSIndexLambdaFunction:
     Type: AWS::Serverless::Function
