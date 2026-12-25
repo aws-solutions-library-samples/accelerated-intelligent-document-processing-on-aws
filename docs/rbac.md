@@ -326,8 +326,12 @@ For a caller without Test Studio:
   the MCP `get_results` tool,
   and the three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
   any Input, Output or Evaluation Baseline object the document owns, which includes
-  its evaluation report and its staged ground truth. An object under a run's folder
-  whose document row is gone is refused on its key. `getDocument`,
+  its evaluation report and its staged ground truth. The three object-read operations
+  also refuse an object in those buckets that no tracked document owns, wherever it
+  is stored, so an object under a run's folder whose document row is gone and a
+  missing object anywhere else get the same 403; the one store they serve outside a
+  document is a workflow case's review result under the Output bucket's `cases/`
+  folder, which a Reviewer reads. `getDocument`,
   `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
   `listDocumentHistory`, a document chat turn, `revealProtectedValues`,
   `protectReviewEdits`, the Error Analyzer agent's document tools and the Analytics
@@ -1374,7 +1378,7 @@ enforcement itself is Layer 2.
 | `listFinetuningJobs`, `getFinetuningJob` | All authenticated — whole-deployment job, model and deployment state, with no per-caller scope (the rows record no owner). The UI surfaces them to Admin and Author only. The projection deliberately carries no dataset location, and `finetuning_jobs_resolver/test_projected_keys.py` pins its key set so that cannot change silently |
 | `validateTestSetForFinetuning`, `listAvailableModels` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, so default-deny refuses them to every caller including Admin |
 | `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one. For a caller without Test Studio, an answer citing a Test Studio run document is withheld (see [Test Studio run documents](#test-studio-run-documents)), and for a caller with a configuration scope, an answer citing a document outside it (see [Scope Enforcement Points](#scope-enforcement-points)) |
-| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, then refuse a turn on a document the caller may not read with the 403 `getDocument` gives (the caller's `allowedConfigVersions`, and a Test Studio run's document for a role without Test Studio; an untracked key gets the same 403), and forward the caller's verified claims, from which the processor enforces the scope again; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
+| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, then refuse a turn on a document the caller may not read with the 403 `getDocument` gives (the caller's `allowedConfigVersions`, and a Test Studio run's document for a role without Test Studio; an untracked key gets the same 403), and forward the caller's verified claims, from which the processor enforces the scope again; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)). A call with one of the processor's `assistant_*` methods that carries a user identity is refused unless the owner registry already records that user as the session's owner, and never creates an owner record; only a call with no identity at all is the processor's own |
 | `onChatDocumentMessageUpdate` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, and the manifest the dispatcher authorizes against carries no subscription fields at all, so default-deny refuses it to every caller including Admin. Its one UI call site is gated off under the `httpapi` transport; replies arrive over the streaming Function URL instead |
 | `listUsers` | **Admin** — it returns every user's email and role. A non-admin reads their own record through `getMyProfile` instead |
 | `getMyProfile` | All authenticated |

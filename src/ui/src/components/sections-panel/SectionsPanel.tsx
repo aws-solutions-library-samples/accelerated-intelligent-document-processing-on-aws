@@ -14,7 +14,7 @@ import {
   Popover,
 } from '@cloudscape-design/components';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
@@ -893,7 +893,7 @@ const SectionsPanel = ({
   // sort: it honours BOTH `sortingField` and `sortingComparator` columns and owns
   // the direction, so every column that declares a sort works. Starts unsorted,
   // so the default view keeps its existing order.
-  const { items: sortedItems, collectionProps } = useCollection(tableItems, { sorting: {} });
+  const { items: sortedItems, collectionProps } = useLocaleCollection(tableItems, { sorting: {} });
   const columnOptions = SECTION_COLUMNS.map((id) => ({ id, label: intl.formatMessage(columnMessages[id]) }));
   const { preferences, setPreferences, visibleColumns } = useColumnPreferences('document-sections-columns', columnOptions);
 

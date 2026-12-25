@@ -2353,7 +2353,7 @@ Resources:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
+    # checkov:skip=CKV_AWS_116: "A synchronous resolver; its asynchronous self-invocation only deletes a deleted run's reporting rows, which idp-cli clean-test-run-reporting removes if that event is lost"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
       PackageType: Image
@@ -2371,8 +2371,8 @@ Resources:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to delete test runs via GraphQL API
-      MemorySize: 512
-      Timeout: 60
+      MemorySize: 1024
+      Timeout: 300
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2382,6 +2382,8 @@ Resources:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
+          # A deleted run's rows are removed from the reporting database too.
+          REPORTING_BUCKET: !Ref ReportingBucketName
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
@@ -2405,6 +2407,38 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !GetAtt DeleteDocumentResolverFunction.Arn
+        # Invoke itself asynchronously to delete a deleted run's reporting rows,
+        # which can outlast the API's read window.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*-DeleteTests*"
+        # A deleted run's reporting rows: list the bucket to find the objects the
+        # writer named for the run's documents, read an object stored under an
+        # earlier release's name to confirm whose rows it holds, and delete them.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/*"
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # reading an object's rows decrypts it, through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:

@@ -249,8 +249,10 @@ The Agent Analysis interface allows you to select from multiple available agents
 - **Code Intelligence Agent**: Code-related assistance and technical documentation (see [code-intelligence.md](code-intelligence.md))
 - **External MCP Agents**: Custom tools and systems integrated via MCP servers
 
-The registered agents are in `lib/idp_common_pkg/idp_common/agents/factory/registry.py`.
-The **Quick Start** agent is registered there too, but it is left out of this list:
+The registered agents are in `lib/idp_common_pkg/idp_common/agents/factory/registry.py`,
+except the External MCP agents, which are read from each stack's secret by
+`lib/idp_common_pkg/idp_common/agents/external_mcp/registration.py`.
+The **Quick Start** agent is registered in `registry.py` too, but it is left out of this list:
 it runs only from its own panel, which offers it to Admins (see
 [Quick Start](quick-start.md)), and `submitAgentQuery` refuses a query that names it.
 

@@ -78,6 +78,30 @@ def test_the_index_functions_role_holds_only_data_plane_access(resources):
     assert aoss == {"aoss:APIAccessAll"}
 
 
+def test_the_index_functions_data_plane_grant_names_this_stacks_collection(
+    resources,
+):
+    """aoss:APIAccessAll names this stack's collection, not ``collection/*``: the
+    data access policy is then not the only thing keeping the role out of another
+    deployment's collection in the same account and Region."""
+
+    def get_att(resource: Any) -> Any:
+        # !GetAtt A.B and Fn::GetAtt: [A, B] are the same reference.
+        if isinstance(resource, dict) and isinstance(resource.get("Fn::GetAtt"), str):
+            return {"Fn::GetAtt": resource["Fn::GetAtt"].split(".", 1)}
+        return resource
+
+    resources_granted = [
+        get_att(statement["Resource"])
+        for policy in resources["OpenSearchLambdaExecutionRole"]["Properties"][
+            "Policies"
+        ]
+        for statement in policy["PolicyDocument"]["Statement"]
+        if statement["Effect"] == "Allow" and "aoss:APIAccessAll" in statement["Action"]
+    ]
+    assert resources_granted == [{"Fn::GetAtt": ["OSSCollection", "Arn"]}]
+
+
 def test_the_index_resource_keeps_its_properties(resources):
     """Any change to these properties makes an update re-create the index, which
     holds every knowledge-base vector, so the unused policy name stays."""

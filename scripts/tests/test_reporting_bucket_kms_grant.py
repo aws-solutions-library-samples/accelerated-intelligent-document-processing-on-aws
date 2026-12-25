@@ -59,8 +59,12 @@ READ_WRITE = (
     (API_RESOLVERS, "TestResultsResolverFunction"),
 )
 
-# Principals that only read the bucket: kms:Decrypt and nothing else.
-READ_ONLY = ((TEMPLATE, "DocumentSectionsCrawlerRole"),)
+# Principals that only read the bucket: kms:Decrypt and nothing else. Delete
+# Tests reads an object's rows before deleting it, and a delete needs no key.
+READ_ONLY = (
+    (TEMPLATE, "DocumentSectionsCrawlerRole"),
+    (API_RESOLVERS, "DeleteTestsResolverFunction"),
+)
 
 # The grants added for #3091 and #3093 carry exactly these actions and this
 # condition. The data-mart rollup and the MeteringHour migration name the key in
@@ -73,6 +77,7 @@ LEAST_PRIVILEGE = (
     (TEMPLATE, "AgentCoreMCPHandlerFunction"),
     (API_RESOLVERS, "TestResultsResolverFunction"),
     (TEMPLATE, "DocumentSectionsCrawlerRole"),
+    (API_RESOLVERS, "DeleteTestsResolverFunction"),
 )
 
 VIA_S3 = {

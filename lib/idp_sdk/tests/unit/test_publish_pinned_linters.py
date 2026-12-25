@@ -254,7 +254,7 @@ def _unset_python(monkeypatch):
     monkeypatch.delenv("PYTHON")
 
 
-def test_this_interpreter_is_exported_for_makefile_builds(monkeypatch):
+def test_this_interpreter_is_handed_to_makefile_builds(monkeypatch):
     _unset_python(monkeypatch)
     host = _Host()
     host.run = lambda cmd, **kw: _Completed(returncode=0)  # pip is present
@@ -262,7 +262,9 @@ def test_this_interpreter_is_exported_for_makefile_builds(monkeypatch):
 
     pub = _publisher()
     pub._export_build_python()
-    assert os.environ["PYTHON"] == sys.executable
+    assert pub.tool_environment()["PYTHON"] == sys.executable
+    # Handed to the tools the publish runs, not written into this process.
+    assert "PYTHON" not in os.environ
 
 
 def test_an_interpreter_without_pip_is_not_exported(monkeypatch):
@@ -274,6 +276,7 @@ def test_an_interpreter_without_pip_is_not_exported(monkeypatch):
     pub = _publisher()
     pub._export_build_python()
     assert "PYTHON" not in os.environ
+    assert "PYTHON" not in pub.tool_environment()
     assert "has no pip" in _text(pub)
 
 
@@ -282,6 +285,7 @@ def test_a_python_already_in_the_environment_is_respected(monkeypatch):
     pub = _publisher()
     pub._export_build_python()
     assert os.environ["PYTHON"] == "/opt/python3.13/bin/python3"
+    assert pub.tool_environment()["PYTHON"] == "/opt/python3.13/bin/python3"
 
 
 def test_the_export_does_not_outlive_its_test():

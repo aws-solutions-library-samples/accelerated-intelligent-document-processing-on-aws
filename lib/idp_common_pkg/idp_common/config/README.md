@@ -1618,13 +1618,25 @@ classes' Region fallback in `ClassesDiscovery`, `RulesDiscovery` and
 region=…)` binds for the current thread or task, and with the environment outside
 one. A bound empty bucket means "this stack has none" and does not fall through to
 the environment. The SDK's configuration operations bind a scope per call and do
-not write `os.environ`. Two SDK paths outside them still do: the publish sets
-`AWS_DEFAULT_REGION` for the tools it runs, and the agent chat processor
-(`idp_sdk/_core/chat_processor.py`) sets `AWS_REGION`, `CONFIGURATION_TABLE_NAME`
-and its other stack values for the agent tools it starts, so a process chatting
-with two stacks at once is not isolated by this. A scope does not reach boto3's
-own Region resolution, so a client built with no Region inside one uses the
-environment's. The reachable ones pass the Region explicitly:
+not write `os.environ`. Nor does the SDK's agent chat
+(`idp_sdk/_core/chat_processor.py`): it binds its stack's values, the
+configuration ones and the agents' own (`deployment_env.AGENT_VARIABLES`: the
+stack name, tracking and memory tables, lookup function, settings parameter,
+Athena database and output location, and the Bedrock Region), with
+`deployment_env.agent_scope` around the building of each session and around each
+step of a turn's stream, and the agents' tools read them through
+`deployment_env.getenv`. A tool Strands runs on a worker thread inherits the
+binding, because Strands copies the invoking context. Readers that cache per
+process key the cache by the binding (the CloudWatch log-group settings cache,
+the Analytics agent's section-table listing, and the Step Functions and
+CloudWatch metrics client caches, and the External MCP agents, read per stack
+secret), or by Region only (the Bedrock session, which
+holds the most recent Region's and is rebuilt when it changes).
+The publish passes its Region, its mirror settings, `BUILDKIT_IMAGE` and `PYTHON`
+to the tools it runs in a copy of the environment rather than setting them in
+the process. A scope does not reach boto3's own
+Region resolution, so a client built with no Region inside one uses the
+environment's; the agents' clients pass `region_name=deployment_env.bound_region()`. The reachable ones pass the Region explicitly:
 `ConfigurationManager`, `BlueprintService` and the bootstrap's test-set upload in
 `synthesis.packet_io` use `deployment_env.bound_region()` (the binding, or boto3's
 own resolution outside a scope), and `BedrockClient` and the discovery classes

@@ -5,7 +5,7 @@
 // the Inbox (find, pagination, settings). A Reviewer sees their own; an Admin sees
 // every job. Each row's menu cancels a queued or running job, or deletes a finished one.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -390,7 +390,7 @@ const JobsPage = (): React.JSX.Element => {
     }
   }, []);
 
-  const { items, collectionProps, filterProps, filteredItemsCount, paginationProps, actions } = useCollection(jobs ?? [], {
+  const { items, collectionProps, filterProps, filteredItemsCount, paginationProps, actions } = useLocaleCollection(jobs ?? [], {
     filtering: {
       empty: (
         <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyDescription)} />
@@ -450,6 +450,11 @@ const JobsPage = (): React.JSX.Element => {
       header: intl.formatMessage(messages.columnType),
       cell: (j) => jobTypeLabel(j.jobType, intl),
       sortingField: 'jobType',
+      sortingComparator: compareByShownText(
+        (j: BulkReviewJob) => jobTypeLabel(j.jobType, intl),
+        intl.locale,
+        (j) => j.jobType,
+      ),
     },
     {
       id: 'status',

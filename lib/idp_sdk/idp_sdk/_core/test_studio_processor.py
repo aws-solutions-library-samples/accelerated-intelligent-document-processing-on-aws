@@ -419,6 +419,82 @@ class TestStudioProcessor:
         except Exception as e:
             raise IDPProcessingError(f"Failed to compare test runs: {e}") from e
 
+    def delete_deleted_runs_reporting_rows(
+        self,
+        *,
+        since=None,
+        until=None,
+        dry_run: bool = True,
+    ) -> Dict:
+        """Delete the reporting rows of Test Studio runs that no longer exist.
+
+        Deleting a run removes its reporting rows; a run deleted by an earlier
+        release left them. This walks the stack's reporting bucket and deletes
+        the objects whose documents are all under a folder with the run-id shape
+        whose run has no record in the tracking table
+        (``idp_common.reporting.document_objects.delete_deleted_runs_objects``).
+        Runs with the caller's own AWS credentials, which need ``s3:ListBucket``,
+        ``s3:GetObject`` and ``s3:DeleteObject`` on the bucket and
+        ``dynamodb:GetItem`` on the tracking table.
+
+        Args:
+            since: Optional ``datetime.date``; earlier ``date=`` partitions are
+                not listed.
+            until: Optional ``datetime.date``; later partitions are not listed.
+            dry_run: Report what would be deleted without deleting (default).
+
+        Returns:
+            ``CleanupResult.to_dict()`` plus ``dryRun`` and ``reportingBucket``.
+        """
+        from idp_common.reporting.document_objects import (
+            delete_deleted_runs_objects,
+            reporting_s3_client,
+        )
+
+        # The host's Parameter Store contract first, as the other stack-reading
+        # operations do, then the stack's outputs.
+        contract = self.stack_info.contract_values(
+            ["ReportingBucketName"], 1, optional=()
+        )
+        bucket = (contract or {}).get("ReportingBucketName", "")
+        if not bucket:
+            outputs = self.stack_info._get_stack_outputs()
+            bucket = outputs.get("S3ReportingBucketName", "")
+        if not bucket:
+            raise IDPResourceNotFoundError(
+                "The stack has no S3ReportingBucketName output, so its reporting "
+                "bucket cannot be found."
+            )
+        table_name = self.stack_info.get_resources().get("DocumentsTable", "")
+        if not table_name:
+            raise IDPResourceNotFoundError("The stack's tracking table was not found.")
+        region = self.stack_info.region
+        table = boto3.resource("dynamodb", region_name=region).Table(table_name)
+
+        def run_exists(run_id: str) -> bool:
+            # Strongly consistent, so a run created moments ago is seen. A failed
+            # read raises, and nothing is deleted.
+            return "Item" in table.get_item(
+                Key={"PK": f"testrun#{run_id}", "SK": "metadata"},
+                ProjectionExpression="PK",
+                ConsistentRead=True,
+            )
+
+        try:
+            result = delete_deleted_runs_objects(
+                reporting_s3_client(region),
+                bucket,
+                run_exists,
+                since=since,
+                until=until,
+                dry_run=dry_run,
+            )
+        except Exception as e:
+            raise IDPProcessingError(
+                f"Failed to delete the reporting rows of deleted test runs: {e}"
+            ) from e
+        return {**result.to_dict(), "dryRun": dry_run, "reportingBucket": bucket}
+
     def abort_test_runs(self, test_run_ids: List[str]) -> Dict:
         """Abort one or more test runs.
 

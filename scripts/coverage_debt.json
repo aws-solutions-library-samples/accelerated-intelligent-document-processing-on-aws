@@ -77,6 +77,7 @@
         "idp_common/agents/external_mcp/__init__.py": 100.0,
         "idp_common/agents/external_mcp/agent.py": 15.15,
         "idp_common/agents/external_mcp/config.py": 100.0,
+        "idp_common/agents/external_mcp/registration.py": 86.52,
         "idp_common/agents/factory/__init__.py": 100.0,
         "idp_common/agents/factory/agent_factory.py": 45.33,
         "idp_common/agents/factory/registry.py": 36.76,
@@ -335,6 +336,7 @@
         "idp_common/prompt_comments.py": 100.0,
         "idp_common/regional_models.py": 100.0,
         "idp_common/reporting/__init__.py": 100.0,
+        "idp_common/reporting/document_objects.py": 91.21,
         "idp_common/reporting/object_names.py": 100.0,
         "idp_common/reporting/pricing.py": 100.0,
         "idp_common/reporting/save_reporting_data.py": 88.83,
@@ -787,6 +789,7 @@
       "files": {
         "idp_sdk/__init__.py": 100.0,
         "idp_sdk/_core/__init__.py": 100.0,
+        "idp_sdk/_core/apigw_logging_role.py": 100.0,
         "idp_sdk/_core/assessment_analyzer.py": 100.0,
         "idp_sdk/_core/async_utils.py": 100.0,
         "idp_sdk/_core/batch_processor.py": 100.0,

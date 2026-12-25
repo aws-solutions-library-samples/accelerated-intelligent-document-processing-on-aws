@@ -385,22 +385,41 @@ export const formatSize = (size: number | null | undefined, locale: Locale): str
   return `${formatFixed(size / (1024 * 1024), locale, 1)} MB`;
 };
 
+// Comparators for the sortable document columns.
+//
+// Stable on purpose: Cloudscape decides which header carries the sorted chevron by
+// comparing the comparator (or the sorting field) it was handed back with the ones on
+// the current column definitions. The definitions here are written inline in the
+// table, so an inline comparator is a new function on every render — the rows would
+// stay sorted while the chevron fell back to "sortable", i.e. the same complaint this
+// fixes, one click later. So each is module-level, or, for the Document column, made
+// once per page with `useMemo`.
+//
+// Comparators rather than `sortingField` for the same identity reason in reverse:
+// "Extraction labels" and "Review state" are two renderings of `labelSource`, so a
+// shared `sortingField` marks both headers as sorted at once, and neither can order by
+// what its own column shows.
+
 /**
- * Comparators for the sortable document columns.
- *
- * Module-level on purpose: Cloudscape decides which header carries the sorted
- * chevron by comparing the comparator (or the sorting field) it was handed back
- * with the ones on the current column definitions. The definitions here are
- * written inline in the table, so an inline comparator is a new function on
- * every render — the rows would stay sorted while the chevron fell back to
- * "sortable", i.e. the same complaint this fixes, one click later.
- *
- * Comparators rather than `sortingField` for the same identity reason in
- * reverse: "Extraction labels" and "Review state" are two renderings of
- * `labelSource`, so a shared `sortingField` marks both headers as sorted at
- * once, and neither can order by what its own column shows.
+ * Documents by name, collated for the locale `locale()` returns (`intl.locale`) when they are
+ * compared, rather than the browser's language. A getter rather than a value so that one
+ * comparator serves every language: the Document column has no `sortingField`, so the table knows
+ * it is the sorted column only while its comparator is the same function, and the sorting state
+ * keeps the comparator from the click, so a language switch must neither replace it nor leave it
+ * collating for the previous language.
  */
-export const compareByObjectKey = (a: TestSetDocumentItem, b: TestSetDocumentItem): number => a.objectKey.localeCompare(b.objectKey);
+export const compareByObjectKey = (locale: () => string): ((a: TestSetDocumentItem, b: TestSetDocumentItem) => number) => {
+  let collatorLocale = '';
+  let collator = new Intl.Collator('en');
+  return (a, b) => {
+    const wanted = locale();
+    if (wanted !== collatorLocale) {
+      collator = new Intl.Collator(wanted);
+      collatorLocale = wanted;
+    }
+    return collator.compare(a.objectKey, b.objectKey);
+  };
+};
 
 export const compareByLabelSource = (a: TestSetDocumentItem, b: TestSetDocumentItem): number =>
   (a.labelSource ?? '').localeCompare(b.labelSource ?? '');
@@ -431,6 +450,10 @@ const TestSetDetail = (): React.JSX.Element => {
   const appLayoutLabels = useAppLayoutLabels();
   const { settings } = useSettingsContext();
   const { formatDateTime, locale } = useFormatters();
+  // One comparator for the page's life, reading the current language (see compareByObjectKey).
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const byObjectKey = useMemo(() => compareByObjectKey(() => localeRef.current), []);
   const testSetBucket = (settings as Record<string, unknown>).TestSetBucket as string | undefined;
 
   const [documents, setDocuments] = useState<TestSetDocumentItem[]>([]);
@@ -1302,7 +1325,7 @@ const TestSetDetail = (): React.JSX.Element => {
                   cell: (item: TestSetDocumentItem) => (
                     <Link href={testSetAnnotateHref(testSetId ?? '', item.objectKey, 'test-studio')}>{item.objectKey}</Link>
                   ),
-                  sortingComparator: compareByObjectKey,
+                  sortingComparator: byObjectKey,
                 },
                 {
                   id: 'labelSource',

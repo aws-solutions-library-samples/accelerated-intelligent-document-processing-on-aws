@@ -16,6 +16,8 @@ import boto3
 import strands
 from strands import tool
 
+from idp_common import deployment_env
+
 from ...ui_language import language_instruction
 from ..common.config import DEFAULT_AGENT_MODEL_ID
 from ..common.cost_metrics import with_cost_hook
@@ -85,7 +87,9 @@ def create_orchestrator_agent(
 
                     # Create fresh boto3 session for each sub-agent to isolate connection pools
                     # This prevents connection pool conflicts between concurrent sub-agents
-                    sub_session = boto3.Session()
+                    sub_session = boto3.Session(
+                        region_name=deployment_env.bound_region()
+                    )
 
                     # Strip `hooks` and `session_id` — subagents don't
                     # inherit the orchestrator's hooks. The motivating case
@@ -266,7 +270,7 @@ def create_orchestrator_agent(
 
         from ..factory import agent_factory
 
-        info = agent_factory._registry[agent_id]
+        info = agent_factory.agent_info(agent_id)
         agent_name = info["agent_name"]
         agent_description = info["agent_description"]
         sample_queries = info["sample_queries"]

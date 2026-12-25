@@ -823,6 +823,8 @@ def _delete_terraform(
         console.print(f"Deployment: {escape(str(stack_name))}")
         console.print()
         _print_retained(result.retained_resources)
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
     except Exception as e:
         logger.error(f"Error deleting with Terraform: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
@@ -9605,6 +9607,145 @@ def abort_test_run(
         logger.error(f"Error aborting test runs: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
+
+
+def _date_option(value: Optional[str], name: str):
+    """A ``YYYY-MM-DD`` option as a date, or None; exits on a malformed one."""
+    if not value:
+        return None
+    import datetime as _datetime
+
+    try:
+        return _datetime.date.fromisoformat(value)
+    except ValueError:
+        console.print(f"[red]✗ {escape(name)} must be a date in YYYY-MM-DD form[/red]")
+        sys.exit(1)
+
+
+def _print_run_folders(runs) -> None:
+    """List the folders clean-test-run-reporting treats as deleted test runs."""
+    if not runs:
+        return
+    console.print(
+        f"Folders treated as deleted test runs ({len(runs)}), matched by the "
+        "run-id name shape and the absence of a run record:"
+    )
+    for run_id in runs[:50]:
+        console.print(f"  • {escape(str(run_id))}")
+    if len(runs) > 50:
+        console.print(f"  … and {len(runs) - 50} more")
+
+
+@cli.command(name="clean-test-run-reporting")
+@click.option("--stack-name", required=True, help="CloudFormation stack name")
+@click.option("--region", default=None, help="AWS region")
+@click.option(
+    "--since",
+    default=None,
+    help="Only look at reporting partitions on or after this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--until",
+    default=None,
+    help="Only look at reporting partitions on or before this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    help="Delete the objects found. Without it, only report them",
+)
+@click.option(
+    "--force",
+    "-y",
+    is_flag=True,
+    help="Skip confirmation prompt (with --apply)",
+)
+def clean_test_run_reporting(
+    stack_name: str,
+    region: Optional[str],
+    since: Optional[str],
+    until: Optional[str],
+    apply: bool,
+    force: bool,
+):
+    """Remove the reporting rows of Test Studio runs deleted earlier.
+
+    Deleting a test run deletes its rows from the reporting database. A run
+    deleted before that left its rows in place. This finds the reporting objects
+    whose documents all belong to runs that no longer exist, and with --apply
+    deletes them. Other runs' rows and every other document's are left alone.
+    It runs with your own AWS credentials.
+
+    \b
+    Examples:
+      # Report what would be removed
+      idp-cli clean-test-run-reporting --stack-name my-stack
+
+      # Remove them
+      idp-cli clean-test-run-reporting --stack-name my-stack --apply
+    """
+    region = _region_or_exit(region)
+    since_date = _date_option(since, "--since")
+    until_date = _date_option(until, "--until")
+
+    def run_cleanup(dry_run: bool):
+        with console.status("Listing the reporting bucket..."):
+            return client.testing.delete_deleted_runs_reporting_rows(
+                since=since_date, until=until_date, dry_run=dry_run
+            )
+
+    try:
+        from idp_sdk import IDPClient
+
+        client = IDPClient(stack_name=stack_name, region=region)
+        if apply and not force:
+            # Show what would go, and how it was chosen, before asking.
+            preview = run_cleanup(True)
+            _print_run_folders(preview.get("runs") or [])
+            if not preview["deletedCount"]:
+                console.print("Nothing to delete.")
+                sys.exit(0)
+            console.print(
+                f"[yellow]This deletes {escape(str(preview['deletedCount']))} "
+                "reporting object(s). Folders are recognised as test runs by their "
+                "name shape alone, so check that none of those listed is your own "
+                "upload folder.[/yellow]"
+            )
+            if not click.confirm("Do you want to proceed?"):
+                console.print("[yellow]Aborted by user[/yellow]")
+                sys.exit(0)
+        result = run_cleanup(not apply)
+    except Exception as e:
+        logger.error(f"Error cleaning test-run reporting rows: {e}", exc_info=True)
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
+        sys.exit(1)
+
+    verb = "Deleted" if apply else "Would delete"
+    console.print(
+        f"[green]✓ {verb} {escape(str(result['deletedCount']))} reporting object(s) "
+        f"of deleted test runs[/green] (listed {escape(str(result['listedCount']))} in "
+        f"{escape(str(result['reportingBucket']))})"
+    )
+    if result["unverifiedCount"]:
+        console.print(
+            f"[yellow]  {escape(str(result['unverifiedCount']))} object(s) matched a deleted "
+            "run's name but their rows could not be read to confirm it; they were "
+            "left in place.[/yellow]"
+        )
+        if result.get("readerMissing"):
+            install = escape("pip install -e 'lib/idp_common_pkg[reporting]'")
+            console.print(
+                "[yellow]  pyarrow is not installed, so no object's rows could be "
+                f"read. Install it from this checkout with {install} and run the "
+                "command again.[/yellow]"
+            )
+    if not (apply and not force):
+        _print_run_folders(result.get("runs") or [])
+    if not apply and result["deletedCount"]:
+        console.print(
+            "Check that none of those folders is your own upload folder, then run "
+            "again with --apply to delete them."
+        )
 
 
 @cli.command(name="bootstrap")

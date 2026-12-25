@@ -515,8 +515,11 @@ class FeaturePublisher:
         anything is built, so a template the publish could not complete (an image
         ``IDP_SKIP_DOCKERFILE_IMAGES`` leaves out, a bootstrap that would copy none
         of the images, a project outside a checkout) is refused before any upload.
-        The mirror settings are exported either way, so the UI build's ``npm`` uses
-        them as ``idp-cli publish``'s does.
+        The mirror settings are exported to this process's environment either way,
+        so the UI build's ``npm``, which this publisher starts itself, uses the same
+        mirrors as the image build. (``idp-cli publish`` instead hands each tool it
+        starts a copy of the environment carrying them, so a long-lived process that
+        publishes is left as it was.)
         """
         request = dict(image_request or {})
         try:

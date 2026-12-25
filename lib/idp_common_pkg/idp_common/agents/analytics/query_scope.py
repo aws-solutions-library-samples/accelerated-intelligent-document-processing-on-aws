@@ -51,6 +51,9 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from idp_common.config_scope import STRICT_UNSCOPED_DENY, is_pattern
+from idp_common.reporting.document_objects import (
+    TEST_RUN_ID_FOLDER_PATTERN as _TEST_RUN_ID_FOLDER_PATTERN,
+)
 
 from .query_validation import QueryNotAllowedError
 
@@ -263,7 +266,10 @@ def _profile_condition(exp, column: str, scope: Sequence[str]):
 #: has this shape is left out too, whether or not its run still exists. A folder an
 #: upload happens to give the same shape is left out with it, which only withholds.
 #: The batch ids the SDK and CLI generate end in a random suffix and do not match.
-TEST_RUN_ID_FOLDER_PATTERN = "^.+-[0-9]{8}-[0-9]{6}$"
+#: Deleting a run also deletes its reporting objects
+#: (``idp_common.reporting.document_objects``, where the pattern is defined); this
+#: filter stays for rows written before that, and for any deletion that failed.
+TEST_RUN_ID_FOLDER_PATTERN = _TEST_RUN_ID_FOLDER_PATTERN
 
 
 def _test_run_condition(exp, column: str, run_ids: List[str], keys: List[str]):

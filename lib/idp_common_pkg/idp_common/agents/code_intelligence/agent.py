@@ -13,6 +13,8 @@ from mcp.client.streamable_http import streamablehttp_client
 from strands import Agent
 from strands.tools.mcp import MCPClient
 
+from idp_common import deployment_env
+
 from ..common.config import DEFAULT_AGENT_MODEL_ID
 from ..common.cost_metrics import with_cost_hook
 from ..common.strands_bedrock_model import create_strands_bedrock_model
@@ -58,7 +60,7 @@ def create_code_intelligence_agent(
     """
     # Get session if not provided
     if session is None:
-        session = boto3.Session()
+        session = boto3.Session(region_name=deployment_env.bound_region())
 
     logger.info("Creating Code Intelligence Agent with DeepWiki MCP")
 

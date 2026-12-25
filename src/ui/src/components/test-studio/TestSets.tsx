@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { SelectProps } from '@cloudscape-design/components';
 import {
   Container,
@@ -679,7 +679,7 @@ const TestSets = (): React.JSX.Element => {
    * being overridden by it — the headers carried chevrons but no handler, so
    * every click was a no-op.
    */
-  const { items: sortedTestSets, collectionProps } = useCollection(filteredTestSets, {
+  const { items: sortedTestSets, collectionProps } = useLocaleCollection(filteredTestSets, {
     sorting: { defaultState: { sortingColumn: { sortingComparator: compareByCreatedAt }, isDescending: true } },
   });
 

@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
 from idp_common.stepfunctions_history import (
     DEFAULT_CHILD_DEPTH,
     EXECUTION_LEVEL_FAILURE_EVENTS,
@@ -71,7 +72,12 @@ _sf_clients: Dict[Optional[str], Any] = {}
 
 
 def _get_sf_client(region: Optional[str] = None) -> Any:
-    """Return (and lazily create) a per-region Step Functions boto3 client."""
+    """Return (and lazily create) a per-region Step Functions boto3 client.
+
+    With no ``region``, the Region a ``deployment_env`` scope binds, so a process
+    serving several stacks reaches each call's own; outside a scope, boto3's.
+    """
+    region = region or deployment_env.bound_region()
     if region not in _sf_clients:
         _sf_clients[region] = boto3.client("stepfunctions", region_name=region)
     return _sf_clients[region]
