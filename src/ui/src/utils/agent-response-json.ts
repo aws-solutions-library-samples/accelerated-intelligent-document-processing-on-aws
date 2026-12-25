@@ -54,6 +54,7 @@ const isListOfObjects = (value: unknown): boolean => Array.isArray(value) && val
 export const isValidAgentResponse = (candidate: unknown): candidate is Record<string, unknown> => {
   if (!isPlainObject(candidate)) return false;
   const { responseType } = candidate;
+  if (!(RESPONSE_TYPES as readonly unknown[]).includes(responseType)) return false;
   if (responseType === 'text') return typeof candidate.content === 'string';
   if (responseType === 'table') {
     const table = isPlainObject(candidate.tableData) ? candidate.tableData : candidate;

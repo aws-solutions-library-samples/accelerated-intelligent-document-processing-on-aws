@@ -31,6 +31,8 @@ from idp_common.agents.common.response_utils import (
     is_valid_agent_response,
 )
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(
     subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
@@ -70,6 +72,17 @@ def test_the_server_finds_the_tabled_result(case):
 @pytest.mark.parametrize("candidate,valid", VALIDITY)
 def test_the_server_validity_rule_matches_the_table(candidate, valid):
     assert is_valid_agent_response(candidate) is valid
+
+
+MIRROR = REPO_ROOT / "src" / "ui" / "src" / "utils" / "agent-response-json.ts"
+MIRROR_SUITE = FIXTURES.parent / "agent-response-json.test.ts"
+
+
+def test_the_mirror_and_its_suite_still_read_this_table():
+    # Without the mirror, or with a suite that no longer reads the table, this
+    # module would pass while nothing checked the client.
+    assert "findAgentResponseJson" in MIRROR.read_text(encoding="utf-8")
+    assert FIXTURES.name in MIRROR_SUITE.read_text(encoding="utf-8")
 
 
 def test_the_table_covers_the_recorded_reply():
