@@ -18,8 +18,8 @@ entries sorted, fixed timestamps and permissions.
 The build:
 
 * ``npm ci`` with the publisher's environment, so the npm registry mirror
-  (``--npm-registry``, exported as ``npm_config_registry`` by
-  ``Publisher.apply_mirror_settings``) is used.
+  (``--npm-registry``, passed as ``npm_config_registry`` in the environment
+  ``IDPPublisher.tool_environment`` builds) is used.
 * with lint enabled, ``npm run lint`` and ``npm run typecheck``.
 * ``npm run build:checked`` (``src/ui/scripts/build-without-stack-values.mjs``):
   the production build with a recognisable fake value in every ``VITE_*`` variable,

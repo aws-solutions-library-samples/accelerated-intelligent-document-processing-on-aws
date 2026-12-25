@@ -303,8 +303,9 @@ class MirrorSettings:
     def tool_environment(self) -> dict[str, str]:
         """Environment variables that carry the settings into child processes.
 
-        The publisher puts these in its own environment, so every ``npm``, ``pip``,
-        ``uv`` and ``sam`` it starts (including today's layer and SAM builds) uses
+        ``idp-cli publish`` puts these in the environment of every ``npm``, ``pip``,
+        ``uv`` and ``sam`` it starts (``IDPPublisher.tool_environment``), and the
+        extension image publish in its own process environment, so those tools use
         the same mirrors as the image build.
         """
         env: dict[str, str] = {}
@@ -330,8 +331,10 @@ def buildkit_reference(settings: MirrorSettings, lock: Mapping[str, ImageRef]) -
     """The BuildKit image the ``idp-publish`` builder is created from.
 
     The ``--buildkit-image`` setting (or ``BUILDKIT_IMAGE``) when given, else the
-    pin in the lock, in either case after any registry mirror. Both publishers
-    export it as ``BUILDKIT_IMAGE`` before the image build.
+    pin in the lock, in either case after any registry mirror. ``idp-cli publish``
+    hands it to the tools it runs as ``BUILDKIT_IMAGE`` in their environment
+    (``IDPPublisher.tool_environment``); the extension image publish exports it to
+    the process environment (``ExtensionImages.apply_settings``).
     """
     mirrors = settings.registry_mirrors
     if settings.buildkit_image:

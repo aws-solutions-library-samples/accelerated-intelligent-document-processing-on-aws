@@ -22,6 +22,8 @@ pytestmark = pytest.mark.unit
 
 def test_every_listed_cache_exists_and_the_reset_empties_it():
     conftest = importlib.import_module("tests.conftest")
+    # Imported here so the Bedrock session reset is counted whatever ran first.
+    importlib.import_module("idp_common.bedrock.session")
 
     modules = {}
     for module_name, attr in conftest.PER_REGION_CACHES:

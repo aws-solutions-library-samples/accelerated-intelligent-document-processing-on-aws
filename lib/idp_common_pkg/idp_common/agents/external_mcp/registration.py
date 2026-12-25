@@ -89,9 +89,9 @@ def reset_external_mcp_agents() -> None:
 
 def _load(region: str, secret_name: str) -> Dict[str, Dict[str, Any]]:
     """Read ``secret_name`` in ``region`` and build one entry per valid server."""
-    import boto3
-
     try:
+        import boto3
+
         session = boto3.Session(region_name=region)
         response = session.client(
             "secretsmanager", region_name=region
