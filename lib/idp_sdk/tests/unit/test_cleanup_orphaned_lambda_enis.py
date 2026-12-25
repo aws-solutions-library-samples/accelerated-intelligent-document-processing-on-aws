@@ -133,6 +133,8 @@ def _cleanup(cfn, ec2, lam, deleted_names, instances) -> OrphanedResourceCleanup
     c._yes_to_all, c._no_to_all = {}, {}
     c._max_workers = 4
     c._discovery_complete = True
+    c._regions_scanned = {REGION}
+    c._regions_incomplete = {}
     return c
 
 
@@ -496,6 +498,24 @@ def test_called_before_discovery_it_discovers_first(monkeypatch):
     c.cleanup_lambda_enis(dry_run=True)
 
     assert calls == [None]
+
+
+def test_no_interface_is_deleted_in_a_region_whose_stack_listing_failed_part_way():
+    """A partial ListStacks may lack a live stack; nothing of that Region goes."""
+    ec2 = _world()
+    cfn = FakeCfn(TREE, EVENTS)
+    c = _cleanup(cfn, ec2, FakeLambda(), ["IDP-A"], [_instance("IDP-A", "arn:IDP-A")])
+    c._regions_incomplete = {REGION: "Throttling: Rate exceeded"}
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert ec2.deleted == []
+    assert result["deleted"] == []
+    # Refused before any stack is read, so nothing of that Region is read.
+    assert cfn.reads == []
+    [error] = result["errors"]
+    assert "could not all be listed" in error
+    assert error.endswith("eni-nested, eni-prefix, eni-replaced, eni-root")
 
 
 def test_run_cleanup_sweeps_interfaces_when_every_deleted_name_is_live_again(

@@ -13,6 +13,8 @@ Safety features:
 - A live stack of any solution protects the resources named after it
 - Only deletes resources from stacks in DELETE_COMPLETE state
 - Multi-region stack discovery for global resources (CloudFront, IAM)
+- A Region whose stack listing failed part-way may lack a live stack, so
+  nothing whose owner depends on it is deleted (``_discovery_gap``)
 - Confirmation prompts by default (use --yes to skip)
 - Stack ID tracking for audit trail
 """
@@ -27,6 +29,7 @@ import boto3
 import click
 from botocore.config import Config
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 logger = logging.getLogger(__name__)
@@ -320,6 +323,14 @@ class OrphanedResourceCleanup:
         self._stacks_by_region: Dict[str, Dict[str, Dict[str, Any]]] = {}
         # The Regions discovery tried to list, whether or not the listing worked.
         self._regions_scanned: set = set()
+        # Region -> the error that stopped its listing, for every scanned Region
+        # whose ListStacks did not run to the last page. The stacks of the pages
+        # read before the failure are kept, but a live stack on a page that was
+        # never read is missing, so no DELETED verdict that depends on such a
+        # Region is acted on (_discovery_gap).
+        self._regions_incomplete: Dict[str, str] = {}
+        # Discovery has run, not that it succeeded everywhere: see
+        # _regions_incomplete for that.
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
         # _still_present_elsewhere.
@@ -452,8 +463,14 @@ class OrphanedResourceCleanup:
                 # Recorded only once the whole listing has been read: a partial
                 # one could lack the live stack that owns a log group.
                 self._stacks_by_region[region] = regional
+                self._regions_incomplete.pop(region, None)
             except Exception as e:
                 logger.warning(f"Error checking region {region}: {e}")
+                self._regions_incomplete[region] = str(e)
+                console.print(
+                    f"  [red]Could not list every stack in {region}: {escape(str(e))}. Nothing "
+                    "whose ownership depends on that Region will be deleted.[/red]"
+                )
 
         # CRITICAL SAFETY: Remove any stacks from deleted that have an active version
         # This handles the case where active stack is discovered AFTER deleted stack
@@ -511,6 +528,62 @@ class OrphanedResourceCleanup:
                 return ("DELETED", info)
 
         return ("UNKNOWN", None)
+
+    def _discovery_gap(self, stack_name: str, region: Optional[str] = None) -> str:
+        """Why a DELETED verdict for ``stack_name`` must not be acted on, or ``""``.
+
+        A Region whose ListStacks failed part-way keeps the stacks of the pages
+        read before the failure, so a deleted stack can be recorded while the
+        live stack of the same name, on a page never read, is not; the name then
+        reads as DELETED. Every sweep that matches resources to stacks by name
+        asks this before it deletes, disables or edits anything on the strength
+        of a DELETED verdict. ``cleanup_lambda_enis``, which attributes by stack
+        id, checks ``_regions_incomplete`` for its own Region instead.
+
+        ``region`` is the Region of a regional resource (a log group, AppSync
+        API, table or logs resource policy). Its verdict
+        depends on that Region's listing, which must have been read in full,
+        and on the listing of each Region the deleted stack was recorded in.
+        A Region that was not scanned at all counts as not read.
+
+        With ``region`` omitted the resource is global (a CloudFront
+        distribution or response headers policy, an IAM policy, an S3 bucket
+        from the account-wide listing), and any scanned Region whose listing
+        failed refuses it. ``_still_present_elsewhere`` asks every enabled
+        Region for the stack by name, but it is not proof enough on its own:
+        stacks are matched to resources case-insensitively (S3 bucket names are
+        lower case), and a live stack whose name differs from the deleted one
+        only in case, on a page that was never read, does not answer to the
+        deleted stack's name.
+        """
+        if region is not None and region not in self._regions_scanned:
+            return (
+                f"{region} is not among the Regions checked for stacks: include it "
+                "in --check-stack-regions (regions= in the SDK)"
+            )
+        if region is None:
+            failed = set(self._regions_incomplete)
+        else:
+            wanted = stack_name.upper()
+            recorded = {
+                instance["region"]
+                for instance in self._deleted_stack_instances
+                if instance["name"].upper() == wanted
+            } | {
+                info["region"]
+                for name, info in self._deleted_stacks.items()
+                if name.upper() == wanted
+            }
+            failed = {region, *recorded} & set(self._regions_incomplete)
+        if not failed:
+            return ""
+        return (
+            "the stacks in "
+            + ", ".join(sorted(failed))
+            + " could not all be listed, so a live stack that owns it may have "
+            "been missed (re-run once the listing succeeds; an access error needs "
+            "cloudformation:ListStacks there)"
+        )
 
     def _still_present_elsewhere(self, stack_name: str) -> Tuple[str, str]:
         """Whether a DELETED stack's *global* resource must still be left alone.
@@ -977,6 +1050,12 @@ class OrphanedResourceCleanup:
                 state, stack_info = self.get_stack_state(stack_name)
 
                 if state == "DELETED":
+                    gap = self._discovery_gap(stack_name)
+                    if gap:
+                        results["errors"].append(
+                            f"Not deleted {distribution_id} (stack: {stack_name}): {gap}"
+                        )
+                        continue
                     verdict, reason = self._still_present_elsewhere(stack_name)
                     if verdict == "present":
                         results["skipped"].append(
@@ -1139,6 +1218,12 @@ class OrphanedResourceCleanup:
                         results["skipped"].append(
                             f"{log_group_name} (stack: {stack_name} - not verified IDP)"
                         )
+                    elif state == "DELETED" and (
+                        gap := self._discovery_gap(stack_name, self.region)
+                    ):
+                        results["errors"].append(
+                            f"Not deleted {log_group_name} (stack: {stack_name}): {gap}"
+                        )
                     elif state == "DELETED":
                         if dry_run:
                             results["deleted"].append(
@@ -1211,6 +1296,12 @@ class OrphanedResourceCleanup:
                 elif state == "UNKNOWN":
                     results["skipped"].append(
                         f"{api_name} (stack: {stack_name} - not verified IDP)"
+                    )
+                elif state == "DELETED" and (
+                    gap := self._discovery_gap(stack_name, self.region)
+                ):
+                    results["errors"].append(
+                        f"Not deleted {api_name} ({api_id}) (stack: {stack_name}): {gap}"
                     )
                 elif state == "DELETED":
                     if dry_run:
@@ -1290,6 +1381,12 @@ class OrphanedResourceCleanup:
                 state, stack_info = self.get_stack_state(stack_name)
 
                 if state == "DELETED":
+                    gap = self._discovery_gap(stack_name)
+                    if gap:
+                        results["errors"].append(
+                            f"Not deleted {policy_name} (stack: {stack_name}): {gap}"
+                        )
+                        continue
                     verdict, reason = self._still_present_elsewhere(stack_name)
                     if verdict == "present":
                         results["skipped"].append(
@@ -1392,6 +1489,12 @@ class OrphanedResourceCleanup:
                     state, stack_info = self.get_stack_state(stack_name)
 
                     if state == "DELETED":
+                        gap = self._discovery_gap(stack_name)
+                        if gap:
+                            results["errors"].append(
+                                f"Not deleted {policy_name} (stack: {stack_name}): {gap}"
+                            )
+                            continue
                         verdict, reason = self._still_present_elsewhere(stack_name)
                         if verdict == "present":
                             results["skipped"].append(
@@ -1485,6 +1588,17 @@ class OrphanedResourceCleanup:
                                         if state != "DELETED":
                                             new_statements.append(stmt)
                                             continue
+                                        gap = self._discovery_gap(
+                                            stack_name, self.region
+                                        )
+                                        if gap:
+                                            results["errors"].append(
+                                                f"Not removed the {policy_name} entry "
+                                                f"for {log_group_suffix} (stack: "
+                                                f"{stack_name}): {gap}"
+                                            )
+                                            new_statements.append(stmt)
+                                            continue
                             new_statements.append(stmt)
 
                         policy_doc["Statement"] = new_statements
@@ -1546,6 +1660,12 @@ class OrphanedResourceCleanup:
                 state, stack_info = self.get_stack_state(stack_name)
 
                 if state == "DELETED":
+                    gap = self._discovery_gap(stack_name)
+                    if gap:
+                        results["errors"].append(
+                            f"Not deleted {bucket_name} (stack: {stack_name}): {gap}"
+                        )
+                        continue
                     # list_buckets is account-wide, so this sweep sees the buckets
                     # of a same-named stack in every Region.
                     verdict, reason = self._still_present_elsewhere(stack_name)
@@ -1644,6 +1764,12 @@ class OrphanedResourceCleanup:
                     elif state == "ACTIVE":
                         results["skipped"].append(
                             f"{table_name} (stack: {stack_name} - active)"
+                        )
+                    elif state == "DELETED" and (
+                        gap := self._discovery_gap(stack_name, self.region)
+                    ):
+                        results["errors"].append(
+                            f"Not deleted {table_name} (stack: {stack_name}): {gap}"
                         )
                     elif state == "DELETED":
                         deletable_tables.append((table_name, stack_name, stack_info))
@@ -1776,6 +1902,17 @@ class OrphanedResourceCleanup:
                         results["warnings"].append(message)
             if not gone:
                 continue
+            # Attribution is by the deleted stack's id, so only this Region's
+            # listing matters; a partial one is refused all the same, before the
+            # stack reads, which are the calls most likely to be throttled.
+            if region in self._regions_incomplete:
+                results["errors"].append(
+                    f"{len(gone)} available Lambda network interface(s) in {region} "
+                    "whose function no longer exists were not examined: the stacks "
+                    f"in {region} could not all be listed (re-run once the listing "
+                    f"succeeds): {', '.join(sorted(e.get('NetworkInterfaceId') or '' for _, e in gone))}"
+                )
+                continue
 
             # Read the deleted stacks newest first, until every interface whose
             # function is gone is attributed to one of them.
@@ -1867,6 +2004,28 @@ class OrphanedResourceCleanup:
 
         return results
 
+    def _discovery_results(self) -> Dict[str, Dict[str, List[str]]]:
+        """A ``stack_discovery`` result naming each Region whose listing failed.
+
+        Each sweep reports the resources it refused because of such a Region,
+        but a resource whose live stack was on a page never read can also read
+        as UNKNOWN and be skipped without a word, so the Region itself is an
+        error too. Empty when every scanned Region was listed in full.
+        """
+        if not self._regions_incomplete:
+            return {}
+        return {
+            "stack_discovery": {
+                "errors": [
+                    f"Not every CloudFormation stack in {region} could be listed "
+                    f"({error}), so nothing whose owner depends on that Region was "
+                    "deleted; re-run once the listing succeeds (an access error "
+                    "needs cloudformation:ListStacks in that Region)"
+                    for region, error in sorted(self._regions_incomplete.items())
+                ]
+            }
+        }
+
     def run_cleanup(
         self,
         dry_run: bool = False,
@@ -1901,6 +2060,15 @@ class OrphanedResourceCleanup:
 
         if not self._deleted_stacks:
             if not self._deleted_stack_instances:
+                if self._regions_incomplete:
+                    console.print(
+                        "[yellow]No deleted IDP stacks found in the stacks that "
+                        "could be listed.[/yellow]"
+                    )
+                    # Nothing was found to clean, so this is not an error, but a
+                    # caller must still be able to tell it from a clean account.
+                    discovery = self._discovery_results()["stack_discovery"]
+                    return {"stack_discovery": {"warnings": discovery["errors"]}}
                 console.print(
                     "[green]No deleted IDP stacks found - nothing to clean up![/green]"
                 )
@@ -1915,9 +2083,10 @@ class OrphanedResourceCleanup:
                 console.print(f"  - {instance['name']} ({instance['region']})")
             console.print()
             return {
+                **self._discovery_results(),
                 "lambda_network_interfaces": self.cleanup_lambda_enis(
                     dry_run, auto_approve
-                )
+                ),
             }
 
         console.print("[bold]Deleted IDP stacks found:[/bold]")
@@ -1926,6 +2095,7 @@ class OrphanedResourceCleanup:
         console.print()
 
         results = {
+            **self._discovery_results(),
             "cloudfront_distributions": self.cleanup_cloudfront_distributions(
                 dry_run, auto_approve
             ),
