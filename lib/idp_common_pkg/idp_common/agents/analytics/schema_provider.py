@@ -23,7 +23,6 @@ from idp_common.config.schema_constants import (
 )
 from idp_common.reporting.object_names import (
     SECTION_TABLE_PREFIX,
-    legacy_section_table_name,
     resolve_section_table_name,
 )
 from idp_common.reporting.schema_columns import iter_schema_columns
@@ -1083,18 +1082,6 @@ ORDER BY "timestamp" DESC
                 error_message=f"Unexpected error loading configuration: {error_message}",
                 troubleshooting="Check logs for detailed error information and verify your deployment configuration.",
             )
-
-
-def _get_table_suffix(class_name: str) -> str:
-    """The suffix of a class's default section table name.
-
-    Nothing in this module calls it any more; it is kept for code outside this
-    repository that imported it. This is the reporting writer's default name
-    for the class, after
-    ``document_sections_``. A class whose default name another class holds
-    uses a suffixed name instead; ``_section_tables`` resolves that.
-    """
-    return legacy_section_table_name(class_name)[len(SECTION_TABLE_PREFIX) :]
 
 
 def _walk_properties_for_columns(

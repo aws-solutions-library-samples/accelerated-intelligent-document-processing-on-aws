@@ -506,14 +506,15 @@ data are bounded in code rather than by the prompt:
   Configuration Profile, and lists its document classes, their
   `document_sections_*` tables and the attribute names and descriptions behind each
   column. That description is schema metadata, not document data: the rows a query
-  returns are still limited by `query_scope`. A class's table name comes from the reporting writer's own rule
+  returns are still limited by `query_scope`. A scoped caller whose profiles are not
+  the active one therefore sees the active profile's classes described, and not
+  their own profiles' classes.
+  A class's table name comes from the reporting writer's own rule
   (`idp_common.reporting.object_names.resolve_section_table_name`), applied to the
   section tables `glue:GetTables` lists in `ATHENA_DATABASE` (read once a minute at
   most, with short timeouts), so the prompt names the suffixed table of a class whose
   default name another class holds, quotes a name that needs quotes, and marks a
-  table not created yet. Without the listing it names each class's default table. A scoped caller whose profiles are not
-  the active one therefore sees the active profile's classes described, and not
-  their own profiles' classes.
+  table not created yet. Without the listing it names each class's default table.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
