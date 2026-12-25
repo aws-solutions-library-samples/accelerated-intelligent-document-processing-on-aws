@@ -100,7 +100,8 @@ rules as opening the document:
   and then each result is checked against the document's own tracking record before
   it is returned.
 - A user without Test Studio does not see documents submitted by Test Studio runs.
-- A result whose document no longer exists is not returned to a scoped user.
+- A result whose document no longer exists is not returned to a scoped user, or to
+  a user without Test Studio.
 
 When matches were left out for these reasons and fewer results remain than were
 asked for, the tool marks the answer `incomplete`, so the agent can say there may be

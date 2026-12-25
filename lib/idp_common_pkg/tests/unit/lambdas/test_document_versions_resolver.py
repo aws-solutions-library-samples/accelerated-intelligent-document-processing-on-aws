@@ -533,9 +533,54 @@ class TestConfigurationScope:
             )
             == []
         )
+        scoped._dynamodb.Table(st.TRACKING).put_item(
+            Item={"PK": "doc#up/inv.pdf", "SK": "none"}
+        )
         assert (
             scoped.handler(
                 self._ev("listDocumentVersions", "up/inv.pdf", st.OPEN_EMAIL, "Viewer"),
+                None,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "field,args",
+        [
+            ("listDocumentVersions", {}),
+            ("getDocumentVersion", {"runId": "r1"}),
+            ("listDocumentHistory", {}),
+        ],
+    )
+    def test_an_untracked_key_is_refused_like_a_withheld_one(self, scoped, field, args):
+        # A role without Test Studio gets the same answer for a key under a run's
+        # folder, a key under any other folder, and a run's document, so the answer
+        # does not say which runs or documents exist.
+        scoped._dynamodb.Table(st.TRACKING).put_item(
+            Item={"PK": "testrun#run-7", "SK": "metadata"}
+        )
+        scoped._dynamodb.Table(st.TRACKING).put_item(
+            Item={"PK": "doc#run-7/inv.pdf", "SK": "none", "TestSetId": "set-1"}
+        )
+        answers = set()
+        for key in ("run-7/missing.pdf", "nowhere/missing.pdf", "run-7/inv.pdf"):
+            with pytest.raises(PermissionError) as refused:
+                scoped.handler(
+                    self._ev(field, key, st.OPEN_EMAIL, "Viewer", **args), None
+                )
+            answers.add(str(refused.value))
+        assert answers == {
+            "Unauthorized: you are not permitted to act on that document."
+        }
+        # A role with Test Studio is answered as before for a missing key.
+        assert (
+            scoped.handler(
+                self._ev(
+                    "listDocumentVersions",
+                    "nowhere/missing.pdf",
+                    st.OPEN_EMAIL,
+                    "Author",
+                ),
                 None,
             )
             == []
