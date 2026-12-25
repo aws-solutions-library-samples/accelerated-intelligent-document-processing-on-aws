@@ -757,6 +757,31 @@ own — an agent's context-manager exit waits for it, for two seconds, and repor
 it could not finish
 ([#1110](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1110)).
 
+### Reporting Data Not Saved
+
+The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for each
+document in one call: `metering`, `sections`, `evaluation_results`,
+`rule_validation_results` and `document_reviews`. A writer can decline a data set,
+because the file it would replace holds another document's rows, or fail to write it.
+The call still answers the workflow 200, because the workflow tracker records an
+execution's metering as reported only on a 200, so a failure there would leave
+metering that was written unrecorded and let a redelivery count it twice. A data set
+that was not saved is therefore reported on its own:
+
+- **`ReportingDataNotSaved`**, in the stack's own namespace (`<StackName>`), with a
+  `DataSet` dimension naming the data set, value `1` per data set not saved. No data
+  means every data set was saved.
+- An ERROR line in the function's log group, `Reporting data set '<data set>' was not
+  saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
+  declined, and the writer's own ERROR line just before it names the file it left in
+  place; a 500 is a write that failed, including a section that could not be read
+  or written while the document's other sections were saved.
+
+No alarm watches this metric. While it has data, the named data sets are missing from
+the reporting database for those documents: their rows do not appear in Athena, the
+Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+See [Reporting Database](reporting-database.md#object-and-table-names).
+
 ## Log Groups
 
 The solution creates centralized logging across all components:
