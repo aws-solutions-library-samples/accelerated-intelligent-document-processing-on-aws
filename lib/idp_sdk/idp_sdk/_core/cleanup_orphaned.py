@@ -535,11 +535,13 @@ class OrphanedResourceCleanup:
         A Region whose ListStacks failed part-way keeps the stacks of the pages
         read before the failure, so a deleted stack can be recorded while the
         live stack of the same name, on a page never read, is not; the name then
-        reads as DELETED. Every sweep asks this before it deletes, disables or
-        edits anything on the strength of a DELETED verdict.
+        reads as DELETED. Every sweep that matches resources to stacks by name
+        asks this before it deletes, disables or edits anything on the strength
+        of a DELETED verdict. ``cleanup_lambda_enis``, which attributes by stack
+        id, checks ``_regions_incomplete`` for its own Region instead.
 
         ``region`` is the Region of a regional resource (a log group, AppSync
-        API, table, logs resource policy or network interface). Its verdict
+        API, table or logs resource policy). Its verdict
         depends on that Region's listing, which must have been read in full,
         and on the listing of each Region the deleted stack was recorded in.
         A Region that was not scanned at all counts as not read.
@@ -579,7 +581,8 @@ class OrphanedResourceCleanup:
             "the stacks in "
             + ", ".join(sorted(failed))
             + " could not all be listed, so a live stack that owns it may have "
-            "been missed (re-run once the listing succeeds)"
+            "been missed (re-run once the listing succeeds; an access error needs "
+            "cloudformation:ListStacks there)"
         )
 
     def _still_present_elsewhere(self, stack_name: str) -> Tuple[str, str]:
@@ -2016,7 +2019,8 @@ class OrphanedResourceCleanup:
                 "errors": [
                     f"Not every CloudFormation stack in {region} could be listed "
                     f"({error}), so nothing whose owner depends on that Region was "
-                    "deleted; re-run once the listing succeeds"
+                    "deleted; re-run once the listing succeeds (an access error "
+                    "needs cloudformation:ListStacks in that Region)"
                     for region, error in sorted(self._regions_incomplete.items())
                 ]
             }

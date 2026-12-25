@@ -426,3 +426,119 @@ def test_a_complete_listing_adds_no_discovery_result(aws):
     results = instance.run_cleanup(dry_run=True, regions=[REGION])
 
     assert "stack_discovery" not in results
+
+
+# ---------------------------------------------------------------------------
+# The remaining sweeps
+# ---------------------------------------------------------------------------
+
+
+class FakeResponseHeadersPolicies:
+    """moto has no response headers policy API, so the sweep gets this."""
+
+    def __init__(self, names: List[str]):
+        self.exceptions = boto3.client("cloudfront", region_name=REGION).exceptions
+        self.names = names
+        self.deleted: List[str] = []
+
+    def list_response_headers_policies(self):
+        return {
+            "ResponseHeadersPolicyList": {
+                "Items": [
+                    {
+                        "Type": "custom",
+                        "ResponseHeadersPolicy": {
+                            "Id": f"POLICY{index}",
+                            "ResponseHeadersPolicyConfig": {"Name": name},
+                        },
+                    }
+                    for index, name in enumerate(self.names)
+                ]
+            }
+        }
+
+    def get_response_headers_policy(self, Id: str):  # noqa: N803
+        return {"ETag": f"ETAG-{Id}"}
+
+    def delete_response_headers_policy(self, Id: str, IfMatch: str):  # noqa: N803
+        self.deleted.append(Id)
+
+
+@pytest.mark.unit
+def test_the_live_stacks_headers_policy_is_kept(partial):
+    name = f"{LIVE}-security-headers-policy"
+    fake = FakeResponseHeadersPolicies([name])
+    partial["instance"].cloudfront = fake
+
+    results = partial["instance"].cleanup_cloudfront_policies(auto_approve=True)
+
+    assert fake.deleted == []
+    assert results["deleted"] == []
+    assert refused(results, name)
+
+
+@pytest.fixture
+def recorded_in_a_failed_region(aws, monkeypatch) -> OrphanedResourceCleanup:
+    """``IDP-dead`` is deleted in the cleanup's Region, listed in full, and also
+    recorded from another Region whose listing was cut short."""
+    seed_stack(REGION, DEAD, deleted=True)
+    seed_stack(OTHER_REGION, DEAD, deleted=True)
+    instance = OrphanedResourceCleanup(region=REGION)
+    fail_listing_after_first_page(instance, monkeypatch, OTHER_REGION, lambda s: True)
+    instance.discover_idp_stacks(regions=[REGION, OTHER_REGION])
+    assert instance.get_stack_state(DEAD)[0] == "DELETED"
+    return instance
+
+
+@pytest.mark.unit
+def test_a_log_group_is_refused_when_its_stack_was_recorded_in_a_failed_region(
+    recorded_in_a_failed_region,
+):
+    logs = boto3.client("logs", region_name=REGION)
+    group = f"/{DEAD}/lambda/ImageBootstrapFunction"
+    logs.create_log_group(logGroupName=group)
+
+    results = recorded_in_a_failed_region.cleanup_log_groups(auto_approve=True)
+
+    assert group in {g["logGroupName"] for g in logs.describe_log_groups()["logGroups"]}
+    assert results["deleted"] == []
+    assert refused(results, group)
+
+
+@pytest.mark.unit
+def test_a_logs_resource_policy_entry_is_refused_when_its_stack_was_recorded_in_a_failed_region(
+    recorded_in_a_failed_region,
+):
+    """The sweep never removes an entry today (see
+    ``test_an_orphaned_vendedlogs_statement_is_not_actually_removed``), so what
+    is asserted is that the refusal is reported and the policy is unchanged."""
+    logs = boto3.client("logs", region_name=REGION)
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "dead",
+                "Effect": "Allow",
+                "Principal": {"Service": "delivery.logs.amazonaws.com"},
+                "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": (
+                    "arn:aws:logs:us-east-1:123456789012:log-group:"
+                    f"/aws/vendedlogs/states/{DEAD}-PATTERN2-StateMachine:*"
+                ),
+            }
+        ],
+    }
+    logs.put_resource_policy(
+        policyName="AWSLogDeliveryWrite20150319", policyDocument=json.dumps(document)
+    )
+
+    results = recorded_in_a_failed_region.cleanup_logs_resource_policies(
+        auto_approve=True
+    )
+
+    [stored] = logs.describe_resource_policies()["resourcePolicies"]
+    assert json.loads(stored["policyDocument"]) == document
+    assert results["updated"] == []
+    [error] = results["errors"]
+    assert error.startswith("Not removed the AWSLogDeliveryWrite20150319 entry")
+    assert "could not all be listed" in error
