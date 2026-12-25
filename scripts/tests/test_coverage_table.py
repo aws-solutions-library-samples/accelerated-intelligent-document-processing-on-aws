@@ -152,17 +152,23 @@ class TestStatementCounts:
 @pytest.mark.unit
 class TestAReportFromAnotherCheckout:
     """A CI artifact names the runner's paths. The rates and the statement counts must
-    place its files the same way, or every row's counts read 0 (#3001)."""
+    place its files the same way, or every row's counts read 0 (#3001). A file from
+    another checkout is placed only where it exists here, so the file named is a real
+    one."""
 
     def test_counts_and_rates_are_keyed_alike(self, tmp_path, monkeypatch, capsys):
         report = _report(
             tmp_path,
-            {"a.py": (10, 4)},
+            {"ocr/service.py": (10, 4)},
             source="/builds/ci-runner/checkout/lib/idp_common_pkg/idp_common",
         )
-        assert table._statement_counts(report, PKG_ROOT) == {"idp_common/a.py": (10, 4)}
+        assert table._statement_counts(report, PKG_ROOT) == {
+            "idp_common/ocr/service.py": (10, 4)
+        }
         out = _run(monkeypatch, capsys, report, baseline={"trees": {}})
-        row = next(line for line in out.splitlines() if "idp_common/a.py" in line)
+        row = next(
+            line for line in out.splitlines() if "idp_common/ocr/service.py" in line
+        )
         assert " 10 " in f" {row} " and " 4 " in f" {row} ", row
 
     def test_one_that_cannot_be_placed_is_an_error(self, tmp_path, monkeypatch, capsys):

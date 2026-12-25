@@ -46,6 +46,13 @@ files (every `test-reports/` directory, every coverage and JUnit XML, the SRT
 summaries, and `phases.tsv` with the time each setup phase took) are downloaded into
 `test-reports/remote/<run id>/` of the worktree.
 
+A coverage report downloaded there names the build's checkout in its `<source>`
+element, and the coverage ratchet (`scripts/check_coverage_debt.py`) and
+`scripts/coverage_table.py` re-root it onto this worktree, so it can be copied to
+the tree's own `test-reports/` and compared without editing it. Each file is placed
+only where it exists in this worktree, and a file it holds that the worktree does
+not is refused by name rather than dropped from the comparison.
+
 The client's exit status is the remote command's exit status, read from the
 `exit_code` file the build writes after the command returns. Only that file is a
 verdict. On every other exit the client prints a line ending "this is not a gate

@@ -658,14 +658,18 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
 
     A `<source>` outside ``root`` is a report measured in another checkout: a CI job's
     artifact, or another worktree's run. It is re-rooted onto this checkout by the
-    longest trailing part of its path that names a directory under ``root``
-    (`/builds/x/lib/idp_common_pkg/idp_common` becomes `<root>/idp_common`). A file no
+    trailing part of its path that names a directory under ``root`` and holds the file
+    (`/builds/x/lib/idp_common_pkg/idp_common` becomes `<root>/idp_common`), longest
+    first, and falls back to ``root`` itself when the last components match. A file no
     `<source>` can place under ``root`` raises :class:`ReportRootError` rather than
-    keeping its bare `filename` when some `<source>` could not be re-rooted: such a key
-    matches no tracked file, so every file of the report fell out of the comparison and
-    `--write-missing` reported "nothing missing" over a report it had not read. A file
-    outside ``root`` in a report whose roots are all here is still left out quietly, as
-    it is not this tree's file.
+    keeping its bare `filename` when some `<source>` is foreign: such a key matches no
+    tracked file, so every file of the report fell out of the comparison and
+    `--write-missing` reported "nothing missing" over a report it had not read. A
+    foreign file is placed only where it exists here, because the tree root and its
+    package can share a name (`lib/idp_sdk/idp_sdk`), and keying by the name alone
+    dropped the package prefix from every `idp_sdk` file. A file outside ``root`` in a
+    report whose roots are all here is still left out quietly, as it is not this tree's
+    file.
     """
     return {
         key: round(float(cls.get("line-rate")) * 100, 2)
@@ -683,71 +687,104 @@ def placed_classes(
     :func:`read_report` and `coverage_table.py`'s statement counts so that the two
     cannot key the same file differently. See :func:`read_report` for the rules and
     for when it raises :class:`ReportRootError`.
+
+    A file from a `<source>` in another checkout is placed only where that file
+    **exists** here. Re-rooting is a guess about how the other checkout was laid out,
+    and the existence of the file is the one thing that confirms the guess: the tree
+    root and a package directory under it can share a name (`lib/idp_sdk/idp_sdk`), so
+    a guess of "the source is the tree root" keyed every `idp_sdk` file without its
+    package prefix, matching nothing in the baseline. A file no candidate holds is
+    reported, never keyed by a guess.
     """
     tree = ET.parse(report)
     roots = [Path(s.text) for s in tree.iter("source") if s.text]
     base = (root or REPO_ROOT).resolve()
-    local = [_local_source(source, base) for source in roots]
+    resolved = [source.resolve() for source in roots]
+    here = [r for r in resolved if r == base or base in r.parents]
+    foreign = [
+        _foreign_candidates(source, base)
+        for source, r in zip(roots, resolved, strict=True)
+        if not (r == base or base in r.parents)
+    ]
     unplaced: list[str] = []
     out: list[tuple[str, ET.Element]] = []
     for cls in tree.iter("class"):
         filename = cls.get("filename")
         if filename is None:
             continue
-        key = filename
-        placed = not roots
-        for source in local:
-            if source is None:
-                continue
-            candidate = (source / filename).resolve()
-            try:
-                key = str(candidate.relative_to(base))
-                placed = True
-                break
-            except ValueError:
-                continue
-        if not placed and None in local:
-            # Only a file a foreign root could have held: a report measured here may
-            # name a file outside the tree (a child process importing a sibling),
-            # which is not this tree's to compare and is left out as before.
-            unplaced.append(filename)
+        key = _place(filename, here, foreign, base)
+        if key is None:
+            if foreign:
+                # Refused only when a foreign root could have held it. A report
+                # measured here may name a file outside the tree (a child process
+                # importing a sibling), which is not this tree's to compare and is
+                # left out as before.
+                unplaced.append(filename)
+            key = filename
         out.append((key, cls))
     if unplaced:
         raise ReportRootError(
             f"{report}: {len(unplaced)} file(s) of this report cannot be placed under "
-            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}); its <source> root(s) "
-            f"{', '.join(str(r) for r in roots)} name no directory here. It was "
-            f"measured in another checkout whose layout this one does not share, so "
-            f"no file of it can be compared. Re-run the suite in this checkout, or "
-            f"rewrite the <source> element(s) to this checkout's path."
+            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}); no directory its "
+            f"<source> root(s) {', '.join(str(r) for r in roots)} can map to here "
+            f"holds a file of that name. It was measured in another checkout whose "
+            f"layout or files this one does not share, so it cannot be compared. "
+            f"Re-run the suite in this checkout, or rewrite the <source> element(s) to "
+            f"this checkout's path."
         )
     return out
+
+
+def _place(
+    filename: str, here: list[Path], foreign: list[list[Path]], base: Path
+) -> str | None:
+    """``filename``'s key under ``base``, or None if no `<source>` places it.
+
+    A source in this checkout places a file whether or not it exists, as it always has:
+    the report was measured here, so its paths are this checkout's. A file that exists
+    under one of them is preferred, so a report holding both kinds of source places
+    each file by the source that holds it.
+    """
+    for directory in here:
+        candidate = (directory / filename).resolve()
+        if candidate.is_file() and base in candidate.parents:
+            return str(candidate.relative_to(base))
+    for candidates in foreign:
+        for directory in candidates:
+            candidate = (directory / filename).resolve()
+            if candidate.is_file() and base in candidate.parents:
+                return str(candidate.relative_to(base))
+    for directory in here:
+        candidate = (directory / filename).resolve()
+        if base in candidate.parents:
+            return str(candidate.relative_to(base))
+    return None
 
 
 class ReportRootError(ValueError):
     """A coverage report whose files cannot be placed in this checkout."""
 
 
-def _local_source(source: Path, base: Path) -> Path | None:
-    """``source`` as a directory under ``base``, or None if it cannot be one.
+def _foreign_candidates(source: Path, base: Path) -> list[Path]:
+    """The directories under ``base`` a `<source>` from another checkout may stand for.
 
-    A source already under ``base`` is used as it is, whether or not it exists. One
-    from another checkout that is the tree root itself (its last component is
-    ``base``'s, as for every tree measured with ``cov="."`` and for the fan-out trees,
-    whose source is their prefix) is ``base``. Any other is matched by its longest
-    trailing part that names a directory under ``base``.
+    Most specific first: every trailing part of its path that names a directory under
+    ``base``, longest first (`/builds/x/lib/idp_sdk/idp_sdk` gives `<base>/idp_sdk`
+    for the tree rooted at `lib/idp_sdk`), then ``base`` itself when the last
+    components match, which is the shape of every tree measured with ``cov="."`` and of
+    the fan-out trees, whose source is their prefix. Which candidate a file belongs to
+    is decided by :func:`_place`, per file, by where the file exists; a name match
+    alone is not evidence, because a tree root and its package can share a name.
     """
-    resolved = source.resolve()
-    if resolved == base or base in resolved.parents:
-        return resolved
-    if source.name and source.name == base.name:
-        return base
     parts = source.parts
+    out: list[Path] = []
     for start in range(1, len(parts)):
         candidate = base.joinpath(*parts[start:])
         if candidate.is_dir():
-            return candidate.resolve()
-    return None
+            out.append(candidate.resolve())
+    if source.name and source.name == base.name and base not in out:
+        out.append(base)
+    return out
 
 
 def report_total(report: Path) -> float:
