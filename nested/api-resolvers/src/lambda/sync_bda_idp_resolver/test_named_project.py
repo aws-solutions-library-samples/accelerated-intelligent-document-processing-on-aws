@@ -180,8 +180,21 @@ def test_an_admin_is_not_asked(world, context):
 def test_without_a_configuration_table_an_author_is_refused(
     world, context, monkeypatch
 ):
+    """Without a table no caller gets as far as the named project: whether the
+    profile exists cannot be read, and that is refused first, for an Admin too."""
+    manager, built, _ = world
     monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
 
-    result = index.handler(_event(["Author"]), context)
+    for groups in (["Author"], ["Admin"]):
+        result = index.handler(_event(groups), context)
 
-    assert _refused(result)
+        assert result["success"] is False
+        assert result["error"]["type"] == "CONFIGURATION_ERROR"
+        assert "cannot be checked" in result["error"]["message"]
+    assert built == []
+    manager.set_bda_project_arn.assert_not_called()
+    # The named-project check itself still fails closed without a manager.
+    assert (
+        index._named_project_refusal(None, PROJECT, "mine", None)
+        == index.SHARED_PROJECT_REFUSAL
+    )

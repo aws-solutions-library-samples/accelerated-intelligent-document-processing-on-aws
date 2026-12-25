@@ -1973,7 +1973,7 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`.
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources).
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)
@@ -2740,8 +2740,12 @@ profile **exists** — a name that is not a profile is refused, and so is having
 all (you passed none and none is active) — because either yields an empty set of classes
 to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
 the stack owns. A profile that exists with no classes *is* honoured, and does delete them
-all. The `syncBdaIdp` API operation with
-`direction: "cleanup_orphaned"` is the same operation through the resolver, and
+all. The three sync directions refuse the same inputs, with `success=False` and nothing
+created or written: before 0.7.1 they created a blueprint project for the name, and
+`bda_to_idp` in `replace` mode wrote a profile record under it. The `syncBdaIdp` API
+operation refuses them too, in every direction and for an Admin as well, with the same
+message for a named profile, and with `direction: "cleanup_orphaned"` it is the same cleanup through the
+resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 

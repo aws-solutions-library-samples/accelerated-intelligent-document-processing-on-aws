@@ -31,6 +31,7 @@ import { usePaginationLabels } from '../common/labels';
 import useLocalStorage from '../common/local-storage';
 import TruncatedText from '../common/TruncatedText';
 import { NoDataState, TableHeader, TableNoMatchState, filterCounterText } from '../common/table';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
 import { isCaseItem } from './review-api';
@@ -398,6 +399,11 @@ const baseColumns = (
     width: 140,
     cell: (item) => <Badge color={item.source === 'production' ? 'blue' : 'grey'}>{workSourceLabel(item.source, intl)}</Badge>,
     sortingField: 'source',
+    sortingComparator: compareByShownText(
+      (item: WorkItem) => workSourceLabel(item.source, intl),
+      intl.locale,
+      (item) => item.source,
+    ),
   },
   {
     id: 'queue',
