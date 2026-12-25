@@ -18,9 +18,10 @@ These tests read every CloudFormation template found by content
   statement granting an invoke on its target function grants both actions, on
   that one function and nothing else, and at least one such statement exists;
 * every identity-policy statement anywhere that grants ``lambda:InvokeFunctionUrl``
-  (which covers a URL on a function outside the templates, such as the marketplace
-  simulator's control endpoint) also grants ``lambda:InvokeFunction`` and names no
-  wildcard resource.
+  also grants ``lambda:InvokeFunction`` and names no wildcard resource. For a URL on
+  a function outside the templates this catches only a dropped ``InvokeFunction``;
+  the marketplace simulator's exact pair is asserted by
+  ``test_simulator_control_endpoint_template.py``.
 
 The generated Terraform module is checked for the same property in
 ``terraform/translator/tests/test_offline_templates.py``.
@@ -28,8 +29,9 @@ The generated Terraform module is checked for the same property in
 The reach is bounded: a caller is recognised by a reference to the target
 function's logical id in the same template, so a grant written against a
 constructed or wildcard ARN, or held by a role in another template, is not matched
-as a caller. Each of those fails loudly here (a URL with no recognised caller, or a
-target that is not one in-template function) rather than passing.
+as a caller. For an in-template URL each of those fails loudly here (a URL with no
+recognised caller, or a target that is not one in-template function) rather than
+passing.
 """
 
 from __future__ import annotations
