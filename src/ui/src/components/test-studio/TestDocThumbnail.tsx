@@ -21,6 +21,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { getFilePresignedUrl } from '../../graphql/generated';
+import { colorBackgroundCellShaded, colorBorderDividerDefault, colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('TestDocThumbnail');
@@ -43,10 +44,10 @@ const placeholderStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  backgroundColor: '#f2f3f3',
-  border: '1px solid #d5dbdb',
+  backgroundColor: colorBackgroundCellShaded,
+  border: `1px solid ${colorBorderDividerDefault}`,
   borderRadius: '4px',
-  color: '#5f6b7a',
+  color: colorTextBodySecondary,
   fontSize: '11px',
 };
 
@@ -147,7 +148,13 @@ const TestDocThumbnail = ({ bucket, inputKey }: TestDocThumbnailProps): React.JS
       <img
         src={thumbnail}
         alt={`First page of ${inputKey.split('/').pop()}`}
-        style={{ width: `${THUMB_WIDTH}px`, height: 'auto', borderRadius: '4px', border: '1px solid #d5dbdb', display: 'block' }}
+        style={{
+          width: `${THUMB_WIDTH}px`,
+          height: 'auto',
+          borderRadius: '4px',
+          border: `1px solid ${colorBorderDividerDefault}`,
+          display: 'block',
+        }}
       />
     );
   }

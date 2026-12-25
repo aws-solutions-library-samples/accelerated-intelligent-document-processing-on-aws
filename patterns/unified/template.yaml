@@ -8462,8 +8462,10 @@ Resources:
             BucketName: !Ref OutputBucket
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucket
-        - S3CrudPolicy:
-            BucketName: !Ref ReportingBucket
+        # No grant on the reporting bucket: the function only passes its name
+        # (REPORTING_BUCKET) to SaveReportingFunctionName, which writes the rule
+        # validation rows there under its own role (and its own grant on the
+        # bucket's key).
         - DynamoDBCrudPolicy:
             TableName: !Ref ConfigurationTable
         - Statement:

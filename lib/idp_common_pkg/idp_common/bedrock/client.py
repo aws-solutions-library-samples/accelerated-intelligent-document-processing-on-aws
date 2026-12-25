@@ -1277,7 +1277,9 @@ class BedrockClient:
         Initialize a Bedrock client.
 
         Args:
-            region: AWS region (defaults to AWS_REGION env var or us-west-2)
+            region: AWS region (defaults to AWS_REGION, as a caller's
+                ``idp_common.deployment_env`` scope binds it or the environment
+                holds it)
             max_retries: Maximum number of retry attempts
             initial_backoff: Initial backoff time in seconds
             max_backoff: Maximum backoff time in seconds
@@ -1286,7 +1288,11 @@ class BedrockClient:
                 inline images and documents in. Defaults to ``WORKING_BUCKET``,
                 read at call time.
         """
-        self.region = region or os.environ.get("AWS_REGION")
+        from idp_common import deployment_env
+
+        # A caller's deployment scope (the SDK binds the stack's Region per call)
+        # before the environment, which is what a Lambda has.
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.max_backoff = max_backoff

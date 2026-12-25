@@ -4579,8 +4579,6 @@ Resources:
           - UseCanadaKnowledgeBaseModel
           - "ca.amazon.nova-lite-v1:0"
           - !Ref KnowledgeBaseModelId
-        ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
-        ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
         # TestResultsResolverFunction queries the reporting bucket through Athena.
         ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
@@ -4816,6 +4814,19 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
+        # The key that encrypts the reporting bucket's objects, published as the
+        # host value ReportingBucketKmsKeyArn: this stack's key for the bucket it
+        # creates (ReportingBucket's KMSMasterKeyID), the given key for an
+        # existing bucket, and blank (not published) for an existing bucket given
+        # without one, whose key this stack does not know.
+        ReportingBucketKmsKeyArn: !If
+          - ShouldCreateReportingBucket
+          - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref ReportingBucketKmsKeyArn
+        # Published as the host value TrackingIndexBackfillStateMachineArn, the
+        # value the stack's own functions read as
+        # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.
+        TrackingIndexBackfillStateMachineArn: !Ref BackfillStateMachine
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.

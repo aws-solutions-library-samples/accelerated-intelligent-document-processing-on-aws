@@ -82,6 +82,7 @@ from idp_common.config_scope import (
 from idp_common.document_scope import hides_test_run_document
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
 from idp_common.stored_pages import expand_stored_item
+from idp_common.ui_language import language_instruction
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -1503,13 +1504,21 @@ def handler(event, context):  # noqa: ANN001
         )
 
         user_text = content_str + "\n\n" + "The user's question is: " + prompt
+        # The profile's system prompt, and, when the caller's web UI is in a
+        # translated language, the instruction to answer in it. The request's
+        # ``locale`` is untrusted: language_instruction uses it only when it is
+        # exactly one of the translated UI languages, and adds nothing otherwise,
+        # English included.
+        system_prompt = chat_settings["system_prompt"] + language_instruction(
+            event.get("locale"), ui_labels=False
+        )
         t_start = time.time()
         if lambda_hook_arn:
             # The hook protocol is one request and one reply: nothing streams,
             # and the reply reaches the UI whole in the assistant_final below.
             full_text = invoke_chat_lambda_hook(
                 lambda_arn=lambda_hook_arn,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 temperature=chat_settings["temperature"],
                 top_p=chat_settings.get("top_p"),
@@ -1521,7 +1530,7 @@ def handler(event, context):  # noqa: ANN001
             full_text = _invoke_openai_responses_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 max_tokens=chat_settings["max_tokens"],
                 reasoning_effort=chat_settings.get("reasoning_effort"),
@@ -1530,7 +1539,7 @@ def handler(event, context):  # noqa: ANN001
             full_text = _invoke_bedrock_stream_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 temperature=chat_settings["temperature"],
                 max_tokens=chat_settings["max_tokens"],

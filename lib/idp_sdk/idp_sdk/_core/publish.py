@@ -3912,13 +3912,12 @@ STDERR:
                 "patterns/unified/statemachine",
             ],
             # Feature Platform plumbing nested stack — InstalledFeatures DDB
-            # table + AppSync resolvers/Lambdas. Deployed only when
+            # table + resolver Lambdas. Deployed only when
             # EnableFeaturePlatform=true; built unconditionally so the nested
             # template URL the main stack references always resolves.
             "feature-platform/main-stack-extensions": [
                 "feature-platform/main-stack-extensions/lambdas",
                 "feature-platform/main-stack-extensions/template.yaml",
-                "feature-platform/main-stack-extensions/appsync",
             ],
             "lib": [
                 "./lib/idp_common_pkg"

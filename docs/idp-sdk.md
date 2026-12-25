@@ -2257,15 +2257,25 @@ For GovCloud, use the supported region, `region="us-gov-west-1"`, with either `g
 Operations for managing IDP configurations.
 
 The operations that read a stack (`download`, `upload`, `list`, `activate`,
-`delete` and the others that take a stack name) set environment variables in
-your process and leave them set: `CONFIGURATION_TABLE_NAME` and
-`CONFIGURATION_BUCKET` name the stack's configuration table and bucket, and
-`AWS_REGION` and `AWS_DEFAULT_REGION` both name the Region the stack was found
-in. The Region is set because a model setting a configuration leaves out
-resolves to that Region's inference profile (see
-[EU Region Model Support](eu-region-model-support.md)), and that lookup reads
-`AWS_REGION` first. If your process works with stacks in more than one Region,
-each operation sets the variables again for its own stack.
+`delete` and the others that take a stack name) look up the stack's
+configuration table and bucket and the Region the stack was found in, and use
+them for that call only. They do not set environment variables in your process,
+so one process can run configuration operations for several stacks or Regions,
+including from several threads at once, with each call using its own stack's
+values. The variables `CONFIGURATION_TABLE_NAME`, `CONFIGURATION_BUCKET`,
+`AWS_REGION` and `AWS_DEFAULT_REGION` that your process already has are left as
+they were, and an operation does not read them in place of its own stack's
+values. A model setting a configuration leaves out resolves to the inference
+profile of the stack's Region (see
+[EU Region Model Support](eu-region-model-support.md)), not to the Region your
+shell names.
+
+The values are bound per call with `idp_common.deployment_env`, a context
+variable rather than an environment variable, which is also how to point
+`idp_common` code you call directly at one stack for a block:
+`with deployment_env.deployment_scope(configuration_table=..., configuration_bucket=..., region=...):`.
+A thread you start inside that block does not inherit it, because Python starts a
+thread with an empty context.
 
 ### config.create()
 
@@ -2638,10 +2648,8 @@ stack-managed profile.
 blueprint service, which uses it to name projects and to recognise the blueprints this
 stack created, rather than setting `STACK_NAME` in the process environment, so a process
 that has its own `STACK_NAME` (a Lambda function in another stack) keeps it. The
-configuration operations do still point `idp_common` at a stack by setting
-`CONFIGURATION_TABLE_NAME`, `CONFIGURATION_BUCKET`, `AWS_REGION` and
-`AWS_DEFAULT_REGION` for each call, so do not run configuration operations for two
-stacks at the same time from threads of one process.
+stack's configuration table, bucket and Region are not set in the process
+environment either (see [Configuration Operations](#configuration-operations)).
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to delete

@@ -1018,6 +1018,10 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
             method: agentConfig.method,
             enableCodeIntelligence: options.enableCodeIntelligence,
             enableExternalMcpAgents: options.enableExternalMcpAgents,
+            // The UI's language: the agents answer in it and name screens by the
+            // labels this user sees. The processor uses it only when it is one of
+            // the translated UI languages.
+            locale: intl.locale,
           },
           credentials: creds,
           onEvent: (event: StreamEvent) => addMessage(event as unknown as ChatMessage),
@@ -1044,6 +1048,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
             method: agentConfig.method,
             enableCodeIntelligence: options.enableCodeIntelligence,
             enableExternalMcpAgents: options.enableExternalMcpAgents,
+            locale: intl.locale,
           },
         } as unknown as Parameters<typeof client.graphql>[0])) as { data?: { sendAgentChatMessage?: { sessionId?: string } } };
 
@@ -1097,6 +1102,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
           method: agentConfig.method,
           enableCodeIntelligence: options.enableCodeIntelligence,
           enableExternalMcpAgents: options.enableExternalMcpAgents,
+          locale: intl.locale,
         },
       } as unknown as Parameters<typeof client.graphql>[0]);
 

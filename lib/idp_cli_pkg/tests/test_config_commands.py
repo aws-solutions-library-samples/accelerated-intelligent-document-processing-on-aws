@@ -105,12 +105,12 @@ _STACK_TEMPLATE = {
     },
 }
 
-#: Environment variables the SDK's `_configure_config_env` writes into the process
-#: so that `idp_common` can find the stack's table and bucket. They are set by
-#: production code rather than by the test, so `monkeypatch` does not know about
-#: them and cannot undo them; `config_stack` saves and restores them itself. Left
-#: behind, `CONFIGURATION_TABLE_NAME` names a table from a torn-down moto mock and
-#: the next test in the file fails for a reason that has nothing to do with it.
+#: Environment variables a stack's table, bucket, name and Region could be left
+#: in. The SDK binds them per call and writes none of them
+#: (`lib/idp_sdk/tests/unit/test_config_operations_no_env_export.py`), but if one
+#: were written again, a value left behind would name a table from a torn-down moto
+#: mock and the next test in the file would fail for a reason that has nothing to
+#: do with it, so `config_stack` still saves and restores them.
 _ENV_WRITTEN_BY_THE_SDK = (
     "CONFIGURATION_TABLE_NAME",
     "CONFIGURATION_BUCKET",

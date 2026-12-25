@@ -12,6 +12,7 @@ import Button from '@cloudscape-design/components/button';
 
 import { LOGIN_PATH, LOGOUT_PATH, REDIRECT_URL_PARAM } from './constants';
 import { getRuntimeConfig } from '../runtime-config';
+import { colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 
 /** The app's own sign-in strings; the form itself is Amplify's, with Amplify's own dictionaries. */
 const messages = defineMessages<{
@@ -73,7 +74,7 @@ const FederatedSignInButton = (): React.JSX.Element | null => {
       <Button variant="primary" fullWidth onClick={() => signInWithRedirect({ provider: { custom: externalIdpName } })}>
         <FormattedMessage {...messages.federatedSignIn} values={{ provider: externalIdpName }} />
       </Button>
-      <div style={{ margin: '1rem 0', color: '#666', fontSize: '0.875rem' }}>
+      <div style={{ margin: '1rem 0', color: colorTextBodySecondary, fontSize: '0.875rem' }}>
         <FormattedMessage {...messages.orUsername} />
       </div>
     </div>

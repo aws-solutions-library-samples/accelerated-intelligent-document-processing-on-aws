@@ -349,7 +349,7 @@ true token-by-token path.
 
 ```
 POST <streamUrl>/chat/agent        (SigV4, IAM-authed)
-body: { prompt, sessionId, method, enableCodeIntelligence, enableExternalMcpAgents }
+body: { prompt, sessionId, method, enableCodeIntelligence, enableExternalMcpAgents, locale }
 
 → text/event-stream; one event per chunk, terminal event marks completion
 ```
@@ -724,6 +724,35 @@ Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
 (`dynamodb:Query`, `TRACKING_TABLE_NAME`) and the newest execution of the index
 backfill state machine (`states:ListExecutions`,
 `TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
+
+### The web UI's language reaches the agent that writes the reply
+
+Every agent chat request carries `locale`, the language the web UI is in (`intl.locale`
+in `use-agent-chat.ts`), on both delivery paths: the streaming body of `/chat/agent`,
+and the `locale` argument of `sendAgentChatMessage`, which `agent_chat_resolver` passes
+to the processor when it is a string of at most 35 characters. The request is
+untrusted, so the processor reads it through
+`idp_common.ui_language.resolve_ui_locale`, which returns it only when it is exactly one
+of the translated UI languages (`fr-CA`, `ko`) and `None` otherwise, English included.
+The processor passes the result to the factory as `ui_locale`.
+
+`create_quick_start_agent` and `create_orchestrator_agent` add
+`language_instruction(ui_locale)` to their system prompts. For `None` that is an empty
+string, so an English turn's prompt is the same text as before. For a translated
+language it is a block that sets the reply language and maps each screen, menu item,
+setting and extension the prompts name in English to the label that user's screens
+show. The orchestrator pops `ui_locale` before it forwards its arguments, so the
+sub-agents never see it; their answers reach the user through the orchestrator, which
+writes them in the user's language. The document chat (`chat_with_document_processor`)
+adds the same instruction without the labels to its profile's system prompt.
+
+The labels come from `idp_common/ui_language/labels.json`, which
+`scripts/generate_agent_ui_labels.py` writes from the UI's message catalogs
+(`src/ui/src/i18n/<locale>.json`, by message id, English where a catalog has no
+translation, as the UI shows it) and from the `translations` of the extensions the
+release catalogs. `scripts/tests/test_agent_ui_labels.py` fails when the file is out
+of date, and when a label the generator lists is no longer named in either prompt, so
+a renamed screen has to be renamed in the prompt too.
 
 ### Quick Start runs outside the orchestrator
 
