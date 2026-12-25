@@ -2397,8 +2397,11 @@ def seller_service_export_trust_bundle_cmd(
 @click.option(
     "--private",
     is_flag=True,
-    help="Do NOT set public-read. The pointer is read by extensions in arbitrary "
-    "buyer accounts, so it normally must be public — like the template beside it.",
+    help="Make the pointer private: add no bucket-policy statement for it, and "
+    "remove the one an earlier public run added. A wider grant on the extension's "
+    "prefix (publish --public) still covers it. The pointer is read by extensions "
+    "in arbitrary buyer accounts, so it normally must be public, like the template "
+    "beside it.",
 )
 def seller_service_publish_endpoint_cmd(
     region: str,
