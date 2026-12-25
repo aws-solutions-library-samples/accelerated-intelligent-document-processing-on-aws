@@ -14,6 +14,7 @@
  */
 
 import type { CatalogFeature, FeatureEntitlementState, InstalledFeature } from '../../types/feature-platform';
+import { catalogSourceIs } from '../../types/feature-platform';
 
 /** The page's view of an extension that is not installed. */
 export type NotInstalledView = 'not-in-region' | 'subscription-required' | 'install-prompt' | 'awaiting-admin';
@@ -61,7 +62,7 @@ export function pageOffersInstall(input: InstallOfferInput): boolean {
 export function entitlementKnownFromCatalog(
   catalogEntry: Pick<CatalogFeature, 'source'> | null | undefined,
 ): FeatureEntitlementState | null {
-  return catalogEntry?.source === 'oss' ? 'ACTIVE' : null;
+  return catalogSourceIs(catalogEntry?.source, 'oss') ? 'ACTIVE' : null;
 }
 
 export interface UpdateOfferInput {
@@ -99,4 +100,14 @@ export function installedHasUpdate(installed: Pick<InstalledFeature, 'updateAvai
  */
 export function pageOffersUpdate({ installed, entitlementState, isAdmin, terraformUnavailable }: UpdateOfferInput): boolean {
   return installedHasUpdate(installed) && entitlementState === 'ACTIVE' && isAdmin && !terraformUnavailable;
+}
+
+/**
+ * The Regions a catalog entry says the extension is published to. The schema types
+ * the list as `[String]`, so an item may be null; null and empty items are dropped.
+ * Empty when the entry is missing or sends no list (an open-source extension, or
+ * an older host).
+ */
+export function availableRegionsOf(catalogEntry: Pick<CatalogFeature, 'availableRegions'> | null | undefined): string[] {
+  return (catalogEntry?.availableRegions ?? []).filter((region): region is string => typeof region === 'string' && region !== '');
 }

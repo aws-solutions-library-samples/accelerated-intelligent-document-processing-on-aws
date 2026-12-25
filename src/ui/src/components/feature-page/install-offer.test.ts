@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  availableRegionsOf,
   entitlementKnownFromCatalog,
   installedHasUpdate,
   notInstalledViewOf,
@@ -91,5 +92,18 @@ describe('pageOffersUpdate', () => {
     expect(pageOffersUpdate({ ...update, isAdmin: false })).toBe(false);
     expect(pageOffersUpdate({ ...update, installed: { updateAvailable: false, latestVersion: '0.6.0' } })).toBe(false);
     expect(pageOffersUpdate({ ...update, installed: null })).toBe(false);
+  });
+});
+
+describe('availableRegionsOf', () => {
+  it('drops the null items the schema allows in the list', () => {
+    expect(availableRegionsOf({ availableRegions: ['us-east-1', null, '', 'eu-west-1'] })).toEqual(['us-east-1', 'eu-west-1']);
+  });
+
+  it('is empty for a missing entry or list', () => {
+    expect(availableRegionsOf(null)).toEqual([]);
+    expect(availableRegionsOf(undefined)).toEqual([]);
+    expect(availableRegionsOf({ availableRegions: null })).toEqual([]);
+    expect(availableRegionsOf({})).toEqual([]);
   });
 });
