@@ -388,10 +388,10 @@ An extension that reads the reporting bucket's Parquet data, directly or through
 Athena, reads the host values `ReportingBucketName` and `ReportingBucketArn` for
 its S3 grant, and `ReportingBucketKmsKeyArn` for its key grant. Athena reads the
 data and writes a query's results with the caller's credentials, so a function that
-queries the bucket needs `kms:Decrypt` and `kms:GenerateDataKey` on that key, and
-the host's own functions hold them only through Amazon S3
-(`kms:ViaService` `s3.<Region>.<URLSuffix>`). Without that grant a query against a
-bucket encrypted with a key of its own is refused. `ReportingBucketKmsKeyArn` is
+queries the bucket needs `kms:Decrypt` and `kms:GenerateDataKey` on that key.
+Scope the grant to Amazon S3 (`kms:ViaService` `s3.<Region>.<URLSuffix>`), as the
+host does for its own functions on an existing bucket's key. Without that grant a
+query against a bucket encrypted with a key the function cannot use is refused. `ReportingBucketKmsKeyArn` is
 published from contract revision 6, so an extension that reads it needs a host of
 that revision or later (0.7.1); on an earlier host its stack fails to create. It is
 also absent from a host given an existing reporting bucket without

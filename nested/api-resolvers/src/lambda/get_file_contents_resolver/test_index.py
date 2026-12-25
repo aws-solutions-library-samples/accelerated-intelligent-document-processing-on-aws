@@ -589,6 +589,9 @@ class TestTheAllowListFailsClosed:
         a server fault on every request: S3 answers AccessDenied, which this
         resolver reports as a 500. The reporting bucket was in that state (wired,
         with no read grant), so the allow-list and the grants are compared here.
+        The comparison is exact on spelling and reads SAM `S3ReadPolicy` entries
+        only, by design: a bucket read through an inline statement, or spelled
+        differently in the two places, fails here and needs this test widened.
         """
         import index
 

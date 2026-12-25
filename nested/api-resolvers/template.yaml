@@ -2839,6 +2839,7 @@ Resources:
           # REPORTING_BUCKET is deliberately not set: nothing the web UI opens
           # is in the reporting bucket, and the role holds no grant on it, so
           # allow-listing it only turned a read there into a server fault.
+          #
           # Test Studio's test set browser reads source docs + ground truth
           # (baseline result.json) from the TestSetBucket via this resolver.
           TEST_SET_BUCKET: !Ref TestSetBucketName
