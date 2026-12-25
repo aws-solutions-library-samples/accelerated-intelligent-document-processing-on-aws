@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Header, FormField, Input, TokenGroup, Button, SpaceBetween } from '@cloudscape-design/components';
 import { ClassLike, formatValueForInput, parseInputValue, resolveAttributeType } from '../utils/schemaHelpers';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -24,6 +25,7 @@ interface ValueConstraintsProps {
 }
 
 const ValueConstraints = ({ attribute, onUpdate, availableClasses }: ValueConstraintsProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   // Local state for buffering user input without immediate parsing
   const [constInput, setConstInput] = useState('');
   const [enumInput, setEnumInput] = useState('');
@@ -143,6 +145,7 @@ const ValueConstraints = ({ attribute, onUpdate, availableClasses }: ValueConstr
 
       <FormField label="Const (Single Constant Value)" description={constDescription} constraintText={`Example: ${getConstPlaceholder()}`}>
         <Input
+          readOnly={readOnly}
           value={constInput}
           onChange={({ detail }) => setConstInput(detail.value)}
           onBlur={handleConstBlur}
@@ -159,6 +162,7 @@ const ValueConstraints = ({ attribute, onUpdate, availableClasses }: ValueConstr
         {currentEnum && currentEnum.length > 0 ? (
           <SpaceBetween size="xs">
             <TokenGroup
+              readOnly={readOnly}
               items={currentEnum.map((val) => ({
                 label: typeof val === 'object' ? JSON.stringify(val) : String(val),
                 dismissLabel: `Remove ${val}`,
@@ -169,17 +173,20 @@ const ValueConstraints = ({ attribute, onUpdate, availableClasses }: ValueConstr
                 updateValueConstraint({ enum: newEnum.length > 0 ? newEnum : undefined });
               }}
             />
-            <Button
-              variant="link"
-              onClick={() => {
-                updateValueConstraint({ enum: undefined });
-              }}
-            >
-              Clear all enum values
-            </Button>
+            {!readOnly && (
+              <Button
+                variant="link"
+                onClick={() => {
+                  updateValueConstraint({ enum: undefined });
+                }}
+              >
+                Clear all enum values
+              </Button>
+            )}
           </SpaceBetween>
         ) : (
           <Input
+            readOnly={readOnly}
             placeholder={getEnumPlaceholder()}
             value={enumInput}
             onChange={({ detail }) => setEnumInput(detail.value)}

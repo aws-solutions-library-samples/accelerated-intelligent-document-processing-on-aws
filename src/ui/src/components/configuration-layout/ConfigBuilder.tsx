@@ -986,8 +986,9 @@ interface ConfigBuilderProps {
   routingServerError?: string | null;
   /**
    * Show the settings without letting them change: every input of the Processing Settings tab
-   * is read-only, and the list buttons and Restore default are not offered. For a profile
-   * that cannot be saved (`default` and the stack-managed profiles), whose page says why.
+   * is read-only, and the list buttons and Restore default are not offered; the Document
+   * Schema and Policy Schema editors are read-only too. For a profile that cannot be saved
+   * (`default` and the stack-managed profiles), whose page says why.
    */
   readOnly?: boolean;
 }
@@ -2557,6 +2558,7 @@ const ConfigBuilder = ({
                       initialSchema={extractionSchema as Record<string, unknown> | null}
                       onChange={onSchemaChange}
                       onValidate={onSchemaValidate}
+                      readOnly={readOnly}
                     />
                   </HookOnlyProfileContext.Provider>
                 </ExtBox>
@@ -2578,6 +2580,7 @@ const ConfigBuilder = ({
                         isRuleSchema={true}
                         highlightClassName={highlightClassName}
                         policyRuleFindings={policyRuleFindings}
+                        readOnly={readOnly}
                       />
                     </ExtBox>
                   ),
