@@ -383,10 +383,11 @@ Parameters:
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
       key different from this stack's CustomerManagedEncryptionKey. The Lambdas that write the
       bucket's Parquet files (the reporting writer, the data-mart rollup and the MeteringHour
-      migration) are granted kms:Decrypt/GenerateDataKey on this key; the analytics agent and
-      the other functions that read the bucket through Athena are not. Leave blank if using the
-      auto-created reporting bucket or if the
-      existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      migration) are granted kms:Decrypt/GenerateDataKey on this key. The analytics agent and
+      the other functions that query the bucket through Athena are not, so their queries
+      against a bucket encrypted with this key fail until the key policy grants their roles
+      kms:Decrypt and kms:GenerateDataKey. Leave blank if using the auto-created reporting
+      bucket or if the existing bucket uses SSE-S3 / a key this stack's role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -7588,7 +7589,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7667,7 +7668,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
