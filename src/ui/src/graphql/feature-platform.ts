@@ -9,7 +9,11 @@
  * (nested/api-resolvers/src/api/schema.graphql) whether or not
  * `EnableFeaturePlatform` is on, and codegen emits their types, but these
  * operations are kept as plain strings so the feature platform UI does not
- * depend on a codegen run.
+ * depend on a codegen run. Their result types in `types/feature-platform.ts` are
+ * built from the generated schema types and from field lists that must match
+ * these selection sets; `__tests__/feature-platform-drift.test.ts` validates each
+ * operation against the schema and compares the selections with those lists, so
+ * a field added here needs adding there too.
  *
  * Use with: `import { generateClient } from '../api/client-shim';`
  *           `client.graphql({ query: LIST_INSTALLED_FEATURES });`

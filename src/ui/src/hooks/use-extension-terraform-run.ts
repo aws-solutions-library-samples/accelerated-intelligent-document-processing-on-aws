@@ -9,6 +9,7 @@ import { GET_EXTENSION_TERRAFORM_RUN } from '../graphql/feature-platform';
 import type { ExtensionTerraformRun } from '../types/feature-platform';
 import { extractGraphQLErrorMessage } from './utils/graphql-error';
 import { usePolling } from './use-polling';
+import { terraformRunStatusIs } from '../types/feature-platform';
 
 const logger = new ConsoleLogger('useExtensionTerraformRun');
 
@@ -30,7 +31,8 @@ export const EXTENSION_TERRAFORM_RUN_TRAILING_READS = 20;
 export const EXTENSION_TERRAFORM_RUN_QUIET_READS = 4;
 
 /** A run in one of these states will not change again; only its log may still grow. */
-export const isTerminalRunStatus = (status: string | null | undefined): boolean => status === 'SUCCEEDED' || status === 'FAILED';
+export const isTerminalRunStatus = (status: string | null | undefined): boolean =>
+  terraformRunStatusIs(status, 'SUCCEEDED') || terraformRunStatusIs(status, 'FAILED');
 
 interface UseExtensionTerraformRunOptions {
   /** Poll interval in milliseconds; defaults to `EXTENSION_TERRAFORM_RUN_POLL_MS`. */
