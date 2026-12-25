@@ -74,6 +74,10 @@ from idp_common.stepfunctions_history import (  # noqa: E402
     to_chronological,
 )
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # Cap test/monitor commands so a hung inference run cannot consume the
 # CodeBuild job timeout and prevent stack cleanup from running (leaks ~116
 # IAM roles). Known-slow commands (publish, deploy --wait, delete --wait)
@@ -6120,7 +6124,7 @@ def _caller_principal_arn(sts=None) -> str:
     return arn
 
 
-class _CfnLongFormLoader(yaml.SafeLoader):
+class _CfnLongFormLoader(_YamlLoaderBase):
     """Reads a CloudFormation template with short-form intrinsics rewritten to
     long form (`!Sub x` → `{"Fn::Sub": x}`), so it can be re-emitted as JSON.
     A SafeLoader whose one addition returns plain data."""
@@ -6246,7 +6250,7 @@ def terraform_deploy_role_template(
     """
     import copy
 
-    doc = yaml.load(service_role_template_text, Loader=_CfnLongFormLoader)  # nosec B506 - SafeLoader subclass
+    doc = yaml.load(service_role_template_text, Loader=_CfnLongFormLoader)  # nosec B506 - safe-loader subclass
     service = doc["Resources"]["CloudFormationServiceRole"]
     role = copy.deepcopy(service)
     props = role["Properties"]

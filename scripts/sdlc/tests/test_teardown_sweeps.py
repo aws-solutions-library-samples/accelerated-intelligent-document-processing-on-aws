@@ -34,6 +34,10 @@ import yaml
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
@@ -75,7 +79,7 @@ RETAINED_ROLE_DISPOSITION = {
 
 
 def _retained_roles_in_product_templates():
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     Loader.add_multi_constructor("!", lambda loader, suffix, node: None)

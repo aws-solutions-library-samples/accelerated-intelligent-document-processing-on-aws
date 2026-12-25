@@ -53,6 +53,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import idp_common_carriers  # noqa: E402
 import test_agent_capabilities as capabilities  # noqa: E402
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TEMPLATES = (
@@ -124,7 +128,7 @@ WRITE_ACTIONS = ("s3:PutObject",)
 DELETE_ACTIONS = ("s3:DeleteObject", "s3:DeleteObjectVersion")
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form tags."""
 
 

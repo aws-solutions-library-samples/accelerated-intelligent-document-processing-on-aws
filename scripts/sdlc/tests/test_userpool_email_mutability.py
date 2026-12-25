@@ -36,6 +36,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 TEMPLATE = REPO_ROOT / "template.yaml"
 TRANSFORM = REPO_ROOT / "lib/idp_sdk/idp_sdk/_core/template_transform.py"
@@ -45,7 +49,7 @@ CONDITION = "ExternalIdPEmailIsMutable"
 FEDERATION_GROUP = "External Identity Provider (Federation)"
 
 
-class _CfnSafeLoader(yaml.SafeLoader):
+class _CfnSafeLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form intrinsics.
 
     Tagged nodes are wrapped as ``{"<tag>": value}`` so a test can tell an

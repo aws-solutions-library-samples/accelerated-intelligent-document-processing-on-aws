@@ -29,6 +29,10 @@ import codebuild_deployment as cbd
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -448,11 +452,11 @@ def test_the_ci_role_can_list_the_importers_of_an_export():
     """`idp-cli upgrade check` runs as the build; without ListImports it cannot name
     the extension. Read the grant from the template rather than its comment."""
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     statements = [
         s
         for res in doc["Resources"].values()

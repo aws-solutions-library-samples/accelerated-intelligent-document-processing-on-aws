@@ -44,6 +44,10 @@ if str(REPO_ROOT / "scripts" / "tests") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts" / "tests"))
 import idp_common_carriers  # noqa: E402
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 TEMPLATES = (
     REPO_ROOT / "nested/api-resolvers/template.yaml",
     REPO_ROOT / "template.yaml",
@@ -74,7 +78,7 @@ LAYER_REFS = ("IDPCommon",)
 VENDORED_MODULES = ("config_scope", "review_statuses", "page_tokens")
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     """SafeLoader (never the unsafe yaml.Loader) plus CFN short-form tags.
 
     The intrinsic content is PRESERVED rather than nulled: this test inspects

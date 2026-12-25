@@ -20,10 +20,14 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 TEMPLATE = Path(__file__).resolve().parents[1] / "cfn" / "credential-vendor.yml"
 
 
-class _TagTolerantLoader(yaml.SafeLoader):
+class _TagTolerantLoader(_YamlLoaderBase):
     """SafeLoader that reads a CloudFormation short-form tag as its plain value.
 
     `!Sub "arn:..."` becomes the string, `!Ref X` the name, and so on. Which

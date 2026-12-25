@@ -120,6 +120,10 @@ import pytest
 import yaml
 from botocore import xform_name
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
@@ -171,7 +175,7 @@ _PREFIXES_SEEN: set[str] = set()
 # --------------------------------------------------------------- templates
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """Reads CloudFormation short-form tags in their long form."""
 
 
@@ -191,7 +195,7 @@ _CfnLoader.add_multi_constructor("!", _tag)
 
 
 def load_template_text(text: str) -> dict:
-    document = yaml.load(text, Loader=_CfnLoader)  # noqa: S506 - SafeLoader subclass
+    document = yaml.load(text, Loader=_CfnLoader)  # noqa: S506 - safe-loader subclass
     return document if isinstance(document, dict) else {}
 
 

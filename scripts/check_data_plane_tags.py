@@ -34,6 +34,10 @@ except ImportError:
     print("ERROR: PyYAML is required. `pip install pyyaml`", file=sys.stderr)
     sys.exit(2)
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UNIFIED_TEMPLATE = REPO_ROOT / "patterns" / "unified" / "template.yaml"
@@ -123,7 +127,7 @@ def _cfn_tag_loader() -> type[yaml.SafeLoader]:
     scalar / mapping data.
     """
 
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     def _stub_constructor(loader, node):  # noqa: ARG001

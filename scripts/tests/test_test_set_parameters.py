@@ -26,6 +26,10 @@ import idp_common_carriers
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PARENT = REPO_ROOT / "template.yaml"
 PATTERN = REPO_ROOT / "patterns/unified/template.yaml"
@@ -37,7 +41,7 @@ _PROFILE_NAME = re.compile(
 )
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form tags."""
 
 

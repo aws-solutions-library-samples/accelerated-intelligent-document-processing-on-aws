@@ -17,11 +17,15 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 CFN = Path(__file__).resolve().parents[1] / "cfn"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     """Reads a short-form intrinsic as ``{"!Tag": value}`` so it can be compared."""
 
 

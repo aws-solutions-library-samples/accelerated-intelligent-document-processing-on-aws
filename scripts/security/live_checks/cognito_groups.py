@@ -21,12 +21,16 @@ import re
 
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # scripts/security/live_checks/<this file> -> repo root
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 TEMPLATE = REPO_ROOT / "template.yaml"
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation's short-form tags.
 
     `!Ref Foo` and friends are not valid YAML tags, so each is collapsed to its

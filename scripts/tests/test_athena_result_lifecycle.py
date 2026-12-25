@@ -68,6 +68,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Env-var names that carry an Athena output location. Matched rather than
@@ -85,7 +89,7 @@ _S3_URI = re.compile(r"^s3://\$\{[^}]+\}/(?P<prefix>.*)$")
 _PREFIXES_PRESENT_TODAY = {"athena-results/", "athena_query_results/"}
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form tags."""
 
 

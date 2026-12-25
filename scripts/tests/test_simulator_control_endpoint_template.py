@@ -26,6 +26,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
@@ -33,7 +37,7 @@ ROOT_TEMPLATE = REPO / "template.yaml"
 FP_TEMPLATE = REPO / "feature-platform/main-stack-extensions/template.yaml"
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     pass
 
 
@@ -55,7 +59,7 @@ _Loader.add_multi_constructor("!", _construct)
 
 
 def _load(path: Path) -> dict:
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506 - safe-loader subclass
 
 
 @pytest.fixture(scope="module")

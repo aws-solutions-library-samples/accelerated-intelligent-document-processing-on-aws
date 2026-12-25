@@ -23,6 +23,10 @@ from typing import Any, Dict, List, Set
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAIN_TEMPLATE = REPO_ROOT / "template.yaml"
 UNIFIED_TEMPLATE = REPO_ROOT / "patterns" / "unified" / "template.yaml"
@@ -35,11 +39,16 @@ _STACKNAME_REF_BY_TEMPLATE = {
     UNIFIED_TEMPLATE: "StackName",
 }
 
+# The loader's base when libyaml is present (CSafeLoader) and the fallback
+# (SafeLoader): the constructors must stay off both.
+_GLOBAL_SAFE_BASES = (yaml.SafeLoader, _YamlLoaderBase)
 
-class _CfnTagLoader(yaml.SafeLoader):
-    """SafeLoader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
 
-    This MUST be a dedicated subclass, not ``yaml.SafeLoader`` itself.
+class _CfnTagLoader(_YamlLoaderBase):
+    """A safe loader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
+
+    This MUST be a dedicated subclass, not ``yaml.CSafeLoader`` or
+    ``yaml.SafeLoader`` itself.
     ``add_constructor`` is a classmethod that mutates the class it is called on,
     and PyYAML resolves an exact-tag constructor before any multi-constructor —
     so registering ``!Ref``/``!GetAtt``/… on the global ``SafeLoader`` leaked
@@ -248,8 +257,9 @@ class TestLoaderIsolation:
     def test_constructors_do_not_leak_onto_global_safeloader(self) -> None:
         _cfn_tag_loader()
         leaked = sorted(
-            str(tag)
-            for tag in yaml.SafeLoader.yaml_constructors
+            f"{base.__name__}: {tag}"
+            for base in _GLOBAL_SAFE_BASES
+            for tag in base.yaml_constructors
             if tag and str(tag).startswith("!")
         )
         assert not leaked, (
@@ -261,14 +271,14 @@ class TestLoaderIsolation:
 
     def test_loader_is_a_dedicated_safeloader_subclass(self) -> None:
         loader = _cfn_tag_loader()
-        assert loader is not yaml.SafeLoader, (
+        assert loader not in _GLOBAL_SAFE_BASES, (
             "_cfn_tag_loader() must return a dedicated subclass, not the global "
             "yaml.SafeLoader"
         )
         # Still safe: never yaml.Loader, and no python/* constructors, so a
         # template cannot instantiate objects. Mirrors the SDLC harness's
         # tripwire in scripts/sdlc/tests/test_cfn_loader_safety.py.
-        assert issubclass(loader, yaml.SafeLoader)
+        assert issubclass(loader, _GLOBAL_SAFE_BASES)
         for tag in list(loader.yaml_constructors) + list(
             loader.yaml_multi_constructors
         ):

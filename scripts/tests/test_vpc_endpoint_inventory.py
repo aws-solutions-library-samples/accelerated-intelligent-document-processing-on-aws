@@ -86,6 +86,10 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO / "scripts"))
 import vpc_endpoint_inventory as inventory  # noqa: E402
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 _TEMPLATE = _REPO / "scripts" / "vpc-endpoints.yaml"
 _CREATE_SCRIPT = _REPO / "scripts" / "create_vpc_endpoints.sh"
 
@@ -279,7 +283,7 @@ def _inline_functions() -> dict[str, str]:
     """
     found: dict[str, str] = {}
     for template in _templates():
-        doc = yaml.load(  # noqa: S506 - SafeLoader subclass
+        doc = yaml.load(  # noqa: S506 - safe-loader subclass
             (_REPO / template).read_text(encoding="utf-8"), Loader=_CfnLoader
         )
         resources = doc.get("Resources") if isinstance(doc, dict) else None
@@ -438,7 +442,7 @@ def _codebuild_projects() -> set[str]:
     """``<template>#<LogicalId>`` for every CodeBuild project, which builds in the VPC."""
     found = set()
     for template in _templates():
-        doc = yaml.load(  # noqa: S506 - SafeLoader subclass
+        doc = yaml.load(  # noqa: S506 - safe-loader subclass
             (_REPO / template).read_text(encoding="utf-8"), Loader=_CfnLoader
         )
         resources = doc.get("Resources") if isinstance(doc, dict) else None
@@ -593,7 +597,7 @@ def test_the_loader_refuses_a_duplicate_boto3_name(tmp_path: Path) -> None:
 # ── scripts/vpc-endpoints.yaml ───────────────────────────────────────────────
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     pass
 
 
@@ -612,7 +616,7 @@ _CfnLoader.add_multi_constructor("!", _intrinsic)
 
 @pytest.fixture(scope="module")
 def template() -> dict[str, Any]:
-    return yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)  # noqa: S506 - SafeLoader subclass
+    return yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)  # noqa: S506 - safe-loader subclass
 
 
 def _endpoint_parameters(template: dict[str, Any]) -> dict[str, dict[str, Any]]:
