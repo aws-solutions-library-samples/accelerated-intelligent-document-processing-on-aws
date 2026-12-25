@@ -293,7 +293,9 @@ Example:
 </details>
 ```
 
-**In French (Canada) or Korean.** The analysis is written in the language the web UI is in
+#### In French (Canada) or Korean
+
+The analysis is written in the language the web UI is in
 (see [Interface language](web-ui.md#interface-language)), section headings included, so a
 French analysis opens with a heading such as **Cause racine** rather than **Root Cause**. The
 evidence is quoted as the tools returned it: log group and stream names, log lines, error
@@ -500,7 +502,7 @@ If you replace the prompt, keep the three-section output format: the UI renders
 the result as Markdown, and the Evidence panel depends on the `<details>`
 block. The UI does not read the section headings' text, so a heading written in
 the user's language (see
-[In French (Canada) or Korean](#reading-analysis-results)) renders the same way.
+[In French (Canada) or Korean](#in-french-canada-or-korean)) renders the same way.
 For a French (Canada) or Korean user, a language instruction is appended after
 the configured prompt; it gives way to a prompt that asks for a particular
 language.
