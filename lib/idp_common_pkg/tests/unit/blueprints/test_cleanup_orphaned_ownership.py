@@ -425,3 +425,91 @@ def test_a_recreated_project_keeps_the_recorded_orphans(world, monkeypatch):
     row = world["tables"]["IDP1"].get_item(Key={"Configuration": key})["Item"]
     assert row["ProjectArn"] == new_arn
     assert row["OrphanedBlueprintArns"] == {"arn:bp/left-behind"}
+
+
+def test_the_bda_association_read_pages_skips_a_gone_project_and_raises_otherwise(
+    monkeypatch,
+):
+    """A project deleted between the listing and the read uses no blueprint; any
+    other failed read raises, so "cannot tell" never reads as "unused"."""
+    from botocore.stub import Stubber
+
+    from idp_common.blueprints.bda_backend import BDABlueprintCreator
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    creator = BDABlueprintCreator(region=REGION)
+    base = f"arn:aws:bedrock:{REGION}:{ACCOUNT}:data-automation-project/"
+    when = "2026-12-24T00:00:00Z"
+
+    def summary(name):
+        return {"projectArn": f"{base}{name}", "creationTime": when}
+
+    stub = Stubber(creator.bedrock_client)
+    stub.add_response(
+        "list_data_automation_projects",
+        {"projects": [summary("gone")], "nextToken": "t1"},
+        {"projectStageFilter": "ALL"},
+    )
+    stub.add_response(
+        "list_data_automation_projects",
+        {"projects": [summary("denied")]},
+        {"projectStageFilter": "ALL", "nextToken": "t1"},
+    )
+    stub.add_client_error(
+        "get_data_automation_project",
+        service_error_code="ResourceNotFoundException",
+        expected_params={"projectArn": f"{base}gone", "projectStage": "LIVE"},
+    )
+    stub.add_client_error(
+        "get_data_automation_project",
+        service_error_code="AccessDeniedException",
+        expected_params={"projectArn": f"{base}denied", "projectStage": "LIVE"},
+    )
+    from botocore.exceptions import ClientError
+
+    with stub, pytest.raises(ClientError, match="AccessDenied"):
+        creator.blueprints_associated_by_projects()
+    stub.assert_no_pending_responses()
+
+
+def test_the_textract_insights_association_read_pages_and_raises(monkeypatch):
+    from botocore.exceptions import ClientError
+    from botocore.stub import Stubber
+
+    from idp_common.blueprints.textract_insights import (
+        TextractInsightsBlueprintCreator,
+    )
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    creator = TextractInsightsBlueprintCreator(region=REGION)
+    base = f"arn:aws:textract:{REGION}:{ACCOUNT}:project/"
+    when = "2026-12-24T00:00:00Z"
+    stub = Stubber(creator.client)
+    stub.add_response(
+        "list_projects",
+        {
+            "Projects": [{"ProjectArn": f"{base}gone", "CreationTime": when}],
+            "NextToken": "t1",
+        },
+        {"MaxResults": 100},
+    )
+    stub.add_response(
+        "list_projects",
+        {"Projects": [{"ProjectArn": f"{base}denied", "CreationTime": when}]},
+        {"MaxResults": 100, "NextToken": "t1"},
+    )
+    stub.add_client_error(
+        "get_project",
+        service_error_code="ResourceNotFoundException",
+        expected_params={"ProjectArn": f"{base}gone"},
+    )
+    stub.add_client_error(
+        "get_project",
+        service_error_code="AccessDeniedException",
+        expected_params={"ProjectArn": f"{base}denied"},
+    )
+    with stub, pytest.raises(ClientError, match="AccessDenied"):
+        creator.blueprints_associated_by_projects()
+    stub.assert_no_pending_responses()
