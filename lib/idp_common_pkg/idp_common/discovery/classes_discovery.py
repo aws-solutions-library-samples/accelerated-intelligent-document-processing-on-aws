@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import jsonschema
 from jsonschema import Draft202012Validator
 
-from idp_common import bedrock, image
+from idp_common import bedrock, deployment_env, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
 from idp_common.config.class_names import (
@@ -291,7 +291,9 @@ class ClassesDiscovery:
         self.input_prefix = input_prefix
         # #765: diagnostic record count from the most recent model reply
         self._last_instance_count: Optional[int] = None
-        self.region = region or os.environ.get("AWS_REGION")
+        # A caller's deployment scope (the SDK binds one per call) before the
+        # environment, so a stack-mode run reaches the stack's Region.
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.version = version
         try:
             # self.region, resolved just above, must reach these too: this class

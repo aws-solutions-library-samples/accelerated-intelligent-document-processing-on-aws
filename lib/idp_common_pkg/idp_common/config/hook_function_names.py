@@ -11,20 +11,27 @@ call (``bedrock.client.validate_lambda_hook_arn`` and
 profile naming one is accepted, saved, and then fails on its first document.
 
 :func:`check_hook_function_names` applies the same two rules when a profile is
-saved, so the save is refused instead, naming each setting. Only a value the
-save sets or changes is checked: a value already stored is left to the call-time
-check, so a profile saved before this rule existed stays editable. A save
-that writes somewhere new compares with what is stored there (Save as Default
-with ``default``, Save as Profile with its ``copyOf`` source or else
-``default``), so a value carried over is checked, which keeps it from
-spreading. The API applies it to every save mode except two: a revision
-restore and a Reset to default are the ways back from a bad profile and are
-not held to it.
+saved, so the save is refused instead, naming each setting. On an edit of a
+profile that already exists only a value the save sets or changes is checked: a
+value already stored is left to the call-time check, so a profile saved before
+this rule existed stays editable. Save as Default compares with the stored
+``default``, so a value it would carry into ``default`` is checked there.
+
+A save that creates a profile is checked in full instead
+(:func:`check_new_profile_hook_function_names`): every function the new profile
+names, including one copied unchanged from another profile with Save as
+Profile's ``copyOf``. That is what keeps a stored name from spreading to new
+profiles through those saves (a Reset to default onto a new name copies
+``default`` as it is). The configuration manager applies it to every save that creates a
+profile, whoever makes it (the web UI, the SDK and the CLI); the API's write
+guard applies the changed-only rule to every save mode except two. A revision
+restore and a Reset to default are the ways back from a bad profile and are held
+to neither.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel
 
@@ -110,6 +117,34 @@ def _problem(kind: str, ref: str) -> Optional[str]:
     )
 
 
+def _problems(
+    before: Optional[IDPConfig],
+    after: IDPConfig,
+    *,
+    changed_only: bool,
+    sources: Sequence[Tuple[str, Optional[IDPConfig]]] = (),
+) -> List[str]:
+    old = _references(before) if changed_only else {}
+    stored = [(name, _references(config)) for name, config in sources if config]
+    problems = []
+    for path, (kind, ref) in sorted(_references(after).items()):
+        if changed_only and old.get(path, (None, None))[1] == ref:
+            continue
+        reason = _problem(kind, ref)
+        if reason is None:
+            continue
+        held_by = [
+            name for name, refs in stored if refs.get(path, (None, None))[1] == ref
+        ]
+        if held_by:
+            names = ", ".join(f"'{name}'" for name in held_by)
+            reason += (
+                f" (unchanged from profile {names}, where an Admin can correct it)"
+            )
+        problems.append(f"{path}: {reason}")
+    return problems
+
+
 def hook_function_name_problems(
     before: Optional[IDPConfig], after: IDPConfig
 ) -> List[str]:
@@ -117,15 +152,21 @@ def hook_function_name_problems(
     that the pipeline could not invoke, sorted by path. ``before`` of ``None`` is
     the built-in defaults.
     """
-    old = _references(before)
-    problems = []
-    for path, (kind, ref) in sorted(_references(after).items()):
-        if old.get(path, (None, None))[1] == ref:
-            continue
-        reason = _problem(kind, ref)
-        if reason is not None:
-            problems.append(f"{path}: {reason}")
-    return problems
+    return _problems(before, after, changed_only=True)
+
+
+def new_profile_hook_function_name_problems(
+    after: IDPConfig, sources: Sequence[Tuple[str, Optional[IDPConfig]]] = ()
+) -> List[str]:
+    """``"<path>: <reason>"`` for every function reference in ``after`` that the
+    pipeline could not invoke, whether or not a save changed it, sorted by path.
+
+    ``sources`` are ``(profile name, stored configuration)`` pairs the new profile
+    was built from (``default``, a ``copyOf`` source). A reason whose value is the
+    same in one of them names it, because the caller may not have set it and may
+    not be allowed to change it there.
+    """
+    return _problems(None, after, changed_only=False, sources=sources)
 
 
 def check_hook_function_names(before: Optional[IDPConfig], after: IDPConfig) -> None:
@@ -134,6 +175,31 @@ def check_hook_function_names(before: Optional[IDPConfig], after: IDPConfig) -> 
     problems = hook_function_name_problems(before, after)
     if problems:
         raise HookFunctionNameError(
-            "These settings name a function the pipeline cannot invoke: "
-            + "; ".join(problems)
+            "These settings name a Lambda function the pipeline cannot invoke, "
+            "because the pipeline may invoke only functions whose name starts "
+            "with 'GENAIIDP-': " + "; ".join(problems)
+        )
+
+
+def check_new_profile_hook_function_names(
+    profile: str,
+    after: IDPConfig,
+    sources: Sequence[Tuple[str, Optional[IDPConfig]]] = (),
+) -> None:
+    """Raise :class:`HookFunctionNameError` when the configuration a save would
+    create ``profile`` with names any function the pipeline could not invoke.
+
+    Every reference is checked, including one copied unchanged from another
+    profile, and the message says so and names the profile it came from (see
+    :func:`new_profile_hook_function_name_problems`), since the setting may be
+    one the caller did not touch.
+    """
+    problems = new_profile_hook_function_name_problems(after, sources)
+    if problems:
+        raise HookFunctionNameError(
+            f"Configuration Profile '{profile}' was not created. A new profile is "
+            "checked for every Lambda function it names, including settings "
+            "copied unchanged from another profile, and the pipeline may invoke "
+            "only functions whose name starts with 'GENAIIDP-'. Correct these "
+            "settings before saving: " + "; ".join(problems)
         )

@@ -88,6 +88,10 @@ Resources:
                   - logs:DescribeResourcePolicies
                   - codebuild:BatchGetBuilds
                   - bedrock:ListKnowledgeBases
+                  # The teardown's Lambda network interface sweep lists the
+                  # interfaces named for the test stack's functions. A Describe
+                  # action has no resource-level scope.
+                  - ec2:DescribeNetworkInterfaces
                 Resource: '*'
                 Condition:
                   StringEquals:
@@ -255,6 +259,20 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:idp-????-??????-govcloud*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/idp-????-??????-govcloud*'
+              # The teardown deletes the network interfaces Lambda leaves behind
+              # once the test stack's functions and roles are gone: only those
+              # whose description names one of the stack's functions exactly,
+              # and only while they are detached, which EC2 itself enforces
+              # (DeleteNetworkInterface refuses an attached interface). The
+              # interface ARN is the narrowest scope EC2 offers: its condition
+              # keys are the VPC, subnet, Availability Zone and tags, Lambda's
+              # interfaces carry no tags, and the test VPC is not fixed here.
+              # So it is bounded to this account and Region, which is this
+              # dedicated test account's only Region.
+              - Sid: SweepTestLambdaInterfaces
+                Effect: Allow
+                Action: ec2:DeleteNetworkInterface
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*'
               - Sid: UseTestBucketEncryption
                 Effect: Allow
                 Action:

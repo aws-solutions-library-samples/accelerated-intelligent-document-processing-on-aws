@@ -15,6 +15,18 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundStatusSuccess,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderStatusSuccess,
+  colorBorderStatusWarning,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 import { stripPromptCommentsInConfig } from './promptComments';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -1786,34 +1798,34 @@ const promptPreviewStyles = `
     line-height: 1.6;
     white-space: pre-wrap;
     word-wrap: break-word;
-    background-color: #fafafa;
-    border: 1px solid #e0e0e0;
+    background-color: ${colorBackgroundCellShaded};
+    border: 1px solid ${colorBorderDividerDefault};
     border-radius: 8px;
     padding: 16px;
     min-height: 200px;
     height: 50vh;
     overflow-y: auto;
     overflow-x: auto;
-    color: #1a1a1a;
+    color: ${colorTextBodyDefault};
     resize: vertical;
   }
 
   .prompt-preview-content .runtime-placeholder {
-    background-color: #fff3cd;
-    border: 1px solid #ffc107;
+    background-color: ${colorBackgroundStatusWarning};
+    border: 1px solid ${colorBorderStatusWarning};
     border-radius: 4px;
     padding: 2px 6px;
     font-style: italic;
-    color: #856404;
+    color: ${colorTextStatusWarning};
     display: inline;
   }
 
   .prompt-preview-content .config-value {
-    background-color: #d4edda;
-    border: 1px solid #28a745;
+    background-color: ${colorBackgroundStatusSuccess};
+    border: 1px solid ${colorBorderStatusSuccess};
     border-radius: 4px;
     padding: 2px 6px;
-    color: #155724;
+    color: ${colorTextStatusSuccess};
   }
 
   .prompt-stats-row {
@@ -1828,7 +1840,7 @@ const promptPreviewStyles = `
     align-items: center;
     gap: 6px;
     font-size: 13px;
-    color: #545b64;
+    color: ${colorTextBodySecondary};
   }
 `;
 
@@ -1968,7 +1980,7 @@ const PromptStats = ({
         <Badge color="green">{intl.formatMessage(messages.statTotal)}</Badge>
         <span>{tokens(totalTokens)}</span>
       </div>
-      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>
+      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: colorTextBodySecondary }}>
         {intl.formatMessage(covers)}
       </div>
     </div>
@@ -2497,12 +2509,26 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
               {...messages.aboutBody}
               values={{
                 green: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusSuccess,
+                      border: `1px solid ${colorBorderStatusSuccess}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
                 yellow: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusWarning,
+                      border: `1px solid ${colorBorderStatusWarning}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
@@ -2634,7 +2660,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     variant="icon"
                   />
                 </Box>
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawTaskPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>
@@ -2665,7 +2691,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     <FormattedMessage {...messages.rawSystemNotSent} />
                   </Box>
                 )}
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawSystemPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>

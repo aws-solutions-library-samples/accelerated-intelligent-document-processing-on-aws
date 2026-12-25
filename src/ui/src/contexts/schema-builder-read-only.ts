@@ -10,7 +10,9 @@
  * Read by the canvas, the inspector and the constraint editors, so that every input is
  * rendered read-only (focusable and announced, unlike a disabled one) and every control
  * that adds, removes or reorders is left out. SchemaBuilder also drops every change
- * while it is on, so a control this misses still changes nothing.
+ * while it is on - each update, rename, removal, reorder and wipe, and each of the add
+ * actions (a class, the standard classes, an attribute) - so a control this misses
+ * still changes nothing.
  */
 import { createContext, useContext } from 'react';
 

@@ -8,7 +8,6 @@ import datetime
 import gzip
 import hashlib
 import json
-import os
 import secrets
 import time
 from typing import Callable, Dict, Any, Optional, Tuple, Union, List
@@ -443,17 +442,31 @@ class ConfigurationManager:
         manager.save_configuration(CONFIG_TYPE_CONFIG, config, version="v1")
     """
 
-    def __init__(self, table_name: Optional[str] = None, region: Optional[str] = None):
+    def __init__(
+        self,
+        table_name: Optional[str] = None,
+        region: Optional[str] = None,
+        bucket: Optional[str] = None,
+    ):
         """
         Initialize the configuration manager.
 
         Args:
             table_name: Optional override for configuration table name.
-                       If not provided, uses CONFIGURATION_TABLE_NAME env var.
+                       If not provided, uses CONFIGURATION_TABLE_NAME, read
+                       through ``idp_common.deployment_env.getenv`` (the value a
+                       caller's ``deployment_scope`` binds, else the environment).
+            bucket: Optional configuration bucket that holds revision bodies.
+                   If not provided, uses CONFIGURATION_BUCKET the same way. A
+                   caller serving several stacks in one process passes it (or
+                   binds a scope), because a process-wide variable carries one
+                   stack's bucket into another stack's save.
             region: Optional AWS region for the DynamoDB and S3 clients this
-                   manager builds. ``None`` means "let boto3 resolve it"
-                   (AWS_REGION / AWS_DEFAULT_REGION / profile / IMDS), which is
-                   what a Lambda wants — the runtime always sets AWS_REGION.
+                   manager builds. ``None`` means the Region a
+                   ``deployment_scope`` binds, and outside one "let boto3
+                   resolve it" (AWS_REGION / AWS_DEFAULT_REGION / profile /
+                   IMDS), which is what a Lambda wants — the runtime always sets
+                   AWS_REGION.
                    A caller that resolved the table name in a specific region
                    MUST pass that same region: the table name is not
                    region-qualified, so reading it back under a different region
@@ -465,14 +478,16 @@ class ConfigurationManager:
         Raises:
             ValueError: If table name cannot be determined
         """
-        table_name = table_name or os.environ.get("CONFIGURATION_TABLE_NAME")
+        from idp_common import deployment_env
+
+        table_name = table_name or deployment_env.getenv("CONFIGURATION_TABLE_NAME")
         if not table_name:
             raise ValueError(
                 "Configuration table name not provided. Either set CONFIGURATION_TABLE_NAME "
                 "environment variable or provide table_name parameter."
             )
 
-        self.region = region
+        self.region = region or deployment_env.bound_region()
         self.dynamodb = boto3.resource(
             "dynamodb", region_name=self.region, config=DYNAMODB_RETRY_CONFIG
         )
@@ -483,7 +498,9 @@ class ConfigurationManager:
         # test that does not exercise history keeps working unchanged. The region
         # is passed through for the same reason as above: the revision objects
         # live in the configuration bucket of the stack we just resolved.
-        self.revisions = ConfigRevisionStore(self.table, region=self.region)
+        self.revisions = ConfigRevisionStore(
+            self.table, bucket=bucket, region=self.region
+        )
         logger.info(f"ConfigurationManager initialized with table: {table_name}")
 
     def get_configuration(
@@ -3195,6 +3212,12 @@ class ConfigurationManager:
                     DEFAULT_VERSION,
                 )
                 write_guard(self._get_full_config_for_version(version), config, version)
+            # The profile is reset to the new default, which creates it when it
+            # does not exist yet.
+            if version != DEFAULT_VERSION:
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config
+                )
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -3252,6 +3275,9 @@ class ConfigurationManager:
                         full_config,
                         version,
                     )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, full_config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     full_config,
@@ -3283,6 +3309,9 @@ class ConfigurationManager:
                         config,
                         version,
                     )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     config,
@@ -3346,6 +3375,9 @@ class ConfigurationManager:
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
         if write_guard is not None:
             write_guard(before_config, updated_config, version)
+        self._reject_uninvokable_functions_in_new_profile(
+            token, version, updated_config
+        )
         self.save_configuration(
             CONFIG_TYPE_CONFIG,
             updated_config,
@@ -3524,6 +3556,48 @@ class ConfigurationManager:
         except HookOnlyProfileError as e:
             raise ConfigurationValidationError(str(e)) from e
 
+    def _reject_uninvokable_functions_in_new_profile(
+        self,
+        token: ProfileToken,
+        profile: Optional[str],
+        config: IDPConfig,
+        copy_of: Any = None,
+    ) -> None:
+        """Refuse a save that creates ``profile`` naming a function the pipeline
+        cannot invoke.
+
+        Runs only when ``profile`` is named and ``token`` says it does not exist
+        yet (a save that names no profile does not create one), and then
+        checks every LambdaHook and ``lambda``-backend decision-model function the
+        new profile names, not only the ones the save changed, so a name copied
+        unchanged from another profile (Save as Profile with ``copyOf``, or any
+        create built from a whole configuration) is refused rather than spread.
+        An edit of an existing profile is held only to the changed-only rule the
+        API's write guard applies. Runs for every caller, with or without a write
+        guard. Reset to default and ``restore_revision`` do not run it. A
+        refused value that is the same in the stored ``default`` or in the
+        ``copy_of`` source is reported as coming from there. See
+        ``idp_common.config.hook_function_names``.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        if not profile or token.exists:
+            return
+        from .hook_function_names import (
+            check_new_profile_hook_function_names,
+            new_profile_hook_function_name_problems,
+        )
+
+        if not new_profile_hook_function_name_problems(config):
+            return
+        # Refused: read where the values came from, to say so in the message.
+        names = [DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in names:
+            names.append(copy_of)
+        sources = [(name, self._get_full_config_for_version(name)) for name in names]
+        check_new_profile_hook_function_names(profile, config, sources)
+
     @staticmethod
     def _validate_routing(
         config: IDPConfig,
@@ -3654,8 +3728,8 @@ class ConfigurationManager:
         whose geography prefix the Region cannot call, such as an ``eu.`` profile
         on a stack in ``us-east-1``, so every call made with it fails. The Region is
         ``regional_models.stack_region``: ``AWS_REGION`` in the Lambdas, and on the
-        SDK's upload path the Region ``_configure_config_env`` bridged from the
-        stack lookup.
+        SDK's upload path the Region ``_configure_config_env`` binds in a
+        ``deployment_env`` scope from the stack lookup.
 
         Only an id that appears in ``delta``, what this write submitted, is
         reported: the rest of ``config`` is already stored, or is the stack's
