@@ -53,8 +53,8 @@ from idp_sdk._core import cleanup_orphaned as module_under_test
 from idp_sdk._core.cleanup_orphaned import IDP_REGIONS, OrphanedResourceCleanup
 
 # A template whose Description carries the marker `discover_idp_stacks` looks
-# for. Identification by Description is the primary route in the source; the
-# `IDP-` name heuristic is a fallback and is tested separately.
+# for. Identification is by Description alone; the names an earlier `IDP-` name
+# heuristic accepted are pinned as rejected below.
 IDP_TEMPLATE = json.dumps(
     {
         "AWSTemplateFormatVersion": "2010-09-09",

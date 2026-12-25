@@ -60,11 +60,15 @@ THROTTLING_MARKERS = (
     "RequestLimitExceeded",
 )
 
-# IDP solution identifier in CloudFormation Description. Every template the
-# solution deploys as a stack of its own (the root template and each nested
-# stack) begins its Description with it, the --headless and --govcloud
-# transforms only append to it, and CloudFormation keeps it in ListStacks for a
-# deleted stack as well.
+# IDP solution identifier in CloudFormation Description. The root template and
+# the nested stacks whose resources the sweeps attribute (patterns/unified and
+# the templates under nested/) begin their Description with it; the Feature
+# Platform's nested stack and the extension stacks do not, and are not treated
+# as IDP stacks. The --headless and --govcloud transforms only append to it.
+# ListStacks returns TemplateDescription for a DELETE_COMPLETE stack: in a
+# development account in December 2026, all 1,342 deleted stacks the solution
+# deployed, root and nested and from releases back to 0.5.x, carried it at the
+# start of their Description.
 IDP_DESCRIPTION_MARKER = "AWS GenAI IDP Accelerator"
 
 
