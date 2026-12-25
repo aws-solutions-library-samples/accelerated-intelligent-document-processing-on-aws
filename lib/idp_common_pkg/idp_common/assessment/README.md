@@ -379,7 +379,8 @@ Simple extraction's truncated-reply recovery uses the same function.
 The activity is surfaced for visibility (only when a run actually had to shrink):
 
 - **`metadata.assessment_batch_split_stats`** on the section result — a dict with
-  `truncated_calls`, `splits`, `min_batch_size_used`, `rows_recovered_by_retry`,
+  `truncated_calls`, `splits`, `halving_stopped_batches`, `min_batch_size_used`,
+  `rows_recovered_by_retry`,
   `unrecoverable_rows`, `derived_batch_size`, `configured_batch_size`,
   `escalation_model`, `escalation_rounds`, and `rows_recovered_by_escalation`,
   plus `oversized_row_fields` / `oversized_row_model` /
@@ -458,6 +459,20 @@ mode complete correctly on the first try:
    did that to a key column across whole 12-row batches while scoring the other
    columns, and the row then read as scored, so no recovery rung asked for it
    again. As a null leaf it is retried like any other unscored row.
+
+   A column the answer leaves out of a row entirely gets the same treatment, with
+   its own reason (`_UNASSESSED_OMITTED_COLUMN_REASON`). Which columns a row must
+   score is decided before the answer is read: the row's populated scalar values
+   (`_expected_row_columns`), limited to the columns the class schema declares for
+   the list's items when it declares them (`_declared_row_columns`, `$ref`
+   resolved). So an off-schema column the extraction produced does not keep a row
+   unscored, a null or blank value needs no score, and a group or list column is
+   still judged by its own leaves. Every reconcile of a pass (each batch, each
+   recovery slice and the final assembly) receives the same `class_schema`, and so
+   does the integrated path's reconcile in `ExtractionService`; without a schema
+   every populated scalar column is expected. Measured on the same settlement:
+   Claude Sonnet 5, as the escalation model, scored two of three columns on 24
+   rows and left `hour_ref` out, and those rows read as scored.
 
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
@@ -561,6 +576,32 @@ sizer counts such a row by every leaf it emits, inner cells included, so it is s
 as the 201-leaf row it is rather than as a one-column one. That makes the first pass
 batch it correctly; it cannot make a single instance whose own output exceeds the
 cap fit, which is the case this guard reports.
+
+**Halving breaker (one failed row stops halving for the whole pass).** The guard
+above acts on the ladder after the first pass. Inside the first pass, every batch
+used to run its own bisection, so when the cause was shared by every batch (a long
+list sent with every batch, or rows of the same shape) each batch halved down to
+single rows and failed there too. `assess_results_batched` now gives every batch of
+its first pass one shared `threading.Event`, set by `_assess_slice_adaptive` when a
+single row truncates. From then on a truncated batch of any size is called once and
+not halved: its unscored rows get `_UNASSESSED_HALVING_STOPPED_REASON` and go to the
+ladder, which (the field now being in `oversized_row_fields`) skips the same-model
+retry and escalates at most once, or leaves them unscored with that reason when no
+escalation model is configured. `split_stats["halving_stopped_batches"]` counts
+such batches and the processing report names the count. The batch-1 re-chunk no
+longer re-chunks the fan-out at `min_batch_size_used` once the breaker has tripped,
+because that size is then the one row that failed. A sequential pass of N batches
+therefore makes at most one bisection's worth of calls plus one call per other
+batch; in the concurrent fan-out, a batch already halving when the breaker trips
+stops at its next split. The
+recovery rungs' own slices do not share the breaker. Measured in-process on the
+51-page settlement shard with the separate scope above disabled, so the 99-row
+list rode every batch again and every batch shared the cause: without the
+breaker the pass made 251 calls (210 truncated, 2.15 million output tokens,
+1,792 s), because batch 1 ended on a failed row and the fan-out was re-chunked
+at one row; with it, 85 calls (35 truncated, 0.57 million output tokens,
+552 s). Both scored all 731 expected leaves, since the truncation fell after the
+sliced list's rows in each answer.
 
 ⚠️ **The 900s timeout reported on #894 is not explained by this loop.** The observed
 failure was an Assessment Lambda hitting its 900s wall three times

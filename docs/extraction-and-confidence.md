@@ -1705,7 +1705,11 @@ would carry on its own: sent unbatched with every batch, it would get no row
 limit, and Amazon Nova Lite can repeat rows past the end of a long list until its
 output limit, so it is scored in batches of its own instead. Every field and every
 row is still scored once. A row field the model answers with its extracted value
-instead of a confidence is treated as unscored and asked about again. The processing report
+instead of a confidence is treated as unscored and asked about again, and so is a
+row field the answer leaves out while scoring the row's other fields. Which fields
+a row must score comes from the class schema and the row's extracted values, not
+from the answer: a field with no extracted value needs no score, and a field the
+schema does not declare for the list's items is not required. The processing report
 shows the number of scopes when it shows the batch-splitting block, and the
 section's `split_stats` records it as `separate_scopes`.
 
@@ -1779,6 +1783,16 @@ extraction:
 >    guard halves the primary model calls (28 → 14); on the single-outer-row shape
 >    that [#894](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/894)
 >    reports, the call count is unchanged and what improves is the diagnosis.
+>
+>    Once one row has failed this way, the rest of the first pass stops halving
+>    too: every other batch that truncates is tried once at its size, and its rows
+>    go to the escalation model (or are left unscored, saying why, when none is
+>    configured). When one row cannot fit, the cause is usually shared by every
+>    batch, and halving each batch to single rows multiplied calls that all failed
+>    the same way. The processing report counts these batches as "Truncated batches
+>    not halved". On a 51-page
+>    settlement where every batch shared the cause, the pass made 85 calls in
+>    9 minutes instead of 251 calls in 30, and scored the same fields.
 >
 >    The known trigger is a **multi-instance class**
 >    (`x-aws-idp-multi-instance: true`): the wrapper makes the *instance* array the
