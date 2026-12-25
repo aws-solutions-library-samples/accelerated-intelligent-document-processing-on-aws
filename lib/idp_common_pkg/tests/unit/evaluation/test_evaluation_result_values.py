@@ -3,13 +3,13 @@
 
 """Values the evaluation service computes, checked against figures worked out by hand.
 
-Each test here was written against a specific small fault that the rest of the suite
-let through (#3182): the false-alarm rate with ``fa - tn`` in its denominator, the
-``recall`` key renamed, a confidence list shorter than its values indexed one past its
-end, and the Stickler nullability shim not descending into an optional nested model.
-The fixtures are chosen so that each fault changes the answer. For the false-alarm
-rate that means ``fa`` and ``tn`` both above zero, because ``fa / (fa + tn)`` and
-``fa / (fa - tn)`` agree whenever either is zero, which is every fixture the suite had.
+Each test here is written so that one specific small fault, injected for #3182 and
+let through by the rest of the suite, would change the answer: the false-alarm rate
+with ``fa - tn`` in its denominator, the ``recall`` key renamed, a confidence list
+shorter than its values indexed one past its end, or the Stickler nullability shim not
+descending into an optional nested model. For the false-alarm rate that takes ``fa``
+and ``tn`` both above zero, because ``fa / (fa + tn)`` and ``fa / (fa - tn)`` agree
+whenever either is zero, which is every fixture the suite had.
 """
 
 from typing import Optional
@@ -44,7 +44,7 @@ class TestDerivedMetrics:
         )
 
     def test_the_false_alarm_rate_divides_by_false_alarms_plus_true_negatives(self):
-        # 1 / (1 + 3) = 0.25; with fa - tn in the denominator it would be -0.5.
+        # 1 / (1 + 3) = 0.25; with fa - tn (= -2) the zero-denominator guard gives 0.0.
         assert _compute_derived_metrics(tp=1, fp=1, fn=0, tn=3, fa=1)[
             "false_alarm_rate"
         ] == pytest.approx(0.25)

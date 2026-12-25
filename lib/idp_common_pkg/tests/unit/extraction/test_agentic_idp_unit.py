@@ -658,7 +658,7 @@ class TestAstraAgenticPath:
 
     @pytest.mark.parametrize("effort", [None, ""])
     def test_no_effort_sends_no_reasoning_field_for_astra(self, effort):
-        """With no effort configured nothing is sent. ``str(None)`` is ``"none"``,
+        """With no effort configured nothing is sent. ``str(None).lower()`` is ``"none"``,
         which is in Astra's vocabulary, so a branch taken without an effort would
         send ``{"effort": "none"}`` and switch reasoning off."""
         config = _build_model_config(
