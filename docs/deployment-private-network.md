@@ -461,7 +461,7 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `monitoring` | Interface | CloudWatch metrics and the deploy-time dashboard merge | `src/lambda/workflow_tracker`, `src/lambda/dashboard_merger`, `lib/idp_common_pkg/idp_common/metrics` | `CreateMonitoringEndpoint` (on by default) | created by default |
 | `ecr.api` | Interface | The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `lib/idp_sdk/idp_sdk/_core/oci_ecr.py` | `CreateEcrApiEndpoint` (on by default) | created by default |
 | `cloudformation` | Interface | The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (on by default) | created by default |
-| `glue` | Interface | Reporting catalog partitions and data-mart rollup | `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
+| `glue` | Interface | Reporting catalog partitions, data-mart rollup and the analytics agent's table names | `lib/idp_common_pkg/idp_common/agents/analytics`, `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
 | `sns` | Interface | Alert notifications (workflow failures, queue alarms, circuit breaker) | `src/lambda/workflow_tracker`, `src/lambda/queue_sender`, `src/lambda/circuit_breaker_manager` | `CreateSnsEndpoint` (off by default) | `--with sns` |
 | `servicequotas` | Interface | The capacity view and its alerts | `src/lambda/calculate_capacity` | `CreateServiceQuotasEndpoint` (off by default) | `--with servicequotas` |
 | `tagging` | Interface | Resource discovery by tag in the data-mart rollup | `src/lambda/data_mart_rollup` | `CreateTaggingEndpoint` (off by default) | `--with tagging` |
@@ -838,6 +838,95 @@ Things to know before relying on it:
   as one measurement, not a bound. Delete the IDP stack, and wait for it to finish,
   before deleting the endpoints stack, the security groups or the subnets: they
   cannot be deleted while an interface Lambda has not released is still in them.
+  `idp-cli delete --wait` also waits for those interfaces after the stack is gone, as
+  [Network interfaces after a delete](#network-interfaces-after-a-delete) describes.
+
+### Network interfaces after a delete
+
+Lambda gives the functions on the same subnets and security groups one shared network
+interface per subnet, and deletes it some time after the last of those functions is
+gone, up to 20 minutes later according to the Lambda Developer Guide. It deletes it
+with the permissions of the execution role of the function that created it, the one
+its description names (`AWS Lambda VPC ENI-<function>`). If that role is gone by then,
+the interface is left behind as an orphaned interface: type `interface`, status
+`available`. It keeps an address in the subnet and keeps the subnet and the security
+group from being deleted, and nothing removes it.
+
+CloudFormation waits for the release only for the function it deletes last on an
+interface: in a test in December 2026 it took 20 minutes to delete the image bootstrap
+function, the last function of the root stack, until Lambda had deleted both of its
+interfaces, and only then deleted its role. Every other function's role goes seconds
+after the function. So an interface is left behind when the function that created it
+is not the last one to go:
+
+- an update replaced or removed that function while the other functions kept using its
+  interface, as an upgrade that replaces the functions does, so the interface is named
+  for a function the stack no longer holds; or
+- in the delete itself, that function was deleted while another function of the stack
+  still used the interface, which can happen on subnets the image bootstrap function
+  does not use (`LambdaSubnetIds`, `EgressSubnetIds`).
+
+The template cannot keep the roles long enough itself. CloudFormation has no resource
+that waits on delete (`AWS::CloudFormation::WaitCondition` waits only on create), so a
+wait would have to be a Lambda-backed custom resource. That function would be in the
+VPC too, like every function of the solution, and would use the same interfaces, so
+they could not be released until it was deleted, and its role would go with it. A
+function outside the VPC is not an option either: an account can require every
+function to be in a VPC with the `lambda:VpcIds` condition key.
+
+So `idp-cli delete` removes them once the stack is gone. For a stack with
+`DeployInVPC=true` it reads, before the delete, the name of every function the stack
+and its nested stacks hold, and from the stacks' events every function an earlier
+update replaced or removed. When the delete is waited for (`--wait`, which
+`--force-delete-all` implies) and completes, it deletes each interface whose
+description names one of those functions exactly once it is `available`, waiting up to
+25 minutes while one of them is still attached. This runs last, after the other
+cleanups the command makes. It never selects an interface by a name prefix, so another
+stack whose name starts with this one's is not touched, and it never detaches one.
+After a delete that fails it makes one pass without waiting. This needs
+`cloudformation:DescribeStackEvents`, `ec2:DescribeNetworkInterfaces` and
+`ec2:DeleteNetworkInterface`; what it cannot do is printed as a warning and does not
+change the result of the delete.
+
+Three cases are left to you:
+
+- **A delete from the console, or `idp-cli delete` without `--wait`.** Nothing waits,
+  so the interfaces are left behind.
+- **An interface another deployment's functions also use.** Lambda shares an interface
+  among all the functions in the account on the same subnet and security groups, so a
+  second deployment on the same `PrivateSubnetIds` and `LambdaSecurityGroupId` uses the
+  interfaces the first one's functions created. They stay attached until that
+  deployment is deleted too, and are then left behind, because the role that created
+  them went with the first deployment. `idp-cli delete` names any that are still
+  attached when its wait ends. Give each deployment its own Lambda security group to
+  keep their interfaces apart.
+- **A nested stack an update removed long before the delete.** CloudFormation answers
+  for a deleted nested stack for about 90 days, so after that the names of its
+  functions cannot be read, and an interface named for one of them is not found.
+  `idp-cli delete` names each such stack in a warning.
+
+To remove what was left, at least 25 minutes after the delete, list the deployment's
+subnets' orphaned interfaces:
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=subnet-id,Values=<subnet-1>,<subnet-2> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-<stack name>-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+Check that the function each description names no longer exists
+(`aws lambda get-function --function-name <name>` answers
+`ResourceNotFoundException`), because the pattern also matches another stack whose name
+starts with this one's, and delete each with
+`aws ec2 delete-network-interface --network-interface-id <id>`.
+
+A Terraform deployment mostly avoids this, because its module waits before it deletes
+the roles. Two cases there still need the removal above: an interface a nested
+module's function created that the root's functions also use, and a deployment last
+applied with a module released before 0.7.1. See
+[Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc).
 
 ### Monaco editor (served with the web UI)
 
