@@ -850,13 +850,14 @@ def test_an_idp_like_name_without_the_marker_is_not_an_idp_stack(cleanup, name):
 
 
 @pytest.mark.unit
-def test_discovery_defaults_to_the_declared_region_list(cleanup):
-    """Called with no argument, discovery covers ``IDP_REGIONS`` and only those.
+def test_discovery_defaults_to_every_enabled_region(cleanup):
+    """Called with no argument, discovery covers every Region enabled for the
+    account, not a fixed list.
 
-    The stack below sits in a region outside that list, so a tool that
-    discovered "all regions" would find it. It must not: the region set is what
-    bounds how long a cleanup run takes and which accounts' partitions are
-    touched.
+    A global resource is deleted only when every enabled Region was listed in
+    full, because a live stack whose name differs from a deleted one only in
+    letter case is seen only by a listing. ``us-east-2`` is outside
+    ``IDP_REGIONS`` and is still scanned.
     """
     assert "us-east-2" not in IDP_REGIONS
     seed_stack("us-east-2", "IDP-elsewhere", deleted=True)
@@ -864,7 +865,38 @@ def test_discovery_defaults_to_the_declared_region_list(cleanup):
 
     result = cleanup.discover_idp_stacks()
 
+    assert set(result["deleted_stacks"]) == {"IDP-elsewhere", "IDP-listed"}
+    assert cleanup._discovery_gap("IDP-listed") == ""
+
+
+@pytest.mark.unit
+def test_without_the_enabled_regions_discovery_falls_back_and_refuses_globals(
+    cleanup, monkeypatch
+):
+    """When DescribeRegions fails, discovery scans ``IDP_REGIONS`` and no
+    global resource may be deleted, because a Region outside that list was not
+    scanned; the gap is a discovery error."""
+    seed_stack("us-east-2", "IDP-elsewhere", deleted=True)
+    seed_stack("eu-west-1", "IDP-listed", deleted=True)
+
+    class NoRegions:
+        def describe_regions(self, **_kwargs):
+            raise RuntimeError("AccessDenied")
+
+    real_client = cleanup.session.client
+    monkeypatch.setattr(
+        cleanup.session,
+        "client",
+        lambda name, **kw: NoRegions() if name == "ec2" else real_client(name, **kw),
+    )
+
+    result = cleanup.discover_idp_stacks()
+
     assert set(result["deleted_stacks"]) == {"IDP-listed"}
+    assert "could not be listed" in cleanup._discovery_gap("IDP-listed")
+    assert cleanup._discovery_gap("IDP-listed", "eu-west-1") == ""
+    [error] = cleanup._discovery_results()["stack_discovery"]["errors"]
+    assert "AccessDenied" in error
 
 
 @pytest.mark.unit

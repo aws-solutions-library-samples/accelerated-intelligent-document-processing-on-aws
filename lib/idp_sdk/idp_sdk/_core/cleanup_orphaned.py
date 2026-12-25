@@ -35,15 +35,18 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 logger = logging.getLogger(__name__)
 console = Console()
 
-# Regions to check for IDP stacks when the caller names none. A superset of the
+# Regions to check for IDP stacks when the caller names none and the Regions
+# enabled for the account cannot be listed. A superset of the
 # Regions releases are published to (`scripts/aws-release.sh`), because a customer
 # can deploy from source anywhere — but every published Region belongs here, or
 # the orphaned resources of a deleted stack in it are skipped and leak.
 #
-# ⚠️ This is the *SDK* default, reached only when `regions is None`. The
-# `idp-cli remove-deleted-stack-resources` option carries its own, narrower
-# default (three Regions) and always passes it, so adding a Region here does not
-# change what the CLI scans.
+# ⚠️ This is only the fallback for a run that names no Regions (the SDK's
+# `regions=None`, the CLI without `--check-stack-regions`) and whose
+# ec2:DescribeRegions call failed. Such a run otherwise scans every Region enabled
+# for the account (OrphanedResourceCleanup._enabled_regions), which is the only
+# coverage under which a global resource may be deleted; after the fallback none
+# is (_discovery_gap).
 IDP_REGIONS = [
     "us-east-1",
     "us-west-2",
@@ -154,6 +157,17 @@ _UNLISTED_NESTED_PREFIX = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-")
 # `codebuild` is the stack-owned group the build projects of 0.6.15 to 0.6.18 ran
 # with.
 _STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs", "codebuild"})
+
+
+#: The CloudWatch Logs resource policy log delivery adds each Step Functions
+#: log group to (cleanup_logs_resource_policies).
+LOGS_DELIVERY_POLICY = "AWSLogDeliveryWrite20150319"
+# A log group ARN as a resource policy names it, with or without a
+# `:*` or `:log-stream:<name>` tail. Log group names cannot contain a colon.
+_LOG_GROUP_ARN = re.compile(
+    r"arn:[^:]+:logs:(?P<region>[^:]*):(?P<account>[^:]*):log-group:"
+    r"(?P<name>[^:]+)(?::.*)?"
+)
 
 
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
@@ -329,6 +343,16 @@ class OrphanedResourceCleanup:
         # never read is missing, so no DELETED verdict that depends on such a
         # Region is acted on (_discovery_gap).
         self._regions_incomplete: Dict[str, str] = {}
+        # Whether the caller chose the Regions (--check-stack-regions, regions=
+        # in the SDK). Without that, discovery scans every enabled Region, and a
+        # global resource is deleted only when every one of them was listed in
+        # full; with it, the Regions left out are the caller's choice and are
+        # reported as not checked (_discovery_results).
+        self._regions_limited = False
+        # The Regions enabled for the account, from ec2:DescribeRegions, once
+        # read; _enabled_regions_error holds why they could not be.
+        self._enabled_regions_cache: Optional[List[str]] = None
+        self._enabled_regions_error = ""
         # Discovery has run, not that it succeeded everywhere: see
         # _regions_incomplete for that.
         self._discovery_complete = False
@@ -362,6 +386,31 @@ class OrphanedResourceCleanup:
             )
         return self._cfn_clients[region]
 
+    def _enabled_regions(self) -> Optional[List[str]]:
+        """The Regions enabled for the account, or ``None`` if they cannot be read.
+
+        Without AllRegions, DescribeRegions lists only the Regions enabled for
+        the account, which are the only ones a stack can exist in. Read once.
+        """
+        if self._enabled_regions_cache is None and not self._enabled_regions_error:
+            try:
+                ec2 = self.session.client("ec2", region_name=self.region)
+                self._enabled_regions_cache = sorted(
+                    r["RegionName"] for r in ec2.describe_regions()["Regions"]
+                )
+            except Exception as e:
+                self._enabled_regions_error = str(e) or type(e).__name__
+        return self._enabled_regions_cache
+
+    def _regions_not_listed_in_full(self) -> Optional[List[str]]:
+        """Enabled Regions whose stacks were not all listed, or ``None`` if the
+        enabled Regions cannot be read."""
+        enabled = self._enabled_regions()
+        if enabled is None:
+            return None
+        listed = self._regions_scanned - set(self._regions_incomplete)
+        return [region for region in enabled if region not in listed]
+
     def discover_idp_stacks(self, regions: Optional[List[str]] = None) -> Dict:
         """Discover all IDP stacks (active AND deleted) across regions.
 
@@ -373,13 +422,27 @@ class OrphanedResourceCleanup:
         kept.
 
         Args:
-            regions: List of regions to check (defaults to IDP_REGIONS)
+            regions: List of regions to check. Defaults to every Region enabled
+                for the account, or to ``IDP_REGIONS`` when those cannot be
+                listed (and then no global resource is deleted). A list given
+                here limits the scan, and the Regions it leaves out are reported
+                as not checked.
 
         Returns:
             Dict with 'active_stacks' and 'deleted_stacks' mappings
         """
         if regions is None:
-            regions = IDP_REGIONS
+            regions = self._enabled_regions()
+            if regions is None:
+                console.print(
+                    "  [red]Could not list the Regions enabled for the account "
+                    f"({escape(self._enabled_regions_error)}); scanning "
+                    f"{', '.join(IDP_REGIONS)} only, and no global resource will "
+                    "be deleted.[/red]"
+                )
+                regions = IDP_REGIONS
+        else:
+            self._regions_limited = True
         self._regions_scanned.update(regions)
 
         console.print("[bold blue]Discovering IDP stacks across regions...[/bold blue]")
@@ -549,12 +612,14 @@ class OrphanedResourceCleanup:
         With ``region`` omitted the resource is global (a CloudFront
         distribution or response headers policy, an IAM policy, an S3 bucket
         from the account-wide listing), and any scanned Region whose listing
-        failed refuses it. ``_still_present_elsewhere`` asks every enabled
-        Region for the stack by name, but it is not proof enough on its own:
-        stacks are matched to resources case-insensitively (S3 bucket names are
-        lower case), and a live stack whose name differs from the deleted one
-        only in case, on a page that was never read, does not answer to the
-        deleted stack's name.
+        failed refuses it. Unless the caller limited the Regions, so does every
+        enabled Region that was not listed in full, and so does not being able
+        to list the enabled Regions. ``_still_present_elsewhere`` asks every
+        enabled Region for the stack by name, but it is not proof enough on its
+        own: stacks are matched to resources case-insensitively (S3 bucket names
+        are lower case), and a live stack whose name differs from the deleted
+        one only in case does not answer to the deleted stack's name. Only a
+        full listing, which discovery compares without regard to case, sees it.
         """
         if region is not None and region not in self._regions_scanned:
             return (
@@ -563,6 +628,23 @@ class OrphanedResourceCleanup:
             )
         if region is None:
             failed = set(self._regions_incomplete)
+            if not failed and not self._regions_limited:
+                missing = self._regions_not_listed_in_full()
+                if missing is None:
+                    return (
+                        "the Regions enabled for the account could not be listed "
+                        f"({self._enabled_regions_error}), so a live stack that "
+                        "owns it may be in one that was not scanned (this needs "
+                        "ec2:DescribeRegions; or name the Regions with "
+                        "--check-stack-regions)"
+                    )
+                if missing:
+                    return (
+                        "the stacks in "
+                        + ", ".join(missing)
+                        + " were not scanned, so a live stack whose name differs "
+                        "from it only in letter case may have been missed"
+                    )
         else:
             wanted = stack_name.upper()
             recorded = {
@@ -621,15 +703,14 @@ class OrphanedResourceCleanup:
             return self._presence_elsewhere[stack_name]
 
         verdict, reason = "", ""
-        try:
-            ec2 = self.session.client("ec2", region_name=self.region)
-            # Without AllRegions this lists only the Regions enabled for the
-            # account, which are the only ones a stack can exist in.
-            regions = [r["RegionName"] for r in ec2.describe_regions()["Regions"]]
-        except Exception as e:
+        regions = self._enabled_regions()
+        if regions is None:
             regions = []
             verdict = "unknown"
-            reason = f"could not list enabled Regions to confirm it is gone: {e}"
+            reason = (
+                "could not list enabled Regions to confirm it is gone: "
+                f"{self._enabled_regions_error}"
+            )
 
         for region in regions:
             try:
@@ -1546,84 +1627,151 @@ class OrphanedResourceCleanup:
 
         return results
 
+    def _logs_policy_entry_owner(self, arn: Any) -> str:
+        """The stack a logs resource policy's ``Resource`` entry belongs to, or ``""``.
+
+        Only a log group ARN of this Region and account, naming one log group
+        (no wildcard), is attributed, and by the same rule as the log group
+        sweep (``extract_stack_name_from_log_group``): the longest name of a
+        stack CloudFormation lists in the Region, followed by what that stack's
+        own log groups put after its name. Anything else is never removed.
+        """
+        if not isinstance(arn, str):
+            return ""
+        match = _LOG_GROUP_ARN.fullmatch(arn)
+        if match is None:
+            return ""
+        if match["region"] != self.region or match["account"] != self.account_id:
+            return ""
+        name = match["name"]
+        if "*" in name or "?" in name:
+            return ""
+        return self.extract_stack_name_from_log_group(name)
+
     def cleanup_logs_resource_policies(
         self, dry_run: bool = False, auto_approve: bool = False
     ) -> Dict:
-        """Clean up CloudWatch Logs resource policies with IDP entries."""
+        """Remove the entries of deleted IDP stacks from the log delivery policy.
+
+        CloudWatch Logs adds each Step Functions log group a stack configures to
+        the ``AWSLogDeliveryWrite20150319`` resource policy of the Region, and
+        nothing takes it out when the stack is deleted. The policy holds at most
+        5,120 characters, so once it is full log delivery cannot be configured
+        for a new stack. Each ``Resource`` entry is attributed with
+        ``_logs_policy_entry_owner`` and removed only when ``get_stack_state``
+        answers DELETED and ``_discovery_gap`` finds nothing missing from the
+        Region's listing. A statement left with no entry is removed, and a
+        policy left with no statement is deleted.
+        """
         results = {"updated": [], "deleted": [], "errors": []}
+
+        if not self._discovery_complete:
+            self.discover_idp_stacks()
+        if self.region not in self._stacks_by_region:
+            if self.region in self._regions_scanned:
+                reason = (
+                    "its CloudFormation stacks could not be listed (see the "
+                    "warning above; re-run once the listing succeeds)"
+                )
+            else:
+                reason = (
+                    "it is not among the Regions checked for stacks: include it "
+                    "in --check-stack-regions (regions= in the SDK)"
+                )
+            results["errors"].append(
+                f"No {LOGS_DELIVERY_POLICY} entry in {self.region} was examined: "
+                f"{reason}"
+            )
+            return results
 
         try:
             response = self.logs.describe_resource_policies()
 
             for policy in response.get("resourcePolicies", []):
                 policy_name = policy.get("policyName", "")
+                if policy_name != LOGS_DELIVERY_POLICY:
+                    continue
+                try:
+                    policy_doc = json.loads(policy.get("policyDocument", "{}"))
+                    statements = policy_doc.get("Statement", [])
+                    if isinstance(statements, dict):
+                        statements = [statements]
 
-                if policy_name == "AWSLogDeliveryWrite20150319":
-                    try:
-                        policy_doc = json.loads(policy.get("policyDocument", "{}"))
-                        original_statements = policy_doc.get("Statement", [])
-                        original_count = len(original_statements)
-
-                        # Filter out statements for deleted IDP stacks only
-                        new_statements = []
-                        for stmt in original_statements:
-                            resource = stmt.get("Resource", "")
-                            if "/aws/vendedlogs/states/" in resource:
-                                # Extract stack name from resource ARN
-                                # Format: arn:aws:logs:...:log-group:/aws/vendedlogs/states/IDP-*
-                                parts = resource.split("/aws/vendedlogs/states/")
-                                if len(parts) > 1:
-                                    log_group_suffix = parts[1].split(":")[0]
-                                    # Try to extract stack name
-                                    if log_group_suffix.startswith("IDP-"):
-                                        stack_parts = log_group_suffix.split("-")
-                                        for i in range(len(stack_parts)):
-                                            if "PATTERN" in stack_parts[i]:
-                                                stack_name = "-".join(stack_parts[:i])
-                                                break
-                                        else:
-                                            stack_name = log_group_suffix
-
-                                        state, _ = self.get_stack_state(stack_name)
-                                        if state != "DELETED":
-                                            new_statements.append(stmt)
-                                            continue
-                                        gap = self._discovery_gap(
-                                            stack_name, self.region
-                                        )
-                                        if gap:
-                                            results["errors"].append(
-                                                f"Not removed the {policy_name} entry "
-                                                f"for {log_group_suffix} (stack: "
-                                                f"{stack_name}): {gap}"
-                                            )
-                                            new_statements.append(stmt)
-                                            continue
+                    new_statements = []
+                    removed: List[str] = []
+                    for stmt in statements:
+                        resource = (
+                            stmt.get("Resource") if isinstance(stmt, dict) else None
+                        )
+                        entries = (
+                            [resource]
+                            if isinstance(resource, str)
+                            else resource
+                            if isinstance(resource, list)
+                            else None
+                        )
+                        if not entries:
                             new_statements.append(stmt)
-
-                        policy_doc["Statement"] = new_statements
-                        new_count = len(new_statements)
-
-                        if new_count < original_count:
-                            removed = original_count - new_count
-                            if dry_run:
-                                results["updated"].append(
-                                    f"{policy_name} ({removed} entries) [DRY RUN]"
+                            continue
+                        kept = []
+                        for entry in entries:
+                            stack_name = self._logs_policy_entry_owner(entry)
+                            state = (
+                                self.get_stack_state(stack_name)[0]
+                                if stack_name
+                                else "UNKNOWN"
+                            )
+                            if state != "DELETED":
+                                kept.append(entry)
+                                continue
+                            gap = self._discovery_gap(stack_name, self.region)
+                            if gap:
+                                results["errors"].append(
+                                    f"Not removed the {policy_name} entry for "
+                                    f"{entry} (stack: {stack_name}): {gap}"
                                 )
-                            elif auto_approve or click.confirm(
-                                f"Remove {removed} orphaned entries from {policy_name}?",
-                                default=False,
-                            ):
-                                self.logs.put_resource_policy(
-                                    policyName=policy_name,
-                                    policyDocument=json.dumps(policy_doc),
-                                )
-                                results["updated"].append(
-                                    f"{policy_name} ({removed} entries removed)"
-                                )
+                                kept.append(entry)
+                                continue
+                            removed.append(f"{entry} (stack: {stack_name})")
+                        if not kept:
+                            continue
+                        if len(kept) < len(entries):
+                            stmt = {**stmt, "Resource": kept}
+                        new_statements.append(stmt)
 
-                    except Exception as e:
-                        results["errors"].append(f"Failed to update {policy_name}: {e}")
+                    if not removed:
+                        continue
+                    count = len(removed)
+                    if dry_run:
+                        target = results["deleted" if not new_statements else "updated"]
+                        target.append(
+                            f"{policy_name} ({count} entries: {', '.join(removed)}) "
+                            "[DRY RUN]"
+                        )
+                    elif auto_approve or click.confirm(
+                        f"Remove {count} entries of deleted IDP stacks from "
+                        f"{policy_name}: {', '.join(removed)}?",
+                        default=False,
+                    ):
+                        if new_statements:
+                            policy_doc["Statement"] = new_statements
+                            self.logs.put_resource_policy(
+                                policyName=policy_name,
+                                policyDocument=json.dumps(policy_doc),
+                            )
+                            results["updated"].append(
+                                f"{policy_name} ({count} entries removed: "
+                                f"{', '.join(removed)})"
+                            )
+                        else:
+                            self.logs.delete_resource_policy(policyName=policy_name)
+                            results["deleted"].append(
+                                f"{policy_name} (its {count} entries all belonged "
+                                f"to deleted IDP stacks: {', '.join(removed)})"
+                            )
+
+                except Exception as e:
+                    results["errors"].append(f"Failed to update {policy_name}: {e}")
 
         except Exception as e:
             results["errors"].append(f"Failed to list resource policies: {e}")
@@ -2005,26 +2153,63 @@ class OrphanedResourceCleanup:
         return results
 
     def _discovery_results(self) -> Dict[str, Dict[str, List[str]]]:
-        """A ``stack_discovery`` result naming each Region whose listing failed.
+        """A ``stack_discovery`` result saying what discovery did not cover.
 
-        Each sweep reports the resources it refused because of such a Region,
-        but a resource whose live stack was on a page never read can also read
-        as UNKNOWN and be skipped without a word, so the Region itself is an
-        error too. Empty when every scanned Region was listed in full.
+        Errors: each Region whose listing failed, and the enabled Regions when
+        they could not be listed for a run that named none. Each sweep reports
+        the resources it refused because of them, but a resource whose live
+        stack was never read can also read as UNKNOWN and be skipped without a
+        word, so the gap itself is an error too, whether or not any deleted
+        stack was found: a partial scan cannot show there is nothing to clean.
+
+        Warnings: the enabled Regions a caller-chosen Region list left out. A
+        live stack there protects its global resources only through the
+        exact-name check in ``_still_present_elsewhere``, so one whose name
+        differs from a deleted stack's only in letter case does not.
+
+        Empty when every scanned Region was listed in full and none was left out.
         """
-        if not self._regions_incomplete:
-            return {}
-        return {
-            "stack_discovery": {
-                "errors": [
-                    f"Not every CloudFormation stack in {region} could be listed "
-                    f"({error}), so nothing whose owner depends on that Region was "
-                    "deleted; re-run once the listing succeeds (an access error "
-                    "needs cloudformation:ListStacks in that Region)"
-                    for region, error in sorted(self._regions_incomplete.items())
-                ]
-            }
-        }
+        errors = [
+            f"Not every CloudFormation stack in {region} could be listed "
+            f"({error}), so nothing whose owner depends on that Region was "
+            "deleted; re-run once the listing succeeds (an access error "
+            "needs cloudformation:ListStacks in that Region)"
+            for region, error in sorted(self._regions_incomplete.items())
+        ]
+        warnings: List[str] = []
+        if not self._regions_limited and self._enabled_regions() is None:
+            errors.append(
+                "Could not list the Regions enabled for the account "
+                f"({self._enabled_regions_error}), so only "
+                f"{', '.join(sorted(self._regions_scanned))} were scanned for "
+                "stacks and no global resource (CloudFront, IAM policy, S3 bucket) "
+                "was deleted; grant ec2:DescribeRegions, or name the Regions with "
+                "--check-stack-regions (regions= in the SDK)"
+            )
+        elif self._regions_limited:
+            enabled = self._enabled_regions()
+            if enabled is None:
+                left_out = "any Region not named"
+            else:
+                unscanned = [r for r in enabled if r not in self._regions_scanned]
+                left_out = ", ".join(unscanned)
+            if left_out:
+                warnings.append(
+                    "Not checked: the stacks in "
+                    f"{left_out} were not scanned, because the Regions were limited "
+                    "with --check-stack-regions (regions= in the SDK). A global "
+                    "resource (CloudFront, IAM policy, S3 bucket) is still kept "
+                    "when a stack of exactly its deleted stack's name exists "
+                    "there, but a live stack there whose name differs only in "
+                    "letter case does not protect it. Leave the option out to "
+                    "scan every enabled Region"
+                )
+        result: Dict[str, List[str]] = {}
+        if errors:
+            result["errors"] = errors
+        if warnings:
+            result["warnings"] = warnings
+        return {"stack_discovery": result} if result else {}
 
     def run_cleanup(
         self,
@@ -2037,7 +2222,8 @@ class OrphanedResourceCleanup:
         Args:
             dry_run: If True, only report what would be cleaned up
             auto_approve: If True, skip confirmation prompts
-            regions: List of regions to check for stacks (default: ``IDP_REGIONS``)
+            regions: List of regions to check for stacks (default: every
+                Region enabled for the account; see ``discover_idp_stacks``)
 
         Returns:
             Dict with results for each resource type
@@ -2060,15 +2246,16 @@ class OrphanedResourceCleanup:
 
         if not self._deleted_stacks:
             if not self._deleted_stack_instances:
-                if self._regions_incomplete:
+                discovery = self._discovery_results()
+                if discovery.get("stack_discovery", {}).get("errors"):
                     console.print(
                         "[yellow]No deleted IDP stacks found in the stacks that "
                         "could be listed.[/yellow]"
                     )
-                    # Nothing was found to clean, so this is not an error, but a
-                    # caller must still be able to tell it from a clean account.
-                    discovery = self._discovery_results()["stack_discovery"]
-                    return {"stack_discovery": {"warnings": discovery["errors"]}}
+                    # A partial scan cannot show there is nothing to clean: a
+                    # deleted stack may be among the stacks never read. So the gap
+                    # is an error (the CLI exits 1), not a warning.
+                    return discovery
                 console.print(
                     "[green]No deleted IDP stacks found - nothing to clean up![/green]"
                 )

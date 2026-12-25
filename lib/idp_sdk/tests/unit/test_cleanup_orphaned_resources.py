@@ -26,9 +26,9 @@ Two things are not moto-backed, and each says why at its fixture:
 handful of error paths where the only way to make a real fake fail is to break
 the client.
 
-One defect is pinned here rather than fixed: ``cleanup_logs_resource_policies``
-cannot remove anything. See
-``test_an_orphaned_vendedlogs_statement_is_not_actually_removed``.
+``cleanup_logs_resource_policies`` is read back the same way: the entries of the
+deleted stack are gone from the stored policy and every other entry is still
+there.
 """
 
 from __future__ import annotations
@@ -1532,16 +1532,19 @@ def test_the_region_check_is_made_once_per_stack(cleanup, monkeypatch):
 VENDEDLOGS_POLICY_NAME = "AWSLogDeliveryWrite20150319"
 
 
+def vendedlogs_arn(group: str, region: str = "us-east-1") -> str:
+    return f"arn:aws:logs:{region}:123456789012:log-group:{group}:*"
+
+
 def vendedlogs_statement(stack: str, sid: str) -> Dict[str, Any]:
+    """A statement for the workflows stack's state machine log group, one of the
+    shapes the templates name (``/aws/vendedlogs/states/<stack>-workflows``)."""
     return {
         "Sid": sid,
         "Effect": "Allow",
         "Principal": {"Service": "delivery.logs.amazonaws.com"},
         "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
-        "Resource": (
-            "arn:aws:logs:us-east-1:123456789012:log-group:"
-            f"/aws/vendedlogs/states/{stack}-PATTERN2-StateMachine:*"
-        ),
+        "Resource": vendedlogs_arn(f"/aws/vendedlogs/states/{stack}-workflows"),
     }
 
 
@@ -1577,36 +1580,133 @@ def stored_resource_policy() -> Dict[str, Any]:
 
 
 @pytest.mark.unit
-def test_an_orphaned_vendedlogs_statement_is_not_actually_removed(cleanup, no_confirm):
-    """Defect: ``cleanup_logs_resource_policies`` can never remove a statement.
+def test_an_orphaned_vendedlogs_statement_is_removed(cleanup, no_confirm):
+    """The deleted stack's statement goes; the live stack's and the unrelated
+    one stay, unchanged.
 
-    The filter at ``cleanup_orphaned.py:1004-1027`` appends a statement to
-    ``new_statements`` and ``continue``s when the owning stack is *not* deleted,
-    and otherwise falls through to the unconditional
-    ``new_statements.append(stmt)`` at line 1027. So the statement belonging to a
-    deleted stack is appended too: ``new_count`` always equals
-    ``original_count``, the ``if new_count < original_count`` block never runs,
-    and ``put_resource_policy`` is never called.
-
-    Observable consequence: the CloudWatch Logs resource policy grows a statement
-    per deployment and is never pruned. That matters because the policy has a
-    5,120-character limit, and once it is full Step Functions logging cannot be
-    configured for a *new* stack — the failure surfaces as a deployment error in
-    an unrelated stack, with nothing pointing back here.
-
-    The fix is to move the ``continue`` so the delete path skips the tail append;
-    this test pins the current behaviour and will fail (correctly) when that is
-    done. ``click.confirm`` is made fatal by the ``no_confirm`` fixture to show
-    the operator is not even asked.
+    Log delivery adds each state machine's log group to this policy and nothing
+    takes it out, and the policy holds at most 5,120 characters, so once it is
+    full Step Functions logging cannot be configured for a new stack.
+    ``click.confirm`` is fatal here, so ``--yes`` is shown to skip the question.
     """
     original = seed_resource_policy()
 
     results = cleanup.cleanup_logs_resource_policies(auto_approve=True)
 
-    assert results["updated"] == []
+    dead_arn = original["Statement"][0]["Resource"]
     assert results["errors"] == []
-    assert stored_resource_policy() == original
+    assert results["updated"] == [
+        f"{VENDEDLOGS_POLICY_NAME} (1 entries removed: {dead_arn} "
+        f"(stack: {DEAD_STACK}))"
+    ]
+    assert stored_resource_policy() == {
+        **original,
+        "Statement": original["Statement"][1:],
+    }
     assert no_confirm == []
+
+
+@pytest.mark.unit
+def test_only_the_deleted_stacks_entries_leave_a_shared_statement(cleanup, no_confirm):
+    """Log delivery keeps one statement whose ``Resource`` lists every group.
+
+    Only the entries attributed to the deleted stack leave the list; the live
+    stack's, a pattern stack group of the live stack, a wildcard, another
+    Region's and another account's entry of the deleted stack all stay.
+    """
+    dead_groups = [
+        f"/aws/vendedlogs/states/{DEAD_STACK}-workflows",
+        f"/aws/vendedlogs/states/{DEAD_STACK}/workflow",
+    ]
+    kept = [
+        vendedlogs_arn(f"/aws/vendedlogs/states/{LIVE_STACK}-workflows"),
+        vendedlogs_arn(f"/aws/vendedlogs/states/{LIVE_STACK}/workflow"),
+        vendedlogs_arn(f"/aws/vendedlogs/states/{DEAD_STACK}-*"),
+        vendedlogs_arn(f"/aws/vendedlogs/states/{DEAD_STACK}-workflows", "us-west-2"),
+        "arn:aws:logs:us-east-1:210987654321:log-group:"
+        f"/aws/vendedlogs/states/{DEAD_STACK}-workflows:*",
+    ]
+    statement = {
+        "Sid": "AWSLogDeliveryWrite",
+        "Effect": "Allow",
+        "Principal": {"Service": "delivery.logs.amazonaws.com"},
+        "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+        "Resource": [
+            vendedlogs_arn(dead_groups[0]),
+            *kept,
+            vendedlogs_arn(dead_groups[1]),
+        ],
+    }
+    document = {"Version": "2012-10-17", "Statement": [statement]}
+    boto3.client("logs", region_name="us-east-1").put_resource_policy(
+        policyName=VENDEDLOGS_POLICY_NAME, policyDocument=json.dumps(document)
+    )
+
+    results = cleanup.cleanup_logs_resource_policies(auto_approve=True)
+
+    assert results["errors"] == []
+    assert len(results["updated"]) == 1
+    assert results["updated"][0].startswith(
+        f"{VENDEDLOGS_POLICY_NAME} (2 entries removed:"
+    )
+    assert stored_resource_policy() == {
+        **document,
+        "Statement": [{**statement, "Resource": kept}],
+    }
+
+
+@pytest.mark.unit
+def test_a_policy_left_with_no_statement_is_deleted(cleanup, no_confirm):
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [vendedlogs_statement(DEAD_STACK, "dead")],
+    }
+    logs = boto3.client("logs", region_name="us-east-1")
+    logs.put_resource_policy(
+        policyName=VENDEDLOGS_POLICY_NAME, policyDocument=json.dumps(document)
+    )
+
+    results = cleanup.cleanup_logs_resource_policies(auto_approve=True)
+
+    assert logs.describe_resource_policies()["resourcePolicies"] == []
+    assert results["updated"] == []
+    assert len(results["deleted"]) == 1
+    assert results["deleted"][0].startswith(VENDEDLOGS_POLICY_NAME)
+
+
+@pytest.mark.unit
+def test_a_declined_resource_policy_change_writes_nothing(cleanup, monkeypatch):
+    original = seed_resource_policy()
+    asked: List[str] = []
+
+    def decline(text: str, **_kwargs) -> bool:
+        asked.append(text)
+        return False
+
+    monkeypatch.setattr(click, "confirm", decline)
+
+    results = cleanup.cleanup_logs_resource_policies()
+
+    assert len(asked) == 1 and DEAD_STACK in asked[0]
+    assert results == {"updated": [], "deleted": [], "errors": []}
+    assert stored_resource_policy() == original
+
+
+@pytest.mark.unit
+def test_no_resource_policy_entry_is_examined_in_a_region_never_scanned(
+    cleanup, no_confirm
+):
+    """Without the Region's stack listing nothing can be attributed, and an
+    unchanged policy would read as one with nothing to remove."""
+    original = seed_resource_policy()
+    cleanup.region = "us-west-2"
+    cleanup.logs = boto3.client("logs", region_name="us-east-1")
+
+    results = cleanup.cleanup_logs_resource_policies(auto_approve=True)
+
+    assert stored_resource_policy() == original
+    [error] = results["errors"]
+    assert "--check-stack-regions" in error
 
 
 @pytest.mark.unit
@@ -1632,18 +1732,16 @@ def test_a_resource_policy_with_another_name_is_left_alone(cleanup, no_confirm):
 
 
 @pytest.mark.unit
-def test_a_dry_run_reports_no_resource_policy_change(cleanup, no_confirm):
-    """The dry-run branch is unreachable for the same reason as the write branch.
-
-    Both live inside ``if new_count < original_count``, which the defect above
-    makes always false, so a dry run reports nothing to do even when there are
-    orphaned statements. Pinned so that fixing the filter is seen to fix both.
-    """
-    seed_resource_policy()
+def test_a_dry_run_reports_the_resource_policy_change_and_writes_nothing(
+    cleanup, no_confirm
+):
+    original = seed_resource_policy()
 
     results = cleanup.cleanup_logs_resource_policies(dry_run=True)
 
-    assert results["updated"] == []
+    [line] = results["updated"]
+    assert line.endswith("[DRY RUN]") and DEAD_STACK in line
+    assert stored_resource_policy() == original
 
 
 @pytest.mark.unit
@@ -1759,6 +1857,9 @@ def test_run_cleanup_passes_both_flags_to_every_sweep(aws, monkeypatch):
         dry_run=True, auto_approve=False, regions=["us-east-1"]
     )
 
+    # The Region list was limited, so the Regions it left out are reported.
+    discovery = results.pop("stack_discovery")
+    assert list(discovery) == ["warnings"]
     assert results == {key: method for key, method in expected_keys.items()}
     assert seen == {method: (True, False) for method in expected_keys.values()}
 
@@ -1806,6 +1907,7 @@ def test_run_cleanup_removes_every_orphan_and_keeps_every_live_resource(aws):
     assert ORPHAN_LAMBDA_GROUP not in surviving_log_groups()
 
     assert set(results) == {
+        "stack_discovery",
         "cloudfront_distributions",
         "log_groups",
         "appsync_apis",
@@ -1822,8 +1924,9 @@ def test_run_cleanup_removes_every_orphan_and_keeps_every_live_resource(aws):
         "iam_policies",
         "s3_buckets",
         "lambda_network_interfaces",
+        "stack_discovery",
     ):
-        assert results[key]["errors"] == [], key
+        assert results[key].get("errors", []) == [], key
     assert len(results["cloudfront_policies"]["errors"]) == 1
 
 
@@ -2086,17 +2189,14 @@ def test_declining_the_response_headers_policy_prompt_keeps_it(cleanup, prompt):
 
 
 @pytest.mark.unit
-def test_a_vendedlogs_group_with_no_pattern_segment_uses_the_whole_suffix(
-    cleanup, no_confirm
-):
-    """The ``for``/``else`` falls back to the whole log-group suffix as the name.
+def test_a_vendedlogs_group_of_no_known_shape_is_kept(cleanup, no_confirm):
+    """An entry is removed only when its log group has a shape the stack's own
+    groups have.
 
-    A Step Functions log group for a top-level stack has no ``PATTERN`` segment,
-    so the loop finds nothing and the ``else`` takes the entire suffix — here
-    ``IDP-dead-StateMachine``, which is not a stack name and resolves to
-    ``UNKNOWN``. The statement is kept, which is the safe outcome; it is also
-    kept when the name *does* resolve to a deleted stack, for the separate reason
-    documented in ``test_an_orphaned_vendedlogs_statement_is_not_actually_removed``.
+    ``IDP-dead-StateMachine`` begins with the deleted stack's name, but no
+    template names a state machine group ``<stack>-StateMachine``, so the entry
+    is not attributed to ``IDP-dead`` (it may be another stack's whose name
+    begins the same way) and is kept.
     """
     document = {
         "Version": "2012-10-17",

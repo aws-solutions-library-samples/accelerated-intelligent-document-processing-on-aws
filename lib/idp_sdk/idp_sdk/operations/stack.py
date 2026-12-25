@@ -1547,8 +1547,10 @@ class StackOperation:
         Args:
             dry_run: Preview changes without making them (default: False)
             auto_approve: Auto-approve all deletions, skipping confirmations (default: False)
-            regions: AWS regions to check for deleted IDP stacks
-                     (default: ``cleanup_orphaned.IDP_REGIONS``)
+            regions: AWS regions to check for deleted IDP stacks (default:
+                     every Region enabled for the account). A list limits the
+                     scan; the Regions it leaves out are reported as not checked
+                     in ``results["stack_discovery"]["warnings"]``
             profile: AWS profile name to use (default: None, uses default credential chain)
 
         Returns:
