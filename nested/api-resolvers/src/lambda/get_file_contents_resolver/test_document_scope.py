@@ -1632,9 +1632,7 @@ def test_a_reviewer_still_reads_a_case_result_outside_any_document(
 ):
     index = run_documents
     key = "cases/case-1/step-1/review/result-0123456789abcdef01234.json"
-    resolver[1].put_object(
-        Bucket=OUTPUT_BUCKET, Key=key, Body=b"{}"
-    )
+    resolver[1].put_object(Bucket=OUTPUT_BUCKET, Key=key, Body=b"{}")
     result = index.handler(
         _event(
             "getFileContents",
