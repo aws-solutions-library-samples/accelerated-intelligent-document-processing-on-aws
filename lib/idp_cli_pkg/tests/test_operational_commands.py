@@ -676,8 +676,12 @@ def _idp_stack(name, region="us-east-1", deleted=False):
 
 
 def _lambda_log_group(stack_name, region="us-east-1"):
-    """A log group named the way the sweep's stack-name extraction expects."""
-    name = f"/{stack_name}-PATTERN2-abcdef/lambda/OCRFunction"
+    """A nested pattern stack's log group, named as CloudFormation names it.
+
+    The nested stack itself is not seeded, as for one CloudFormation no longer
+    lists, so the group is attributed to ``stack_name``.
+    """
+    name = f"/{stack_name}-PATTERNSTACK-1KYVZN4WE8VGC/lambda/OCRFunction"
     boto3.client("logs", region_name=region).create_log_group(logGroupName=name)
     return name
 
@@ -743,11 +747,11 @@ class TestRemoveDeletedStackResourcesScope:
         assert "AUTO-APPROVE" in result.output
 
     def test_a_resource_from_an_unrecognised_stack_is_left_alone(self, api_calls):
-        """A stack that is not a known IDP stack is UNKNOWN, and UNKNOWN is skipped.
+        """A log group whose stack was never discovered is left alone.
 
-        `/OTHER-Thing-PATTERN2-…` matches the log-group shape the sweep looks for,
-        but no IDP stack called `OTHER-Thing` was discovered, so its state cannot be
-        established — and a resource whose owner cannot be established must survive.
+        `/OTHER-Thing-PATTERNSTACK-…` has the shape of a nested stack's log group,
+        but no stack called `OTHER-Thing` is listed, so it is attributed to no
+        stack — and a resource whose owner cannot be established must survive.
         """
         with mock_aws():
             _idp_stack("IDP-Gone", deleted=True)
@@ -858,8 +862,8 @@ class TestRemoveDeletedStackResourcesScope:
     def test_the_region_list_is_parsed_and_tolerates_whitespace(self, api_calls):
         """`--check-stack-regions` decides which regions are searched for stacks.
 
-        The deleted stack lives in eu-west-1, which the default list does not
-        include, while its log group is in the `--region` the command sweeps. With
+        The deleted stack and its log group live in eu-west-1, the `--region`
+        the command sweeps, which the default stack Region list does not include. With
         the default list the stack is never discovered and the log group survives;
         adding `eu-west-1` — with a space after the comma, as a human would type it —
         finds it and the log group goes. That pair proves both that the list is
@@ -867,15 +871,15 @@ class TestRemoveDeletedStackResourcesScope:
         """
         with mock_aws():
             _idp_stack("IDP-Far", region="eu-west-1", deleted=True)
-            orphan = _lambda_log_group("IDP-Far")
+            orphan = _lambda_log_group("IDP-Far", region="eu-west-1")
 
             with_defaults = CliRunner().invoke(
                 cli,
-                ["remove-deleted-stack-resources", "--region", "us-east-1", "--yes"],
+                ["remove-deleted-stack-resources", "--region", "eu-west-1", "--yes"],
             )
             assert with_defaults.exit_code == 0
             assert "No deleted IDP stacks found" in with_defaults.output
-            assert _log_groups() == [orphan]
+            assert _log_groups("eu-west-1") == [orphan]
             assert api_calls.of("DeleteLogGroup") == []
 
             with_eu = CliRunner().invoke(
@@ -883,13 +887,13 @@ class TestRemoveDeletedStackResourcesScope:
                 [
                     "remove-deleted-stack-resources",
                     "--region",
-                    "us-east-1",
+                    "eu-west-1",
                     "--yes",
                     "--check-stack-regions",
                     "us-east-1, eu-west-1",
                 ],
             )
-            surviving = _log_groups()
+            surviving = _log_groups("eu-west-1")
 
         assert with_eu.exit_code == 0
         assert "IDP-Far (eu-west-1)" in with_eu.output

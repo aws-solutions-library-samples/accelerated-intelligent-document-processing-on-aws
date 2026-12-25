@@ -907,6 +907,13 @@ def test_an_unreadable_logging_bucket_is_not_read_as_absent(values):
 _KEY = "arn:aws:kms:us-east-1:111122223333:key/example"  # arn-partition-ok: test value
 
 
+def test_the_data_retention_period_is_a_client_value_of_revision_seven():
+    assert "DataRetentionInDays" in hv.CLIENT_VALUE_NAMES
+    assert "DataRetentionInDays" not in hv.HOST_VALUE_NAMES
+    assert int(hv.DATA_RETENTION_REVISION) == 7
+    assert int(hv.CONTRACT_REVISION) >= int(hv.DATA_RETENTION_REVISION)
+
+
 def test_the_reporting_bucket_key_is_a_host_value_of_revision_six():
     assert "ReportingBucketKmsKeyArn" in hv.HOST_VALUE_NAMES
     assert hv.REPORTING_BUCKET_KMS_KEY_NAME == "ReportingBucketKmsKeyArn"

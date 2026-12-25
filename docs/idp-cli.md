@@ -261,6 +261,25 @@ downloaded from an EU stack.
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
 
+#### Printed commands name the same deployment
+
+Every `idp-cli` command the CLI composes for you to run next (a "Next steps" line,
+the command that resumes a watch, the remedy it prints beside an error) names the same
+`--stack-name` and, when the command was given them, the same `--region` and
+`--profile`. A stack name alone does not say which deployment it is: pasted
+without them, the command reads the stack of that name in the default Region and
+account. A command that works out its Region before calling AWS, such as
+`deploy`, names the Region it found. An error message that comes from the SDK and
+is printed as it is (such as a refused blueprint sync's pointer to
+`idp-cli config-list`) can still name a command without them; add the same
+`--stack-name`, `--region` and `--profile` when you run it.
+
+```bash
+idp-cli config-activate --stack-name my-stack --config-profile v3 --region eu-west-1
+# ✗ Failed to activate configuration profile 'v3': ... does not exist
+# Use 'idp-cli config-list --stack-name my-stack --region eu-west-1' to see available versions
+```
+
 ### How idp-cli finds a deployment
 
 `--stack-name` names a deployment, whether CloudFormation or Terraform deployed it.
@@ -306,7 +325,12 @@ publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
 resolver functions), `reprocess` and the review queue commands, `chat` (its
 tables and the reporting database), and the tenancy commands (the tables, buckets,
 user pool and web API, and the stack parameters `TenantIsolationMode`,
-`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). `chat` also reads the stack
+parameter `DataRetentionInDays`, the period it keeps the conversation memory it
+writes, from a deployment that publishes `ContractRevision` `7` or later; from an
+earlier one it reads the stack's parameters with `cloudformation:DescribeStacks`,
+and where neither answers it keeps the memory for the template's default of 365
+days and logs a warning saying why. A Terraform deployment's
 contract also says Terraform deployed it, so the stack-status check above is
 skipped there: a label stack's status says nothing about the deployment.
 
@@ -1563,7 +1587,8 @@ idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-2026122
 
 Every follow-up command the command prints (that one, and the `idp-cli status`
 commands shown when a watch stops) names the same stack and, when the command
-was given one, the same `--region`.
+was given them, the same `--region` and `--profile` (see
+[Printed commands name the same deployment](#printed-commands-name-the-same-deployment)).
 
 **Examples:**
 
@@ -3252,7 +3277,7 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 
 **Resources Cleaned:**
 - CloudFront distributions and response header policies
-- CloudWatch log groups  
+- CloudWatch log groups in `--region`, in the shapes a deployment's log groups are named: `/<StackName>/lambda/<LogicalId>`, `/<StackName>/apigateway/...`, `/<StackName>/ecs/...` and `/<StackName>/codebuild/...` (left by releases 0.6.15 to 0.6.18), Lambda's `/aws/lambda/<function name>` for a function the templates name `<StackName>-<name>` or CloudFormation generated, CloudFormation's generated `<StackName>-<LogicalId>-<suffix>`, the Step Functions, WAF and Glue crawler groups, the `/aws/codebuild/<StackName>-webui-build` and pattern stack `-docker-build` groups CodeBuild created for releases before 0.6.15, and each of those for a nested stack. A log group is attributed to the longest name of a stack CloudFormation lists in that Region, live or deleted and of any solution, and only when the rest of its name is one that stack's own log groups have, so a live stack's group is never attributed to a deleted stack whose name is a prefix of the live one's. The Feature Platform's nested stack is not an IDP stack, so its groups are its root stack's and are deleted only when the root is deleted. A group an extension stack names after the main stack (`<MainStackName>-<FeatureId>-runtime-manager`, `<MainStackName>-feature-<FeatureId>-ingest`) belongs to the extension and is left alone, as are a standalone extension stack's own groups. A group whose stack CloudFormation no longer lists (about 90 days after its deletion) cannot be attributed and is left (a nested pattern stack's Lambda group or a Glue crawler group of that kind is listed under **Skipped**), as is API Gateway's `API-Gateway-Execution-Logs_<api id>/<stage>`, which names no stack, and a CodeBuild group of a project with a generated name. If `--region` is not one of the `--check-stack-regions`, or its stacks could not be listed, no log group is examined; when the run found deleted IDP stacks to clean up, it reports which under **Errors** and the command exits 1, and otherwise it stops at "No deleted IDP stacks found". Add the Region to `--check-stack-regions`, or re-run once its stacks can be listed
 - AppSync APIs (leftovers from stacks created before AppSync was removed; current stacks create none)
 - IAM policies
 - CloudWatch Logs resource policy entries
@@ -4418,8 +4443,8 @@ idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
 **A profile that does not exist is refused.** A sync of a name that is not a profile —
-a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile and
-changes nothing, and so does running with no profile at all (you named none and none is
+a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile,
+says the sync did not run, and changes nothing, and so does running with no profile at all (you named none and none is
 active). Before 0.7.1 such a sync created a blueprint project for the mistyped name, and
 `bda-to-idp` in `replace` mode wrote a profile record under it. A profile that exists
 and declares no classes is synced as it is.

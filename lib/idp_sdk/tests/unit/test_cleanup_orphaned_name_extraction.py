@@ -41,7 +41,9 @@ result lists, not merely on "something was called".
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 import boto3
@@ -149,61 +151,352 @@ def test_a_comment_with_extra_words_yields_a_bogus_stack_name(cleanup):
 # extract_stack_name_from_log_group
 # ---------------------------------------------------------------------------
 
+# The stacks a log group can be attributed to. Attribution is against the stacks
+# CloudFormation lists in the cleanup's Region, so every case below runs over
+# this set, seeded in moto and discovered once. Suffixes have the shapes
+# CloudFormation generates: about twelve upper-case characters for a nested
+# stack, twelve mixed-case ones for a generated log group or function name.
+LG_DEAD = "IDP-gone"
+LG_DEAD_PATTERN = f"{LG_DEAD}-PATTERNSTACK-1KYVZN4WE8VGC"
+LG_DEAD_FEATURES = f"{LG_DEAD}-FeaturePlatformStack-1LVS1P88HRKXZ"
+LG_LIVE = "IDP-up"
+LG_LIVE_FEATURES = f"{LG_LIVE}-FeaturePlatformStack-2MWT2Q99ISLYA"
+# Another solution's live stack whose name starts with the deleted stack's.
+LG_LIVE_STRANGER = f"{LG_DEAD}-lma"
+# A standalone extension stack, deleted: its Description is not the solution's.
+LG_DEAD_EXTENSION = "pii-ext"
+# Deleted in another Region only.
+LG_DEAD_ELSEWHERE = "IDP-west"
+# A deleted IDP stack, and another solution's live stack whose name is the
+# solution's function prefix followed by that name.
+LG_DEAD_SHORT = "prod"
+LG_LIVE_PREFIXED = f"GENAIIDP-{LG_DEAD_SHORT}"
+
+LOG_GROUP_STACKS = [
+    # (region, name, deleted, template)
+    ("us-east-1", LG_DEAD, True, IDP_TEMPLATE),
+    ("us-east-1", LG_DEAD_PATTERN, True, IDP_TEMPLATE),
+    ("us-east-1", LG_DEAD_FEATURES, True, PLAIN_TEMPLATE),
+    ("us-east-1", LG_LIVE, False, IDP_TEMPLATE),
+    ("us-east-1", LG_LIVE_FEATURES, False, PLAIN_TEMPLATE),
+    ("us-east-1", LG_LIVE_STRANGER, False, PLAIN_TEMPLATE),
+    ("us-east-1", LG_DEAD_EXTENSION, True, PLAIN_TEMPLATE),
+    ("us-west-2", LG_DEAD_ELSEWHERE, True, IDP_TEMPLATE),
+    ("us-east-1", LG_DEAD_SHORT, True, IDP_TEMPLATE),
+    ("us-east-1", LG_LIVE_PREFIXED, False, PLAIN_TEMPLATE),
+]
+
+
+@pytest.fixture
+def attributing(aws) -> OrphanedResourceCleanup:
+    for region, name, deleted, template in LOG_GROUP_STACKS:
+        seed_stack(region, name, deleted=deleted, template=template)
+    instance = OrphanedResourceCleanup(region="us-east-1")
+    instance.discover_idp_stacks(regions=["us-east-1", "us-west-2"])
+    return instance
+
+
 LOG_GROUP_CASES: List[Tuple[str, str]] = [
-    # The nested-pattern-stack shape: the segment holding PATTERN ends the name.
-    ("/IDP-mystack-PATTERN2-ABC123/lambda/OCRFunction", "IDP-mystack"),
-    ("/IDP-mystack-PATTERN1-XY/lambda/BdaInvoke", "IDP-mystack"),
-    # A segment holding STACK terminates the name too.
-    ("/IDP-mystack-APIRESOLVERSTACK-Q1/lambda/Resolver", "IDP-mystack"),
-    # A multi-hyphen stack name survives intact.
-    ("/IDP-team-demo-01-PATTERN2-ABC/lambda/Classify", "IDP-team-demo-01"),
-    # Glue crawler role log group.
+    # `/<StackName>/lambda/<LogicalId>`: the root's own groups.
+    (f"/{LG_DEAD}/lambda/ImageBootstrapFunction", LG_DEAD),
+    (f"/{LG_DEAD}/apigateway/WorkflowsIamApi", LG_DEAD),
+    (f"/{LG_DEAD_PATTERN}/codebuild/DockerBuildProject", LG_DEAD_PATTERN),
+    # The Feature Platform's nested stack is not an IDP stack by Description;
+    # its groups are its root's.
+    (f"/{LG_DEAD_FEATURES}/lambda/RegisterFeatureFunction", LG_DEAD),
+    (f"/{LG_DEAD_FEATURES}/apigateway/FeatureApi", LG_DEAD),
+    (f"/{LG_DEAD_FEATURES}/lambda/PipelineHooksDispatcherFunction", LG_DEAD),
+    # A listed nested IDP stack answers for itself...
+    (f"/{LG_DEAD_PATTERN}/lambda/OCRFunction", LG_DEAD_PATTERN),
+    # ...and one CloudFormation no longer lists is its root's.
+    (f"/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0/lambda/OCRFunction", LG_DEAD),
+    (f"/{LG_DEAD}-APIRESOLVERSTACK-ALHEGKDOPZC5/lambda/Resolver", LG_DEAD),
+    # `/aws/lambda/<StackName>-<Name>`: names the templates fix...
+    (f"/aws/lambda/{LG_DEAD}-CircuitBreakerManager", LG_DEAD),
+    (f"/aws/lambda/{LG_DEAD}-agentcore-mcp-handler-img", LG_DEAD),
+    (f"/aws/lambda/{LG_DEAD}-agentcore-mcp-handler", LG_DEAD),
+    (f"/aws/lambda/{LG_DEAD}-fp-register-feature", LG_DEAD),
+    (f"/aws/lambda/GENAIIDP-{LG_DEAD}-MultiDocPrepare-img", LG_DEAD),
+    (f"/aws/lambda/GENAIIDP-{LG_DEAD}-MultiDocBuildRun", LG_DEAD),
+    # A fixed name under a nested stack CloudFormation no longer lists.
     (
-        "/aws-glue/crawlers-role/IDP-mystack-DocumentSectionsCrawlerRole-1AB",
-        "IDP-mystack",
+        f"/aws/lambda/{LG_DEAD}-APIRESOLVERSTACK-ALHEGKDOPZC5-AgentRequestHandler",
+        LG_DEAD,
     ),
-    # Glue near-miss: right prefix, different role.
-    ("/aws-glue/crawlers-role/IDP-mystack-SomeOtherRole-1AB", ""),
-    # No PATTERN/STACK segment at all. This is the `/<StackName>/lambda/<Fn>`
-    # shape the repository's own log groups mostly use, and it yields nothing.
-    ("/IDP-mystack/lambda/OCRFunction", ""),
-    ("/IDP-mystack-prod/lambda/OCRFunction", ""),
-    # Lambda's own default group shape: the first path segment is `aws`, which
-    # holds no hyphen, so nothing is extracted.
-    ("/aws/lambda/IDP-mystack-PATTERN2-OCRFunction", ""),
-    # AppSync API log group: no `/lambda/` and not the Glue shape.
+    (
+        f"/aws/vendedlogs/states/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0-workflows",
+        LG_DEAD,
+    ),
+    # ...and generated function names, which CloudFormation truncates.
+    (f"/aws/lambda/{LG_DEAD}-DashboardMergerFunction-a6cNYlBIMkFj", LG_DEAD),
+    (
+        f"/aws/lambda/{LG_DEAD}-DOCUMENTKB--S3VectorManagerFunction-XDNQpd9KUmZf",
+        LG_DEAD,
+    ),
+    # `<StackName>-<LogicalId>-<hash>`: generated log group names, of the root,
+    # of a listed nested stack and of an unlisted one.
+    (f"{LG_DEAD}-UpdateSettingsFunctionLogGroup-Pv3mZA9M10JM", LG_DEAD),
+    (f"{LG_DEAD_PATTERN}-OCRFunctionLogGroup-aBcD1234EfGh", LG_DEAD_PATTERN),
+    (
+        f"{LG_DEAD}-MULTIDOCDISCOVERYSTACK-RHM2S19NIQKG-DockerBuildRunFunctionLogGroup-xJIl5bhtU1mK",
+        LG_DEAD,
+    ),
+    # Step Functions, WAF and Glue crawler groups.
+    (f"/aws/vendedlogs/states/{LG_DEAD}-data-mart-migration", LG_DEAD),
+    (f"/aws/vendedlogs/states/{LG_DEAD}-workflows", LG_DEAD),
+    (f"/aws/vendedlogs/states/{LG_DEAD_PATTERN}/workflow", LG_DEAD_PATTERN),
+    (f"/aws/vendedlogs/states/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0/workflow", LG_DEAD),
+    # The groups CodeBuild created for the build projects of releases before 0.6.15.
+    (f"/aws/codebuild/{LG_DEAD}-webui-build", LG_DEAD),
+    (f"/aws/codebuild/{LG_DEAD_PATTERN}-docker-build", LG_DEAD_PATTERN),
+    (f"/aws/codebuild/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0-docker-build", LG_DEAD),
+    (f"aws-waf-logs-{LG_DEAD}-api", LG_DEAD),
+    (f"/aws-glue/crawlers-role/{LG_DEAD}-DocumentSectionsCrawlerRole-1AB", LG_DEAD),
+    (
+        f"/aws-glue/crawlers-role/{LG_DEAD}-DocumentSectionsCrawlerRole-5PpXbTBdKWkw"
+        f"-{LG_DEAD}-document-sections-crawler-security-config-v2",
+        LG_DEAD,
+    ),
+    # A live deployment's groups are attributed to it, never to a deleted stack;
+    # a live Feature Platform stack's are its live root's.
+    (f"/{LG_LIVE}/lambda/ImageBootstrapFunction", LG_LIVE),
+    (f"/{LG_LIVE_FEATURES}/lambda/RegisterFeatureFunction", LG_LIVE),
+    (f"/aws/lambda/{LG_LIVE}-CircuitBreakerManager", LG_LIVE),
+    # Another solution's live stack named `<deleted IDP stack>-lma` owns its
+    # groups, in every shape: the longest listed name wins.
+    (f"/{LG_LIVE_STRANGER}/lambda/Fn", ""),
+    (f"{LG_LIVE_STRANGER}-FnLogGroup-aBcD1234EfGh", ""),
+    (f"/aws/lambda/{LG_LIVE_STRANGER}-Fn-aBcD1234EfGh", ""),
+    # An extension's own groups carry the main stack's name but belong to the
+    # extension's stack, which can outlive it.
+    (f"/aws/lambda/{LG_DEAD}-idp-data-generator-runtime-manager", ""),
+    (f"/aws/vendedlogs/states/{LG_DEAD}-feature-confbench-testset-ingest", ""),
+    # A live stack named `GENAIIDP-<deleted stack>` owns its generated function
+    # names, which are not read as the deleted stack's with the prefix removed;
+    # without the live stack the prefixed name is the deleted stack's.
+    (f"/aws/lambda/GENAIIDP-{LG_DEAD_SHORT}-MultiDocPrepare-img", ""),
+    (f"/aws/lambda/{LG_LIVE_PREFIXED}-HookFunction-aBcD1234EfGh", ""),
+    # A standalone extension stack is not an IDP stack, deleted or not.
+    (f"/{LG_DEAD_EXTENSION}/lambda/PiiAnonymizerHookFunction", ""),
+    # A rest that is not a shape the deleted stack's own groups have.
+    (f"/aws/codebuild/{LG_DEAD}-autotune-agent-build", ""),
+    (f"/aws/codebuild/{LG_DEAD}-main-docker-build", ""),
+    (f"/{LG_DEAD}/api/access", ""),
+    (f"/{LG_DEAD}/lambda", ""),
+    (f"/{LG_DEAD}-custom/lambda/Fn", ""),
+    (f"/aws/lambda/{LG_DEAD}-myfunction", ""),
+    (f"{LG_DEAD}-handmade", ""),
+    (f"/aws/vendedlogs/states/{LG_DEAD}-other", ""),
+    (f"/aws/vendedlogs/states/{LG_DEAD}/other", ""),
+    (f"/aws-glue/crawlers-role/{LG_DEAD}-SomeOtherRole-1AB", ""),
+    # A stack deleted in another Region owns nothing in this one.
+    (f"/{LG_DEAD_ELSEWHERE}/lambda/OCRFunction", ""),
+    # A stack CloudFormation does not list.
+    ("/IDP-never-PATTERNSTACK-1KYVZN4WE8VGC/lambda/OCRFunction", ""),
+    # Names that carry no stack name at all.
     ("/aws/appsync/apis/abcd1234efgh", ""),
-    # No leading slash: fails the first test outright.
-    ("IDP-mystack-PATTERN2-ABC/lambda/OCRFunction", ""),
-    # PATTERN in the very first segment leaves nothing to the left of it.
-    ("/PATTERN2-ABC/lambda/OCRFunction", ""),
+    ("API-Gateway-Execution-Logs_0y9ymtj4t8/api", ""),
+    (f"/{LG_DEAD}", ""),
     ("", ""),
 ]
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("log_group,expected", LOG_GROUP_CASES)
-def test_extract_stack_name_from_log_group(cleanup, log_group, expected):
-    assert cleanup.extract_stack_name_from_log_group(log_group) == expected
+def test_extract_stack_name_from_log_group(attributing, log_group, expected):
+    assert attributing.extract_stack_name_from_log_group(log_group) == expected
 
 
 @pytest.mark.unit
-def test_the_first_pattern_segment_wins_and_truncates_the_stack_name(cleanup):
-    """A stack whose own name contains ``PATTERN`` is attributed incorrectly.
+def test_every_attributed_deleted_stack_reads_deleted(attributing):
+    """Each name the table attributes a deleted deployment's group to is DELETED.
 
-    The scan is left to right and stops at the first segment containing
-    ``PATTERN``, so a stack legitimately named ``IDP-PATTERNS-demo`` has its log
-    groups attributed to a stack called ``IDP``. That is a mis-attribution, and
-    the consequence is not hypothetical: were a deleted stack named ``IDP`` to
-    exist in the same account, this live stack's log groups would be deleted.
-    Pinned as current behaviour — a fix belongs in the extractor, not here.
+    The extractor's answer is what ``cleanup_log_groups`` hands to
+    ``get_stack_state``; a deleted Feature Platform stack must therefore answer
+    through a name that state lookup confirms, and a live one through one it
+    does not.
     """
+    assert attributing.get_stack_state(LG_DEAD)[0] == "DELETED"
+    assert attributing.get_stack_state(LG_DEAD_PATTERN)[0] == "DELETED"
+    assert attributing.get_stack_state(LG_LIVE)[0] == "ACTIVE"
+
+
+@pytest.mark.unit
+def test_a_live_stack_named_after_a_deleted_one_keeps_its_log_groups(aws):
+    """A stack whose name contains ``PATTERN`` is attributed to itself.
+
+    The earlier extractor stopped at the first segment containing ``PATTERN``,
+    so a live ``IDP-PATTERNS-demo`` had its log groups attributed to a deleted
+    ``IDP``, which would have deleted them.
+    """
+    seed_stack("us-east-1", "IDP", deleted=True)
+    seed_stack("us-east-1", "IDP-PATTERNS-demo")
+    instance = OrphanedResourceCleanup(region="us-east-1")
+    instance.discover_idp_stacks(regions=["us-east-1"])
+
     assert (
-        cleanup.extract_stack_name_from_log_group(
-            "/IDP-PATTERNS-demo-PATTERN2-ABC/lambda/OCRFunction"
+        instance.extract_stack_name_from_log_group(
+            "/IDP-PATTERNS-demo-PATTERNSTACK-1KYVZN4WE8VGC/lambda/OCRFunction"
         )
-        == "IDP"
+        == "IDP-PATTERNS-demo"
     )
+
+
+@pytest.mark.unit
+def test_a_region_whose_listing_failed_attributes_nothing(aws, monkeypatch):
+    """A partial stack listing could lack the live stack that owns a group."""
+    seed_stack("us-east-1", LG_DEAD, deleted=True)
+    instance = OrphanedResourceCleanup(region="us-east-1")
+    real = instance._get_cfn_client
+
+    class FailingPaginator:
+        def paginate(self, **_kwargs):
+            yield from real("us-east-1").get_paginator("list_stacks").paginate()
+            raise RuntimeError("Throttling")
+
+    class FailingCfn:
+        def get_paginator(self, _name):
+            return FailingPaginator()
+
+    monkeypatch.setattr(instance, "_get_cfn_client", lambda region: FailingCfn())
+    instance.discover_idp_stacks(regions=["us-east-1"])
+
+    assert (
+        instance.extract_stack_name_from_log_group(
+            f"/{LG_DEAD}/lambda/ImageBootstrapFunction"
+        )
+        == ""
+    )
+
+
+def _template_function_suffixes() -> List[Tuple[str, str, str]]:
+    """``(template, shape, suffix)`` for every name a stack's template gives a
+    Lambda function or state machine log group as ``<stack name>-<suffix>``.
+
+    Read from the root template, the nested templates, the pattern and the
+    Feature Platform's nested template, whose stacks' lifetimes are the root's.
+    The extension templates are excluded on purpose: see
+    ``test_an_extension_name_carrying_the_main_stack_name_is_not_attributed``.
+    """
+    root = Path(__file__).resolve().parents[4]
+    templates = [root / "template.yaml"]
+    templates += sorted((root / "nested").glob("**/template*.yaml"))
+    templates += sorted((root / "patterns").glob("**/template*.yaml"))
+    templates.append(root / "feature-platform/main-stack-extensions/template.yaml")
+    stack = r"\$\{(?:AWS::StackName|StackName|MainStackName)\}"
+    function = re.compile(
+        rf"FunctionName:\s*!Sub\s*[\"']?(?:GENAIIDP-)?{stack}-([A-Za-z0-9-]+)"
+    )
+    lambda_group = re.compile(
+        rf"LogGroupName:\s*!Sub\s*[\"']?/aws/lambda/{stack}-([A-Za-z0-9-]+)"
+    )
+    states_group = re.compile(
+        rf"LogGroupName:\s*!Sub\s*[\"']?/aws/vendedlogs/states/{stack}-([A-Za-z0-9-]+)"
+    )
+    found = []
+    for path in templates:
+        text = path.read_text(encoding="utf-8")
+        rel = str(path.relative_to(root))
+        found += [(rel, "function", m) for m in function.findall(text)]
+        found += [(rel, "function", m) for m in lambda_group.findall(text)]
+        found += [(rel, "states", m) for m in states_group.findall(text)]
+        # A name built from a second substitution cannot be checked against a
+        # fixed list, so the harvest fails rather than skipping it.
+        unparsed = re.findall(
+            rf"(?:FunctionName|LogGroupName):\s*!Sub\s*[\"']?"
+            rf"(?:/aws/lambda/|/aws/vendedlogs/states/)?(?:GENAIIDP-)?{stack}-\$\{{",
+            text,
+        )
+        assert unparsed == [], (rel, unparsed)
+    return found
+
+
+def _released_fixed_names() -> List[Tuple[str, str, str]]:
+    """``(source, shape, suffix)`` for every function and CodeBuild-logged build
+    project name a release an upgrade starts from gave as ``<stack name>-<suffix>``.
+
+    ``scripts/upgrade_source_releases.json`` records those releases' functions
+    and build projects, so a name the current templates no longer carry, whose
+    log group a deleted deployment of that release still leaves, is checked too.
+    """
+    root = Path(__file__).resolve().parents[4]
+    record = json.loads(
+        (root / "scripts/upgrade_source_releases.json").read_text(encoding="utf-8")
+    )
+    prefix = re.compile(r"^(?:GENAIIDP-)?\$\{(?:AWS::StackName|StackName)\}-(.+)$")
+    found: List[Tuple[str, str, str]] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            name = node.get("functionName")
+            if isinstance(name, str) and (match := prefix.match(name)):
+                found.append(("upgrade_source_releases.json", "function", match[1]))
+            name = node.get("name")
+            if (
+                node.get("defaultLogGroup")
+                and isinstance(name, str)
+                and (match := prefix.match(name))
+            ):
+                found.append(("upgrade_source_releases.json", "codebuild", match[1]))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(record["releases"])
+    return found
+
+
+@pytest.mark.unit
+def test_every_fixed_function_and_state_machine_name_is_attributed():
+    """A name a template gives a function must be recognised after the stack's.
+
+    ``LOG_GROUP_FUNCTION_SUFFIXES`` and ``LOG_GROUP_STATE_MACHINE_SUFFIXES``
+    are lists; a function a template names ``${AWS::StackName}-<new>`` would
+    otherwise leave its default log group behind without any test noticing.
+    """
+    found = _template_function_suffixes()
+    assert len({suffix for _, _, suffix in found}) >= 10, found
+    released = _released_fixed_names()
+    assert {shape for _, shape, _ in released} == {"function", "codebuild"}, released
+    found += released
+    missing = [
+        (rel, shape, suffix)
+        for rel, shape, suffix in found
+        if not module_under_test._remainder_fits(shape, suffix)
+    ]
+    assert missing == []
+
+
+@pytest.mark.unit
+def test_an_extension_name_carrying_the_main_stack_name_is_not_attributed():
+    """An extension stack's own names start with the main stack's name.
+
+    ``<MainStackName>-<FeatureId>-runtime-manager`` is a function of the
+    extension's stack, which can outlive the main stack; attributing it to the
+    main stack would delete a live extension's log group once the main stack
+    is gone.
+    """
+    root = Path(__file__).resolve().parents[4]
+    extension_names = re.findall(
+        r"\$\{MainStackName\}-([A-Za-z0-9${}:-]+)",
+        "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((root / "feature-platform").glob("*/template.yaml"))
+            if path.parent.name != "main-stack-extensions"
+        ),
+    )
+    groups = [name for name in extension_names if "runtime-manager" in name]
+    groups += [name for name in extension_names if name.startswith("feature-")]
+    assert groups, "the extension templates no longer name groups this way"
+    # Substitute the real feature ids, which carry hyphens, and a one-letter one.
+    feature_ids = ["x", "idp-data-generator", "confbench-testset"]
+    for name in groups:
+        for feature_id in feature_ids:
+            concrete = re.sub(r"\$\{[^}]+\}", feature_id, name)
+            assert not module_under_test._remainder_fits("function", concrete), concrete
+            assert not module_under_test._remainder_fits("states", concrete), concrete
 
 
 # ---------------------------------------------------------------------------

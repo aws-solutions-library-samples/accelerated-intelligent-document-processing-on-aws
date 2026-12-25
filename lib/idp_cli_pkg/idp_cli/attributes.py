@@ -19,6 +19,8 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from . import hints
+
 err_console = Console(stderr=True)
 
 stack_option = click.option(
@@ -96,9 +98,13 @@ def indexed_keys(
     try:
         if clear or new_keys:
             keys = ops.set_indexed_keys(list(new_keys))
+            backfill = hints.command(
+                "attributes backfill-index", stack_name=stack_name, region=region
+            )
             err_console.print(
-                "[green]✓ Indexed keys saved.[/green] Run `idp-cli attributes "
-                "backfill-index` to index documents ingested before a key was added."
+                f"[green]✓ Indexed keys saved.[/green] Run `{backfill}` to index "
+                "documents ingested before a key was added.",
+                soft_wrap=True,
             )
         else:
             keys = ops.indexed_keys()

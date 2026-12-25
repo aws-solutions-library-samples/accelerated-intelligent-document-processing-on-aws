@@ -97,6 +97,9 @@ participants:
   extension-terraform-runner:
     name: Extension Terraform runner (a Terraform host's in-account installs)
     docs: docs/feature-platform.md
+  orphan-sweep:
+    name: Deleted-stack resource sweep (idp-cli remove-deleted-stack-resources)
+    docs: docs/idp-cli.md
 
 contracts:
   registry-lookup: >-
@@ -1321,3 +1324,31 @@ edges:
       - lib/idp_sdk/tests/unit/test_host_value_drift.py
       - lib/idp_sdk/tests/unit/test_upgrade_host_values.py
       - lib/idp_feature_sdk/tests/test_host_values.py
+
+  orphan-sweep-leaves-extension-log-groups:
+    between: [orphan-sweep, idp-data-generator, confbench-testset]
+    summary: >-
+      The sweep attributes a log group to a stack by the stack name it starts
+      with. The Test Set Generator and the confbench test set name a log group
+      after the main stack (<MainStackName>-<FeatureId>-runtime-manager and
+      <MainStackName>-feature-<FeatureId>-ingest) although it belongs to the
+      extension's stack, so the sweep must not accept those names after the main
+      stack's, or a live extension's log group would go once the main stack is
+      deleted. The sweep also reads the Feature Platform nested stack's
+      FeaturePlatformStack name as nested in its root.
+    contract:
+      - kind: naming-convention
+        detail: the main-stack-named log groups in the extension templates, which
+          LOG_GROUP_FUNCTION_SUFFIXES and LOG_GROUP_STATE_MACHINE_SUFFIXES must not
+          accept
+    sides:
+      orphan-sweep:
+        - lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py
+      idp-data-generator:
+        - feature-platform/idp-data-generator/template.yaml
+      confbench-testset:
+        - feature-platform/confbench-testset/template.yaml
+    docs:
+      - docs/idp-cli.md#remove-deleted-stack-resources
+    tests:
+      - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py

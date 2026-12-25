@@ -2684,7 +2684,12 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to sync (default: active profile)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, and `error`
+**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, `refused`, and `error`
+
+`refused` is `True` when the call was refused before it read or wrote anything: the
+named configuration profile does not exist, or none was named and none is active. Nothing
+changed then. A failure after the sync started has `refused` `False`, because by then it
+may already have deleted blueprints.
 
 `processed_classes` names every document class the sync processed — the ones that
 succeeded and the ones that failed alike, so its length is `classes_synced +
@@ -3207,7 +3212,7 @@ A session always includes the Analytics and Error Analyzer agents and never the 
 
 The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
 
-The agents' tools reach the stack you chat with, in its Region, without the chat setting anything in your process environment. Each chat client looks up its stack's tables, lookup function, settings parameter, reporting database and Region once, and binds them with `idp_common.deployment_env` around each piece of agent work (building a session and each step of a turn's stream), so one process can chat with several stacks or Regions, in turn or from several threads at once, and each turn reads its own stack's values. A stack that has no reporting database or other value is given none, rather than whatever your environment or another stack names. The External MCP agents are read the same way, per stack: a session includes the agents named in the External MCP Agents secret of the stack it chats with, and only those, each with that stack's server configuration. A stack's secret is read once per process, the first time a chat with that stack lists its agents, so a secret created or changed later is seen by a new process.
+The agents' tools reach the stack you chat with, in its Region, without the chat setting anything in your process environment. Each chat client looks up its stack's tables, lookup function, settings parameter, reporting database and Region once, and binds them with `idp_common.deployment_env` around each piece of agent work (building a session and each step of a turn's stream), so one process can chat with several stacks or Regions, in turn or from several threads at once, and each turn reads its own stack's values. A stack that has no reporting database or other value is given none, rather than whatever your environment or another stack names. The conversation memory a chat writes expires on the stack's own retention period, the `DataRetentionInDays` parameter the web UI's chat uses. It is read from the deployment's Parameter Store contract when the deployment publishes `ContractRevision` `7` or later, otherwise from the stack's parameters (`cloudformation:DescribeStacks`). When neither answers, the chat logs a warning saying why and uses the template's default of 365 days, so the memory still expires. The External MCP agents are read the same way, per stack: a session includes the agents named in the External MCP Agents secret of the stack it chats with, and only those, each with that stack's server configuration. A stack's secret is read once per process, the first time a chat with that stack lists its agents, so a secret created or changed later is seen by a new process.
 
 ### Sessions with the Code Intelligence Agent or External MCP agents
 
