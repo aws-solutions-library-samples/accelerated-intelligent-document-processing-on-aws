@@ -788,7 +788,11 @@ class TestRemoveDeletedStackResourcesScope:
         assert result.exit_code == 0
         assert surviving == [log_group]
         assert api_calls.of("DeleteLogGroup") == []
-        assert "No deleted IDP stacks found" in result.output
+        # Only the network interface sweep, which matches by the deleted stack's
+        # id rather than by name, runs for such a name.
+        assert "whose name a live stack holds again" in result.output
+        assert "LOG GROUPS" not in result.output
+        assert "LAMBDA NETWORK INTERFACES" in result.output
 
     def test_declining_the_per_resource_prompt_deletes_nothing(self, api_calls):
         """Without `--yes` each resource is confirmed, and "n" must mean no.
@@ -981,6 +985,28 @@ class TestRemoveDeletedStackResourcesReporting:
             has_disabled=has_disabled,
         )
         return client
+
+    def test_a_warning_is_listed_and_does_not_fail_the_command(self):
+        """What the network interface sweep could not resolve is a warning: it is
+        listed under its resource type, and the command still exits 0."""
+        client = self._client(
+            results={
+                "lambda_network_interfaces": {
+                    "deleted": ["eni-1 (stack: IDP-Gone, us-west-2)"],
+                    "skipped": [],
+                    "errors": [],
+                    "warnings": ["IDP-Gone (us-west-2): functions of arn:x not read"],
+                }
+            }
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(cli, ["remove-deleted-stack-resources"])
+
+        assert result.exit_code == 0
+        assert "LAMBDA NETWORK INTERFACES" in result.output
+        assert "Warnings (1):" in result.output
+        assert "functions of arn:x not read" in result.output
 
     def test_the_flags_and_the_region_list_reach_the_sdk(self):
         """Four values decide what the sweep does; none may be dropped in passing."""

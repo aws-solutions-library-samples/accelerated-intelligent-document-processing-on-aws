@@ -1972,7 +1972,7 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, and more.
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`.
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)

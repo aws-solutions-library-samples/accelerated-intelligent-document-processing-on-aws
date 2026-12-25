@@ -482,7 +482,6 @@ Services with an endpoint that neither tool creates:
 
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
-| `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
 | `ecs` | Starting and reading the extension Terraform runner's task (Terraform host, EnableExtensionTerraformRunner=true) | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Only ExtensionTerraformFunction calls it, and the egress subnets carry that function (see the iam entry), because the task it starts needs a route to IAM anyway. |
 | `ec2` | Finding the default VPC's subnets, and reading VPC Block Public Access, for the extension Terraform runner on a host not in a VPC | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved. |
 | `codebuild` | Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish | No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys. | No function this release deploys calls CodeBuild. |
@@ -888,25 +887,45 @@ After a delete that fails it makes one pass without waiting. This needs
 `ec2:DeleteNetworkInterface`; what it cannot do is printed as a warning and does not
 change the result of the delete.
 
+For a stack already deleted some other way, from the console, with `idp-cli delete`
+without `--wait`, or with a release before 0.7.1, run
+[`idp-cli remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources)
+at least 25 minutes after the delete, with `--check-stack-regions` naming the stack's
+Region. It applies the same rule to every deleted IDP stack CloudFormation still
+answers for (about 90 days after the delete), including an earlier deployment of a
+name a live stack holds again: it reads the stack's functions by the stack's id, from
+its resources and its nested stacks' and from their events, and
+deletes each `available` interface whose description names one of those functions
+exactly and whose function no longer exists. It reads the stacks of a Region only when
+the Region has such an interface, and lists what it cannot resolve under **Warnings**:
+a stack whose functions could not be read, and an orphaned interface that no deleted
+IDP stack it can read names. It needs `ec2:DescribeNetworkInterfaces`,
+`ec2:DeleteNetworkInterface`, `lambda:GetFunction`,
+`cloudformation:ListStackResources` and `cloudformation:DescribeStackEvents`. Run it
+with `--dry-run` first.
+
 Three cases are left to you:
 
-- **A delete from the console, or `idp-cli delete` without `--wait`.** Nothing waits,
-  so the interfaces are left behind.
+- **A stack deleted more than about 90 days ago.** CloudFormation no longer answers for
+  it, so `remove-deleted-stack-resources` cannot name its functions and does not
+  delete its interfaces. It lists them under **Warnings** only when it reads that
+  Region anyway, because another deleted IDP stack there is still answered for;
+  otherwise it reports nothing about them, and the commands below are the only route.
 - **An interface another deployment's functions also use.** Lambda shares an interface
   among all the functions in the account on the same subnet and security groups, so a
   second deployment on the same `PrivateSubnetIds` and `LambdaSecurityGroupId` uses the
   interfaces the first one's functions created. They stay attached until that
   deployment is deleted too, and are then left behind, because the role that created
   them went with the first deployment. `idp-cli delete` names any that are still
-  attached when its wait ends. Give each deployment its own Lambda security group to
-  keep their interfaces apart.
+  attached when its wait ends, and `remove-deleted-stack-resources` removes them once
+  they are detached, if CloudFormation still answers for the first deployment. Give
+  each deployment its own Lambda security group to keep their interfaces apart.
 - **A nested stack an update removed long before the delete.** CloudFormation answers
   for a deleted nested stack for about 90 days, so after that the names of its
   functions cannot be read, and an interface named for one of them is not found.
   `idp-cli delete` names each such stack in a warning.
 
-To remove what was left, at least 25 minutes after the delete, list the deployment's
-subnets' orphaned interfaces:
+To remove what is left by hand, list the deployment's subnets' orphaned interfaces:
 
 ```bash
 aws ec2 describe-network-interfaces \
