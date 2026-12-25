@@ -907,8 +907,10 @@ with `--dry-run` first.
 Three cases are left to you:
 
 - **A stack deleted more than about 90 days ago.** CloudFormation no longer answers for
-  it, so `remove-deleted-stack-resources` cannot name its functions, and lists its
-  interfaces under **Warnings** without deleting them.
+  it, so `remove-deleted-stack-resources` cannot name its functions and does not
+  delete its interfaces. It lists them under **Warnings** only when it reads that
+  Region anyway, because another deleted IDP stack there is still answered for;
+  otherwise it reports nothing about them, and the commands below are the only route.
 - **An interface another deployment's functions also use.** Lambda shares an interface
   among all the functions in the account on the same subnet and security groups, so a
   second deployment on the same `PrivateSubnetIds` and `LambdaSecurityGroupId` uses the

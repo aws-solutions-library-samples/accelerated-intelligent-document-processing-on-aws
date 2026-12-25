@@ -373,3 +373,50 @@ def test_a_nested_stack_listed_as_a_deleted_stack_of_its_own_is_read_once():
     assert ec2.deleted == ["eni-nested"]
     assert cfn.reads == ["arn:IDP-A", "arn:IDP-A-PATTERN"]
     assert "stack: IDP-A," in result["deleted"][0]
+
+
+def test_an_interface_list_that_cannot_be_read_is_an_error():
+    class Unreadable(FakeEc2):
+        def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+            raise _ClientError("UnauthorizedOperation")
+
+    cfn = FakeCfn(TREE, EVENTS)
+    c = _cleanup(
+        cfn, Unreadable({}), FakeLambda(), ["IDP-A"], [_instance("IDP-A", "arn:IDP-A")]
+    )
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert len(result["errors"]) == 1 and REGION in result["errors"][0]
+    assert cfn.reads == []
+
+
+def test_an_interface_lambda_deleted_first_is_not_an_error():
+    class Vanishing(FakeEc2):
+        def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+            raise _ClientError("InvalidNetworkInterfaceID.NotFound")
+
+    ec2 = Vanishing({"eni-root": [_desc("IDP-A-QueueSender-AAA"), "available"]})
+    c = _cleanup(
+        FakeCfn(TREE, EVENTS),
+        ec2,
+        FakeLambda(),
+        ["IDP-A"],
+        [_instance("IDP-A", "arn:IDP-A")],
+    )
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert result["errors"] == []
+    assert result["deleted"] == ["eni-root (stack: IDP-A, already gone)"]
+
+
+def test_a_region_whose_orphans_all_have_live_functions_reads_no_stack():
+    ec2 = FakeEc2({"eni-root": [_desc("IDP-A-QueueSender-AAA"), "available"]})
+    cfn = FakeCfn(TREE, EVENTS)
+    lam = FakeLambda(live={"IDP-A-QueueSender-AAA"})
+    c = _cleanup(cfn, ec2, lam, ["IDP-A"], [_instance("IDP-A", "arn:IDP-A")])
+
+    result = c.cleanup_lambda_enis(auto_approve=True)
+
+    assert cfn.reads == [] and ec2.deleted == [] and result["warnings"] == []

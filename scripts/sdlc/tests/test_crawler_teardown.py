@@ -832,7 +832,10 @@ def test_the_upgrade_drivers_destroy_stops_crawlers_first(tmp_path, monkeypatch)
     assert order == [("stop", "tfup1", state), "delete"]
 
 
-#: Each teardown role and the Resource its ec2:DeleteNetworkInterface may name.
+#: The teardown role whose ec2:DeleteNetworkInterface is held to network
+#: interface ARNs. The commercial CodeBuild role's grant is on '*' with its own
+#: reason in codepipeline-s3.yml (its test VPC is a throwaway stack), so it is
+#: not listed here.
 ENI_SWEEP_ROLES = [
     ("govcloud-runner.yml", "RunnerRole"),
 ]
