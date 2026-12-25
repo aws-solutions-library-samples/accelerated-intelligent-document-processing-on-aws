@@ -820,7 +820,7 @@ const FullNavigation = ({
   const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || undefined;
   // Extensions that declare side-navigation entries (FeatureRegistration.nav), the
   // landing feature first. Navigation only: the routes and the API are unchanged.
-  const featureNavSources = useFeatureNavSources(installedFeatures, defaultFeatureId);
+  const featureNavSources = useFeatureNavSources(installedFeatures, defaultFeatureId, catalogFeatures);
   // A business user whose every group is a landing group gets the landing feature's
   // section and, collapsed below it, the rest of the navigation. An Admin never does.
   const landingUser = isLandingUser({

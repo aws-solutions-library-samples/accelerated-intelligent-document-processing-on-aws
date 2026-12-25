@@ -27,6 +27,7 @@ import StandardClassCatalog from './StandardClassCatalog';
 import { formatTypeBadge, DocumentTypeBadge } from './utils/badgeHelpers';
 import { refAttributeUpdates, refNode } from './utils/schemaHelpers';
 import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings } from './utils/specificity';
+import { SchemaBuilderReadOnlyContext } from '../../contexts/schema-builder-read-only';
 import {
   colorBackgroundContainerContent,
   colorBackgroundItemSelected,
@@ -64,6 +65,13 @@ interface SchemaBuilderProps {
   isRuleSchema?: boolean;
   /** The server's document-specific findings; read only on the Policy Schema tab. */
   policyRuleFindings?: PolicyRuleFindings | null;
+  /**
+   * Show the classes without letting them change: every input is read-only, the controls
+   * that add, edit, remove, reorder or wipe classes and attributes are not offered, and a
+   * change that reaches the builder anyway is dropped. Selecting, expanding, previewing
+   * and exporting still work. For a profile that cannot be saved, whose page says why.
+   */
+  readOnly?: boolean;
 }
 
 const SchemaBuilder = ({
@@ -73,6 +81,7 @@ const SchemaBuilder = ({
   isRuleSchema = false,
   highlightClassName = null,
   policyRuleFindings = null,
+  readOnly = false,
 }: SchemaBuilderProps & { highlightClassName?: string | null }): React.JSX.Element => {
   const {
     classes,
@@ -83,18 +92,28 @@ const SchemaBuilder = ({
     isDirty,
     addClass,
     addStandardClasses,
-    updateClass,
-    removeClass,
+    updateClass: designerUpdateClass,
+    removeClass: designerRemoveClass,
     addAttribute,
-    updateAttribute,
-    renameAttribute,
-    removeAttribute,
-    reorderAttributes,
+    updateAttribute: designerUpdateAttribute,
+    renameAttribute: designerRenameAttribute,
+    removeAttribute: designerRemoveAttribute,
+    reorderAttributes: designerReorderAttributes,
     exportSchema,
     getSelectedClass,
     getSelectedAttribute,
-    clearAllClasses,
+    clearAllClasses: designerClearAllClasses,
   } = useSchemaDesigner(initialSchema || [], isRuleSchema);
+
+  // A read-only builder drops every change, so an input that still reports one (an
+  // onBlur that re-parses, the inspector's engine fix-up) cannot alter the classes.
+  const updateClass: typeof designerUpdateClass = readOnly ? () => {} : designerUpdateClass;
+  const removeClass: typeof designerRemoveClass = readOnly ? () => {} : designerRemoveClass;
+  const updateAttribute: typeof designerUpdateAttribute = readOnly ? () => {} : designerUpdateAttribute;
+  const renameAttribute: typeof designerRenameAttribute = readOnly ? () => false : designerRenameAttribute;
+  const removeAttribute: typeof designerRemoveAttribute = readOnly ? () => {} : designerRemoveAttribute;
+  const reorderAttributes: typeof designerReorderAttributes = readOnly ? () => {} : designerReorderAttributes;
+  const clearAllClasses: typeof designerClearAllClasses = readOnly ? () => {} : designerClearAllClasses;
 
   const { validateSchema } = useSchemaValidation();
   const intl = useIntl();
@@ -211,11 +230,13 @@ const SchemaBuilder = ({
   }, [debouncedClasses, onValidate, validateSchema]);
 
   const handleAddClass = (): void => {
+    if (readOnly) return;
     setAddClassMode(isRuleSchema ? 'custom' : 'choose');
     setShowAddClassModal(true);
   };
 
   const handleAddAttribute = (): void => {
+    if (readOnly) return;
     if (!selectedClassId) {
       alert('Please select a class first');
       return;
@@ -224,7 +245,7 @@ const SchemaBuilder = ({
   };
 
   const handleConfirmAddClass = (): void => {
-    if (newClassName.trim()) {
+    if (!readOnly && newClassName.trim()) {
       addClass(newClassName.trim(), newClassDescription.trim() || undefined);
       setNewClassName('');
       setNewClassDescription('');
@@ -239,7 +260,7 @@ const SchemaBuilder = ({
   // the modal stays open with the form reset and focus returned to the name field
   // ("Save and Add Another") so multiple attributes can be added in a row.
   const handleConfirmAddAttribute = (keepOpen = false): void => {
-    if (newAttributeName.trim() && newAttributeType.value && selectedClassId) {
+    if (!readOnly && newAttributeName.trim() && newAttributeType.value && selectedClassId) {
       const attrName = newAttributeName.trim();
       addAttribute(selectedClassId, attrName, newAttributeType.value);
 
@@ -308,6 +329,7 @@ const SchemaBuilder = ({
   const attributeTypeOptions = TYPE_OPTIONS.filter((opt) => ['string', 'number', 'boolean', 'object', 'array'].includes(opt.value));
 
   const handleEditClass = (cls: SchemaClass): void => {
+    if (readOnly) return;
     setEditingClass(cls);
     setNewClassName(cls.name);
     setNewClassDescription(cls.description || '');
@@ -364,6 +386,7 @@ const SchemaBuilder = ({
   const selectedIsDocType = Boolean(selectedClassForExport && selectedClassForExport[X_AWS_IDP_DOCUMENT_TYPE]);
 
   const handleWipeAll = (): void => {
+    if (readOnly) return;
     setShowWipeAllModal(true);
   };
 
@@ -389,7 +412,7 @@ const SchemaBuilder = ({
   const sharedLabel = isRuleSchema ? 'Recommendation Options' : 'Shared Classes';
 
   return (
-    <>
+    <SchemaBuilderReadOnlyContext.Provider value={readOnly}>
       {/* Floating breadcrumb bar showing current selection - fixed to viewport */}
       {(selectedClassId || selectedAttributeId) && (
         <div
@@ -469,12 +492,16 @@ const SchemaBuilder = ({
                 actions={
                   <Box>
                     <SpaceBetween direction="horizontal" size="xs">
-                      <Button onClick={handleAddClass} iconName="add-plus">
-                        {isRuleSchema ? 'Add Policy Class' : 'Add Class'}
-                      </Button>
-                      <Button onClick={handleAddAttribute} disabled={!selectedClassId} iconName="add-plus">
-                        {isRuleSchema ? 'Add Rule' : 'Add Attribute'}
-                      </Button>
+                      {!readOnly && (
+                        <Button onClick={handleAddClass} iconName="add-plus">
+                          {isRuleSchema ? 'Add Policy Class' : 'Add Class'}
+                        </Button>
+                      )}
+                      {!readOnly && (
+                        <Button onClick={handleAddAttribute} disabled={!selectedClassId} iconName="add-plus">
+                          {isRuleSchema ? 'Add Rule' : 'Add Attribute'}
+                        </Button>
+                      )}
                       <Button onClick={() => setShowPreview(!showPreview)} iconName={showPreview ? 'view-vertical' : 'view-horizontal'}>
                         {showPreview ? 'Hide' : 'Show'} Preview
                       </Button>
@@ -499,9 +526,11 @@ const SchemaBuilder = ({
                       >
                         Export
                       </ButtonDropdown>
-                      <Button onClick={handleWipeAll} iconName="remove" disabled={classes.length === 0}>
-                        Wipe All
-                      </Button>
+                      {!readOnly && (
+                        <Button onClick={handleWipeAll} iconName="remove" disabled={classes.length === 0}>
+                          Wipe All
+                        </Button>
+                      )}
                     </SpaceBetween>
                   </Box>
                 }
@@ -561,29 +590,31 @@ const SchemaBuilder = ({
                                   <SpaceBetween direction="horizontal" size="s" alignItems="center">
                                     <DocumentTypeBadge isRuleSchema={isRuleSchema} />
                                     <Box fontWeight="bold">{cls.name}</Box>
-                                    <Box float="right">
-                                      <SpaceBetween direction="horizontal" size="xs">
-                                        <Button
-                                          variant="icon"
-                                          iconName="edit"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleEditClass(cls);
-                                          }}
-                                          ariaLabel={`Edit ${cls.name}`}
-                                        />
-                                        <Button
-                                          variant="icon"
-                                          iconName="close"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setClassToDelete(cls);
-                                            setShowDeleteConfirmModal(true);
-                                          }}
-                                          ariaLabel={`Delete ${cls.name}`}
-                                        />
-                                      </SpaceBetween>
-                                    </Box>
+                                    {!readOnly && (
+                                      <Box float="right">
+                                        <SpaceBetween direction="horizontal" size="xs">
+                                          <Button
+                                            variant="icon"
+                                            iconName="edit"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleEditClass(cls);
+                                            }}
+                                            ariaLabel={`Edit ${cls.name}`}
+                                          />
+                                          <Button
+                                            variant="icon"
+                                            iconName="close"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setClassToDelete(cls);
+                                              setShowDeleteConfirmModal(true);
+                                            }}
+                                            ariaLabel={`Delete ${cls.name}`}
+                                          />
+                                        </SpaceBetween>
+                                      </Box>
+                                    )}
                                   </SpaceBetween>
                                 </Box>
                                 {cls.description && (
@@ -638,29 +669,31 @@ const SchemaBuilder = ({
                                   <Box>
                                     <SpaceBetween direction="horizontal" size="s" alignItems="center">
                                       <Box fontWeight="bold">{cls.name}</Box>
-                                      <Box float="right">
-                                        <SpaceBetween direction="horizontal" size="xs">
-                                          <Button
-                                            variant="icon"
-                                            iconName="edit"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleEditClass(cls);
-                                            }}
-                                            ariaLabel={`Edit ${cls.name}`}
-                                          />
-                                          <Button
-                                            variant="icon"
-                                            iconName="close"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setClassToDelete(cls);
-                                              setShowDeleteConfirmModal(true);
-                                            }}
-                                            ariaLabel={`Delete ${cls.name}`}
-                                          />
-                                        </SpaceBetween>
-                                      </Box>
+                                      {!readOnly && (
+                                        <Box float="right">
+                                          <SpaceBetween direction="horizontal" size="xs">
+                                            <Button
+                                              variant="icon"
+                                              iconName="edit"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleEditClass(cls);
+                                              }}
+                                              ariaLabel={`Edit ${cls.name}`}
+                                            />
+                                            <Button
+                                              variant="icon"
+                                              iconName="close"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setClassToDelete(cls);
+                                                setShowDeleteConfirmModal(true);
+                                              }}
+                                              ariaLabel={`Delete ${cls.name}`}
+                                            />
+                                          </SpaceBetween>
+                                        </Box>
+                                      )}
                                     </SpaceBetween>
                                   </Box>
                                   {cls.description && (
@@ -704,7 +737,7 @@ const SchemaBuilder = ({
                       setSelectedClassId(classId);
                       setSelectedAttributeId(attributeName);
                     }}
-                    onAddAttribute={handleAddAttribute}
+                    onAddAttribute={readOnly ? null : handleAddAttribute}
                     availableClasses={classes}
                     isRuleSchema={isRuleSchema}
                     specificityFindings={isRuleSchema ? policyRuleFindings : null}
@@ -783,418 +816,423 @@ const SchemaBuilder = ({
           </Container>
         </div>
 
-        <Modal
-          visible={showAddClassModal}
-          onDismiss={() => {
-            setShowAddClassModal(false);
-            setAddClassMode('choose');
-            setNewClassName('');
-            setNewClassDescription('');
-          }}
-          size={addClassMode === 'standard' ? 'large' : 'medium'}
-          header={
-            addClassMode === 'choose'
-              ? 'Add Class'
-              : addClassMode === 'standard'
-                ? 'Import Standard Class'
-                : isRuleSchema
-                  ? 'Add Policy Class'
-                  : 'Add Custom Class'
-          }
-          footer={
-            addClassMode === 'custom' ? (
-              <Box float="right">
-                <SpaceBetween direction="horizontal" size="xs">
-                  <Button
-                    variant="link"
-                    onClick={() => {
-                      if (!isRuleSchema) {
-                        setAddClassMode('choose');
-                        setNewClassName('');
-                        setNewClassDescription('');
-                      } else {
+        {/* The dialogs only change the classes, so a read-only builder has none. */}
+        {!readOnly && (
+          <>
+            <Modal
+              visible={showAddClassModal}
+              onDismiss={() => {
+                setShowAddClassModal(false);
+                setAddClassMode('choose');
+                setNewClassName('');
+                setNewClassDescription('');
+              }}
+              size={addClassMode === 'standard' ? 'large' : 'medium'}
+              header={
+                addClassMode === 'choose'
+                  ? 'Add Class'
+                  : addClassMode === 'standard'
+                    ? 'Import Standard Class'
+                    : isRuleSchema
+                      ? 'Add Policy Class'
+                      : 'Add Custom Class'
+              }
+              footer={
+                addClassMode === 'custom' ? (
+                  <Box float="right">
+                    <SpaceBetween direction="horizontal" size="xs">
+                      <Button
+                        variant="link"
+                        onClick={() => {
+                          if (!isRuleSchema) {
+                            setAddClassMode('choose');
+                            setNewClassName('');
+                            setNewClassDescription('');
+                          } else {
+                            setShowAddClassModal(false);
+                            setNewClassName('');
+                            setNewClassDescription('');
+                          }
+                        }}
+                      >
+                        {isRuleSchema ? 'Cancel' : 'Back'}
+                      </Button>
+                      <Button variant="primary" onClick={handleConfirmAddClass} disabled={!isClassNameValid(newClassName)}>
+                        {isRuleSchema ? 'Add Policy Class' : 'Add Class'}
+                      </Button>
+                    </SpaceBetween>
+                  </Box>
+                ) : addClassMode === 'choose' ? (
+                  <Box float="right">
+                    <Button
+                      variant="link"
+                      onClick={() => {
                         setShowAddClassModal(false);
-                        setNewClassName('');
-                        setNewClassDescription('');
-                      }
-                    }}
-                  >
-                    {isRuleSchema ? 'Cancel' : 'Back'}
-                  </Button>
-                  <Button variant="primary" onClick={handleConfirmAddClass} disabled={!isClassNameValid(newClassName)}>
-                    {isRuleSchema ? 'Add Policy Class' : 'Add Class'}
-                  </Button>
+                        setAddClassMode('choose');
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </Box>
+                ) : undefined /* standard mode has its own footer via StandardClassCatalog */
+              }
+            >
+              {addClassMode === 'choose' && (
+                <SpaceBetween size="l">
+                  <Box variant="p">How would you like to create your class?</Box>
+                  <ColumnLayout columns={2}>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setAddClassMode('custom')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setAddClassMode('custom');
+                      }}
+                      style={{
+                        padding: '20px',
+                        border: `2px solid ${colorBorderDividerSecondary}`,
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        transition: 'all 0.2s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = colorBorderItemSelected;
+                        e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = colorBorderDividerSecondary;
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <SpaceBetween size="s">
+                        <Box fontSize="heading-m">📝</Box>
+                        <Box fontWeight="bold" fontSize="body-m">
+                          Custom Class
+                        </Box>
+                        <Box fontSize="body-s" color="text-body-secondary">
+                          Define your own class with custom fields and attributes
+                        </Box>
+                      </SpaceBetween>
+                    </div>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setAddClassMode('standard')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setAddClassMode('standard');
+                      }}
+                      style={{
+                        padding: '20px',
+                        border: `2px solid ${colorBorderDividerSecondary}`,
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        textAlign: 'center',
+                        transition: 'all 0.2s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = colorBorderItemSelected;
+                        e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = colorBorderDividerSecondary;
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <SpaceBetween size="s">
+                        <Box fontSize="heading-m">📦</Box>
+                        <Box fontWeight="bold" fontSize="body-m">
+                          Standard Class
+                        </Box>
+                        <Box fontSize="body-s" color="text-body-secondary">
+                          Choose from pre-built classes for common document types (Invoice, Receipt, etc.)
+                        </Box>
+                      </SpaceBetween>
+                    </div>
+                  </ColumnLayout>
                 </SpaceBetween>
-              </Box>
-            ) : addClassMode === 'choose' ? (
-              <Box float="right">
-                <Button
-                  variant="link"
-                  onClick={() => {
+              )}
+
+              {addClassMode === 'custom' && (
+                <SpaceBetween size="m">
+                  <FormField
+                    label={isRuleSchema ? 'Policy Class Name' : 'Class Name'}
+                    description={`A unique name for this ${isRuleSchema ? 'rule' : 'extraction'} class`}
+                    errorText={classNameErrorText}
+                  >
+                    <Input
+                      value={newClassName}
+                      onChange={({ detail }) => setNewClassName(detail.value)}
+                      placeholder={isRuleSchema ? 'e.g., ComplianceRules, SafetyChecks' : 'e.g., Invoice, Customer, Address'}
+                    />
+                  </FormField>
+                  <FormField label="Description (Optional)" description="Describe what this class represents">
+                    <Textarea
+                      value={newClassDescription}
+                      onChange={({ detail }) => setNewClassDescription(detail.value)}
+                      placeholder="e.g., Invoice document with line items"
+                      rows={3}
+                    />
+                  </FormField>
+                </SpaceBetween>
+              )}
+
+              {addClassMode === 'standard' && (
+                <StandardClassCatalog
+                  onImport={(schemas) => {
+                    addStandardClasses(schemas as Record<string, unknown>[]);
                     setShowAddClassModal(false);
                     setAddClassMode('choose');
                   }}
-                >
-                  Cancel
-                </Button>
-              </Box>
-            ) : undefined /* standard mode has its own footer via StandardClassCatalog */
-          }
-        >
-          {addClassMode === 'choose' && (
-            <SpaceBetween size="l">
-              <Box variant="p">How would you like to create your class?</Box>
-              <ColumnLayout columns={2}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setAddClassMode('custom')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') setAddClassMode('custom');
+                  existingClassNames={classes.map((c) => c.name)}
+                  onCancel={() => {
+                    setAddClassMode('choose');
                   }}
-                  style={{
-                    padding: '20px',
-                    border: `2px solid ${colorBorderDividerSecondary}`,
-                    borderRadius: '12px',
-                    cursor: 'pointer',
-                    textAlign: 'center',
-                    transition: 'all 0.2s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = colorBorderItemSelected;
-                    e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = colorBorderDividerSecondary;
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                  }}
-                >
-                  <SpaceBetween size="s">
-                    <Box fontSize="heading-m">📝</Box>
-                    <Box fontWeight="bold" fontSize="body-m">
-                      Custom Class
-                    </Box>
-                    <Box fontSize="body-s" color="text-body-secondary">
-                      Define your own class with custom fields and attributes
-                    </Box>
-                  </SpaceBetween>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setAddClassMode('standard')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') setAddClassMode('standard');
-                  }}
-                  style={{
-                    padding: '20px',
-                    border: `2px solid ${colorBorderDividerSecondary}`,
-                    borderRadius: '12px',
-                    cursor: 'pointer',
-                    textAlign: 'center',
-                    transition: 'all 0.2s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = colorBorderItemSelected;
-                    e.currentTarget.style.backgroundColor = colorBackgroundItemSelected;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = colorBorderDividerSecondary;
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                  }}
-                >
-                  <SpaceBetween size="s">
-                    <Box fontSize="heading-m">📦</Box>
-                    <Box fontWeight="bold" fontSize="body-m">
-                      Standard Class
-                    </Box>
-                    <Box fontSize="body-s" color="text-body-secondary">
-                      Choose from pre-built classes for common document types (Invoice, Receipt, etc.)
-                    </Box>
-                  </SpaceBetween>
-                </div>
-              </ColumnLayout>
-            </SpaceBetween>
-          )}
-
-          {addClassMode === 'custom' && (
-            <SpaceBetween size="m">
-              <FormField
-                label={isRuleSchema ? 'Policy Class Name' : 'Class Name'}
-                description={`A unique name for this ${isRuleSchema ? 'rule' : 'extraction'} class`}
-                errorText={classNameErrorText}
-              >
-                <Input
-                  value={newClassName}
-                  onChange={({ detail }) => setNewClassName(detail.value)}
-                  placeholder={isRuleSchema ? 'e.g., ComplianceRules, SafetyChecks' : 'e.g., Invoice, Customer, Address'}
                 />
-              </FormField>
-              <FormField label="Description (Optional)" description="Describe what this class represents">
-                <Textarea
-                  value={newClassDescription}
-                  onChange={({ detail }) => setNewClassDescription(detail.value)}
-                  placeholder="e.g., Invoice document with line items"
-                  rows={3}
-                />
-              </FormField>
-            </SpaceBetween>
-          )}
+              )}
+            </Modal>
 
-          {addClassMode === 'standard' && (
-            <StandardClassCatalog
-              onImport={(schemas) => {
-                addStandardClasses(schemas as Record<string, unknown>[]);
-                setShowAddClassModal(false);
-                setAddClassMode('choose');
+            <Modal
+              visible={showAddAttributeModal}
+              onDismiss={() => {
+                setShowAddAttributeModal(false);
+                setNewAttributeName('');
+                setNewAttributeType({ label: 'String', value: 'string' });
+                setNewAttributeDescription('');
+                setNewAttributeReferenceClass(null);
               }}
-              existingClassNames={classes.map((c) => c.name)}
-              onCancel={() => {
-                setAddClassMode('choose');
-              }}
-            />
-          )}
-        </Modal>
-
-        <Modal
-          visible={showAddAttributeModal}
-          onDismiss={() => {
-            setShowAddAttributeModal(false);
-            setNewAttributeName('');
-            setNewAttributeType({ label: 'String', value: 'string' });
-            setNewAttributeDescription('');
-            setNewAttributeReferenceClass(null);
-          }}
-          header={isRuleSchema ? 'Add Rule' : 'Add Attribute'}
-          footer={
-            <Box float="right">
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    setShowAddAttributeModal(false);
-                    setNewAttributeName('');
-                    setNewAttributeType({ label: 'String', value: 'string' });
-                    setNewAttributeDescription('');
-                    setNewAttributeReferenceClass(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button variant="normal" onClick={() => handleConfirmAddAttribute(true)} disabled={!newAttributeName.trim()}>
-                  Add another
-                </Button>
-                <Button variant="primary" onClick={() => handleConfirmAddAttribute(false)} disabled={!newAttributeName.trim()}>
-                  {isRuleSchema ? 'Add Rule' : 'Add Attribute'}
-                </Button>
-              </SpaceBetween>
-            </Box>
-          }
-        >
-          <SpaceBetween size="m">
-            <FormField
-              label={isRuleSchema ? 'Rule Name' : 'Attribute Name'}
-              description={isRuleSchema ? 'The rule name' : 'The field name to extract from documents'}
+              header={isRuleSchema ? 'Add Rule' : 'Add Attribute'}
+              footer={
+                <Box float="right">
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        setShowAddAttributeModal(false);
+                        setNewAttributeName('');
+                        setNewAttributeType({ label: 'String', value: 'string' });
+                        setNewAttributeDescription('');
+                        setNewAttributeReferenceClass(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button variant="normal" onClick={() => handleConfirmAddAttribute(true)} disabled={!newAttributeName.trim()}>
+                      Add another
+                    </Button>
+                    <Button variant="primary" onClick={() => handleConfirmAddAttribute(false)} disabled={!newAttributeName.trim()}>
+                      {isRuleSchema ? 'Add Rule' : 'Add Attribute'}
+                    </Button>
+                  </SpaceBetween>
+                </Box>
+              }
             >
-              <Input
-                ref={addAttributeNameRef}
-                value={newAttributeName}
-                onChange={({ detail }) => setNewAttributeName(detail.value)}
-                placeholder={isRuleSchema ? 'e.g., checkCompliance, validateSafety' : 'e.g., invoiceNumber, customerName, total'}
-              />
-            </FormField>
-            <FormField
-              label={isRuleSchema ? 'Rule Output Data Type' : 'Attribute Type'}
-              description={isRuleSchema ? 'The type of data this rule validates' : 'The type of data this field contains'}
-            >
-              <Select
-                selectedOption={newAttributeType}
-                onChange={({ detail }) => setNewAttributeType(detail.selectedOption as TypeOption)}
-                options={attributeTypeOptions}
-              />
-            </FormField>
-            <FormField label="Description (Optional)" description="Describe what this field contains">
-              <Textarea
-                value={newAttributeDescription}
-                onChange={({ detail }) => setNewAttributeDescription(detail.value)}
-                placeholder="e.g., The unique invoice number for this document"
-                rows={3}
-              />
-            </FormField>
-
-            {(newAttributeType.value === 'object' || newAttributeType.value === 'array') && classes.length > 1 && (
-              <FormField
-                label={newAttributeType.value === 'object' ? 'Object Type' : 'Array Item Type'}
-                description={
-                  newAttributeType.value === 'object'
-                    ? 'Define the structure: reference an existing class or create inline properties'
-                    : 'What type of items will this array contain? Reference a class to create a list of ' +
-                      'complex objects (e.g., list of persons)'
-                }
-                info={
-                  newAttributeType.value === 'array' ? (
-                    <Box>Example: If you have a &quot;person&quot; class, select it here to create an array of person objects</Box>
-                  ) : undefined
-                }
-              >
-                <Select
-                  selectedOption={newAttributeReferenceClass}
-                  onChange={({ detail }) => setNewAttributeReferenceClass(detail.selectedOption as TypeOption)}
-                  options={[
-                    {
-                      label: newAttributeType.value === 'object' ? '⚙️ Inline properties' : '📝 Simple values (string)',
-                      value: '',
-                      description:
-                        newAttributeType.value === 'object' ? 'Define properties directly in this object' : 'Array of simple strings',
-                    },
-                    ...classes
-                      .filter((cls) => cls.id !== selectedClassId)
-                      .map((cls) => ({
-                        label: `🔗 ${cls.name}`,
-                        value: cls.name,
-                        description: cls.description || `Reference the ${cls.name} class`,
-                      })),
-                  ]}
-                  placeholder={
-                    newAttributeType.value === 'array'
-                      ? 'e.g., select "person" to create list of persons'
-                      : 'Select a class or define inline'
-                  }
-                />
-              </FormField>
-            )}
-          </SpaceBetween>
-        </Modal>
-
-        <Modal
-          visible={showEditClassModal}
-          onDismiss={() => {
-            setShowEditClassModal(false);
-            setEditingClass(null);
-            setNewClassName('');
-            setNewClassDescription('');
-          }}
-          header="Edit Class"
-          footer={
-            <Box float="right">
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    setShowEditClassModal(false);
-                    setEditingClass(null);
-                    setNewClassName('');
-                    setNewClassDescription('');
-                  }}
+              <SpaceBetween size="m">
+                <FormField
+                  label={isRuleSchema ? 'Rule Name' : 'Attribute Name'}
+                  description={isRuleSchema ? 'The rule name' : 'The field name to extract from documents'}
                 >
-                  Cancel
-                </Button>
-                <Button variant="primary" onClick={handleConfirmEditClass} disabled={!isClassNameValid(newClassName)}>
-                  Save Changes
-                </Button>
-              </SpaceBetween>
-            </Box>
-          }
-        >
-          <SpaceBetween size="m">
-            <FormField label="Class Name" description="A unique name for this extraction class" errorText={classNameErrorText}>
-              <Input
-                value={newClassName}
-                onChange={({ detail }) => setNewClassName(detail.value)}
-                placeholder="e.g., Invoice, Customer, Address"
-              />
-            </FormField>
-            <FormField label="Description (Optional)" description="Describe what this class represents">
-              <Textarea
-                value={newClassDescription}
-                onChange={({ detail }) => setNewClassDescription(detail.value)}
-                placeholder="e.g., Invoice document with line items"
-                rows={3}
-              />
-            </FormField>
-          </SpaceBetween>
-        </Modal>
-
-        <Modal
-          visible={showDeleteConfirmModal}
-          onDismiss={() => {
-            setShowDeleteConfirmModal(false);
-            setClassToDelete(null);
-          }}
-          header="Delete Class"
-          footer={
-            <Box float="right">
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    setShowDeleteConfirmModal(false);
-                    setClassToDelete(null);
-                  }}
+                  <Input
+                    ref={addAttributeNameRef}
+                    value={newAttributeName}
+                    onChange={({ detail }) => setNewAttributeName(detail.value)}
+                    placeholder={isRuleSchema ? 'e.g., checkCompliance, validateSafety' : 'e.g., invoiceNumber, customerName, total'}
+                  />
+                </FormField>
+                <FormField
+                  label={isRuleSchema ? 'Rule Output Data Type' : 'Attribute Type'}
+                  description={isRuleSchema ? 'The type of data this rule validates' : 'The type of data this field contains'}
                 >
-                  Cancel
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    if (classToDelete) {
-                      removeClass(classToDelete.id);
+                  <Select
+                    selectedOption={newAttributeType}
+                    onChange={({ detail }) => setNewAttributeType(detail.selectedOption as TypeOption)}
+                    options={attributeTypeOptions}
+                  />
+                </FormField>
+                <FormField label="Description (Optional)" description="Describe what this field contains">
+                  <Textarea
+                    value={newAttributeDescription}
+                    onChange={({ detail }) => setNewAttributeDescription(detail.value)}
+                    placeholder="e.g., The unique invoice number for this document"
+                    rows={3}
+                  />
+                </FormField>
+
+                {(newAttributeType.value === 'object' || newAttributeType.value === 'array') && classes.length > 1 && (
+                  <FormField
+                    label={newAttributeType.value === 'object' ? 'Object Type' : 'Array Item Type'}
+                    description={
+                      newAttributeType.value === 'object'
+                        ? 'Define the structure: reference an existing class or create inline properties'
+                        : 'What type of items will this array contain? Reference a class to create a list of ' +
+                          'complex objects (e.g., list of persons)'
                     }
-                    setShowDeleteConfirmModal(false);
-                    setClassToDelete(null);
-                  }}
-                >
-                  Delete
-                </Button>
+                    info={
+                      newAttributeType.value === 'array' ? (
+                        <Box>Example: If you have a &quot;person&quot; class, select it here to create an array of person objects</Box>
+                      ) : undefined
+                    }
+                  >
+                    <Select
+                      selectedOption={newAttributeReferenceClass}
+                      onChange={({ detail }) => setNewAttributeReferenceClass(detail.selectedOption as TypeOption)}
+                      options={[
+                        {
+                          label: newAttributeType.value === 'object' ? '⚙️ Inline properties' : '📝 Simple values (string)',
+                          value: '',
+                          description:
+                            newAttributeType.value === 'object' ? 'Define properties directly in this object' : 'Array of simple strings',
+                        },
+                        ...classes
+                          .filter((cls) => cls.id !== selectedClassId)
+                          .map((cls) => ({
+                            label: `🔗 ${cls.name}`,
+                            value: cls.name,
+                            description: cls.description || `Reference the ${cls.name} class`,
+                          })),
+                      ]}
+                      placeholder={
+                        newAttributeType.value === 'array'
+                          ? 'e.g., select "person" to create list of persons'
+                          : 'Select a class or define inline'
+                      }
+                    />
+                  </FormField>
+                )}
               </SpaceBetween>
-            </Box>
-          }
-        >
-          <SpaceBetween size="m">
-            <Alert type="warning">
-              Are you sure you want to delete the class <strong>{classToDelete?.name}</strong>? This action cannot be undone.
-            </Alert>
-            {classToDelete && Object.keys(classToDelete.attributes?.properties || {}).length > 0 && (
-              <Alert type="info">
-                This class has {Object.keys(classToDelete.attributes!.properties!).length} attribute(s) that will also be deleted.
-              </Alert>
-            )}
-          </SpaceBetween>
-        </Modal>
+            </Modal>
 
-        <Modal
-          visible={showWipeAllModal}
-          onDismiss={() => setShowWipeAllModal(false)}
-          header={`Wipe All ${TypeLabel} Classes`}
-          footer={
-            <Box float="right">
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button variant="link" onClick={() => setShowWipeAllModal(false)}>
-                  Cancel
-                </Button>
-                <Button variant="primary" onClick={handleConfirmWipeAll}>
-                  Wipe All
-                </Button>
+            <Modal
+              visible={showEditClassModal}
+              onDismiss={() => {
+                setShowEditClassModal(false);
+                setEditingClass(null);
+                setNewClassName('');
+                setNewClassDescription('');
+              }}
+              header="Edit Class"
+              footer={
+                <Box float="right">
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        setShowEditClassModal(false);
+                        setEditingClass(null);
+                        setNewClassName('');
+                        setNewClassDescription('');
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button variant="primary" onClick={handleConfirmEditClass} disabled={!isClassNameValid(newClassName)}>
+                      Save Changes
+                    </Button>
+                  </SpaceBetween>
+                </Box>
+              }
+            >
+              <SpaceBetween size="m">
+                <FormField label="Class Name" description="A unique name for this extraction class" errorText={classNameErrorText}>
+                  <Input
+                    value={newClassName}
+                    onChange={({ detail }) => setNewClassName(detail.value)}
+                    placeholder="e.g., Invoice, Customer, Address"
+                  />
+                </FormField>
+                <FormField label="Description (Optional)" description="Describe what this class represents">
+                  <Textarea
+                    value={newClassDescription}
+                    onChange={({ detail }) => setNewClassDescription(detail.value)}
+                    placeholder="e.g., Invoice document with line items"
+                    rows={3}
+                  />
+                </FormField>
               </SpaceBetween>
-            </Box>
-          }
-        >
-          <SpaceBetween size="m">
-            <Alert type="error">
-              Are you sure you want to delete{' '}
-              <strong>
-                all {classes.length} {typeLabel} class(es)
-              </strong>
-              ? This action cannot be undone.
-            </Alert>
-            <Box variant="p">
-              All {typeLabel} classes and their attributes will be permanently removed.
-              {!isRuleSchema && ' You will need to recreate them or use the discovery feature to regenerate your schema.'}
-            </Box>
-          </SpaceBetween>
-        </Modal>
+            </Modal>
+
+            <Modal
+              visible={showDeleteConfirmModal}
+              onDismiss={() => {
+                setShowDeleteConfirmModal(false);
+                setClassToDelete(null);
+              }}
+              header="Delete Class"
+              footer={
+                <Box float="right">
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        setShowDeleteConfirmModal(false);
+                        setClassToDelete(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        if (classToDelete) {
+                          removeClass(classToDelete.id);
+                        }
+                        setShowDeleteConfirmModal(false);
+                        setClassToDelete(null);
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </SpaceBetween>
+                </Box>
+              }
+            >
+              <SpaceBetween size="m">
+                <Alert type="warning">
+                  Are you sure you want to delete the class <strong>{classToDelete?.name}</strong>? This action cannot be undone.
+                </Alert>
+                {classToDelete && Object.keys(classToDelete.attributes?.properties || {}).length > 0 && (
+                  <Alert type="info">
+                    This class has {Object.keys(classToDelete.attributes!.properties!).length} attribute(s) that will also be deleted.
+                  </Alert>
+                )}
+              </SpaceBetween>
+            </Modal>
+
+            <Modal
+              visible={showWipeAllModal}
+              onDismiss={() => setShowWipeAllModal(false)}
+              header={`Wipe All ${TypeLabel} Classes`}
+              footer={
+                <Box float="right">
+                  <SpaceBetween direction="horizontal" size="xs">
+                    <Button variant="link" onClick={() => setShowWipeAllModal(false)}>
+                      Cancel
+                    </Button>
+                    <Button variant="primary" onClick={handleConfirmWipeAll}>
+                      Wipe All
+                    </Button>
+                  </SpaceBetween>
+                </Box>
+              }
+            >
+              <SpaceBetween size="m">
+                <Alert type="error">
+                  Are you sure you want to delete{' '}
+                  <strong>
+                    all {classes.length} {typeLabel} class(es)
+                  </strong>
+                  ? This action cannot be undone.
+                </Alert>
+                <Box variant="p">
+                  All {typeLabel} classes and their attributes will be permanently removed.
+                  {!isRuleSchema && ' You will need to recreate them or use the discovery feature to regenerate your schema.'}
+                </Box>
+              </SpaceBetween>
+            </Modal>
+          </>
+        )}
       </SpaceBetween>
-    </>
+    </SchemaBuilderReadOnlyContext.Provider>
   );
 };
 

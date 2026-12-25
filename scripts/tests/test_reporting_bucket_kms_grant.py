@@ -1,16 +1,31 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Functions that write the reporting bucket can use ``ReportingBucketKmsKeyArn``.
+"""Every principal that uses the reporting bucket can use ``ReportingBucketKmsKeyArn``.
 
 A stack can be given an existing ``ReportingBucketName`` encrypted with a KMS key of
-its own, named by ``ReportingBucketKmsKeyArn``. A function that reads Parquet objects
-there needs ``kms:Decrypt`` on that key, and one that writes them under the bucket's
-default encryption needs ``kms:GenerateDataKey``. The reporting writer had a grant on
-the stack's own key only, so on such a bucket its reads and writes were refused.
+its own, named by ``ReportingBucketKmsKeyArn``. A principal that reads Parquet objects
+there needs ``kms:Decrypt`` on that key, and one that writes objects under the
+bucket's default encryption needs ``kms:GenerateDataKey``. Athena reads the data and
+writes a query's results with the caller's credentials, so a function that queries
+the bucket through Athena needs both, since its results go under ``athena-results/``
+in the same bucket.
+
+The reporting writer had a grant on the stack's own key only (#3091), and the
+functions that query the bucket had none (#3093), so on such a bucket their reads,
+writes and queries were refused. ``test_every_reporting_bucket_principal_is_covered``
+derives the principals from ``template.yaml`` and ``nested/api-resolvers/template.yaml``,
+the two templates that receive ``ReportingBucketKmsKeyArn``, so a new principal there
+holding S3 access to the bucket fails until it is given the key or added to a list
+below. Conditional policy entries are read in both arms, and a standalone
+``AWS::IAM::Policy`` or ``AWS::IAM::ManagedPolicy`` resource that grants S3 access to
+the bucket is reported as well. The other nested stacks are not passed the key; a principal in one of them
+that read the bucket directly would need the parameter wired to that stack first, and
+is not seen by this test.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -19,15 +34,55 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "template.yaml"
+API_RESOLVERS = REPO_ROOT / "nested" / "api-resolvers" / "template.yaml"
 
-# The functions that write Parquet objects in the reporting bucket.
-REPORTING_WRITERS = (
-    "SaveReportingDataFunctionV2",
-    "DataMartRollupFunction",
-    "MeteringHourMigrationFunction",
+KEY_PARAMETER = "ReportingBucketKmsKeyArn"
+KEY_CONDITION = "HasReportingBucketKmsKey"
+
+# (template, logical id) of the principals that need kms:Decrypt and
+# kms:GenerateDataKey: the writers of the bucket's Parquet objects, and the
+# functions whose Athena queries read it and write their results into it.
+READ_WRITE = (
+    (TEMPLATE, "SaveReportingDataFunctionV2"),
+    (TEMPLATE, "DataMartRollupFunction"),
+    (TEMPLATE, "MeteringHourMigrationFunction"),
+    (TEMPLATE, "AgentProcessorFunction"),
+    (TEMPLATE, "AgentChatProcessorFunction"),
+    (TEMPLATE, "ChatStreamProcessorFunction"),
+    (TEMPLATE, "AgentCoreMCPHandlerFunction"),
+    (API_RESOLVERS, "TestResultsResolverFunction"),
 )
 
-NEEDED = {"kms:Decrypt", "kms:GenerateDataKey"}
+# Principals that only read the bucket: kms:Decrypt and nothing else.
+READ_ONLY = ((TEMPLATE, "DocumentSectionsCrawlerRole"),)
+
+# The grants added for #3091 and #3093 carry exactly these actions and this
+# condition. The data-mart rollup and the MeteringHour migration name the key in
+# a wider statement written before them, and are checked for coverage only.
+LEAST_PRIVILEGE = (
+    (TEMPLATE, "SaveReportingDataFunctionV2"),
+    (TEMPLATE, "AgentProcessorFunction"),
+    (TEMPLATE, "AgentChatProcessorFunction"),
+    (TEMPLATE, "ChatStreamProcessorFunction"),
+    (TEMPLATE, "AgentCoreMCPHandlerFunction"),
+    (API_RESOLVERS, "TestResultsResolverFunction"),
+    (TEMPLATE, "DocumentSectionsCrawlerRole"),
+)
+
+VIA_S3 = {
+    "StringEquals": {
+        "kms:ViaService": {"Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"}
+    }
+}
+
+# A standalone policy resource is read too: one that grants S3 access to the
+# bucket is reported by the coverage test, so its principals can be given the key.
+PRINCIPAL_TYPES = {
+    "AWS::Serverless::Function",
+    "AWS::IAM::Role",
+    "AWS::IAM::Policy",
+    "AWS::IAM::ManagedPolicy",
+}
 
 
 class _CfnLoader(yaml.SafeLoader):
@@ -45,16 +100,48 @@ def _tag(loader, suffix, node):
 _CfnLoader.add_multi_constructor("!", _tag)
 
 
-@pytest.fixture(scope="module")
-def resources() -> dict:
-    return yaml.load(TEMPLATE.read_text(), Loader=_CfnLoader)["Resources"]
+_DOCS: dict[Path, dict] = {}
 
 
-def _statements(function: dict) -> list[Any]:
-    out = []
-    for policy in function["Properties"].get("Policies", []):
-        if isinstance(policy, dict) and "Statement" in policy:
+def _doc(path: Path) -> dict:
+    if path not in _DOCS:
+        _DOCS[path] = yaml.load(path.read_text(), Loader=_CfnLoader)
+    return _DOCS[path]
+
+
+def _resource(path: Path, name: str) -> dict:
+    return _doc(path)["Resources"][name]
+
+
+def _arms(entry: Any) -> list[Any]:
+    """The entry, or both arms of an ``Fn::If`` around it, flattened."""
+    if isinstance(entry, dict) and "Fn::If" in entry:
+        _, when_true, when_false = entry["Fn::If"]
+        return _arms(when_true) + _arms(when_false)
+    if isinstance(entry, list):
+        return [a for e in entry for a in _arms(e)]
+    return [entry]
+
+
+def _policies(resource: dict) -> list[Any]:
+    """Policy entries of a function or role, both arms of a conditional entry
+    included, plus the document of a standalone IAM policy resource."""
+    properties = resource.get("Properties") or {}
+    entries = _arms(properties.get("Policies", []) or [])
+    if "PolicyDocument" in properties:
+        entries.append({"PolicyDocument": properties["PolicyDocument"]})
+    return [e for e in entries if isinstance(e, dict)]
+
+
+def _statements(resource: dict) -> list[Any]:
+    """Statements of a SAM function's inline policies, an IAM role's policies or
+    an IAM policy resource's document."""
+    out: list[Any] = []
+    for policy in _policies(resource):
+        if "Statement" in policy:
             out.extend(policy["Statement"])
+        elif "PolicyDocument" in policy:
+            out.extend(policy["PolicyDocument"].get("Statement", []))
     return out
 
 
@@ -62,19 +149,24 @@ def _with_the_key(statement: Any) -> list[dict]:
     """The statement, or its branch under ``HasReportingBucketKmsKey``."""
     if isinstance(statement, dict) and "Fn::If" in statement:
         condition, when_true, _ = statement["Fn::If"]
-        return [when_true] if condition == "HasReportingBucketKmsKey" else []
+        return [when_true] if condition == KEY_CONDITION else []
     return [statement] if isinstance(statement, dict) else []
 
 
 def _names_the_key(resource: Any) -> bool:
-    if resource == {"Fn::Ref": "ReportingBucketKmsKeyArn"}:
+    if resource == {"Fn::Ref": KEY_PARAMETER}:
         return True
     if isinstance(resource, list):
         return any(_names_the_key(r) for r in resource)
     if isinstance(resource, dict) and "Fn::If" in resource:
         condition, when_true, _ = resource["Fn::If"]
-        return condition == "HasReportingBucketKmsKey" and _names_the_key(when_true)
+        return condition == KEY_CONDITION and _names_the_key(when_true)
     return False
+
+
+def _actions(statement: dict) -> list[str]:
+    action = statement["Action"]
+    return action if isinstance(action, list) else [action]
 
 
 def _covers(actions: list[str], needed: str) -> bool:
@@ -83,34 +175,97 @@ def _covers(actions: list[str], needed: str) -> bool:
     )
 
 
-def _grants(function: dict) -> list[dict]:
+def _grants(resource: dict) -> list[dict]:
     return [
         s
-        for statement in _statements(function)
+        for statement in _statements(resource)
         for s in _with_the_key(statement)
         if s.get("Effect") == "Allow" and _names_the_key(s.get("Resource"))
     ]
 
 
-@pytest.mark.parametrize("name", REPORTING_WRITERS)
-def test_a_reporting_writer_can_use_the_reporting_bucket_key(resources, name):
-    grants = _grants(resources[name])
-    assert grants, f"{name} has no grant on ReportingBucketKmsKeyArn"
-    actions = [
-        a
-        for g in grants
-        for a in (g["Action"] if isinstance(g["Action"], list) else [g["Action"]])
-    ]
-    for needed in NEEDED:
-        assert _covers(actions, needed), (name, needed, actions)
+def _id(case: tuple[Path, str]) -> str:
+    return f"{case[0].relative_to(REPO_ROOT)}:{case[1]}"
 
 
-def test_the_reporting_writer_grant_is_least_privilege(resources):
-    (grant,) = _grants(resources["SaveReportingDataFunctionV2"])
-    assert sorted(grant["Action"]) == sorted(NEEDED)
-    assert grant["Resource"] == {"Fn::Ref": "ReportingBucketKmsKeyArn"}
-    assert grant["Condition"] == {
-        "StringEquals": {
-            "kms:ViaService": {"Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"}
-        }
+@pytest.mark.parametrize("case", READ_WRITE + READ_ONLY, ids=_id)
+def test_a_reporting_bucket_principal_can_use_the_key(case):
+    path, name = case
+    grants = _grants(_resource(path, name))
+    assert grants, f"{name} has no grant on {KEY_PARAMETER}"
+    actions = [a for g in grants for a in _actions(g)]
+    needed = {"kms:Decrypt"}
+    if case in READ_WRITE:
+        needed.add("kms:GenerateDataKey")
+    for action in needed:
+        assert _covers(actions, action), (name, action, actions)
+
+
+@pytest.mark.parametrize("case", LEAST_PRIVILEGE, ids=_id)
+def test_the_grant_is_least_privilege(case):
+    path, name = case
+    (grant,) = _grants(_resource(path, name))
+    expected = {"kms:Decrypt"}
+    if case in READ_WRITE:
+        expected.add("kms:GenerateDataKey")
+    assert sorted(_actions(grant)) == sorted(expected)
+    assert grant["Resource"] == {"Fn::Ref": KEY_PARAMETER}
+    assert grant["Condition"] == VIA_S3
+
+
+def _branches(statement: Any) -> list[dict]:
+    """The statement, or both branches of an ``Fn::If`` under any condition."""
+    if isinstance(statement, dict) and "Fn::If" in statement:
+        _, when_true, when_false = statement["Fn::If"]
+        return _branches(when_true) + _branches(when_false)
+    return [statement] if isinstance(statement, dict) else []
+
+
+def _touches_the_reporting_bucket(resource: dict) -> bool:
+    """Whether a policy of the resource grants S3 access to the reporting bucket."""
+    for policy in _policies(resource):
+        if "Statement" in policy or "PolicyDocument" in policy:
+            continue
+        # SAM policy templates: S3ReadPolicy / S3CrudPolicy / S3WritePolicy.
+        for template_name, body in policy.items():
+            if template_name.startswith("S3") and "ReportingBucket" in json.dumps(body):
+                return True
+    for statement in _statements(resource):
+        for s in _branches(statement):
+            if "Action" not in s:
+                continue
+            if not any(str(a).startswith("s3:") for a in _actions(s)):
+                continue
+            text = json.dumps(s.get("Resource"))
+            text = text.replace("ShouldCreateReportingBucket", "")
+            if "ReportingBucket" in text:
+                return True
+    return False
+
+
+@pytest.mark.parametrize("path", (TEMPLATE, API_RESOLVERS), ids=lambda p: p.name)
+def test_every_reporting_bucket_principal_is_covered(path):
+    """A principal with S3 access to the reporting bucket is in one of the lists."""
+    listed = {name for p, name in READ_WRITE + READ_ONLY if p == path}
+    found = {
+        name
+        for name, resource in _doc(path)["Resources"].items()
+        if resource.get("Type") in PRINCIPAL_TYPES
+        and _touches_the_reporting_bucket(resource)
     }
+    assert found, f"no principal in {path.name} reaches the reporting bucket"
+    assert found - listed == set(), (
+        f"{sorted(found - listed)} reach the reporting bucket but have no grant on "
+        f"{KEY_PARAMETER}: add the grant and list them in READ_WRITE or READ_ONLY"
+    )
+    assert listed - found == set(), f"listed but no longer reach it: {listed - found}"
+
+
+def test_the_api_resolver_stack_receives_the_key():
+    nested = _doc(API_RESOLVERS)
+    assert nested["Parameters"][KEY_PARAMETER].get("Default") == ""
+    assert nested["Conditions"][KEY_CONDITION] == {
+        "Fn::Not": [{"Fn::Equals": [{"Fn::Ref": KEY_PARAMETER}, ""]}]
+    }
+    passed = _resource(TEMPLATE, "APIRESOLVERSTACK")["Properties"]["Parameters"]
+    assert passed[KEY_PARAMETER] == {"Fn::Ref": KEY_PARAMETER}

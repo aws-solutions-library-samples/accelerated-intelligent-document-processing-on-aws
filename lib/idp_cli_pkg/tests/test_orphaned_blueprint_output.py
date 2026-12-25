@@ -4,7 +4,7 @@
 
 A replace-mode sync removes a blueprint from the BDA project before deleting it — BDA
 refuses to delete one the project still associates — so a failed delete leaves a
-blueprint that no project-scoped read can see and that only the account-wide cleanup
+blueprint that no project-scoped read can see and that only the orphaned-blueprint cleanup
 will remove. The SDK now returns those ARNs; a CLI that prints "✓ BDA sync completed
 successfully" and nothing else puts the user back where they started.
 

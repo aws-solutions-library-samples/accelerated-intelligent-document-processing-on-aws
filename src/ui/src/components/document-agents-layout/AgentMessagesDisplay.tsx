@@ -951,6 +951,8 @@ JOIN metering m ON ds."document_id" = m."document_id"
       case 'assistant':
         return { display: intl.formatMessage(roleMessages.assistant), color: colorTextStatusSuccess, icon: '🤖' };
       case 'tool':
+        // Hardcoded on purpose: a category colour with no token role; the warning token would make
+        // tool messages the same colour as throttling warnings.
         return { display: intl.formatMessage(roleMessages.tool), color: '#8b5a00', icon: '🔧' };
       case 'exception':
         if (messageType === 'throttling_exception') {

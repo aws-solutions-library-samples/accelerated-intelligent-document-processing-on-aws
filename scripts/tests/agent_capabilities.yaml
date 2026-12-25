@@ -544,7 +544,8 @@ entries:
       query_scope.scope_query parses the statement with sqlglot, replaces each
       reporting table with a subquery keeping only the caller's rows (profile in
       scope; no Test Studio run's documents, read from the tracking table's
-      TypeDateIndex), sends the statement generated from the rewritten tree, and
+      TypeDateIndex, and no row whose key's first folder has a run id's shape, which
+      covers a run since deleted), sends the statement generated from the rewritten tree, and
       refuses a statement, table or clause it cannot limit. With no recorded caller,
       an unresolvable scope or an unreadable run list, nothing runs.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
@@ -1187,10 +1188,13 @@ entries:
       profile's chat.model_lambda_hook_arn names instead of to Bedrock
       (chat_models.invoke_chat_lambda_hook), and its reply is rendered as a model's.
       With chat.enabled false the processor refuses the turn before any model or
-      hook is called. For a caller holding none of Admin, Author and Annotator, a
-      document a Test Studio run submitted is answered as a key that tracks
-      nothing, by the processor and by the model check before it, so the model
-      never reads it.
+      hook is called. Both routes refuse a turn on a document the caller may not
+      read before the processor runs, as getDocument refuses it
+      (document_scope.authorize_document_read: the caller's configuration scope,
+      and for a caller holding none of Admin, Author and Annotator a document a
+      Test Studio run submitted), with one 403 for an out-of-scope, withheld or
+      untracked document; the processor answers such a document as a key that
+      tracks nothing, so the model never reads it.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
     inputs: [user_prompt, document_content, configuration]

@@ -26,7 +26,7 @@ featureId: confbench-testset
 # entries alphabetically by displayName. The featureId stays `confbench-testset`
 # — it is the stable identity used by IAM tags, registration, and artifact keys.
 displayName: "Test Set - ConfBench"
-version: 0.1.13
+version: 0.1.14
 description: |
   Deploy the amazon/ConfBench benchmark dataset — 75 verified FCC invoices with
   up to 21 Augraphy noise-degradation variants each (1,346 documents, 32.71 GB
@@ -34,6 +34,20 @@ description: |
   variants, so you ingest only the subset your evaluation needs. For confidence
   calibration research, OCR robustness testing, and key information extraction
   under realistic document degradation.
+# The name and description in French (Canada), shown in the extension catalog
+# and the side navigation when the web UI is in French (catalog schema 1.2).
+translations:
+  fr-CA:
+    displayName: "Jeu de tests - ConfBench"
+    description: |
+      Déployez sur demande dans le Studio de test le jeu de données de référence
+      amazon/ConfBench : 75 factures FCC vérifiées, chacune avec jusqu’à 21
+      variantes de dégradation par bruit Augraphy (1 346 documents, 32,71 Go au
+      total). Choisissez un palier de taille ou des variantes de bruit précises,
+      pour n’importer que le sous-ensemble dont votre évaluation a besoin. Pour la
+      recherche sur l’étalonnage de la confiance, les essais de robustesse de l’OCR
+      et l’extraction d’informations clés dans des conditions réalistes de
+      dégradation des documents.
 docsUrl: extensions/confbench-testset
 # Specialist research dataset — discoverable via Browse catalog rather than
 # advertised in every deployment's nav until an admin installs it.

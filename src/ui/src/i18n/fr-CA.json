@@ -6507,9 +6507,13 @@
     "message": "Ajouter : {label}",
     "sourceHash": "7bdd3411d3561a97"
   },
-  "configuration.builder.adminOnlySettings": {
-    "message": "Seuls les administrateurs peuvent modifier les paramètres des files d’attente de révision.",
-    "sourceHash": "c593119be1bd6a59"
+  "configuration.builder.adminOnlyField": {
+    "message": "Seuls les administrateurs peuvent modifier ce paramètre, car il désigne ce que le pipeline exécute.",
+    "sourceHash": "fde95c713d8f52c4"
+  },
+  "configuration.builder.adminOnlySection": {
+    "message": "Seuls les administrateurs peuvent modifier ces paramètres, car ils déterminent ce que le pipeline exécute et comment les documents sont vérifiés et révisés.",
+    "sourceHash": "3584eba4b22241e4"
   },
   "configuration.builder.blueprintModeOff": {
     "message": "La désactivation du mode Plans rétablit le pipeline OCR / classification / extraction et masque les paramètres du mode Plans. Enregistrez pour conserver cette modification.",
@@ -21634,6 +21638,14 @@
   "runtimeConfig.error.wrongType": {
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
+  },
+  "schemaBuilder.canvas.readOnlyAttributes": {
+    "message": "Cliquez sur un attribut pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
+    "sourceHash": "b4c27a480215f53d"
+  },
+  "schemaBuilder.canvas.readOnlyRules": {
+    "message": "Cliquez sur une règle pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
+    "sourceHash": "55ef864604a87b89"
   },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",

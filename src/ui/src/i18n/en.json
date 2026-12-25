@@ -6507,9 +6507,13 @@
     "defaultMessage": "Add new {label}",
     "description": "Heading of the dialog that adds an entry to a list of the configuration editor. {label} is the name of one entry, such as Class."
   },
-  "configuration.builder.adminOnlySettings": {
-    "defaultMessage": "Only Admins can change review queue settings.",
-    "description": "Notice above the review queue settings of the configuration editor, shown to a user who is not an Admin; the settings below it are read-only."
+  "configuration.builder.adminOnlyField": {
+    "defaultMessage": "Only Admins can change this setting, because it names what the pipeline runs.",
+    "description": "Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks."
+  },
+  "configuration.builder.adminOnlySection": {
+    "defaultMessage": "Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.",
+    "description": "Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings)."
   },
   "configuration.builder.blueprintModeOff": {
     "defaultMessage": "Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.",
@@ -21634,6 +21638,14 @@
   "runtimeConfig.error.wrongType": {
     "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
     "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
+  },
+  "schemaBuilder.canvas.readOnlyAttributes": {
+    "defaultMessage": "Click an attribute to view its properties, or click the expand arrow to preview nested content.",
+    "description": "Description under the Attributes heading of the Document Schema editor when the configuration profile is read-only, so attributes cannot be changed or reordered."
+  },
+  "schemaBuilder.canvas.readOnlyRules": {
+    "defaultMessage": "Click a rule to view its properties, or click the expand arrow to preview nested content.",
+    "description": "Description under the Rules heading of the Policy Schema editor when the configuration profile is read-only, so rules cannot be changed or reordered."
   },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",

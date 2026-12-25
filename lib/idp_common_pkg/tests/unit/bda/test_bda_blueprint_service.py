@@ -1942,14 +1942,32 @@ class TestBlueprintNameSanitization:
         ]
         service.config_manager.get_configuration.return_value = config_obj
         service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {"blueprintName": created, "blueprintArn": "arn:aws:bedrock:::bp/1"}
+            {"blueprintName": created, "blueprintArn": "arn:aws:bedrock:::bp/1"},
+            {"blueprintName": "idp-Gone-1", "blueprintArn": "arn:aws:bedrock:::bp/2"},
         ]
+        # The project is this stack's and associates both, so the class check is
+        # what keeps the live one: the other is deleted, which proves the
+        # cleanup reached the comparison rather than stopping before it.
+        project = service.dataAutomationProjectArn
+        service.config_manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": project}]
+        }
+        service.blueprint_creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": "arn:aws:bedrock:::bp/1"},
+                {"blueprintArn": "arn:aws:bedrock:::bp/2"},
+            ]
+        }
+        service.blueprint_creator.blueprints_associated_by_projects.return_value = set()
+        service.blueprint_creator.delete_blueprint.return_value = True
 
         result = service.cleanup_orphaned_blueprints(version="v1")
 
         assert result["success"] is True, result
-        assert result["deleted_count"] == 0, result
-        service.blueprint_creator.delete_blueprint.assert_not_called()
+        assert result["deleted_count"] == 1, result
+        service.blueprint_creator.delete_blueprint.assert_called_once_with(
+            "arn:aws:bedrock:::bp/2", "1"
+        )
 
     def test_class_id_with_no_usable_characters_fails_with_an_actionable_error(
         self, service

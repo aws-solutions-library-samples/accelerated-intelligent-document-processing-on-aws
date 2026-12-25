@@ -5,6 +5,7 @@ import { FormField, Multiselect } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { X_AWS_IDP_ROW_KEY } from '../../../constants/schemaConstants';
 import { classDefsRoot, rowFields } from '../../../utils/idpSchemaExtensions';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface RowKeyAttribute {
   type?: string;
@@ -100,6 +101,7 @@ interface RowKeyFieldProps {
  * rows declare are offered, because the configuration refuses a key naming any other.
  */
 const RowKeyField = ({ attribute, availableClasses, selectedClass, onUpdate }: RowKeyFieldProps): React.JSX.Element | null => {
+  const readOnly = useSchemaBuilderReadOnly();
   const intl = useIntl();
   const selected = storedRowKey(attribute);
   // Shown for a list, and for any attribute still carrying a key, so it can be removed.
@@ -118,6 +120,7 @@ const RowKeyField = ({ attribute, availableClasses, selectedClass, onUpdate }: R
       }
     >
       <Multiselect
+        readOnly={readOnly}
         selectedOptions={selected.map((f) => ({ label: f, value: f }))}
         onChange={({ detail }) =>
           onUpdate({ [X_AWS_IDP_ROW_KEY]: rowKeyValue(detail.selectedOptions.map((o) => o.value).filter((v): v is string => !!v)) })

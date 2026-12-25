@@ -2583,6 +2583,14 @@
     "message": "문서 클래스가 블루프린트 프로젝트로 동기화되었습니다.",
     "sourceHash": "cfdbdb62e4f09863"
   },
+  "configuration.builder.adminOnlyField": {
+    "message": "이 설정은 파이프라인이 실행하는 대상을 지정하므로 관리자만 변경할 수 있습니다.",
+    "sourceHash": "fde95c713d8f52c4"
+  },
+  "configuration.builder.adminOnlySection": {
+    "message": "이 설정은 파이프라인이 실행하는 대상과 문서의 검사 및 검토 방식을 결정하므로 관리자만 변경할 수 있습니다.",
+    "sourceHash": "3584eba4b22241e4"
+  },
   "configuration.builder.blueprintModeOff": {
     "message": "블루프린트 모드를 끄면 OCR / 분류 / 추출 파이프라인이 복원되고 블루프린트 모드 설정이 숨겨집니다. 이 변경 사항을 유지하려면 저장하세요.",
     "sourceHash": "e103f92fff460a25"
@@ -16606,6 +16614,14 @@
   "runtimeConfig.error.wrongType": {
     "message": "구성 파일 {file}의 {field} 값은 {expected, select, boolean {true 또는 false} url {절대 http 또는 https URL} other {텍스트}}(이)어야 합니다.",
     "sourceHash": "b4eaee8bd346f9dd"
+  },
+  "schemaBuilder.canvas.readOnlyAttributes": {
+    "message": "속성을 클릭하면 해당 속성의 설정을 볼 수 있고, 펼치기 화살표를 클릭하면 중첩된 내용을 미리 볼 수 있습니다.",
+    "sourceHash": "b4c27a480215f53d"
+  },
+  "schemaBuilder.canvas.readOnlyRules": {
+    "message": "규칙을 클릭하면 해당 규칙의 설정을 볼 수 있고, 펼치기 화살표를 클릭하면 중첩된 내용을 미리 볼 수 있습니다.",
+    "sourceHash": "55ef864604a87b89"
   },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "message": "의사 결정 모델이 섹션의 이름을 정할 때 클래스 설명 대신 사용합니다. 첫 페이지의 모양을 이 클래스를 다른 클래스와 구분하는 짧은 구절로 설명하세요.",

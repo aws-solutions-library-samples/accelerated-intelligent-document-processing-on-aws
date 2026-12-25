@@ -162,6 +162,7 @@
         "idp_common/config/constants.py": 100.0,
         "idp_common/config/feature_flags.py": 100.0,
         "idp_common/config/flags.py": 94.74,
+        "idp_common/config/hook_function_names.py": 94.83,
         "idp_common/config/hook_only.py": 97.97,
         "idp_common/config/hook_point_reachability.py": 100.0,
         "idp_common/config/hook_reachability.py": 93.75,
@@ -979,7 +980,8 @@
         "idp_feature_sdk/seller_service.py": 100.0,
         "idp_feature_sdk/simulator_auth.py": 90.57,
         "idp_feature_sdk/stack_parameters.py": 96.34,
-        "idp_feature_sdk/terraform.py": 100.0
+        "idp_feature_sdk/terraform.py": 100.0,
+        "idp_feature_sdk/translations.py": 100.0
       }
     },
     "seller_entitlement": {
