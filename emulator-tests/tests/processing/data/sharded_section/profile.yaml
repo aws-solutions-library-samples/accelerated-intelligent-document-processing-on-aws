@@ -1,0 +1,26 @@
+# Two pages, at most one page for each shard: the section is extracted in two parts.
+classes:
+  - $schema: https://json-schema.org/draft/2020-12/schema
+    $id: BankStatement
+    x-aws-idp-document-type: BankStatement
+    description: A list of an account's transactions.
+    type: object
+    properties:
+      holder:
+        type: string
+        description: Whose account it is.
+      transactions:
+        type: array
+        description: Every transaction, in the order the statement lists them.
+        items:
+          type: object
+          properties:
+            details: {type: string, description: What was paid for.}
+            amount: {type: number, description: The amount paid.}
+extraction:
+  mode: advanced
+  confidence: {mode: "off"}
+  # Without the limit of 0, a release that has it gives this short section to one agent.
+  agentic: {max_pages_per_shard: 1, single_agent_token_limit: 0}
+summarization: {enabled: false}
+evaluation: {enabled: false}

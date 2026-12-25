@@ -1,0 +1,5 @@
+Extraction:
+  - document: Alder Bakery
+    answer: {sender: Alder Bakery, reference: AB-0001}
+  - document: Birch Motors
+    answer: {sender: Birch Motors, reference: BM-0002}

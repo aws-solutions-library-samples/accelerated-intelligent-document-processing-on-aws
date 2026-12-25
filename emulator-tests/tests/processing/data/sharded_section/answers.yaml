@@ -1,0 +1,26 @@
+Classification:
+  - document: Bus fare
+    answer:
+      classification_reason: It lists transactions under a holder's name.
+      class: BankStatement
+      document_boundary: start
+      candidates: [{class: BankStatement, probability: 0.98}]
+  - document: Pharmacy
+    answer:
+      classification_reason: It goes on with the same list and names no holder.
+      class: BankStatement
+      document_boundary: continue
+      candidates: [{class: BankStatement, probability: 0.97}]
+Extraction:
+  # The second part carries the first page too, for its headings, so it comes first here.
+  - document: Pharmacy
+    answer:
+      transactions:
+        - {details: Pharmacy, amount: 7.25}
+        - {details: Train ride, amount: 31.4}
+  - document: Bus fare
+    answer:
+      holder: Dana Rivers
+      transactions:
+        - {details: Bus fare, amount: 2.5}
+        - {details: Bookshop, amount: 18.0}

@@ -1,0 +1,5 @@
+Invoice
+Harbor Supplies
+Invoice Number: HS-1042
+Invoice Date: 2026-03-05
+Total Due: 125.50

@@ -1,0 +1,3 @@
+# The browser driver of the web_ui theme. The target emulator-setup installs it, and
+# the browser build that belongs to this version.
+playwright==1.66.1

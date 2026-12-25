@@ -1,0 +1,8 @@
+classes:
+  - $schema: https://json-schema.org/draft/2020-12/schema
+    $id: Letter
+    x-aws-idp-document-type: Letter
+    description: A letter.
+    type: object
+    properties:
+      sender: {type: string, description: Who sent the letter.}

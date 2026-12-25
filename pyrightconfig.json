@@ -2,6 +2,7 @@
   "include": [
     "benchmarks",
     "config_library",
+    "emulator-tests",
     "feature-platform",
     "lib",
     "nested",

@@ -1,0 +1,18 @@
+# One class and no optional step, so extraction is the only call to the model.
+classes:
+  - $schema: https://json-schema.org/draft/2020-12/schema
+    $id: Letter
+    x-aws-idp-document-type: Letter
+    description: A letter with a sender and a subject.
+    type: object
+    properties:
+      sender:
+        type: string
+        description: Who sent the letter.
+      reference:
+        type: string
+        description: The sender's reference.
+extraction:
+  confidence: {mode: "off"}
+summarization: {enabled: false}
+evaluation: {enabled: false}

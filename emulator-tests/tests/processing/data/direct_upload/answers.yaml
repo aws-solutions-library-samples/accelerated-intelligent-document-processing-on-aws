@@ -1,0 +1,19 @@
+Classification:
+  - document: Harbor Supplies
+    answer:
+      classification_reason: It is titled Invoice.
+      class: Invoice
+      document_boundary: start
+      candidates: [{class: Invoice, probability: 0.98}]
+Extraction:
+  - document: Harbor Supplies
+    answer: {supplier: Harbor Supplies, invoice_number: HS-1042, total_due: 125.5}
+Assessment:
+  - document: Harbor Supplies
+    answer:
+      supplier: {confidence: 0.99, confidence_reason: Printed under the title.}
+      invoice_number: {confidence: 0.98, confidence_reason: Printed with its label.}
+      total_due: {confidence: 0.97, confidence_reason: Printed with its label.}
+Summarization:
+  - document: Harbor Supplies
+    answer: {summary: An invoice from Harbor Supplies for 125.50.}

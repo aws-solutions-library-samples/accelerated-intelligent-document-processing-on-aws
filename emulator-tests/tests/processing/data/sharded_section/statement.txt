@@ -1,0 +1,10 @@
+Bank Statement
+Holder: Dana Rivers
+Date        Details        Amount
+2026-01-05  Bus fare       2.50
+2026-01-09  Bookshop       18.00
+---
+Bank Statement
+Date        Details        Amount
+2026-01-17  Pharmacy       7.25
+2026-01-28  Train ride     31.40

@@ -1,0 +1,26 @@
+classes:
+  - $schema: https://json-schema.org/draft/2020-12/schema
+    $id: Invoice
+    x-aws-idp-document-type: Invoice
+    description: A request for payment from a supplier.
+    type: object
+    properties:
+      supplier:
+        type: string
+        description: The company that sent the invoice.
+      invoice_number:
+        type: string
+        description: The number the supplier gave the invoice.
+      total_due:
+        type: number
+        description: The amount to pay.
+  # With one class the pipeline does not ask the model which class a page has.
+  - $schema: https://json-schema.org/draft/2020-12/schema
+    $id: Receipt
+    x-aws-idp-document-type: Receipt
+    description: Proof that something was paid for.
+    type: object
+    properties:
+      merchant:
+        type: string
+        description: The company that was paid.
