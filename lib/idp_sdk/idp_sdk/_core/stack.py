@@ -30,6 +30,12 @@ DELETED_WITH_DEPLOYMENT: Dict[str, tuple] = {
     "DOCUMENTKB": ("DataSourceSchedulerRole", "StartIngestionJobFunctionRole"),
 }
 
+#: The main template's API resolver stack, and the role in it that the Region's
+#: API Gateway account setting names when the deployment manages that setting
+#: (``_settle_api_gateway_logging_role``).
+API_RESOLVER_STACK = "APIRESOLVERSTACK"
+API_GATEWAY_LOGGING_ROLE = "ApiGatewayCloudWatchRole"
+
 logger = logging.getLogger(__name__)
 
 
@@ -141,6 +147,12 @@ class StackDeployer:
         #: the cleanup, and ``cleanup_retained_resources`` runs it again, when the
         #: roles are already gone.
         self._deleted_retained_roles: set = set()
+        #: Retained API Gateway logging roles already settled by this deployer
+        #: (``_settle_api_gateway_logging_role``), so the second cleanup run does
+        #: not settle or report one again.
+        self._settled_logging_roles: set = set()
+        #: What a cleanup has to tell the user (``result["warnings"]``).
+        self._delete_notes: List[str] = []
 
     def deploy_stack(
         self,
@@ -1186,6 +1198,9 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+                if self._delete_notes:
+                    result.setdefault("warnings", []).extend(self._delete_notes)
+                    self._delete_notes = []
 
                 self._delete_owned_bda_projects(
                     stack_name, bda_projects, result.get("status")
@@ -2401,6 +2416,62 @@ class StackDeployer:
                     deleted.append(role)
         return deleted
 
+    def _settle_api_gateway_logging_role(self, stack_identifier: str) -> None:
+        """Keep, delete or repair with this deployment's retained
+        ``ApiGatewayCloudWatchRole`` (``apigw_logging_role.settle``).
+
+        The role is this deployment's when the deleted API resolver stack recorded
+        it, by logical id, as ``DELETE_SKIPPED``; never by its name. A deleted
+        role joins ``_deleted_retained_roles``, so the retained-resource report
+        leaves it out, and what the user must know joins ``_delete_notes``.
+        """
+        from idp_sdk._core import apigw_logging_role
+
+        try:
+            nested = next(
+                (
+                    r.get("PhysicalResourceId")
+                    for page in self.cfn.get_paginator("list_stack_resources").paginate(
+                        StackName=stack_identifier
+                    )
+                    for r in page.get("StackResourceSummaries", [])
+                    if r.get("LogicalResourceId") == API_RESOLVER_STACK
+                    and r.get("ResourceType") == "AWS::CloudFormation::Stack"
+                ),
+                None,
+            )
+            if not nested:
+                return
+            roles = [
+                r.get("PhysicalResourceId")
+                for page in self.cfn.get_paginator("list_stack_resources").paginate(
+                    StackName=nested
+                )
+                for r in page.get("StackResourceSummaries", [])
+                if r.get("LogicalResourceId") == API_GATEWAY_LOGGING_ROLE
+                and r.get("ResourceType") == "AWS::IAM::Role"
+                and r.get("ResourceStatus") == "DELETE_SKIPPED"
+                and r.get("PhysicalResourceId")
+            ]
+        except Exception as e:
+            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
+            return
+        for role in roles:
+            if role in self._settled_logging_roles:
+                continue
+            self._settled_logging_roles.add(role)
+            settled = apigw_logging_role.settle(
+                boto3.client("apigateway", region_name=self.region),
+                boto3.client("iam", region_name=self.region),
+                role,
+                str(self.region or boto3.session.Session().region_name),
+            )
+            if settled.action == apigw_logging_role.DELETED:
+                self._deleted_retained_roles.add(role)
+            if settled.note:
+                logger.warning(settled.note)
+                self._delete_notes.append(settled.note)
+
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.
 
@@ -2604,6 +2675,13 @@ class StackDeployer:
                 )
             except Exception as e:
                 logger.warning(f"Failed to delete retained roles: {e}")
+
+            # The retained API Gateway logging role: kept while the Region's
+            # account setting names it, deleted once nothing does.
+            try:
+                self._settle_api_gateway_logging_role(stack_identifier)
+            except Exception as e:
+                logger.warning(f"Failed to settle the API Gateway logging role: {e}")
 
             # Clean up this stack's CloudFront distributions -- and only this
             # stack's. See _disable_or_delete_own_distributions for why the

@@ -814,6 +814,8 @@ def _delete_terraform(
         console.print(f"Deployment: {escape(str(stack_name))}")
         console.print()
         _print_retained(result.retained_resources)
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
     except Exception as e:
         logger.error(f"Error deleting with Terraform: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
