@@ -1288,6 +1288,9 @@ def split_stats_are_notable(stats: dict[str, Any] | None) -> bool:
         or stats.get("scalar_retry_calls")
         or stats.get("fields_recovered_by_retry")
         or stats.get("unrecoverable_fields")
+        # A section scored in separate scopes is worth reporting even when every
+        # call succeeded: it says which lists were too long to ride together.
+        or stats.get("separate_scopes")
     )
 
 
@@ -2885,10 +2888,12 @@ def assess_results_batched(
         split_stats["derived_batch_size"] = effective_batch_size
         from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
-        # A list in the fixed part rides every slice UNSLICED, so it escapes the
-        # per-call row ceiling (``model_list_batch_ceiling``) that exists because
-        # Nova Lite past it loops until the output budget instead of ending the
-        # list. Measured: a 99-row list riding a 192-row list's 3-row batches made
+        # A list in the fixed part rides every slice UNSLICED, so every call
+        # re-emits all of it and it escapes the per-call row limit: the reliability
+        # ceiling every model gets (``_ABS_MAX_LIST_BATCH``, past which models
+        # under-enumerate) and, on Nova Lite and Micro, the loop ceiling
+        # (``model_list_batch_ceiling``) past which the model repeats rows until
+        # the output budget instead of ending the list. Measured on Nova Lite: a 99-row list riding a 192-row list's 3-row batches made
         # every call, one-row slices included, run to the budget (~9,700 tokens,
         # ~65 s), so the splitter bisected all 64 batches to single rows. Any list
         # in the fixed part longer than the batch it would get on its own is

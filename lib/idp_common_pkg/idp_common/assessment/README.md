@@ -440,9 +440,11 @@ mode complete correctly on the first try:
    The same split is made when a top-level list in the fixed part is longer than
    the batch the model's capacity would give it on its own (the operator's
    `list_batch_size` is not the measure) (`split_stats["separated_lists"]` names it).
-   Sent unsliced with every batch, such a list escapes the per-call row ceiling
-   (`bedrock.sizing.model_list_batch_ceiling`), and Amazon Nova Lite past that
-   ceiling loops to its output budget instead of ending the list. On a 51-page
+   Sent unsliced with every batch, such a list is re-emitted by every call and
+   escapes the per-call row limit: the reliability ceiling every model gets
+   (`_ABS_MAX_LIST_BATCH`) and, on Amazon Nova Lite and Micro, the loop ceiling
+   (`bedrock.sizing.model_list_batch_ceiling`), past which Nova Lite repeats rows
+   to its output budget instead of ending the list. On a 51-page
    settlement with a 192-row and a 99-row list, every call, one-row slices
    included, ran to the budget (about 9,700 tokens and 65 seconds), so the splitter
    bisected every batch to single rows and reported an 83-character row as too

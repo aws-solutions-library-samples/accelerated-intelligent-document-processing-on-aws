@@ -165,7 +165,7 @@ def test_the_report_names_the_list_that_was_scored_on_its_own():
     stats = _run(svc, _settlement_shard())["split_stats"]
     assert stats["separated_lists"] == ["site_events"]
     assert stats["separate_scopes"] == 2
-    report = format_split_stats_report({**stats, "splits": 1})
+    report = format_split_stats_report(stats)
     assert "site_events" in report
     assert "did not leave room for one row" not in report
     merged = merge_split_stats(stats, {"separated_lists": ["sites"]})
