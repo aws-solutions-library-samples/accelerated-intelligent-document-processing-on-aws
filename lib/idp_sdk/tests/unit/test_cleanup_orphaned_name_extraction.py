@@ -194,6 +194,7 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     # `/<StackName>/lambda/<LogicalId>`: the root's own groups.
     (f"/{LG_DEAD}/lambda/ImageBootstrapFunction", LG_DEAD),
     (f"/{LG_DEAD}/apigateway/WorkflowsIamApi", LG_DEAD),
+    (f"/{LG_DEAD_PATTERN}/codebuild/DockerBuildProject", LG_DEAD_PATTERN),
     # The Feature Platform's nested stack is not an IDP stack by Description;
     # its groups are its root's.
     (f"/{LG_DEAD_FEATURES}/lambda/RegisterFeatureFunction", LG_DEAD),

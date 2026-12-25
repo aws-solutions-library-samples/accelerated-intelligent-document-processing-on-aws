@@ -148,7 +148,8 @@ LOG_GROUP_BUILD_PROJECT_SUFFIXES = frozenset({"webui-build", "docker-build"})
 # gives it, such as `<root>-APIRESOLVERSTACK-<suffix>-AgentRequestHandler`.
 _UNLISTED_NESTED_PREFIX = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-")
 # The second segment of `/<StackName>/<service>/<name>`.
-_STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs"})
+# `codebuild` is the stack-owned group of the build projects 0.6 releases ran.
+_STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs", "codebuild"})
 
 
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
@@ -156,7 +157,7 @@ def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
 
     The shapes are the ones the solution's templates produce, listed in
     CLAUDE.md's "AWS Access for Live Troubleshooting": ``path`` for
-    ``/<StackName>/lambda/<LogicalId>``, ``/apigateway/`` and ``/ecs/`` (only
+    ``/<StackName>/lambda/<LogicalId>``, ``/apigateway/``, ``/ecs/`` and ``/codebuild/`` (only
     those, so a short deleted stack name such as ``dev`` does not claim
     ``/dev/api/access``) and for a pattern stack's
     ``/aws/vendedlogs/states/<StackName>/workflow``, ``function`` for Lambda's
