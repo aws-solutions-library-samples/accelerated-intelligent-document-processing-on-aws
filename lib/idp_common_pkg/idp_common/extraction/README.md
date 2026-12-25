@@ -3441,8 +3441,39 @@ signals make both loud without changing what is extracted:
   finished one, at least 30, with at least three distinct rows in the block. The rows
   removed per list are in `metadata["repeated_rows_removed"]`, and the section carries an
   `extraction_repeated_rows_removed` warning. A list re-emitted out of order, with no
-  repeating block at its end, is not detected, and the extraction call itself still
-  spends its tokens.
+  repeating block at its end, is not detected.
+
+  **A looping reply is stopped while it streams** (`RepetitionStreamWatch` in
+  `repetition.py`, GitHub issue #3083). The Simple path passes it to
+  `invoke_model(stream=True, stream_watch=...)` (see the
+  [bedrock README](../bedrock/README.md#streamed-calls-streamtrue)). It scans the reply
+  as it arrives, skipping anything before the first `{` or `[`, tracks strings and
+  brackets, and compares each completed array element parsed, as `collapse_list` does.
+  It fires once one list ends in a block of at least `STOP_MIN_PERIOD` (3) distinct rows
+  repeated `STOP_MIN_PERIODS` (4) times over at least `STOP_MIN_LOOP_ROWS` (40) rows,
+  stronger evidence than the finished-reply trim, because a stop cannot see what would
+  have followed. A bracket that closes the wrong container switches it off, so it can
+  only fail to stop. The client then closes the stream and returns the reply so far
+  with the `stopReason` `stopped_by_watch`; the service trims it with the cut-off
+  thresholds, sets `output_truncated`, because the result is a prefix like a ceiling
+  cut (so every check that reads the flag says so, and `extraction_output_truncated`
+  names the loop as the cause and says a larger budget would not help), and records
+  `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`, `loop_rows` and
+  `chars` (the characters read up to the row that completed the evidence), plus
+  `chars_received` (everything received, which runs to the end of that delta),
+  `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
+  estimates are written into the call's metering entry: output at
+  `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
+  replies), input as the preflight's text tokens only, a lower bound, because the
+  preflight's image figure for a model other than Claude is the legacy
+  (width x height)/750 per image, which overstated a 7,750-token Nova request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
+  characters) for each of four further runs at temperature 0 without the stop; the
+  seventh re-emitted its list
+  out of order (219 rows, 82 distinct) and ended on its own, a shape neither the watch
+  nor the trim detects. A 400-row and an 800-row statement were read to their end.
+  The watch applies to every model on the Simple path, and is a no-op for a Lambda
+  hook or an OpenAI Responses model, which do not stream.
 
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the
   measurement to keep in mind.** On `benchmarks/corpus` `large_narrow` (800 rows, 17 pages)

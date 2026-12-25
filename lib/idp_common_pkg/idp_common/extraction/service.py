@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -55,7 +56,10 @@ from idp_common.extraction.page_type_resolver import (
     PageTypePresence,
     resolve_page_types,
 )
-from idp_common.extraction.repetition import collapse_repetition_loops
+from idp_common.extraction.repetition import (
+    RepetitionStreamWatch,
+    collapse_repetition_loops,
+)
 from idp_common.extraction.sharding import (
     DEFAULT_MAX_PAGES_PER_SHARD,
     DEFAULT_SHARD_TOKEN_BUDGET,
@@ -202,6 +206,16 @@ class ExtractionConfig(BaseModel):
     system_prompt: str
 
 
+#: Characters per output token used to meter a reply stopped mid-stream, which
+#: Bedrock reports no usage for. Measured on Amazon Nova 2 Lite's JSON extraction
+#: replies on 2026-12-24: 190,573 characters for 64,000 tokens, 46,866 for
+#: 15,739 and 93,566 for 31,381, all 2.98. The chars/4 heuristic used for prompts
+#: would understate them by a quarter. The watch runs for every model on the
+#: Simple path, so a stopped reply from another model is metered at this ratio
+#: too; it was measured on Nova 2 Lite only.
+STOPPED_OUTPUT_CHARS_PER_TOKEN = 3.0
+
+
 class ExtractionResult(BaseModel):
     """Result from model extraction."""
 
@@ -216,6 +230,11 @@ class ExtractionResult(BaseModel):
     """Rows removed, per list path, from the repetition loop the response ended
     in, cut off or finished (``idp_common.extraction.repetition``). None when
     none were."""
+    stopped_on_repetition: dict[str, Any] | None = None
+    """Set when the streamed response was stopped because it had fallen into a
+    repetition loop (``RepetitionStreamWatch``): the watch's evidence plus the
+    estimated tokens of the stopped call, which Bedrock does not report. None
+    when the response was read to its end."""
     schema_analysis: dict[str, Any] | None = None
     ocr_analysis: dict[str, Any] | None = None
     instance_count: int = 0
@@ -3245,6 +3264,7 @@ class ExtractionService:
         pages = len(self._page_images or []) or images
         self._last_simple_input_estimate = {
             "estimated_input_tokens": estimate,
+            "estimated_text_tokens": text_tokens,
             "max_input_tokens": max_input,
             "pages": pages,
             "images": images,
@@ -4936,7 +4956,24 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             can_use_agentic = not is_openai_responses_model(
                 self._pending_extraction_model or self.config.extraction.model
             )
-            if is_agentic:
+            if metadata.get("stopped_on_repetition"):
+                # Not the output budget: extraction stopped the response because
+                # it had fallen into a repetition loop (REPEATED_ROWS_CODE).
+                rec = (
+                    " Extraction stopped the response because it had fallen into "
+                    "a repetition loop (see extraction_repeated_rows_removed), so "
+                    "a larger output budget would not help. If the document's list "
+                    "really does repeat, use Advanced (agentic) extraction, which "
+                    "shards the section across requests and is not stopped this "
+                    "way."
+                    if can_use_agentic
+                    else " Extraction stopped the response because it had fallen "
+                    "into a repetition loop (see extraction_repeated_rows_removed), "
+                    "so a larger output budget would not help. If the document's "
+                    "list really does repeat, split the document so that no one "
+                    "section holds four copies of the repeated rows."
+                )
+            elif is_agentic:
                 rec = (
                     " Reduce the rows a single shard is asked for "
                     "(extraction.agentic max_pages_per_shard) or split the document."
@@ -5002,7 +5039,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # own, cut off or not, because a finished response can loop too, and the
         # rows kept are a judgement a reviewer should be able to see.
         repeated = metadata.get("repeated_rows_removed") or {}
-        if repeated:
+        stopped = metadata.get("stopped_on_repetition") or {}
+        if repeated or stopped:
             counts = ", ".join(f"{name}: {count}" for name, count in repeated.items())
             issues.append(
                 ProcessingIssue(
@@ -5013,13 +5051,28 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "The model's extraction response ended by repeating the same "
                         "block of rows "
                         + (
-                            "until it was cut off"
+                            "until extraction stopped the response, so the model "
+                            "could not spend its whole output budget on the loop"
+                            if stopped
+                            else "until it was cut off"
                             if metadata.get("output_truncated")
                             else "several times before it stopped"
                         )
-                        + f", so the repeated rows were removed ({counts}). Every "
-                        "row the response held is kept once; rows that were "
-                        "genuinely identical inside that block are kept once too."
+                        + (
+                            f", and the repeated rows were removed ({counts}). "
+                            "Every row the response held is kept once; rows that "
+                            "were genuinely identical inside that block are kept "
+                            "once too."
+                            if counts
+                            else "."
+                        )
+                        + (
+                            " The response was stopped mid-reply, so any field or "
+                            "row the model had not yet written is absent from this "
+                            "section."
+                            if stopped
+                            else ""
+                        )
                     ),
                     root_cause=(
                         "repetition loop in the model "
@@ -5030,6 +5083,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     details={
                         "repeated_rows_removed": dict(repeated),
                         "output_truncated": bool(metadata.get("output_truncated")),
+                        "stopped_on_repetition": dict(stopped) or None,
                     },
                 )
             )
@@ -7423,6 +7477,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         output_repaired = False
         repair_method = None
         repeated_rows_removed: dict[str, int] = {}
+        stopped_on_repetition: dict[str, Any] | None = None
 
         # Multi-instance tracking (see _normalize_list_result). Stays 0/None on
         # the agentic path, which validates through a Pydantic model and so can
@@ -7995,6 +8050,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # response end to end and so fails every attempt the same way.
                 # Ignored for a Lambda hook or an OpenAI Responses model.
                 "stream": True,
+                # A response that falls into a repetition loop (the same block of
+                # rows again and again, #3031) is stopped once the loop is
+                # certain, instead of running to the output ceiling. The rows it
+                # would have repeated are the ones collapse_repetition_loops
+                # removes below anyway (#3083).
+                "stream_watch": RepetitionStreamWatch,
             }
             if output_config is not None:
                 invoke_kwargs["output_config"] = output_config
@@ -8121,6 +8182,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 dict(response_with_metering)
             )
             metering = response_with_metering["metering"]
+            stopped_on_repetition = self._stopped_on_repetition(
+                response_with_metering, metering, extracted_text
+            )
+            if stopped_on_repetition is not None:
+                logger.warning(
+                    "Extraction response for %s fell into a repetition loop and was "
+                    "stopped after %s rows of one list (a block of %s rows repeated "
+                    "over %s rows); about %s output tokens were spent",
+                    section_info.class_label,
+                    stopped_on_repetition.get("rows"),
+                    stopped_on_repetition.get("period"),
+                    stopped_on_repetition.get("loop_rows"),
+                    stopped_on_repetition.get("estimated_output_tokens"),
+                )
 
             # Structured outputs: a reply that ended normally IS the JSON, so it
             # is parsed directly — no fenced-block heuristics, no repair. Any other
@@ -8346,9 +8421,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # the loop is removed here, before anything downstream reads the rows.
             # A finished response needs stronger evidence of a loop than a cut-off
             # one (#3031; idp_common.extraction.repetition).
+            # A response stopped on a loop is a prefix, like one the ceiling cut
+            # off: anything the model would have written after the stop is
+            # absent. It is therefore marked truncated, so every check that
+            # reads that flag says so, and the truncation warning names the
+            # stop as its cause rather than the output budget.
+            if stopped_on_repetition is not None:
+                output_truncated = True
             if parsing_succeeded and isinstance(extracted_fields, dict):
                 extracted_fields, repeated_rows_removed = collapse_repetition_loops(
-                    extracted_fields, finished=not output_truncated
+                    extracted_fields,
+                    finished=not (output_truncated or stopped_on_repetition),
                 )
                 if repeated_rows_removed:
                     logger.warning(
@@ -8424,6 +8507,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             output_repaired=output_repaired,
             repair_method=repair_method,
             repeated_rows_removed=repeated_rows_removed or None,
+            stopped_on_repetition=stopped_on_repetition,
             schema_analysis=schema_analysis,
             ocr_analysis=ocr_analysis,
             instance_count=instance_count,
@@ -8431,6 +8515,52 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             instance_probe=instance_probe,
             instance_probe_shards=instance_probe_shards,
         )
+
+    def _stopped_on_repetition(
+        self,
+        response_with_metering: dict[str, Any],
+        metering: dict[str, Any],
+        extracted_text: str,
+    ) -> dict[str, Any] | None:
+        """The evidence of a response the stream watch stopped, or None.
+
+        Bedrock reports usage in a stream's last event, which a stopped stream
+        never reads, so the stopped call's metering entry would hold only its
+        request count and price at zero. Its tokens are estimated instead and
+        written into the entry, and the estimates are kept with the evidence so a
+        report can tell them from measured counts:
+
+        - output: the characters received over
+          :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
+        - input: the text tokens of this call's preflight estimate, a lower
+          bound. Its image figure is left out: for a model other than Claude it
+          is the legacy (width x height)/750 per image, which overstated a Nova 2
+          Lite request of 7,750 input tokens as 116,678.
+        """
+        from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
+
+        raw = response_with_metering.get("response")
+        if not isinstance(raw, dict) or raw.get("stopReason") != STOPPED_BY_WATCH:
+            return None
+        evidence: dict[str, Any] = dict(raw.get("stoppedByWatch") or {})
+        output_tokens = math.ceil(
+            len(extracted_text or "") / STOPPED_OUTPUT_CHARS_PER_TOKEN
+        )
+        input_tokens = int(
+            (getattr(self, "_last_simple_input_estimate", None) or {}).get(
+                "estimated_text_tokens"
+            )
+            or 0
+        )
+        evidence["chars_received"] = len(extracted_text or "")
+        evidence["estimated_output_tokens"] = output_tokens
+        evidence["estimated_input_tokens"] = input_tokens
+        for usage in metering.values():
+            if isinstance(usage, dict) and "outputTokens" not in usage:
+                usage["inputTokens"] = input_tokens
+                usage["outputTokens"] = output_tokens
+                usage["totalTokens"] = input_tokens + output_tokens
+        return evidence
 
     def _split_inline_confidence(
         self, parsed: dict[str, Any], metering: dict[str, Any]
@@ -9334,6 +9464,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             metadata["repair_method"] = result.repair_method
         if result.repeated_rows_removed:
             metadata["repeated_rows_removed"] = dict(result.repeated_rows_removed)
+        if result.stopped_on_repetition:
+            metadata["stopped_on_repetition"] = dict(result.stopped_on_repetition)
 
         # Add full-schema validation outcome (set by _validate_and_maybe_escalate
         # on the agentic path, or _validate_simple_result on the simple path, when
