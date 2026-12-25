@@ -978,15 +978,14 @@ def test_the_label_resource_changes_when_its_settings_do(variant, variant_trees)
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
-def test_the_oss_data_access_policy_ignores_the_description_it_does_not_set(
-    variant, variant_trees
-):
-    """The knowledge base's index custom resource writes a description on the
-    OpenSearch Serverless data access policy, which the template leaves unset, and
-    the provider cannot clear it: the plan then shows the description going to null
-    on every apply, and once nothing else in the policy differs the service refuses
-    that update ("No changes detected in policy or policy description"), failing
-    the apply (measured live on the GovCloud module's second update)."""
+def test_the_module_owns_the_whole_oss_data_access_policy(variant, variant_trees):
+    """The OpenSearch Serverless data access policy names the index custom
+    resource's role and sets its description, and nothing in it is ignored but the
+    generated name. The custom resource used to add its own session and write a
+    description at run time, which the provider then planned to clear and the
+    service refused ("No changes detected in policy or policy description"),
+    failing every apply after the first update (measured live on the GovCloud
+    module's second update, #3096)."""
     found = []
     for module in _modules(variant_trees(variant)):
         text = _module_text(module)
@@ -1000,9 +999,10 @@ def test_the_oss_data_access_policy_ignores_the_description_it_does_not_set(
     if not found:
         pytest.skip(f"{variant or 'standard'} has no OSS data access policy")
     for block in found:
-        assert "description =" not in block, block
+        assert re.search(r'^\s*description\s+=\s+"[^"]+"$', block, re.M), block
+        assert "aws_iam_role.open_search_lambda_execution_role" in block, block
         ignored = re.search(r"ignore_changes = \[([^\]]*)\]", block)
-        assert ignored and "description" in ignored.group(1).split(", "), block
+        assert ignored is None or ignored.group(1).split(", ") == ["name"], block
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])

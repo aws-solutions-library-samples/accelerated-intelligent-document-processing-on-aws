@@ -188,9 +188,7 @@ class SpecMapper:
     force_new: tuple[str, ...] = ()
     #: Provider arguments emitted with ``ignore_changes``, and why. Only for an
     #: argument the service cannot change after creation, where a difference
-    #: could only ever replace the resource and lose what it holds, or one the
-    #: template leaves unset that is written at run time and that the provider
-    #: cannot set back, where a difference could only fail the apply.
+    #: could only ever replace the resource and lose what it holds.
     ignore_changes: tuple[str, ...] = ()
     ignore_reason: str = ""
     #: The import id of this mapper's one resource, as a template over the state

@@ -757,6 +757,11 @@ Resources:
           "AllowFromPublic": true}]'
         - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
+  # The index custom resource's role is granted here rather than by the function
+  # at run time, so the template owns the whole policy and its description, and
+  # neither CloudFormation nor Terraform sees a change it did not make. An update
+  # of a stack whose earlier handler appended its own session and wrote a
+  # description replaces both with these.
   OSSDataAccessPolicy:
     Type: AWS::OpenSearchServerless::AccessPolicy
     Condition: UseOpenSearchServerless
@@ -765,15 +770,17 @@ Resources:
     Properties:
       Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: data
+      Description: Data access for the Bedrock Knowledge Base collection and its index
       Policy: !Sub
         - '[{"Rules": [{"Resource": ["collection/${CollName}"], "Permission":
           ["aoss:CreateCollectionItems", "aoss:UpdateCollectionItems", "aoss:DescribeCollectionItems"],
           "ResourceType": "collection"}, {"ResourceType": "index", "Resource": ["index/${CollName}/*"],
           "Permission": ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:ReadDocument",
           "aoss:WriteDocument", "aoss:UpdateIndex", "aoss:DeleteIndex"]}],
-          "Principal": ["${ServiceRoleArn}"]}]'
+          "Principal": ["${ServiceRoleArn}", "${IndexRoleArn}"]}]'
         - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
           ServiceRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${KnowledgeBaseServiceRole}"
+          IndexRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${OpenSearchLambdaExecutionRole}"
 
   OpenSearchLambdaExecutionRole:
     Type: AWS::IAM::Role
@@ -857,9 +864,6 @@ Resources:
             - aoss:BatchGetCollection
             - aoss:CreateSecurityPolicy
             - aoss:CreateAccessPolicy
-            - aoss:UpdateAccessPolicy
-            - aoss:ListCollections
-            - aoss:GetAccessPolicy
             - aoss:ListCollections
             - aoss:CreateCollection
             Resource: '*'                      # no resource specification applicable

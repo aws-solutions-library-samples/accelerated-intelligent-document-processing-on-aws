@@ -1269,7 +1269,6 @@ PINNED_IGNORE_CHANGES = {
         "encryption_configuration[0].job_bookmarks_encryption",
     ),
     "AWS::IAM::ManagedPolicy": ("description",),
-    "AWS::OpenSearchServerless::AccessPolicy": ("description",),
 }
 
 
