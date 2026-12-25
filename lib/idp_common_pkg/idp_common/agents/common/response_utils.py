@@ -60,6 +60,15 @@ RESPONSE_TYPES = ("text", "table", "plotData")
 # set from the agents' code.
 RESULT_FORMAT_AGENT_IDS = frozenset({"Analytics-Agent"})
 
+# The key of the event the orchestrator's sub-agent tool yields when one of
+# those agents returned a valid result object. Agent Chat's processor records
+# it as ``resultFormat`` on the turn's final message and stored reply, and the
+# chat client searches a reply for a result object only when that is true
+# (``src/ui/src/hooks/use-agent-chat.ts``): the final reply is the
+# orchestrator's, so the client has no other way to tell an Analytics table
+# from a Code Intelligence answer quoting the format's example table.
+RESULT_FORMAT_EVENT = "result_format_result"
+
 # A bound on the scan in ``find_agent_response_json``: how many ``{`` positions
 # that do not start a JSON value it tries before giving up. Prose rarely holds
 # more than a handful, and a reply is bounded by the model's output limit, so

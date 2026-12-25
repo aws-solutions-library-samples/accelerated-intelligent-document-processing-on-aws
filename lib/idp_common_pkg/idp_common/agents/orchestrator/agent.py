@@ -174,6 +174,7 @@ def create_orchestrator_agent(
 
                                     from ..common.response_utils import (
                                         RESULT_FORMAT_AGENT_IDS,
+                                        RESULT_FORMAT_EVENT,
                                         extract_json_from_markdown,
                                         find_agent_response_json,
                                     )
@@ -211,6 +212,19 @@ def create_orchestrator_agent(
                                             cleaned_response = extracted
                                         except json.JSONDecodeError:
                                             parsed = None
+
+                                    if found is not None:
+                                        # Tells Agent Chat that this turn holds a
+                                        # result from an agent told the result
+                                        # format. Only then does the chat search
+                                        # the final reply for a result object,
+                                        # so a format example another agent's
+                                        # prose quotes stays text. Not streamed.
+                                        yield {
+                                            RESULT_FORMAT_EVENT: True,
+                                            "agent_id": aid,
+                                            "responseType": found.get("responseType"),
+                                        }
 
                                     # Check if this is structured data (table/plot)
                                     try:

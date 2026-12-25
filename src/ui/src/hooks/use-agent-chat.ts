@@ -428,7 +428,16 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
   // Find the result object (text, table or chart) in a reply, the way the server does:
   // the last JSON object anywhere in the reply that has the fields of its type, with a
   // brace inside a string value read as part of the string (see utils/agent-response-json).
-  const parseResponseData = (content: string): { responseType: string; data: unknown; textContent: string } | null => {
+  // The server searches only a reply from an agent told to reply in the result format, and
+  // the final reply is the orchestrator's, so the server says on it whether such an agent
+  // returned a result in this turn (`resultFormat`). When it says not, the reply is text: a
+  // Code Intelligence answer quoting the format's example table is not shown as that table.
+  // A reply stored before the server recorded it (`resultFormat` absent) is searched.
+  const parseResponseData = (
+    content: string,
+    resultFormat: boolean | null | undefined,
+  ): { responseType: string; data: unknown; textContent: string } | null => {
+    if (resultFormat === false) return null;
     const found = findAgentResponseJson(content);
     if (!found) return null;
 
@@ -537,7 +546,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         const bedrockErrorInfo = parseBedrockerrorInfo(newMessage.content);
 
         // Parse the final message content for responseType (tables, charts, etc.)
-        const parsedData = parseResponseData(newMessage.content);
+        const parsedData = parseResponseData(newMessage.content, newMessage.resultFormat);
 
         // Create the final message
         const finalMessage: ChatMessage = {
@@ -1035,6 +1044,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
               isProcessing: false,
               sessionId: replySessionId,
               timestamp: reply.timestamp,
+              resultFormat: reply.resultFormat,
               id: `assistant-${reply.timestamp}`,
             } as unknown as ChatMessage);
           } else {
@@ -1144,7 +1154,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
 
         // For assistant messages, parse content to extract structured data (charts, tables, etc.)
         if (msg.role === 'assistant' && msg.content) {
-          const parsedData = parseResponseData(msg.content);
+          const parsedData = parseResponseData(msg.content, msg.resultFormat);
 
           if (parsedData) {
             // If we found structured data, add it to the message

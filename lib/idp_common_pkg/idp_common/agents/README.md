@@ -911,10 +911,17 @@ object-selection rule: `src/ui/src/utils/agent-response-json.ts` is a TypeScript
 copy of `find_agent_response_json` and `is_valid_agent_response`. It finds the `}`
 that closes each candidate with string values skipped, so a `{` or `}` inside a
 header, a cell or a chart label is part of that string, parses the candidate with
-`JSON.parse`, and takes the last valid result. It does not copy the
-`RESULT_FORMAT_AGENT_IDS` gate: the final reply reaches the chat with no agent id,
-so every final reply is searched, and a result-format example quoted in a prose
-answer is still taken as the result there. The two are measured against one fixture
+`JSON.parse`, and takes the last valid result. The final reply is the
+orchestrator's and reaches the chat with no agent id, so the server applies the
+`RESULT_FORMAT_AGENT_IDS` gate for it: the orchestrator's sub-agent tool yields
+`RESULT_FORMAT_EVENT` when one of those agents returned a valid result object, and
+`agent_chat_processor` records that as `resultFormat` on the final streamed message
+and on the stored reply, which `getChatMessages` returns for the polling path and a
+reopened session. The chat searches a reply only when `resultFormat` is true, so a
+Code Intelligence answer quoting the format's example table stays text; a reply
+stored before the mark was recorded has no `resultFormat` and is searched, as it
+always was. A turn that calls the Analytics agent and another agent is searched
+whole. The two are measured against one fixture
 table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
 the recorded reply above: the vitest suite beside it checks the copy and
 `scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change

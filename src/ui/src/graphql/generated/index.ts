@@ -983,6 +983,7 @@ export const getChatMessages = /* GraphQL */ `
       isProcessing
       sessionId
       messageType
+      resultFormat
       toolMetadata {
         toolName
         toolUseId
