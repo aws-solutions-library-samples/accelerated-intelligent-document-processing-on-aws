@@ -437,6 +437,18 @@ mode complete correctly on the first try:
    an escalation model with a smaller cap than the primary, whose batch keeps the
    one-row floor.
 
+   The same split is made when a list in the fixed part is longer than the batch
+   the sizer would give it on its own (`split_stats["separated_lists"]` names it).
+   Sent unsliced with every batch, such a list escapes the per-call row ceiling
+   (`bedrock.sizing.model_list_batch_ceiling`), and Amazon Nova Lite past that
+   ceiling loops to its output budget instead of ending the list. On a 51-page
+   settlement with a 192-row and a 99-row list, every call, one-row slices
+   included, ran to the budget (about 9,700 tokens and 65 seconds), so the splitter
+   bisected every batch to single rows and reported an 83-character row as too
+   large for the model. In its own scope the list is batched like any other. A
+   list no longer than its own batch still rides every batch, because a call of
+   its own would repeat the page images.
+
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
    1-column list, 13 for 3 columns and 5 for 8 (Nova Lite: 12, 12 and 5, because

@@ -1700,7 +1700,11 @@ other list. When those fields alone would leave no room for even one row under
 the confidence model's output cap, no batch size can fit, because each batch would
 carry them and truncate. The section is then scored in separate scopes instead:
 the other fields in groups that each fit the cap, then the list on its own, in
-batches. Every field and every row is still scored once. The processing report
+batches. The same happens when another list is longer than one confidence call
+would carry on its own: sent unbatched with every batch, it would get no row
+limit, and Amazon Nova Lite can repeat rows past the end of a long list until its
+output limit, so it is scored in batches of its own instead. Every field and every
+row is still scored once. The processing report
 shows the number of scopes when it shows the batch-splitting block, and the
 section's `split_stats` records it as `separate_scopes`.
 
