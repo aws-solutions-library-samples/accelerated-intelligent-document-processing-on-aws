@@ -12,7 +12,10 @@ from botocore.exceptions import ClientError
 
 from idp_common import document_scope
 from idp_common.cognito_groups import groups_from_claim
-from idp_common.reporting.document_objects import delete_document_objects
+from idp_common.reporting.document_objects import (
+    delete_document_objects,
+    reporting_s3_client,
+)
 
 # Configure logging
 logger = logging.getLogger()
@@ -21,6 +24,8 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 dynamodb = boto3.resource('dynamodb')
 lambda_client = boto3.client('lambda')
 s3 = boto3.client('s3')
+# Adaptive retries for listing the reporting bucket, which can be large.
+reporting_s3 = reporting_s3_client()
 
 # Per-container cache of callers' configuration scopes (see config_scope).
 _user_scope_cache: dict = {}
@@ -60,7 +65,7 @@ def _delete_reporting_rows(reporting_bucket, item, document_keys):
     since = created - _REPORTING_WINDOW_MARGIN if created else None
     until = min(completed + _REPORTING_WINDOW_MARGIN, today) if completed else None
     result = delete_document_objects(
-        s3, reporting_bucket, document_keys, since=since, until=until
+        reporting_s3, reporting_bucket, document_keys, since=since, until=until
     )
     logger.info(
         "Deleted %d reporting objects of test run %s (%d left unverified)",

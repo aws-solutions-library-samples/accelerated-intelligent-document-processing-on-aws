@@ -70,6 +70,26 @@ _DATE_FOLDER = re.compile(r"^date=(\d{4}-\d{2}-\d{2})$")
 _ESCAPE = re.compile(r"~([0-9A-F]{2})")
 _DELETE_BATCH = 1000
 
+#: Concurrent S3 requests. Pass a client with adaptive retries
+#: (:func:`reporting_s3_client`): a listing of a large bucket otherwise meets
+#: S3's request-rate limit.
+DEFAULT_WORKERS = 8
+
+
+def reporting_s3_client(region: Optional[str] = None) -> Any:
+    """An S3 client with the adaptive retry mode this module's listings need."""
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "s3",
+        region_name=region,
+        config=Config(
+            retries={"max_attempts": 10, "mode": "adaptive"},
+            max_pool_connections=DEFAULT_WORKERS * 2,
+        ),
+    )
+
 
 @dataclass
 class CleanupResult:
@@ -218,7 +238,7 @@ def list_reporting_objects(
     *,
     since: Optional[_dt.date] = None,
     until: Optional[_dt.date] = None,
-    workers: int = 16,
+    workers: int = DEFAULT_WORKERS,
 ) -> List[str]:
     """Every Parquet object key in the reporting bucket, within the date window.
 
@@ -290,7 +310,7 @@ def delete_document_objects(
     since: Optional[_dt.date] = None,
     until: Optional[_dt.date] = None,
     dry_run: bool = False,
-    workers: int = 16,
+    workers: int = DEFAULT_WORKERS,
 ) -> CleanupResult:
     """Delete the reporting objects holding the rows of ``document_ids``.
 
@@ -350,7 +370,23 @@ def run_id_of_document(document_id: Optional[str]) -> Optional[str]:
     return first
 
 
-_LEGACY_RUN_PREFIX = re.compile(r"^(.+?-[0-9]{8}-[0-9]{6})_")
+def legacy_name_run_ids(key: str) -> List[str]:
+    """The run ids an earlier release's file name could begin with.
+
+    That name wrote the document id's ``/`` as ``_``, so a run's document
+    ``<run>/<file>`` begins ``<run>_``. Every prefix of the file name that ends
+    before a ``_`` and has the run-id shape is a candidate; which one, if any, is
+    the document's folder only its rows can say.
+    """
+    name = key.rsplit("/", 1)[-1]
+    if not name.endswith(PARQUET_SUFFIX):
+        return []
+    stem = name[: -len(PARQUET_SUFFIX)]
+    return [
+        stem[:index]
+        for index, char in enumerate(stem)
+        if char == "_" and re.match(TEST_RUN_ID_FOLDER_PATTERN, stem[:index])
+    ]
 
 
 def delete_deleted_runs_objects(
@@ -361,7 +397,7 @@ def delete_deleted_runs_objects(
     since: Optional[_dt.date] = None,
     until: Optional[_dt.date] = None,
     dry_run: bool = True,
-    workers: int = 16,
+    workers: int = DEFAULT_WORKERS,
 ) -> CleanupResult:
     """Delete the reporting objects of Test Studio runs that no longer exist.
 
@@ -394,8 +430,11 @@ def delete_deleted_runs_objects(
             if run_id and gone(run_id):
                 chosen.append(key)
             continue
-        name = key.rsplit("/", 1)[-1]
-        if (part and part.startswith("~h")) or _LEGACY_RUN_PREFIX.match(name):
+        if part and part.startswith("~h"):
+            to_read.append(key)
+        elif any(gone(run_id) for run_id in legacy_name_run_ids(key)):
+            # Read only when a run the name could carry is gone: a name whose
+            # every candidate run still exists cannot be a gone run's document.
             to_read.append(key)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         contents = list(

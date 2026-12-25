@@ -448,6 +448,7 @@ class TestStudioProcessor:
         """
         from idp_common.reporting.document_objects import (
             delete_deleted_runs_objects,
+            reporting_s3_client,
         )
 
         outputs = self.stack_info._get_stack_outputs()
@@ -474,7 +475,7 @@ class TestStudioProcessor:
 
         try:
             result = delete_deleted_runs_objects(
-                boto3.client("s3", region_name=region),
+                reporting_s3_client(region),
                 bucket,
                 run_exists,
                 since=since,
