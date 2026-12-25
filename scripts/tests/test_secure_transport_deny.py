@@ -191,10 +191,10 @@ _SUB_PLACEHOLDER = re.compile(r"\$\{([^}]*)\}")
 class _CfnLoader(_YamlLoaderBase):
     """SafeLoader that tolerates CloudFormation short-form tags.
 
-    Subclasses ``CSafeLoader`` (``SafeLoader`` without libyaml), so the
-    ``python/object`` constructors that make ``yaml.load`` dangerous are never
-    registered, and the multi-constructor
-    below only ever returns plain scalars, lists and dicts.
+    Subclasses ``CSafeLoader``, or ``SafeLoader`` where PyYAML has no libyaml, so
+    the ``python/object`` constructors that make ``yaml.load`` dangerous are never
+    registered, and the multi-constructor below only ever returns plain scalars,
+    lists and dicts.
     """
 
 

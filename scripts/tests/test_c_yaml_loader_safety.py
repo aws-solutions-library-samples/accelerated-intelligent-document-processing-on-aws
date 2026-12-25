@@ -16,13 +16,17 @@ file does instead:
 - ``yaml.CSafeLoader`` builds values with ``SafeConstructor`` and nothing richer;
 - a ``python/object/apply`` payload is refused, or parses to inert data, under
   loaders built this way.
+
+Some loaders still derive from ``yaml.SafeLoader`` directly. The ones that
+``test_cfn_loader_safety.py`` lists stay there while that test asserts
+``issubclass(..., yaml.SafeLoader)``. The loader in ``gate_premises.py`` and the
+two test files that share its shape are left for the change that reworks them.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib.util
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,6 +34,7 @@ from typing import Any
 import pytest
 import yaml
 import yaml.constructor
+from repo_files import tracked_paths
 
 pytestmark = pytest.mark.unit
 
@@ -46,73 +51,91 @@ _SAFE_BASE_EXPR = ast.unparse(
 )
 
 
-def _tracked_sources() -> list[Path]:
-    out = subprocess.run(  # noqa: S603 - fixed git argv
-        ["git", "ls-files", "scripts/*.py"],  # noqa: S607 - git from PATH
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return [REPO / rel for rel in out.split()]
+def _scripts_sources() -> list[Path]:
+    scripts = REPO / "scripts"
+    return [p for p in tracked_paths(REPO, "*.py") if p.is_relative_to(scripts)]
 
 
-def _bindings(scope: ast.AST) -> dict[str, set[str]]:
-    """Names assigned directly in ``scope`` (not in a nested function or class)."""
-    bound: dict[str, set[str]] = {}
+def _direct_children(scope: ast.AST) -> list[ast.AST]:
+    """Nodes in ``scope`` outside any nested function or class body."""
+    found: list[ast.AST] = []
     pending = list(ast.iter_child_nodes(scope))
     while pending:
         node = pending.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
+        found.append(node)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            pending.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _bindings(scope: ast.AST) -> dict[str, set[str]]:
+    """The values assigned to each name directly in ``scope``."""
+    bound: dict[str, set[str]] = {}
+    for node in _direct_children(scope):
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    bound.setdefault(target.id, set()).add(ast.unparse(node.value))
-        pending.extend(ast.iter_child_nodes(node))
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                bound.setdefault(target.id, set()).add(ast.unparse(value))
     return bound
 
 
+def _is_loaderish(text: str) -> bool:
+    return "Loader" in text or "yaml." in text
+
+
 def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
-    """``(line, class name, problem)`` for each loader class with an unsafe base."""
+    """``(line, class name, problem)`` for each loader class with an unsafe base.
+
+    A class is a loader when its name, a base, or the value a base name is bound
+    to mentions a loader. Each of its bases must then be ``yaml.SafeLoader``,
+    ``yaml.CSafeLoader``, another class in the same file, or a name bound only to
+    one of those or to the fallback expression.
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     module_bound = _bindings(tree)
     classes = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    safe_values = _SAFE_BASE_TEXT | {_SAFE_BASE_EXPR}
     problems = []
-    # (scope whose direct bindings a class's base name resolves against, class)
-    scoped: list[tuple[ast.AST, ast.ClassDef]] = []
-    for scope in ast.walk(tree):
-        if isinstance(scope, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
-            pending = list(ast.iter_child_nodes(scope))
-            while pending:
-                node = pending.pop()
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                if isinstance(node, ast.ClassDef):
-                    scoped.append((scope, node))
-                pending.extend(ast.iter_child_nodes(node))
-    for scope, node in scoped:
-        local = _bindings(scope) if not isinstance(scope, ast.Module) else {}
-        for base in node.bases:
-            text = ast.unparse(base)
-            if text in _SAFE_BASE_TEXT or text in classes:
+    scopes = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    for scope in scopes:
+        local = {} if isinstance(scope, ast.Module) else _bindings(scope)
+        for node in _direct_children(scope):
+            if not isinstance(node, ast.ClassDef):
                 continue
-            if isinstance(base, ast.Name):
-                values = local.get(base.id) or module_bound.get(base.id)
-                if values is None or "CSafeLoader" not in "".join(values):
-                    if "Loader" in text:
-                        problems.append((node.lineno, node.name, text))
-                    continue  # a name bound to something that is not a loader
-                if values != {_SAFE_BASE_EXPR}:
-                    problems.append((node.lineno, node.name, f"{text} = {values}"))
-            elif "Loader" in text:
-                problems.append((node.lineno, node.name, text))
+            resolved = []
+            for base in node.bases:
+                text = ast.unparse(base)
+                values = None
+                if isinstance(base, ast.Name):
+                    values = local.get(base.id) or module_bound.get(base.id)
+                resolved.append((text, values))
+            mentions = [node.name] + [t for t, _ in resolved]
+            mentions += [v for _, vs in resolved for v in vs or ()]
+            if not any("Loader" in m for m in mentions):
+                continue
+            for text, values in resolved:
+                if text in _SAFE_BASE_TEXT or (text in classes and values is None):
+                    continue
+                if values is not None and not any(_is_loaderish(v) for v in values):
+                    continue  # bound to something that is not a loader
+                if values is None or not values <= safe_values:
+                    shown = text if values is None else f"{text} = {sorted(values)}"
+                    problems.append((node.lineno, node.name, shown))
     return problems
 
 
 def test_every_loader_under_scripts_has_a_safe_base() -> None:
-    sources = _tracked_sources()
-    assert len(sources) > 100, "git ls-files found almost nothing; discovery broke"
+    sources = _scripts_sources()
+    assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
     found = []
     for path in sources:
         for line, name, problem in _loader_bases(path):
@@ -124,17 +147,32 @@ def test_every_loader_under_scripts_has_a_safe_base() -> None:
 
 
 def test_the_check_reads_an_unsafe_base(tmp_path: Path) -> None:
-    """The source check above must see the two ways a base can become unsafe."""
+    """The source check above must see each way a base can become unsafe."""
     probe = tmp_path / "probe.py"
     probe.write_text(
+        "from typing import Any\n"
         "import yaml\n"
         'Base = getattr(yaml, "CSafeLoader", yaml.Loader)\n'
+        'Annotated: Any = getattr(yaml, "CSafeLoader", yaml.FullLoader)\n'
+        'Fine: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)\n'
         "class A(Base):\n    pass\n"
         "class B(yaml.FullLoader):\n    pass\n"
-        "class C(yaml.SafeLoader):\n    pass\n",
+        "class C(yaml.SafeLoader):\n    pass\n"
+        "class D(Annotated):\n    pass\n"
+        "class E(Fine):\n    pass\n"
+        "class F(C):\n    pass\n"
+        "def make():\n"
+        "    base = yaml.Loader\n"
+        "    class G(base):\n        pass\n"
+        "    return G\n"
+        "def other():\n"
+        '    base = getattr(yaml, "CSafeLoader", yaml.SafeLoader)\n'
+        "    class H(base):\n        pass\n"
+        "    return H\n"
+        "class NotAYamlThing(dict):\n    pass\n",
         encoding="utf-8",
     )
-    assert sorted(name for _, name, _ in _loader_bases(probe)) == ["A", "B"]
+    assert sorted(name for _, name, _ in _loader_bases(probe)) == ["A", "B", "D", "G"]
 
 
 def test_csafeloader_constructs_with_the_safe_constructor_only() -> None:
