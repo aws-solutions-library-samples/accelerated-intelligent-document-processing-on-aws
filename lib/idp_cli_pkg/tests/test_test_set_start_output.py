@@ -6,9 +6,10 @@
 The command starts the run through the SDK (`client.batch.process_test_set`) and
 prints what the SDK reports as it goes. These tests run the command end to end with a
 real `IDPClient` and `BatchOperation`, a fake Lambda and CloudFormation client, and a
-`moto` test set bucket, and compare the whole output with the lines the command has
-always printed, so a change to either layer that alters what a user sees fails here.
-The expected text was recorded from the command before it called the SDK for this.
+`moto` test set bucket, and compare the command's whole output, verbatim, so a
+change to either layer that alters what a user sees fails here. The text was first
+recorded from the command before it called the SDK for this; the closing
+`test-result` hint was added with #3128.
 """
 
 import io
@@ -30,6 +31,13 @@ RUNNER = "IDP-APIRESOLVERSTACK-1A2B-TestRunnerFunction-xyz"
 NESTED = (
     "arn:aws:cloudformation:us-east-1:123456789012:stack/"
     "IDP-APIRESOLVERSTACK-1A2B/11111111-2222-3333-4444-555555555555"
+)
+# How to read the run's scores, printed after it starts: `status` does not show
+# them, and `test-result` takes the run's id as `--test-run-id`.
+TEST_RESULT_HINT = (
+    "To get the test run's results once it is evaluated:\n"
+    f"  idp-cli test-result --stack-name {STACK} --test-run-id run-1 --wait\n"
+    "\n"
 )
 RESOURCES = {
     "InputBucket": "idp-input",
@@ -111,7 +119,7 @@ def run_command(args, *, functions=(RESOLVER, RUNNER), files=3, **lambda_kwargs)
 
 
 @pytest.mark.unit
-def test_a_test_run_start_prints_what_it_always_printed():
+def test_a_test_run_start_prints_its_whole_output():
     result, fake = run_command(["--number-of-files", "2", "--context", "nightly"])
     assert result.exit_code == 0, result.output
     assert result.output == (
@@ -123,7 +131,7 @@ def test_a_test_run_start_prints_what_it_always_printed():
         "\n"
         "Batch ID: run-1\n"
         "Documents queued: 2\n"
-        "\n"
+        "\n" + TEST_RESULT_HINT
     )
     assert fake.payloads[1] == (
         RUNNER,
@@ -146,7 +154,7 @@ def test_a_missing_resolver_is_a_warning_and_the_run_still_starts():
         "\n"
         "Batch ID: run-1\n"
         "Documents queued: 2\n"
-        "\n"
+        "\n" + TEST_RESULT_HINT
     )
 
 

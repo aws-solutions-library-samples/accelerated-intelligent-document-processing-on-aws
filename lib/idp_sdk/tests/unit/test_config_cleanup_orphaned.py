@@ -396,13 +396,13 @@ class TestTheProfileMustExist:
             {"versionName": existing_profile, "isActive": active}
         ]
 
-        # `*_args, **_kwargs` on purpose: the SDK guard calls
-        # `get_configuration("Config", version=...)` positionally and the service
-        # calls `get_configuration(config_type="Config", version=...)` by keyword, and
-        # both reads go through this one double. A signature that fitted only one of
-        # them would make the other raise, which the service converts into
-        # `success: False` -- a *refusal-shaped* answer that would let the assertions
-        # below pass for the wrong reason.
+        # `*_args, **_kwargs` on purpose: the SDK guard (through
+        # `missing_profile_refusal`) and the service both call `get_configuration`
+        # by keyword today, and both reads go through this one double. A signature
+        # that fitted only one calling convention would make a future positional
+        # call raise, which the service converts into `success: False` -- a
+        # *refusal-shaped* answer that would let the assertions below pass for the
+        # wrong reason.
         def _get_configuration(*_args, version=None, **_kwargs):
             return config_item if version == existing_profile else None
 
@@ -638,3 +638,75 @@ class TestFailedCleanupArnsToleratesTheShapesItCanBeGiven:
 
     def test_a_cleanup_with_no_details_key_at_all_reports_no_arns(self):
         assert _failed_cleanup_arns({"failed_count": 0}) == []
+
+
+@pytest.mark.unit
+class TestASyncOfAProfileThatDoesNotExist:
+    """The sync directions are refused for the same inputs, before the project is
+    resolved: `linked_project_for_sync` and `get_or_create_project_for_version`
+    created a blueprint project for the mistyped name, and `bda_to_idp` in replace
+    mode then wrote a class list into `Config#<name>`, a profile nobody had."""
+
+    def _run(self, ops, direction, *, exists, asked_for="lendnig", active=True):
+        service = MagicMock()
+        service.create_blueprints_from_custom_configuration.return_value = []
+        service.orphaned_blueprint_arns = []
+        manager = MagicMock()
+        manager.get_bda_project_arn.return_value = None
+        manager.list_config_versions.return_value = [
+            {"versionName": "lending", "isActive": active}
+        ]
+        manager.get_configuration.side_effect = lambda *_a, version=None, **_k: (
+            MagicMock(classes=[]) if exists and version else None
+        )
+        linked = MagicMock(return_value=(None, "bda"))
+        with (
+            patch.multiple(
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
+            ),
+            patch("idp_common.blueprints.backend.linked_project_for_sync", linked),
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=manager,
+            ),
+        ):
+            result = ops.sync_bda(
+                direction=direction, mode="replace", config_version=asked_for
+            )
+        return result, service, linked
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_a_mistyped_profile_is_refused_before_anything_is_created(
+        self, ops, direction
+    ):
+        result, service, linked = self._run(ops, direction, exists=False)
+
+        assert result.success is False
+        assert "'lendnig' does not exist" in (result.error or "")
+        assert "config-list" in (result.error or "")
+        # Not reported as a cleanup.
+        assert result.cleanup_deleted_count is None
+        linked.assert_not_called()
+        service.get_or_create_project_for_version.assert_not_called()
+        service.create_blueprints_from_custom_configuration.assert_not_called()
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_no_profile_named_and_none_active_is_refused(self, ops, direction):
+        result, service, linked = self._run(
+            ops, direction, exists=True, asked_for=None, active=False
+        )
+
+        assert result.success is False
+        assert "needs a configuration profile" in (result.error or "")
+        linked.assert_not_called()
+        service.get_or_create_project_for_version.assert_not_called()
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_a_profile_that_exists_is_synced(self, ops, direction):
+        """Control: the refusal is the absence of the profile, not the direction."""
+        result, service, linked = self._run(ops, direction, exists=True)
+
+        linked.assert_called_once()
+        service.create_blueprints_from_custom_configuration.assert_called_once()
+        assert "does not exist" not in (result.error or "")
