@@ -1211,6 +1211,10 @@
     "message": "Sélectionner les colonnes visibles",
     "sourceHash": "61032e031c801b9e"
   },
+  "common.configProfileOptions.active": {
+    "message": "{name} (actif)",
+    "sourceHash": "dd14e6f577f74bb6"
+  },
   "common.configRevisionSelector.current": {
     "message": "Actuel",
     "sourceHash": "e0d1b68224bf0b31"
@@ -6503,9 +6507,13 @@
     "message": "Ajouter : {label}",
     "sourceHash": "7bdd3411d3561a97"
   },
-  "configuration.builder.adminOnlySettings": {
-    "message": "Seuls les administrateurs peuvent modifier les paramètres des files d’attente de révision.",
-    "sourceHash": "c593119be1bd6a59"
+  "configuration.builder.adminOnlyField": {
+    "message": "Seuls les administrateurs peuvent modifier ce paramètre, car il désigne ce que le pipeline exécute.",
+    "sourceHash": "fde95c713d8f52c4"
+  },
+  "configuration.builder.adminOnlySection": {
+    "message": "Seuls les administrateurs peuvent modifier ces paramètres, car ils déterminent ce que le pipeline exécute et comment les documents sont vérifiés et révisés.",
+    "sourceHash": "3584eba4b22241e4"
   },
   "configuration.builder.blueprintModeOff": {
     "message": "La désactivation du mode Plans rétablit le pipeline OCR / classification / extraction et masque les paramètres du mode Plans. Enregistrez pour conserver cette modification.",
@@ -12179,6 +12187,22 @@
     "message": "Ces pages semblent contenir {count} enregistrements distincts, mais seul le premier a été extrait — le reste n’est pas dans le résultat.",
     "sourceHash": "3120f0ee6ebb6acd"
   },
+  "documents.sections.multiInstance.suspectedBodySome": {
+    "message": "Seuls {extracted} des {count} enregistrements {className} séparés que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "d1a06de4caab2c65"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeast": {
+    "message": "Seuls {extracted} sur au moins {count} enregistrements {className} séparés que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "19e44778845040e1"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeAtLeastNoClass": {
+    "message": "Seuls {extracted} sur au moins {count} enregistrements distincts que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "adc1dfb2bcba2dfa"
+  },
+  "documents.sections.multiInstance.suspectedBodySomeNoClass": {
+    "message": "Seuls {extracted} des {count} enregistrements distincts que ces pages semblent contenir ont été extraits — le reste n’est pas dans le résultat.",
+    "sourceHash": "ca16fda603ee3718"
+  },
   "documents.sections.multiInstance.suspectedHeader": {
     "message": "Il se peut que des enregistrements manquent dans cette section",
     "sourceHash": "dfe64ffb147080fc"
@@ -14966,6 +14990,14 @@
   "featurePage.terraform.unavailableNoModule": {
     "message": "{featureId} n’est pas encore disponible pour les déploiements Terraform : sa version actuelle lit les exportations CloudFormation de l’hôte et ne publie aucun module Terraform (son entrée de catalogue ne mentionne pas ssm dans hostValueSources). Elle pourra être installée sur cet hôte lorsqu’une de ses versions lira les valeurs de l’hôte dans Parameter Store.",
     "sourceHash": "0ee51b2a08ee49a9"
+  },
+  "featurePage.terraform.unavailableNoPointer": {
+    "message": "{featureId} n’est pas encore offert pour les déploiements Terraform : sa version actuelle ne publie aucun module Terraform (S3 a répondu que {location} n’existe pas). Il pourra être installé ici lorsqu’une de ses versions sera publiée avec idp-feature-cli publish --terraform.",
+    "sourceHash": "7508474eb3c524a1"
+  },
+  "featurePage.terraform.unavailableNoPointerUnlistable": {
+    "message": "{featureId} n’est pas encore offert pour les déploiements Terraform : sa version actuelle ne publie aucun module Terraform (S3 a répondu que {location} n’existe pas ou ne peut pas être lu, ce qu’il répond pour un objet manquant dans un compartiment dont le lecteur ne peut pas lister le contenu). Il pourra être installé ici lorsqu’une de ses versions sera publiée avec idp-feature-cli publish --terraform.",
+    "sourceHash": "b1d6657665f4cf58"
   },
   "featurePage.terraform.uninstall": {
     "message": "Désinstaller",
@@ -21887,6 +21919,150 @@
     "message": "Inconnu",
     "sourceHash": "b764cdc0eab71374"
   },
+  "testStudio.comparison.accuracy.additionalMetrics": {
+    "message": "Mesures supplémentaires",
+    "sourceHash": "59aec41109e16d26"
+  },
+  "testStudio.comparison.accuracy.empty": {
+    "message": "Aucune donnée d’exactitude ou de fractionnement disponible",
+    "sourceHash": "0d55f66c1c3bd85a"
+  },
+  "testStudio.comparison.accuracy.header": {
+    "message": "Comparaison de l’exactitude moyenne et des mesures de fractionnement",
+    "sourceHash": "f911b2d79026c010"
+  },
+  "testStudio.comparison.column.context": {
+    "message": "Contexte",
+    "sourceHash": "a6e600a10fede40f"
+  },
+  "testStudio.comparison.column.metric": {
+    "message": "Métrique",
+    "sourceHash": "2d275a74912cca2e"
+  },
+  "testStudio.comparison.column.serviceApi": {
+    "message": "Service/API",
+    "sourceHash": "cfa0ae3065e240b5"
+  },
+  "testStudio.comparison.column.unit": {
+    "message": "Unité",
+    "sourceHash": "4e545960f1bffc13"
+  },
+  "testStudio.comparison.comparator.column.attribute": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "testStudio.comparison.comparator.description": {
+    "message": "Attributs dont le comparateur, le seuil ou la provenance appliqués diffèrent d’une exécution de test à l’autre. Source : « configured » signifie que la valeur x-aws-idp-evaluation-method de l’opérateur l’a emporté; « auto-inferred » signifie que Stickler a choisi d’après le type du champ et un jeton de son nom.",
+    "sourceHash": "06dbc558b1a1f029"
+  },
+  "testStudio.comparison.comparator.header": {
+    "message": "Changements de comparateur",
+    "sourceHash": "6006e910cacfcfe7"
+  },
+  "testStudio.comparison.config.column.setting": {
+    "message": "Configuration",
+    "sourceHash": "87e89abb4c1c551f"
+  },
+  "testStudio.comparison.config.empty": {
+    "message": "Aucune différence de configuration trouvée : toutes les exécutions de test utilisent des configurations identiques",
+    "sourceHash": "f21eff29fd1deb6c"
+  },
+  "testStudio.comparison.config.header": {
+    "message": "Comparaison des configurations",
+    "sourceHash": "8ea7683b6936b8d8"
+  },
+  "testStudio.comparison.cost.empty": {
+    "message": "Aucune ventilation des coûts disponible",
+    "sourceHash": "8f73586409f224f2"
+  },
+  "testStudio.comparison.cost.header": {
+    "message": "Comparaison de la ventilation des coûts",
+    "sourceHash": "5a09b55b6f9124bd"
+  },
+  "testStudio.comparison.cost.subtotal": {
+    "message": "Sous-total {context}",
+    "sourceHash": "eb7967a87dbd6132"
+  },
+  "testStudio.comparison.cost.total": {
+    "message": "Total",
+    "sourceHash": "c9b3c38247f744e1"
+  },
+  "testStudio.comparison.coverageValue": {
+    "message": "{percent} ({withConfidence}/{total})",
+    "sourceHash": "0c8033f17dab36c4"
+  },
+  "testStudio.comparison.download": {
+    "message": "Télécharger la comparaison",
+    "sourceHash": "56e8648d274d6b65"
+  },
+  "testStudio.comparison.durationMinutes": {
+    "message": "{minutes} min {seconds} s",
+    "sourceHash": "c4521614d0a2513f"
+  },
+  "testStudio.comparison.durationSeconds": {
+    "message": "{seconds} s",
+    "sourceHash": "5307d20dc7c46cc7"
+  },
+  "testStudio.comparison.ecarbValue": {
+    "message": "{percent} ({gain}x)",
+    "sourceHash": "4aa80ca875fa8c53"
+  },
+  "testStudio.comparison.error": {
+    "message": "Erreur : {error}",
+    "sourceHash": "51ac2e272de0cdc5"
+  },
+  "testStudio.comparison.errorFallback": {
+    "message": "Erreur lors de la comparaison des exécutions de test",
+    "sourceHash": "d935f12ca1989717"
+  },
+  "testStudio.comparison.fieldMetrics.column.fieldName": {
+    "message": "Nom du champ",
+    "sourceHash": "9ceaf5baed4d47e0"
+  },
+  "testStudio.comparison.fieldMetrics.description": {
+    "message": "Valeurs affichées : exactitude / précision / rappel. Couleurs selon l’exactitude.",
+    "sourceHash": "74c0686a11d83806"
+  },
+  "testStudio.comparison.fieldMetrics.descriptionWithConfidence": {
+    "message": "Valeurs affichées : exactitude / précision / rappel / AUROC / ECE / Brier / ECARB@30. Couleurs selon l’exactitude.",
+    "sourceHash": "e414a11cb29252dd"
+  },
+  "testStudio.comparison.fieldMetrics.header": {
+    "message": "Comparaison des mesures au niveau des champs",
+    "sourceHash": "e01fc0bcb5d0bd8a"
+  },
+  "testStudio.comparison.fieldMetrics.viewDetails": {
+    "message": "{count, plural, one {Afficher les détails (# champ)} other {Afficher les détails (# champs)}}",
+    "sourceHash": "f94005870b418ac2"
+  },
+  "testStudio.comparison.loading": {
+    "message": "Chargement de la comparaison…",
+    "sourceHash": "58742d9f20d7710f"
+  },
+  "testStudio.comparison.lowest.empty": {
+    "message": "Aucun document ayant un score global pondéré trouvé",
+    "sourceHash": "1327ecda59a19699"
+  },
+  "testStudio.comparison.lowest.header": {
+    "message": "Documents ayant les scores globaux pondérés les plus faibles, par exécution de test",
+    "sourceHash": "91407f20a6b70033"
+  },
+  "testStudio.comparison.lowest.score": {
+    "message": "Score : {score}",
+    "sourceHash": "fa6f0c7848a161de"
+  },
+  "testStudio.comparison.lowest.selectCount": {
+    "message": "Sélectionnez un nombre",
+    "sourceHash": "a955bbd79d680561"
+  },
+  "testStudio.comparison.noData": {
+    "message": "Aucune donnée de comparaison disponible",
+    "sourceHash": "d0bd5ada9b5e356c"
+  },
+  "testStudio.comparison.notAvailable": {
+    "message": "S. O.",
+    "sourceHash": "e2f79e5b60330bba"
+  },
   "testStudio.comparison.omittedDetail.header": {
     "message": "Certaines mesures détaillées ne figurent pas dans cette comparaison",
     "sourceHash": "7c2d5f9b7158c6fd"
@@ -21902,6 +22078,142 @@
   "testStudio.comparison.omittedDetail.notOnResultsPage": {
     "message": "<link>{run}</link> : {count, plural, one {l’élément suivant est trop volumineux pour être enregistré avec l’exécution ou renvoyé avec ses résultats, donc sa page de résultats ne l’affiche pas non plus : {parts}.} other {les éléments suivants sont trop volumineux pour être enregistrés avec l’exécution ou renvoyés avec ses résultats, donc sa page de résultats ne les affiche pas non plus : {parts}.}}",
     "sourceHash": "f47e95d8dba786c2"
+  },
+  "testStudio.comparison.performance.empty": {
+    "message": "Aucune exécution de test terminée disponible",
+    "sourceHash": "c8aecc8f4eefc756"
+  },
+  "testStudio.comparison.performance.header": {
+    "message": "Mesures de performance",
+    "sourceHash": "f34186f67a38a598"
+  },
+  "testStudio.comparison.performance.incompleteRuns": {
+    "message": "Certaines exécutions de test ne sont pas terminées. Seuls les résultats des exécutions de test terminées sont affichés.",
+    "sourceHash": "69b94ffb0ddc64d9"
+  },
+  "testStudio.comparison.preferences.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "testStudio.comparison.preferences.confirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "testStudio.comparison.preferences.title": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "testStudio.comparison.preferences.wrapLines": {
+    "message": "Renvoyer à la ligne",
+    "sourceHash": "6727132ac799a256"
+  },
+  "testStudio.comparison.preferences.wrapLinesDescription": {
+    "message": "Cochez pour voir tout le texte, avec retour à la ligne",
+    "sourceHash": "bb5b13c03c046b9a"
+  },
+  "testStudio.comparison.row.auroc": {
+    "message": "<group>Confiance :</group> AUROC",
+    "sourceHash": "386216386a773d8a"
+  },
+  "testStudio.comparison.row.averageAccuracy": {
+    "message": "Exactitude moyenne",
+    "sourceHash": "b819131755bad1f5"
+  },
+  "testStudio.comparison.row.averageConfidence": {
+    "message": "Confiance moyenne",
+    "sourceHash": "4b22a2609108eca2"
+  },
+  "testStudio.comparison.row.averageWeightedScore": {
+    "message": "Score global pondéré moyen",
+    "sourceHash": "99fa1c3c43f08e36"
+  },
+  "testStudio.comparison.row.avgCostPerPage": {
+    "message": "Coût moyen par page",
+    "sourceHash": "0195c5a405381b4a"
+  },
+  "testStudio.comparison.row.brier": {
+    "message": "<group>Confiance :</group> Score de Brier",
+    "sourceHash": "ee1f3863f55148cb"
+  },
+  "testStudio.comparison.row.classificationMetric": {
+    "message": "<group>Classification :</group> {name}",
+    "sourceHash": "8dd0ce28fc52e404"
+  },
+  "testStudio.comparison.row.configProfile": {
+    "message": "Profil de config.",
+    "sourceHash": "859267e4ed792732"
+  },
+  "testStudio.comparison.row.context": {
+    "message": "Contexte",
+    "sourceHash": "a6e600a10fede40f"
+  },
+  "testStudio.comparison.row.coverageRatio": {
+    "message": "<group>Confiance :</group> Taux de couverture",
+    "sourceHash": "5c7234338d515bc6"
+  },
+  "testStudio.comparison.row.duration": {
+    "message": "Durée",
+    "sourceHash": "4fc52a3c4c558b51"
+  },
+  "testStudio.comparison.row.ecarb30": {
+    "message": "<group>Confiance :</group> ECARB@30",
+    "sourceHash": "5f9b5b4d45b9c978"
+  },
+  "testStudio.comparison.row.ece": {
+    "message": "<group>Confiance :</group> ECE",
+    "sourceHash": "82ebbd7500817ec6"
+  },
+  "testStudio.comparison.row.extractionMetric": {
+    "message": "<group>Extraction :</group> {name}",
+    "sourceHash": "f2254bace7314615"
+  },
+  "testStudio.comparison.row.filesCompleted": {
+    "message": "Fichiers terminés",
+    "sourceHash": "d8dbc441b8d9ac79"
+  },
+  "testStudio.comparison.row.filesFailed": {
+    "message": "Fichiers en échec",
+    "sourceHash": "287265757e8e066f"
+  },
+  "testStudio.comparison.row.filesProcessed": {
+    "message": "Fichiers traités",
+    "sourceHash": "d2d6bd0fd33d7270"
+  },
+  "testStudio.comparison.row.pageLevelAccuracy": {
+    "message": "<group>Classification :</group> Exactitude au niveau de la page",
+    "sourceHash": "44d6cd8ff798ec19"
+  },
+  "testStudio.comparison.row.splitAccuracyWithOrder": {
+    "message": "<group>Classification :</group> Exactitude du fractionnement avec ordre",
+    "sourceHash": "48389801cc4698a2"
+  },
+  "testStudio.comparison.row.testSet": {
+    "message": "Jeu de tests",
+    "sourceHash": "8eda4a14a91a927d"
+  },
+  "testStudio.comparison.row.totalCost": {
+    "message": "Coût total",
+    "sourceHash": "dfa5cc738da25bec"
+  },
+  "testStudio.comparison.row.weightedOverallScore": {
+    "message": "<group>Extraction :</group> Score global pondéré",
+    "sourceHash": "242b2e4b21b82b7b"
+  },
+  "testStudio.comparison.title": {
+    "message": "Comparer les exécutions de test",
+    "sourceHash": "1dc83d76983ae7b4"
+  },
+  "testStudio.comparison.titleWithCount": {
+    "message": "Comparer les exécutions de test ({count, number})",
+    "sourceHash": "fcd27a9abdb46ef8"
+  },
+  "testStudio.comparison.usage.empty": {
+    "message": "Aucune ventilation de l’utilisation disponible",
+    "sourceHash": "b432263d9200d5c4"
+  },
+  "testStudio.comparison.usage.header": {
+    "message": "Comparaison de la ventilation de l’utilisation",
+    "sourceHash": "2187e81fac270e46"
   },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
@@ -22134,6 +22446,130 @@
   "testStudio.layout.title": {
     "message": "Studio de test",
     "sourceHash": "7c2597048e6154c8"
+  },
+  "testStudio.metricInfo.accuracy": {
+    "message": "Exactitude : rapport entre les prédictions correctes et le total des prédictions : (TP+TN)/(TP+TN+FP+FN)",
+    "sourceHash": "1bb8f8d4e73de1c4"
+  },
+  "testStudio.metricInfo.ariaLabel": {
+    "message": "Renseignements sur la métrique {metric}",
+    "sourceHash": "0b835debf7f8b0a1"
+  },
+  "testStudio.metricInfo.auroc": {
+    "message": "Aire sous la courbe ROC : capacité de la confiance à distinguer le correct de l’incorrect (1,0 = parfait, 0,5 = aléatoire)",
+    "sourceHash": "054360b410cb942d"
+  },
+  "testStudio.metricInfo.aurocIncludingEmpty": {
+    "message": "AUROC sur tous les champs notés, y compris ceux pour lesquels l’extracteur n’a rien retourné. L’AUROC ci-dessus exclut les prédictions vides; un grand écart signifie donc que l’évaluateur de confiance classe mal les champs manqués",
+    "sourceHash": "dead6c08f7636c1f"
+  },
+  "testStudio.metricInfo.avgAccuracy": {
+    "message": "Exactitude moyenne : exactitude moyenne de tous les documents de l’exécution de test",
+    "sourceHash": "be56606d362cad9f"
+  },
+  "testStudio.metricInfo.avgConfidence": {
+    "message": "Confiance moyenne : score de confiance moyen de toutes les prédictions. Une valeur élevée indique un modèle plus sûr de lui",
+    "sourceHash": "5b3aea6d1014ae31"
+  },
+  "testStudio.metricInfo.avgWeightedScore": {
+    "message": "Score global pondéré moyen : moyenne des scores pondérés de tous les documents, le score de chaque document étant pondéré selon l’importance des champs",
+    "sourceHash": "4a11dadd49afea36"
+  },
+  "testStudio.metricInfo.brier": {
+    "message": "Score de Brier : erreur quadratique moyenne entre la confiance et l’exactitude (0,0 = parfait)",
+    "sourceHash": "a1575a6550ddf47f"
+  },
+  "testStudio.metricInfo.correctlyClassifiedPages": {
+    "message": "Pages classées correctement : nombre de pages classées dans le bon type de document",
+    "sourceHash": "47769f0f862c22d6"
+  },
+  "testStudio.metricInfo.correctlySplitWithOrder": {
+    "message": "Fractionnements corrects avec ordre : nombre de fractionnements de documents qui correspondent aux fractionnements attendus, dans le bon ordre",
+    "sourceHash": "aab0057896907c10"
+  },
+  "testStudio.metricInfo.correctlySplitWithoutOrder": {
+    "message": "Fractionnements corrects sans ordre : nombre de fractionnements de documents qui correspondent aux fractionnements attendus, quel que soit l’ordre",
+    "sourceHash": "bf31795758f034ba"
+  },
+  "testStudio.metricInfo.coverageRatio": {
+    "message": "Taux de couverture : pourcentage des champs qui ont un score de confiance. Indique pour combien de champs le modèle a fourni une valeur de confiance",
+    "sourceHash": "b5a92822deed723f"
+  },
+  "testStudio.metricInfo.ecarb30": {
+    "message": "Capture d’erreurs pour un budget de 30 % : pourcentage des erreurs repérées en révisant les 30 % de données ayant la confiance la plus faible",
+    "sourceHash": "dd121811451261d6"
+  },
+  "testStudio.metricInfo.ece": {
+    "message": "Erreur d’étalonnage attendue : écart entre la confiance et l’exactitude réelle (0,0 = parfait)",
+    "sourceHash": "6f652debb4879df4"
+  },
+  "testStudio.metricInfo.emptyPredictions": {
+    "message": "Champs pour lesquels l’extracteur n’a retourné aucune valeur, combien d’entre eux étaient faux (une valeur était attendue) et l’AUROC sur ces seuls champs. Une valeur inférieure à 0,5 signifie que les champs manqués obtiennent une note plus élevée que les champs vides à bon droit",
+    "sourceHash": "0dac4d81aed1859d"
+  },
+  "testStudio.metricInfo.excludedDocs": {
+    "message": "Documents exclus de la notation parce que chacune de leurs sections a été classée dans une classe sans schéma d’extraction (aucun attribut défini dans la configuration, ou une classe classée automatiquement, mais jamais configurée). Ces documents ne figurent ni dans l’histogramme, ni dans le tableau des scores les plus faibles, ni dans la moyenne de l’exécution de test : rien n’a été extrait et rien ne devait l’être, si bien qu’un score de 0,000 donnerait une image fausse de la qualité de l’extraction.",
+    "sourceHash": "29c057f9b93801e4"
+  },
+  "testStudio.metricInfo.f1": {
+    "message": "Score F1 : moyenne harmonique de la précision et du rappel : 2*(Précision*Rappel)/(Précision+Rappel). Équilibre les deux mesures",
+    "sourceHash": "c72973872d625648"
+  },
+  "testStudio.metricInfo.falseAlarmRate": {
+    "message": "Taux de fausses alertes (taux de faux positifs) : rapport entre les faux positifs et les négatifs réels : FP/(FP+TN). Mesure les prédictions positives incorrectes",
+    "sourceHash": "6f22daaf928cb43b"
+  },
+  "testStudio.metricInfo.falseDiscoveryRate": {
+    "message": "Taux de fausses découvertes : rapport entre les faux positifs et les positifs prédits : FP/(FP+TP). Mesure le manque de fiabilité des prédictions positives",
+    "sourceHash": "d705138aadde1c59"
+  },
+  "testStudio.metricInfo.fn": {
+    "message": "Faux négatifs : nombre de prédictions négatives incorrectes (non-correspondance prédite, correspondance réelle)",
+    "sourceHash": "7cf1386df19b9543"
+  },
+  "testStudio.metricInfo.fp": {
+    "message": "Faux positifs : nombre de prédictions positives incorrectes (correspondance prédite, non-correspondance réelle)",
+    "sourceHash": "b49359e87e6ae0e8"
+  },
+  "testStudio.metricInfo.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "testStudio.metricInfo.pageLevelAccuracy": {
+    "message": "Exactitude au niveau de la page : pourcentage des pages classées dans le bon type de document",
+    "sourceHash": "fc34d094f8828859"
+  },
+  "testStudio.metricInfo.precision": {
+    "message": "Précision : rapport entre les vrais positifs et les positifs prédits : TP/(TP+FP). Mesure combien de correspondances prédites sont correctes",
+    "sourceHash": "cfdc83d9c93683bc"
+  },
+  "testStudio.metricInfo.recall": {
+    "message": "Rappel (sensibilité) : rapport entre les vrais positifs et les positifs réels : TP/(TP+FN). Mesure combien de correspondances réelles ont été trouvées",
+    "sourceHash": "36b1cb7b19e730d5"
+  },
+  "testStudio.metricInfo.splitAccuracyWithOrder": {
+    "message": "Exactitude du fractionnement avec ordre : pourcentage des fractionnements de documents qui sont corrects, ordre compris",
+    "sourceHash": "9e01e49d15b25060"
+  },
+  "testStudio.metricInfo.splitAccuracyWithoutOrder": {
+    "message": "Exactitude du fractionnement sans ordre : pourcentage des fractionnements de documents qui sont corrects, sans tenir compte de l’ordre",
+    "sourceHash": "571376a8bd45aacd"
+  },
+  "testStudio.metricInfo.tn": {
+    "message": "Vrais négatifs : nombre de prédictions négatives correctes (non-correspondance prédite, non-correspondance réelle)",
+    "sourceHash": "e56ee9a3022a819d"
+  },
+  "testStudio.metricInfo.totalPages": {
+    "message": "Total des pages : nombre total de pages traitées lors du fractionnement des documents",
+    "sourceHash": "9b68fd101351ec65"
+  },
+  "testStudio.metricInfo.totalSplits": {
+    "message": "Total des fractionnements : nombre total de fractionnements de documents repérés lors du traitement",
+    "sourceHash": "0911734fc202ce7d"
+  },
+  "testStudio.metricInfo.tp": {
+    "message": "Vrais positifs : nombre de prédictions positives correctes (correspondance prédite, correspondance réelle)",
+    "sourceHash": "5bda4017fc414c92"
   },
   "testStudio.metrics.notScored": {
     "message": "Non noté",
@@ -22786,6 +23222,18 @@
   "testStudio.resultsList.abortFailed": {
     "message": "Échec de l’interruption : {message}",
     "sourceHash": "fb2963c9c67f27ed"
+  },
+  "testStudio.resultsList.abortIncomplete": {
+    "message": "L’interruption n’a pas pu confirmer que tous les documents se sont arrêtés; certains peuvent donc être encore en traitement. {details}",
+    "sourceHash": "4f945431d2ce3ece"
+  },
+  "testStudio.resultsList.aborted": {
+    "message": "{aborted, plural, one {# exécution de test interrompue} other {# exécutions de test interrompues}}",
+    "sourceHash": "6e015b0622c6bfcb"
+  },
+  "testStudio.resultsList.abortedWithFailures": {
+    "message": "{aborted, plural, one {# exécution de test interrompue} other {# exécutions de test interrompues}}, {failed, number} en échec",
+    "sourceHash": "b95050b3cd989896"
   },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",

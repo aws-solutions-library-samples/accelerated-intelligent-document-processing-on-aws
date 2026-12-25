@@ -116,6 +116,9 @@ def _shape_processing_issues(section: Dict[str, Any]) -> List[Dict[str, Any]]:
             # Written by `idp_common.models.serialize_issue_list` from the issue's
             # `details.lower_bound`: the issue's count is "at least N" (#772).
             "lowerBound": issue.get("lowerBound"),
+            # Written the same way from `details.extracted_instance_count`: how
+            # many records extraction returned for a records-missing issue (#753).
+            "extractedCount": issue.get("extractedCount"),
         }
         for issue in section.get("ProcessingIssues") or []
     ]

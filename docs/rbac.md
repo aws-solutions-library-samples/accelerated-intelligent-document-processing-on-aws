@@ -1369,13 +1369,33 @@ when one differs and the caller is not an Admin, the save is refused with **403*
 the refusal names the settings, and nothing is written. A new profile is compared
 with the profile it copies, or with `default`, so an Author's copy keeps the hooks it
 copied but cannot add or change one. The same caller's save of any other setting
-goes through. The Routing Rules tab is read-only for other roles, which is a
-convenience: the refusal is the control. A configuration uploaded with the CLI or the
-SDK is not role-checked; it is authorised by the caller's AWS credentials.
+goes through. For other roles the Configuration editor shows every one of these
+settings read-only, with a note saying only an Admin can change it, and the Routing
+Rules tab is read-only; that is a convenience, and the refusal is the control. The
+editor learns which settings to show read-only from the schema `getConfigVersion`
+returns, which the API marks `adminOnly` from the same `admin_settings` definition the
+refusal uses, so the two cannot differ. The JSON and YAML views of the editor are not
+restricted field by field: a change made there to one of these settings is refused on
+save like any other. A configuration uploaded with the CLI or the SDK is not
+role-checked; it is authorised by the caller's AWS credentials.
 
 A LambdaHook function is named in any of the forms Lambda accepts (a full ARN, an ARN
 with an alias, a bare name, `name:alias`), and in every form its name must start with
-`GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to.
+`GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to. A decision
+model whose backend is `lambda` follows the same rule for its `endpoint`. Both are
+checked when a profile is edited and saved from the web UI (an edit, Save as
+Profile, Save as Default), for an Admin as for an Author: a save that sets or changes
+one of them to a function without the prefix is refused as a `ValidationError`
+naming the setting, instead of being stored and failing on the first document. A
+value already stored in the profile is not re-checked by a save that leaves it
+unchanged. A save that writes the configuration somewhere new compares it with what
+is stored there instead: Save as Default with the stored `default`, and Save as
+Profile with the profile it copies (`copyOf`) or, when the request names none, with
+`default`. A non-prefixed value carried over is refused there until it is corrected,
+which keeps it from spreading to other profiles. A revision
+restore and Reset to default are not checked, because they are the ways back from a
+bad profile; for those, and for a CLI or SDK upload, the call itself still refuses
+such a name when a document is processed.
 
 Each of these writes is conditional on the configuration the operation read. When
 another save lands between that read and the write, the change is applied again

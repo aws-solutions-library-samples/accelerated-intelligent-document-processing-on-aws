@@ -1,7 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useContext } from 'react';
+import { createIntl, defineMessages, IntlContext, type IntlShape } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -18,6 +19,24 @@ import type { ConfigVersion } from '../components/test-studio/utils/configVersio
 
 const client = generateClient();
 const logger = new ConsoleLogger('useConfigurationVersions');
+
+const messages = defineMessages<{ activeProfile: { readonly name: string } }>({
+  activeProfile: {
+    id: 'common.configProfileOptions.active',
+    defaultMessage: '{name} (Active)',
+    description:
+      'An entry of a configuration profile list (Upload Documents, the Reprocess and Skip All Reviews by profile dialogs and others): the active profile, the one newly uploaded documents use. {name} is the profile name, shown as it is.',
+  },
+});
+
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * The label of the active profile in a profile list, in the UI's language. Without an
+ * `IntlProvider` (a bare hook test) it is the English.
+ */
+export const activeProfileLabel = (intl: IntlShape | null, name: string): string =>
+  (intl ?? englishIntl).formatMessage(messages.activeProfile, { name });
 
 interface VersionOption {
   label: string;
@@ -45,6 +64,8 @@ interface UseConfigurationVersionsReturn {
 }
 
 const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
+  // The UI language when there is a provider; a bare hook test gets the English labels.
+  const intl = useContext(IntlContext) as IntlShape | null;
   const [allVersions, setAllVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -265,6 +286,8 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
   // Sorted alphanumerically by version name (numeric-aware, so "v2" sorts
   // before "v10") to give the picklists a stable, predictable order.
   const getVersionOptions = (): VersionOption[] => {
+    const name = (version: ConfigVersion): string =>
+      version.isActive ? activeProfileLabel(intl, version.versionName) : version.versionName;
     return [...versions]
       .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
       .map((version) => {
@@ -272,9 +295,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
           version.description && version.description.length > 50 ? `${version.description.substring(0, 50)}...` : version.description;
 
         return {
-          label: version.isActive
-            ? `${version.versionName} (Active)${truncatedDescription ? ` - ${truncatedDescription}` : ''}`
-            : `${version.versionName}${truncatedDescription ? ` - ${truncatedDescription}` : ''}`,
+          label: `${name(version)}${truncatedDescription ? ` - ${truncatedDescription}` : ''}`,
           value: version.versionName,
         };
       });

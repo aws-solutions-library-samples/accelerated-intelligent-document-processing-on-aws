@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import frCA from '../../i18n/fr-CA.json';
 import ko from '../../i18n/ko.json';
-import { InstallPrompt, LearnMore, SubscriptionRequired } from './FeatureStateMessages';
+import { InstallPrompt, LearnMore, SubscriptionRequired, TerraformUnavailableReason } from './FeatureStateMessages';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
 import FeaturesToolsPanel from './FeaturesToolsPanel';
 import { unverifiedReason } from './entitlement-source';
@@ -132,5 +132,52 @@ describe('the reason a Terraform host cannot install a release', () => {
     });
     expect(screen.getByTestId('terraform-unavailable')).toHaveTextContent('Some other reason from a newer server.');
     expect(screen.queryByText(/TRADUIT/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the reason a release publishes no Terraform module pointer', () => {
+  // The two sentences load_verified_module in lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py
+  // writes when the module pointer is missing: from the host's own bucket, and from a seller's,
+  // which the host reads without being able to list it.
+  const where = 's3://seller-bucket/idp/extensions/pii-anonymizer/terraform/module.json';
+  const serverReason = (featureId: string, unlistable: boolean) =>
+    `${featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that ${where} does not exist${unlistable ? ' or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list' : ''}). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.`;
+
+  const reason = (text: string, messages: Record<string, string>) =>
+    render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={messages}>
+        <div data-testid="reason">
+          <TerraformUnavailableReason reason={text} />
+        </div>
+      </IntlProvider>,
+    );
+
+  it.each([false, true])('reads in French (Canada), with the extension ID and the location (seller bucket: %s)', (unlistable) => {
+    reason(serverReason('pii-anonymizer', unlistable), CATALOGS['fr-CA']);
+    const id = unlistable ? 'featurePage.terraform.unavailableNoPointerUnlistable' : 'featurePage.terraform.unavailableNoPointer';
+    const expected = CATALOGS['fr-CA'][id].replace('{featureId}', 'pii-anonymizer').replace('{location}', where);
+    expect(screen.getByTestId('reason').textContent).toBe(expected);
+    expect(screen.getByTestId('reason')).not.toHaveTextContent(/is not yet available/);
+  });
+
+  it('keeps the English when the catalog has no translation', () => {
+    reason(serverReason('pii-anonymizer', false), {});
+    expect(screen.getByTestId('reason').textContent).toBe(serverReason('pii-anonymizer', false));
+  });
+
+  it('is what the install error under the Install with Terraform button shows', () => {
+    render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={CATALOGS['fr-CA']}>
+        <InstallPrompt
+          featureDisplayName="PII Anonymization"
+          loading={false}
+          onInstall={vi.fn()}
+          errorMessage={serverReason('pii-anonymizer', true)}
+          installTool="terraform"
+        />
+      </IntlProvider>,
+    );
+    expect(screen.queryByText(/is not yet available for Terraform deployments/)).not.toBeInTheDocument();
+    expect(screen.getByText(/n’est pas encore offert pour les déploiements Terraform/)).toBeInTheDocument();
   });
 });
