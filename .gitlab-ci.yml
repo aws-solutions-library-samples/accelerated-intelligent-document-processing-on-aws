@@ -451,11 +451,10 @@ unit_tests:
       junit: lib/idp_common_pkg/test-reports/test-results.xml
     expire_in: 1 week
 
-# The package / Lambda suites that neither idp_common_pkg's test-cicd nor
-# coverage-all-cicd runs (Terraform, the Lambda and resolver handlers, the samples,
-# benchmarks, the state machine, config_library). The suites a coverage tree measures
-# (idp_cli, idp_sdk, idp_feature_sdk, main-stack-extensions, the gate suites under
-# scripts/) run once, under coverage, in unit_tests.
+# The suites that no coverage tree measures and idp_common_pkg's test-cicd does not
+# run, such as the Terraform translator, benchmarks and config_library. Every suite a
+# coverage tree measures (the lib/ packages, most Lambda and resolver handlers, the
+# gate suites under scripts/) runs once, under coverage, in unit_tests.
 #
 # scripts/run_all_tests.py runs one pytest process per suite, several at once, and
 # calculates the list, so a new suite needs no edit here.

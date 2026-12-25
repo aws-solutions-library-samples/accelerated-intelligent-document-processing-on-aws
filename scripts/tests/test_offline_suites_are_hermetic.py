@@ -687,8 +687,9 @@ def test_suite_collects_without_an_aws_region(root: str):
     boto3 client constructed at import time — by the test module, by the handler it
     imports, or by any library on that import path — fails here, naming the suite.
     """
+    options = ["--collect-only", "-q", "-p", "no:cacheprovider"]
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", root],
+        [sys.executable, "-m", "pytest", *options, root],
         cwd=REPO_ROOT,
         env=_sanitized_env(),
         capture_output=True,
