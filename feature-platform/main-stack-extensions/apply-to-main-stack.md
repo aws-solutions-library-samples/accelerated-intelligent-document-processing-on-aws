@@ -6,8 +6,8 @@ and `nested/api-resolvers/`.
 
 > **Status:** this integration has since been applied — `template.yaml` declares
 > `EnableFeaturePlatform`, the `IsFeaturePlatformEnabled` condition and the
-> `FeaturePlatformStack` nested stack, and the schema fragment is merged into
-> `nested/api-resolvers/src/api/schema.graphql`. The steps below are kept as the
+> `FeaturePlatformStack` nested stack, and the feature platform types and fields
+> are declared in `nested/api-resolvers/src/api/schema.graphql`. The steps below are kept as the
 > reference for what the wiring consists of. They have also been updated because
 > AWS AppSync was removed: the UI ⇄ backend transport is now an API Gateway REST
 > API with a dispatcher Lambda (see
@@ -230,7 +230,7 @@ Feature stacks declare parameters for `MainStackName` and use
 - [ ] Add `EnableFeaturePlatform` + 5 related parameters to `template.yaml`
 - [ ] Add `IsFeaturePlatformEnabled` condition
 - [ ] Add `FeaturePlatformStack` nested-stack resource
-- [ ] Append BEGIN/END-bracketed schema fragment into `nested/api-resolvers/src/api/schema.graphql`
+- [ ] Add the BEGIN/END-bracketed types to `nested/api-resolvers/src/api/schema.graphql`, and the Query and Mutation fields under the `queries` and `mutations` markers in `type Query` and `type Mutation`
 - [ ] Forward the six UI-facing resolver ARNs from `FeaturePlatformStack.Outputs` into `APIRESOLVERSTACK`'s dispatcher field→function map parameters
 - [ ] Insert feature-platform statement into `WebUIBucketPolicy`
 - [ ] Publish `feature-platform/main-stack-extensions/template.yaml` + the lambda directories to the artifact bucket during `publish.py`
