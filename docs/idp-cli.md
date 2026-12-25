@@ -178,9 +178,16 @@ The CLI supports an optional `--profile` parameter to specify which AWS credenti
 idp-cli --profile my-profile <command> [options]
 ```
 
-- Can be placed anywhere in the command
+- Can be placed anywhere in the command, before a `--` if the command has one
+- Accepts both `--profile NAME` and `--profile=NAME`
+- May be repeated with the same name; two different names on one command line
+  are refused, as is a `--profile` with no name, because the profile chooses
+  the AWS account and running under another one without saying so is worse
+  than not running
 - Only affects that specific command execution
-- Automatically applies to all AWS SDK calls
+- Applies to every AWS SDK call, and to the AWS CLI, SAM and Terraform
+  processes a command starts (it sets both `AWS_PROFILE` and
+  `AWS_DEFAULT_PROFILE` for the run)
 - If not specified, uses default AWS credentials
 
 **Examples:**
@@ -193,6 +200,9 @@ idp-cli deploy --profile production --stack-name my-stack ...
 
 # Profile at the end
 idp-cli deploy --stack-name my-stack --profile production ...
+
+# The same, with an equals sign
+idp-cli deploy --stack-name my-stack --profile=production ...
 ```
 
 #### Region and its precedence
