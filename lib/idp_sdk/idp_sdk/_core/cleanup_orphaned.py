@@ -137,7 +137,7 @@ LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
 LOG_GROUP_STATE_MACHINE_SUFFIXES = frozenset(
     {"FinetuningStateMachine", "data-mart-migration", "workflows"}
 )
-# Build projects of releases before 0.7 that logged to the group CodeBuild
+# Build projects of releases before 0.6.15 that logged to the group CodeBuild
 # creates itself, `/aws/codebuild/<project name>`, outside the stack, so that it
 # outlived it (the root template's UpgradeNeutraliser deletes it on upgrade, see
 # LegacyBuildProjects): the root's UICodeBuildProject, `<stack>-webui-build`,
@@ -148,23 +148,25 @@ LOG_GROUP_BUILD_PROJECT_SUFFIXES = frozenset({"webui-build", "docker-build"})
 # gives it, such as `<root>-APIRESOLVERSTACK-<suffix>-AgentRequestHandler`.
 _UNLISTED_NESTED_PREFIX = re.compile(r"[A-Za-z0-9]+-[A-Z0-9]{8,14}-")
 # The second segment of `/<StackName>/<service>/<name>`.
-# `codebuild` is the stack-owned group of the build projects 0.6 releases ran.
+# `codebuild` is the stack-owned group the build projects of 0.6.15 to 0.6.18 ran
+# with.
 _STACK_PATH_SERVICES = frozenset({"lambda", "apigateway", "ecs", "codebuild"})
 
 
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
     """``(text that starts with a stack name, shape)`` for a log group name.
 
-    The shapes are the ones the solution's templates produce, listed in
-    CLAUDE.md's "AWS Access for Live Troubleshooting": ``path`` for
-    ``/<StackName>/lambda/<LogicalId>``, ``/apigateway/``, ``/ecs/`` and ``/codebuild/`` (only
+    The shapes are the ones the solution's templates produce (CLAUDE.md's "AWS
+    Access for Live Troubleshooting" lists the Lambda ones): ``path`` for
+    ``/<StackName>/lambda/<LogicalId>``, ``/apigateway/``, ``/ecs/`` and
+    ``/codebuild/`` (only
     those, so a short deleted stack name such as ``dev`` does not claim
     ``/dev/api/access``) and for a pattern stack's
     ``/aws/vendedlogs/states/<StackName>/workflow``, ``function`` for Lambda's
     ``/aws/lambda/<function name>``, ``generated`` for CloudFormation's
     ``<StackName>-<LogicalId>-<suffix>``, ``states`` for the other Step
     Functions groups, ``codebuild`` for the groups CodeBuild created for the
-    build projects of releases before 0.7, ``exact`` for the Glue crawler
+    build projects of releases before 0.6.15, ``exact`` for the Glue crawler
     groups and ``waf`` for the WAF log group. Anything else, including every
     other ``/aws/...`` group and API Gateway's
     ``API-Gateway-Execution-Logs_<api id>/<stage>`` (which names no stack), is
