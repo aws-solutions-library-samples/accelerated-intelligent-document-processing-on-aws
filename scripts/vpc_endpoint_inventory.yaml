@@ -497,15 +497,6 @@ entries:
 
   # ── Endpoints neither tool creates ────────────────────────────────────────
 
-  - name: opensearchserverless
-    endpoint: aoss
-    type: Interface
-    boto3: [opensearchserverless]
-    purpose: OpenSearch Serverless index setup (optional knowledge base stack)
-    used_by:
-      - nested/bedrockkb/src/opensearch_index_custom_resource
-    not_offered: OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one.
-
   - name: ecs
     endpoint: ecs
     type: Interface
