@@ -5,8 +5,8 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 1.3 |
-| **Last Updated** | 2026-12-22 |
-| **Applies to release** | v0.7.0 |
+| **Last Updated** | 2026-12-25 |
+| **Applies to release** | v0.7.1 |
 | **Feature** | Jobs REST API (`EnableJobsApi=true`) |
 | **Classification** | Internal |
 

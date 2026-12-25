@@ -232,6 +232,7 @@ Parameters:
   
   DataRetentionInDays:
     Type: Number
+    Description: Number of days to retain documents, tracking records and chat history, passed from the main stack's DataRetentionInDays
 
   MaxConcurrentWorkflows:
     Type: Number

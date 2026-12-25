@@ -74,7 +74,7 @@ SESSIONS_TABLE = os.environ.get("CHAT_DOCUMENT_SESSIONS_TABLE", "")
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
 MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE", "")
 PROCESSOR_FUNCTION_ARN = os.environ.get("CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "1"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 # Read to find a document's configuration profile, whose chat model is one of
 # the models a turn may name (idp_common.chat_models).
 TRACKING_TABLE = os.environ.get("TRACKING_TABLE_NAME", "")
