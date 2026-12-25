@@ -41,6 +41,9 @@ test can actually fail. Gate exemptions are covered in
   - Delete `__pycache__` between mutations as well as running with `-B`.
 - Assert the mechanism that produced a result, not only the result. For example,
   assert which code path ran.
+- When a change affects how two or more functions or services work together, run the
+  emulator tests for that area, and add one if none covers it.
+  [emulator-tests/CLAUDE.md](../../emulator-tests/CLAUDE.md) says how, and where it goes.
 - In live harnesses, keep the outcomes distinct: a SKIP or an ERROR is not a PASS.
 
 ## Must not
