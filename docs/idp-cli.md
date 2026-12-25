@@ -70,6 +70,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [review-queues](#review-queues)
   - [test-result](#test-result)
   - [abort-test-run](#abort-test-run)
+  - [clean-test-run-reporting](#clean-test-run-reporting)
   - [test-compare](#test-compare)
   - [mcp credentials](#mcp-credentials)
   - [chat](#chat)
@@ -214,6 +215,7 @@ The resolution order is:
    environments and other AWS SDKs do. This step applies to the commands that
    work out the Region before calling AWS and pass it on: the configuration
    commands that read a stack, `test-result`, `test-compare`, `abort-test-run`,
+   `clean-test-run-reporting`,
    `discover-multidoc`, `deploy` (including the upload of a local
    `--custom-config` and the `--terraform --from-code` build), `publish`, and
    `reprocess` (and its deprecated alias `rerun-inference`). Other commands rely on boto3
@@ -4001,6 +4003,45 @@ idp-cli abort-test-run \
 **Limitations:**
 - Cannot abort test runs with status **EVALUATING**, **COMPLETE**, **PARTIAL_COMPLETE**, or **FAILED**
 - The abort operation waits up to 25 seconds for documents to reach terminal state
+
+---
+
+### `clean-test-run-reporting`
+
+Remove the reporting rows of Test Studio runs that were deleted before deleting a run removed them. Deleting a run now deletes its rows from the reporting database; a run deleted by an earlier release left them in place.
+
+The command lists the stack's reporting bucket and selects each object whose documents all belong to a folder named like a test run (`<test set>-YYYYMMDD-HHMMSS`) that has no run record. The document comes from the object's file name, or, for a name an earlier release gave it or the `~h` digest form a very long id takes, from the object's rows. Without `--apply` it only reports what it found.
+
+**Usage:**
+```bash
+idp-cli clean-test-run-reporting [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--since`: Only look at reporting partitions on or after this date (`YYYY-MM-DD`)
+- `--until`: Only look at reporting partitions on or before this date (`YYYY-MM-DD`)
+- `--apply`: Delete the objects found; without it nothing is deleted. Without `--force` it first lists the folders it treats as deleted runs and the number of objects, then asks
+- `--force` / `-y`: Skip the confirmation prompt with `--apply`
+- `--region`: AWS region (optional)
+
+**Examples:**
+```bash
+# Report what would be removed
+idp-cli clean-test-run-reporting --stack-name my-stack
+
+# Remove them
+idp-cli clean-test-run-reporting --stack-name my-stack --apply
+```
+
+**Behavior:**
+- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- Rows of a run that still exists, and of any document outside a run's folder, are never selected
+- A folder is recognised as a run's by its name shape alone, so an upload folder of your own named like `<name>-YYYYMMDD-HHMMSS` is treated as a deleted run; the report lists every folder it treats as one, so check it before using `--apply`
+- Every object is deleted only after its owner metadata, or for an object written by an earlier release its rows, confirm the document it belongs to
+- Besides the S3 and DynamoDB permissions, it finds the bucket and table in the stack's Parameter Store contract (`ssm:GetParameters` under `/idp/<stack>/`), or, for a host that publishes none, in the stack itself (`cloudformation:DescribeStacks`)
+- An object whose name matches a deleted run but whose rows cannot be read is left in place and counted as unverified
+- Listing the whole bucket takes about a minute per hundred thousand objects, an object stored under an earlier release's name is read to confirm whose rows it holds when one of the runs its name could carry is gone, and every object named in the `~h` digest form (a document id too long to spell out) is read whatever its run, so a bucket with many such objects takes several minutes or more; `--since` and `--until` narrow both
 
 ---
 

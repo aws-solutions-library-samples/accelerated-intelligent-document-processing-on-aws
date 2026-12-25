@@ -11,9 +11,12 @@ Two call paths hit this resolver:
    band.
 
 2. **Processor Lambda → mutation (method in {"assistant_status",
-   "assistant_stream", "assistant_final", "assistant_error"})**: simply passes
-   the message through so the AppSync subscription fan-out delivers it to the
-   UI. The resolver does not invoke the processor again.
+   "assistant_stream", "assistant_final", "assistant_error"})**: passes the
+   message through so the AppSync subscription fan-out delivers it to the UI.
+   The resolver does not invoke the processor again. Only an invocation with no
+   identity at all is the processor's own; any other must carry a verifiable
+   ``sub`` and is refused unless the owner registry already records that user as
+   the session's owner. It never creates an owner record.
 
 Model choice:
   * ``modelId`` must be one of the chat models the configuration schema offers,
@@ -193,13 +196,18 @@ def _earlier_document_owner(session_id: str, caller_sub: str) -> bool:
     return bool(item) and item.get("ownerSub") == caller_sub
 
 
-def _check_session_ownership(session_id: str, event: dict) -> None:
+def _check_session_ownership(
+    session_id: str, event: dict, *, allow_new: bool = True
+) -> None:
     """Refuse a message under a session id another user owns.
 
-    Registers the id to the caller when nobody owns it and nothing is stored
-    under it. An identity-less invocation is the IAM-gated backend path and is
-    not checked. Fails **closed**: an unconfigured table, a caller with no
-    ``sub``, or a DynamoDB error refuses the turn.
+    With ``allow_new`` (a chat turn, which stores a message), registers the id to
+    the caller when nobody owns it and nothing is stored under it; without it (a
+    processor-method publish, which stores nothing), the check writes no owner
+    record: an id the registry does not already record the caller as owning is
+    refused. An identity-less invocation is the IAM-gated backend
+    path and is not checked. Fails **closed**: an unconfigured table, a caller
+    with no ``sub``, or a DynamoDB error refuses the turn.
     """
     if event.get("identity") is None:
         return
@@ -216,12 +224,16 @@ def _check_session_ownership(session_id: str, event: dict) -> None:
             session_id,
             caller_sub,
             expires_after=int(time.time()) + DATA_RETENTION_DAYS * 24 * 60 * 60,
-            allow_new=True,
+            allow_new=allow_new,
             has_stored_messages=lambda: has_stored_messages(
                 messages_table, session_id
             ),
-            holds_earlier_record=lambda: _earlier_document_owner(
-                session_id, caller_sub
+            # A pass-through claims nothing: only an owner already recorded in
+            # the registry is admitted.
+            holds_earlier_record=(
+                (lambda: _earlier_document_owner(session_id, caller_sub))
+                if allow_new
+                else (lambda: False)
             ),
         )
     except ClientError as e:
@@ -288,8 +300,12 @@ def handler(event, _context):  # noqa: ANN001
 
     method = str(args.get("method") or "chat").strip() or "chat"
 
-    # --- Processor-originated publish: just pass through -----------------
+    # --- Processor-originated publish: pass through ----------------------
     if method in _PROCESSOR_METHODS:
+        # The owner check comes first, so a publish carrying a user identity can
+        # only reach a session the registry already records that caller as
+        # owning. It never creates an owner record.
+        _check_session_ownership(session_id, event, allow_new=False)
         return _build_response(
             session_id=session_id,
             role=str(args.get("role") or "assistant"),
