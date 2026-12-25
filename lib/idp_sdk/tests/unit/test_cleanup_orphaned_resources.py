@@ -234,9 +234,10 @@ def test_a_log_group_from_an_unrecognised_stack_is_left_alone(cleanup):
 
     ``IDP-somebody-else`` is not a stack CloudFormation lists, which is also
     the state of a stack deleted more than 90 days ago or never deployed by
-    CloudFormation. Its log group is attributed to no stack at all, so it is
-    neither deleted nor reported, like every other log group of the account
-    that no listed stack owns.
+    CloudFormation. Its log group is attributed to no stack, so it is not
+    deleted; because it has a nested pattern stack's shape it is reported as
+    skipped, so that a group the sweep cannot attribute is not mistaken for
+    none.
     """
     logs = boto3.client("logs", region_name="us-east-1")
     stranger = "/IDP-somebody-else-PATTERNSTACK-1KYVZN4WE8VGC/lambda/Fn"
@@ -245,7 +246,11 @@ def test_a_log_group_from_an_unrecognised_stack_is_left_alone(cleanup):
     results = cleanup.cleanup_log_groups(auto_approve=True)
 
     assert stranger in surviving_log_groups()
-    assert results == {"deleted": [], "skipped": [], "errors": []}
+    assert results == {
+        "deleted": [],
+        "skipped": [f"{stranger} (no stack CloudFormation still lists - left alone)"],
+        "errors": [],
+    }
 
 
 @pytest.mark.unit

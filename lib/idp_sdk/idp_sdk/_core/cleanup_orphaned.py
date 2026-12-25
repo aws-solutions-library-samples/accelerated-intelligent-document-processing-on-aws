@@ -220,6 +220,19 @@ def _fixed_name_fits(remainder: str, names: frozenset) -> bool:
     )
 
 
+def _looks_like_unlisted_idp_group(log_group_name: str) -> bool:
+    """Whether a group nobody could attribute still has an IDP deployment's look.
+
+    Only for reporting: a nested pattern stack's ``/<root>-PATTERN...`` Lambda
+    group or the Glue crawler group, the shapes the sweep listed before it
+    attributed by the stack list. Nothing is deleted on the strength of it.
+    """
+    return ("/lambda/" in log_group_name and "-PATTERN" in log_group_name) or (
+        log_group_name.startswith("/aws-glue/crawlers-role/")
+        and "DocumentSectionsCrawlerRole" in log_group_name
+    )
+
+
 def _remainder_fits(shape: str, remainder: str) -> bool:
     """Whether ``remainder`` is what a stack's own log group puts after its name."""
     if shape == "exact":
@@ -1105,6 +1118,15 @@ class OrphanedResourceCleanup:
 
                     stack_name = self.extract_stack_name_from_log_group(log_group_name)
                     if not stack_name:
+                        # A nested pattern stack's or Glue crawler's group whose
+                        # stack CloudFormation no longer lists (about 90 days
+                        # after its deletion) is reported, so that a group the
+                        # sweep cannot attribute is not mistaken for none.
+                        if _looks_like_unlisted_idp_group(log_group_name):
+                            results["skipped"].append(
+                                f"{log_group_name} (no stack CloudFormation "
+                                "still lists - left alone)"
+                            )
                         continue
 
                     state, stack_info = self.get_stack_state(stack_name)
