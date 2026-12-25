@@ -133,11 +133,10 @@ LOGGING_BUCKET_NAME = "LoggingBucketName"
 #: The revision that added the host value ``ReportingBucketKmsKeyArn``.
 REPORTING_BUCKET_KMS_KEY_REVISION = "6"
 #: ``/idp/<host>/ReportingBucketKmsKeyArn``: the KMS key that encrypts the
-#: reporting bucket's objects. The host's ``ReportingBucketKmsKeyArn`` parameter
-#: when it is set (an existing bucket with a key of its own), otherwise the host's
-#: own key, ``CustomerManagedEncryptionKeyArn``, which encrypts the bucket the
-#: host creates. Published, like ``ReportingBucketName``, when the host has a
-#: reporting bucket.
+#: reporting bucket's objects: the host's own key for the bucket it creates, or
+#: the host's ``ReportingBucketKmsKeyArn`` parameter for an existing bucket.
+#: Not published for an existing bucket given without that parameter, whose key
+#: the host does not know (it may use SSE-S3).
 REPORTING_BUCKET_KMS_KEY_NAME = "ReportingBucketKmsKeyArn"
 #: The revision that added the host value ``TrackingIndexBackfillStateMachineArn``.
 TRACKING_INDEX_BACKFILL_REVISION = "6"
@@ -818,7 +817,8 @@ def published_reporting_bucket_kms_key(ssm: Any, host: str) -> Optional[str]:
     """The KMS key that encrypts the host's reporting bucket (the host value
     ``ReportingBucketKmsKeyArn``), or None when the host does not publish it: a host
     of a contract revision earlier than :data:`REPORTING_BUCKET_KMS_KEY_REVISION`,
-    or one with no reporting bucket. Read only from a host whose
+    one with no reporting bucket, or one given an existing bucket without its key.
+    Read only from a host whose
     ``ContractRevision`` is that revision or later, as the compatibility rule says.
     Raises :class:`HostValueSourceError` when either parameter cannot be read."""
     if published_contract_revision(ssm, host) < int(REPORTING_BUCKET_KMS_KEY_REVISION):

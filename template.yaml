@@ -4814,10 +4814,15 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
-        # The existing bucket's own key, or blank: the nested stack publishes the
-        # key that encrypts the bucket's objects as the host value
-        # ReportingBucketKmsKeyArn (this key, or CustomerManagedEncryptionKeyArn).
-        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
+        # The key that encrypts the reporting bucket's objects, published as the
+        # host value ReportingBucketKmsKeyArn: this stack's key for the bucket it
+        # creates (ReportingBucket's KMSMasterKeyID), the given key for an
+        # existing bucket, and blank (not published) for an existing bucket given
+        # without one, whose key this stack does not know.
+        ReportingBucketKmsKeyArn: !If
+          - ShouldCreateReportingBucket
+          - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref ReportingBucketKmsKeyArn
         # Published as the host value TrackingIndexBackfillStateMachineArn, the
         # value the stack's own functions read as
         # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.

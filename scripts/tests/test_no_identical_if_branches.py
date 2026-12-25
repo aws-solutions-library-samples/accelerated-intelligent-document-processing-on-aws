@@ -3,7 +3,7 @@
 """No template holds an ``Fn::If`` whose two branches are the same.
 
 Such a conditional reads as a decision the template makes and makes none. The API
-resolver stack held eleven, each ``!If [ShouldCreate<X>Bucket, <name>, <name>]``:
+resolver stack held twelve, each ``!If [ShouldCreate<X>Bucket, <name>, <name>]``:
 the parent already passes the bucket in use, the created one or the existing one,
 so the condition had nothing left to choose, and a reader looking for the created
 bucket's branch found the existing bucket's name on both sides. Every template the

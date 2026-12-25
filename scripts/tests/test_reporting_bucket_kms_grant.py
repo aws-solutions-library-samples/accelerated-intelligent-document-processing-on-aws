@@ -302,36 +302,43 @@ def test_the_pattern_stack_holds_no_grant_on_the_reporting_bucket():
 
 def test_the_feature_platform_publishes_the_key_to_extensions():
     """An extension that reads reporting data has the bucket's name and ARN as host
-    values, and from contract revision 6 the key that encrypts its objects: the
-    host's ``ReportingBucketKmsKeyArn`` when set, otherwise the host's own key,
-    which encrypts the bucket the host creates. Without it an extension had no way
-    to grant itself the key of a bucket encrypted with one of its own.
+    values, and from contract revision 6 the key that encrypts its objects. The
+    parent resolves it as it resolves the bucket: its own key for the bucket it
+    creates (``ReportingBucket``'s ``KMSMasterKeyID``), the given
+    ``ReportingBucketKmsKeyArn`` for an existing bucket, and blank for an existing
+    bucket given without one, whose key the host does not know, so no value is
+    published then rather than the host's own key under a name that says it
+    encrypts the bucket.
     """
+    root = _doc(TEMPLATE)
+    stack_key = {
+        "Fn::If": [
+            "UseSuppliedKmsKey",
+            {"Fn::GetAtt": "CustomerManagedKmsKeyCheckG2.KeyArn"},
+            {"Fn::GetAtt": "CustomerManagedEncryptionKey.Arn"},
+        ]
+    }
+    bucket = root["Resources"]["ReportingBucket"]
+    encryption = bucket["Properties"]["BucketEncryption"][
+        "ServerSideEncryptionConfiguration"
+    ][0]["ServerSideEncryptionByDefault"]
+    created_key = encryption["KMSMasterKeyID"]
+    # The created bucket's key, spelled with !Ref for the stack-owned key.
+    assert created_key["Fn::If"][0] == stack_key["Fn::If"][0]
+    assert created_key["Fn::If"][1] == stack_key["Fn::If"][1]
+    assert created_key["Fn::If"][2] == {"Fn::Ref": "CustomerManagedEncryptionKey"}
+
     passed = _resource(TEMPLATE, "FeaturePlatformStack")["Properties"]["Parameters"]
-    assert passed[KEY_PARAMETER] == {"Fn::Ref": KEY_PARAMETER}
+    assert passed[KEY_PARAMETER] == {
+        "Fn::If": ["ShouldCreateReportingBucket", stack_key, {"Fn::Ref": KEY_PARAMETER}]
+    }
 
     platform = _doc(FEATURE_PLATFORM)
     assert platform["Parameters"][KEY_PARAMETER].get("Default") == ""
-    conditions = platform["Conditions"]
-    assert conditions["HasReportingBucketOwnKmsKey"] == {
-        "Fn::Not": [{"Fn::Equals": [{"Fn::Ref": KEY_PARAMETER}, ""]}]
-    }
-    assert conditions["HasReportingBucketKmsKey"] == {
+    assert platform["Conditions"]["HasReportingBucketKmsKey"] == {
         "Fn::And": [
             {"Fn::Condition": "HasReportingBucket"},
-            {
-                "Fn::Or": [
-                    {"Fn::Condition": "HasReportingBucketOwnKmsKey"},
-                    {"Fn::Condition": "HasCustomerManagedEncryptionKey"},
-                ]
-            },
-        ]
-    }
-    expected = {
-        "Fn::If": [
-            "HasReportingBucketOwnKmsKey",
-            {"Fn::Ref": KEY_PARAMETER},
-            {"Fn::Ref": "CustomerManagedEncryptionKeyArn"},
+            {"Fn::Not": [{"Fn::Equals": [{"Fn::Ref": KEY_PARAMETER}, ""]}]},
         ]
     }
     parameter = platform["Resources"]["HostValueReportingBucketKmsKeyArnParameter"]
@@ -339,10 +346,10 @@ def test_the_feature_platform_publishes_the_key_to_extensions():
     assert parameter["Properties"]["Name"] == {
         "Fn::Sub": "/idp/${MainStackName}/ReportingBucketKmsKeyArn"
     }
-    assert parameter["Properties"]["Value"] == expected
+    assert parameter["Properties"]["Value"] == {"Fn::Ref": KEY_PARAMETER}
     output = platform["Outputs"][KEY_PARAMETER]
     assert output["Condition"] == "HasReportingBucketKmsKey"
-    assert output["Value"] == expected
+    assert output["Value"] == {"Fn::Ref": KEY_PARAMETER}
     assert output["Export"]["Name"] == {
         "Fn::Sub": "${MainStackName}-ReportingBucketKmsKeyArn"
     }

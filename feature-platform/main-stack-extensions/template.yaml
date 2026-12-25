@@ -289,12 +289,11 @@ Parameters:
     Type: String
     Default: ''
     Description: >-
-      The main stack's ReportingBucketKmsKeyArn: the KMS key of an existing
-      reporting bucket encrypted with a key of its own, or blank. The stack
-      publishes the key that encrypts the reporting bucket's objects as the host
-      value ReportingBucketKmsKeyArn: this key when it is set, otherwise
-      CustomerManagedEncryptionKeyArn, which encrypts the bucket the main stack
-      creates.
+      The KMS key that encrypts the reporting bucket's objects, as the main
+      stack resolves it: its own key for the bucket it creates, the stack
+      parameter ReportingBucketKmsKeyArn for an existing bucket, or blank when an
+      existing bucket was given without one. Published as the host value
+      ReportingBucketKmsKeyArn when it is not blank.
 
   TrackingIndexBackfillStateMachineArn:
     Type: String
@@ -491,7 +490,6 @@ Conditions:
   HasConfigurationTable: !Not [!Equals [!Ref ConfigurationTableName, '']]
   HasConfigurationBucket: !Not [!Equals [!Ref ConfigurationBucketName, '']]
   HasReportingBucket: !Not [!Equals [!Ref ReportingBucketName, '']]
-  HasReportingBucketOwnKmsKey: !Not [!Equals [!Ref ReportingBucketKmsKeyArn, '']]
   HasOutputBucket: !Not [!Equals [!Ref OutputBucketName, '']]
   HasWorkingBucket: !Not [!Equals [!Ref WorkingBucketName, '']]
   HasInputBucket: !Not [!Equals [!Ref InputBucketName, '']]
@@ -499,13 +497,11 @@ Conditions:
   HasTestSetBucket: !Not [!Equals [!Ref TestSetBucketName, '']]
   HasDiscoveryBucket: !Not [!Equals [!Ref DiscoveryBucketName, '']]
   HasCustomerManagedEncryptionKey: !Not [!Equals [!Ref CustomerManagedEncryptionKeyArn, '']]
-  # The host value ReportingBucketKmsKeyArn has a value: a reporting bucket, and
-  # either its own key or the host's key, which encrypts the bucket it creates.
+  # The host value ReportingBucketKmsKeyArn has a value: a reporting bucket whose
+  # key the main stack knows.
   HasReportingBucketKmsKey: !And
     - !Condition HasReportingBucket
-    - !Or
-      - !Condition HasReportingBucketOwnKmsKey
-      - !Condition HasCustomerManagedEncryptionKey
+    - !Not [!Equals [!Ref ReportingBucketKmsKeyArn, '']]
   HasSellerBuckets: !Not [!Equals [!Join ['', !Ref SellerBucketObjectArns], '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   HasLoggingBucket: !Not [!Equals [!Ref LoggingBucketName, '']]
@@ -2710,7 +2706,7 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ReportingBucketKmsKeyArn'
       Type: String
       Description: Host value ReportingBucketKmsKeyArn for extensions (same value as the export).
-      Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
+      Value: !Ref ReportingBucketKmsKeyArn
 
   # A host value (with its export below) from contract revision 6: the state
   # machine that backfills the tracking table's TypeDateIndex after an upgrade.
@@ -3179,11 +3175,12 @@ Outputs:
   ReportingBucketKmsKeyArn:
     Condition: HasReportingBucketKmsKey
     Description: >-
-      The KMS key that encrypts the main stack's Reporting bucket objects: its
-      ReportingBucketKmsKeyArn when set, otherwise the main stack's own key.
-      Feature stacks that read reporting data or write Athena query results
-      there grant themselves kms:Decrypt and kms:GenerateDataKey on it.
-    Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
+      The KMS key that encrypts the main stack's Reporting bucket objects: the
+      main stack's own key for the bucket it creates, or the
+      ReportingBucketKmsKeyArn it was given with an existing bucket. Feature
+      stacks that read reporting data or write Athena query results there grant
+      themselves kms:Decrypt and kms:GenerateDataKey on it.
+    Value: !Ref ReportingBucketKmsKeyArn
     Export:
       Name: !Sub '${MainStackName}-ReportingBucketKmsKeyArn'
 

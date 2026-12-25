@@ -196,7 +196,7 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
 | `LoggingBucketName` (the host's access-log bucket) | On every host with the Feature Platform that has a logging bucket, from 0.7.1 (contract revision 4) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
-| `ReportingBucketKmsKeyArn` (the KMS key that encrypts the reporting bucket's objects: the host's `ReportingBucketKmsKeyArn` parameter when it is set, for an existing bucket with a key of its own, otherwise the host's `CustomerManagedEncryptionKeyArn`) | When the host has a reporting bucket, from 0.7.1 (contract revision 6) |
+| `ReportingBucketKmsKeyArn` (the KMS key that encrypts the reporting bucket's objects: the host's own key for the bucket it creates, or the host's `ReportingBucketKmsKeyArn` parameter for an existing bucket) | When the host knows the reporting bucket's key, from 0.7.1 (contract revision 6): not on a host given an existing bucket without `ReportingBucketKmsKeyArn` |
 | `TrackingIndexBackfillStateMachineArn` (the state machine that backfills the tracking table's `TypeDateIndex` after an upgrade; see [Listing Test Studio runs](#listing-test-studio-runs)) | On every host with the Feature Platform, from 0.7.1 (contract revision 6) |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
@@ -393,10 +393,13 @@ the host's own functions hold them only through Amazon S3
 (`kms:ViaService` `s3.<Region>.<URLSuffix>`). Without that grant a query against a
 bucket encrypted with a key of its own is refused. `ReportingBucketKmsKeyArn` is
 published from contract revision 6, so an extension that reads it needs a host of
-that revision or later (0.7.1); on an earlier host its stack fails to create. An
-installer that has to decide reads `ContractRevision` first, as
-`published_reporting_bucket_kms_key` in `host_values.py` does. No extension in this
-repository reads the reporting bucket.
+that revision or later (0.7.1); on an earlier host its stack fails to create. It is
+also absent from a host given an existing reporting bucket without
+`ReportingBucketKmsKeyArn`, because that host does not know the bucket's key (the
+bucket may use SSE-S3 and need none). An installer that has to decide reads
+`ContractRevision` first, as `published_reporting_bucket_kms_key` in
+`host_values.py` does, and reads an absent value as "no key to grant". No
+extension in this repository reads the reporting bucket.
 
 #### Listing Test Studio runs
 
@@ -408,7 +411,9 @@ machine's newest run after an upgrade has succeeded the tracking table's
 `TypeDateIndex` can be incomplete. Set the variable from the host value
 `TrackingIndexBackfillStateMachineArn`, and give the function's role
 `states:ListExecutions` on that ARN and `dynamodb:Query` on
-`<TrackingTableArn>/index/TypeDateIndex`, the index it reads the runs from. The
+`<TrackingTableArn>/index/TypeDateIndex`, the index it reads the runs from, with
+`TRACKING_TABLE_NAME` set from `TrackingTableName` (see
+[Features that check the caller or use the analytics tools](#features-that-check-the-caller-or-use-the-analytics-tools)). The
 value is published from contract revision 6, so an extension that reads it needs a
 host of that revision or later (0.7.1); an installer that has to decide reads
 `ContractRevision` first, as `published_tracking_index_backfill` in
@@ -1544,8 +1549,10 @@ access of the tools you use:
   Annotator), `run_athena_query` also leaves out the rows of Test Studio runs,
   which needs `dynamodb:Query` on the tracking table's `TypeDateIndex`
   (`TRACKING_TABLE_NAME`) and `states:ListExecutions` on the host's tracking-index
-  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, which is not
-  a host value). Without them those callers' queries are refused.
+  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, from the host
+  value `TrackingIndexBackfillStateMachineArn`; see
+  [Listing Test Studio runs](#listing-test-studio-runs)). Without them those
+  callers' queries are refused.
 
 See [Agent tools answer as the caller](../lib/idp_common_pkg/idp_common/agents/README.md#agent-tools-answer-as-the-caller)
 for what each check applies.
