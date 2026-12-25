@@ -1385,8 +1385,8 @@ class OrphanedResourceCleanup:
         solution's, or a stack CloudFormation no longer answers for) makes it read
         every deleted IDP stack of that Region.
 
-        Results are ``deleted``, ``skipped`` (attached, the function still
-        exists, or declined), ``errors`` (including a stack read that was
+        Results are ``deleted``, ``skipped`` (an attached interface named for a
+        function of a stack that was read, or declined), ``errors`` (including a stack read that was
         throttled, which a re-run can complete) and ``warnings``: what could not be
         resolved (a stack whose functions could not be read, or an interface no
         deleted IDP stack CloudFormation still answers for names). Warnings do
@@ -1435,7 +1435,11 @@ class OrphanedResourceCleanup:
 
             # Leave an interface whose function still exists to Lambda, which
             # releases it with that function's own role.
-            lam = self.session.client("lambda", region_name=region)
+            lam = self.session.client(
+                "lambda",
+                region_name=region,
+                config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
+            )
             gone: List[Tuple[str, Dict]] = []
             exists: Dict[str, str] = {}
             for function, eni in candidates:

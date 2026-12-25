@@ -111,7 +111,7 @@ class FakeSession:
     def __init__(self, ec2, lam):
         self.ec2, self.lam = ec2, lam
 
-    def client(self, service, region_name=None):
+    def client(self, service, region_name=None, config=None):
         return {"ec2": self.ec2, "lambda": self.lam}[service]
 
 
