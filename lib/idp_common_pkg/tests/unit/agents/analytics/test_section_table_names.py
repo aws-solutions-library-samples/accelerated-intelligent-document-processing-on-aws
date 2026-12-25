@@ -219,3 +219,10 @@ def test_two_classes_with_one_free_name_are_told_it_is_shared(glue):
         assert text.count("another class listed here has the same name") == 2
     alone = get_database_overview(_config(["Bank-Statement"]))
     assert "another class listed here" not in alone
+
+
+def test_without_a_catalog_colliding_classes_are_told_they_share_a_name():
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("ATHENA_DATABASE", None)
+        overview = get_database_overview(_config(["Bank-Statement", "bank_statement"]))
+    assert overview.count("another class listed here has the same name") == 2

@@ -961,7 +961,7 @@ class SaveReportingData:
         #     logger.info("Processing document metadata")
         #     result = self.save_document_metadata(document)
         #     if result:
-        #         results.append(result)
+        #         results.append(_tagged(result, "document_metadata"))
 
         return results
 

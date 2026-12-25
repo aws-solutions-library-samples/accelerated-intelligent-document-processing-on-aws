@@ -133,19 +133,23 @@ def _table_listing_entry(
     """How the prompt names a section table, noting one not created yet.
 
     ``shared`` says another class in the same listing resolved to the same
-    name. That happens only while neither class has a table: the first of
-    them to be reported takes the name and the other gets a suffixed one.
+    name. With a listing that happens only while neither class has a table;
+    without one it is every colliding pair. Either way the name belongs to
+    whichever of them was reported first, and the other has a suffixed one.
     """
     entry = f"`{_sql_table_name(table_name)}`"
-    if locations is not None and table_name not in locations:
-        if shared:
-            entry += (
-                " (not created yet, and another class listed here has the same "
-                "name: the first of them to be reported takes it, and the other "
-                "gets a suffixed name)"
-            )
-        else:
-            entry += " (not created yet: no section of this class has been reported)"
+    if shared:
+        entry += (
+            " (another class listed here has the same name: it holds the rows of "
+            "whichever of them was reported first, and the other class has a "
+            "suffixed name; call get_table_info to check)"
+            if locations is None
+            else " (not created yet, and another class listed here has the same "
+            "name: the first of them to be reported takes it, and the other "
+            "gets a suffixed name)"
+        )
+    elif locations is not None and table_name not in locations:
+        entry += " (not created yet: no section of this class has been reported)"
     return entry
 
 
