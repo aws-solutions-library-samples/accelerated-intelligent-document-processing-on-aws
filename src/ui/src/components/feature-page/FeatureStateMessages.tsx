@@ -6,7 +6,7 @@ import { Alert, Box, Button, Container, Header, Link, SpaceBetween, Spinner } fr
 
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
-import type { FeatureDeploymentTool, FeatureEntitlement, FeatureLicenseMode } from '../../types/feature-platform';
+import type { FeatureEntitlement } from '../../types/feature-platform';
 import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
@@ -496,8 +496,9 @@ export const SubscriptionRequired: React.FC<{
    * the simulator's buyer console — a subscription the extension will ignore,
    * because it only honours real AWS Marketplace. The listing link below is the
    * only real path, and a real subscription can only be created there anyway.
+   * A schema `String`: compared against the `FeatureLicenseMode` values.
    */
-  licenseMode?: FeatureLicenseMode | null;
+  licenseMode?: string | null;
   /** Click handler for the in-UI Subscribe button (wired to useSubscribeFeature). */
   onSubscribe?: () => void;
   /** Loading indicator for the Subscribe button. */
@@ -709,8 +710,11 @@ export const InstallPrompt: React.FC<{
   loading: boolean;
   onInstall: () => void;
   errorMessage: string | null;
-  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
-  installTool?: FeatureDeploymentTool | null;
+  /**
+   * How this host installs the extension (the catalog's `installTool`, one of the
+   * `FeatureDeploymentTool` values); absent or unknown means CloudFormation.
+   */
+  installTool?: string | null;
   /** On a Terraform host: why this release cannot be installed there. No install is offered then. */
   terraformUnavailable?: string | null;
 }> = ({
@@ -866,8 +870,11 @@ export const UpdateAvailableBanner: React.FC<{
   isAdmin: boolean;
   onUpdate?: () => void;
   loading?: boolean;
-  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
-  installTool?: FeatureDeploymentTool | null;
+  /**
+   * How this host installs the extension (the catalog's `installTool`, one of the
+   * `FeatureDeploymentTool` values); absent or unknown means CloudFormation.
+   */
+  installTool?: string | null;
   /** On a Terraform host: why the release cannot be installed there; shown in place of the action. */
   terraformUnavailable?: string | null;
 }> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool, terraformUnavailable }) => (
@@ -1038,7 +1045,7 @@ export const ActiveSubscriptionBanner: React.FC<{
 }> = ({ entitlement, mismatchNote, canCancel, onCancel, cancelling, cancelError }) => {
   const { locale } = useFormatters();
   const intl = useIntl();
-  const expires = formatDate(entitlement.expiresAt, locale);
+  const expires = formatDate(entitlement.expiresAt ?? null, locale);
   // The authority, named the way the customer knows it. The raw
   // `marketplace-live` identifier belongs in the *unverified* banner, where
   // naming the exact mode is the whole point; a confirmed subscription should say

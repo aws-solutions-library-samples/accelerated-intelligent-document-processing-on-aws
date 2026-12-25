@@ -5,8 +5,6 @@ import React from 'react';
 import { Box, Button, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 
-import type { FeatureDeploymentTool } from '../../types/feature-platform';
-
 const messages = defineMessages<{
   updateAvailable: { readonly version: string };
   update: NoMessageValues;
@@ -47,8 +45,11 @@ const LandingUpdateNotice = ({
   /** Admin only; without it the notice has no action. */
   onUpdate?: () => void;
   loading?: boolean;
-  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
-  installTool?: FeatureDeploymentTool | null;
+  /**
+   * How this host installs the extension (the catalog's `installTool`, one of the
+   * `FeatureDeploymentTool` values); absent or unknown means CloudFormation.
+   */
+  installTool?: string | null;
 }): React.JSX.Element => (
   <Box data-testid="landing-update-notice">
     <SpaceBetween direction="horizontal" size="xs" alignItems="center">

@@ -10,6 +10,7 @@ import useInstalledFeatures from '../../hooks/use-installed-features';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 import { featureDetailHref } from '../../routes/constants';
 import { extensionDisplayName } from './catalog-translations';
+import { availableRegionsOf } from './install-offer';
 
 const messages = defineMessages<{
   updateAvailable: NoMessageValues;
@@ -108,7 +109,7 @@ function mergeCatalog(installed: InstalledFeature[], catalog: CatalogFeature[]):
     // region restriction known", so default to available rather than hiding a
     // working extension behind a warning we can't substantiate.
     const availableInRegion = c.availableInRegion !== false;
-    const availableRegions = c.availableRegions ?? [];
+    const availableRegions = availableRegionsOf(c);
     const existing = byId.get(c.featureId);
     if (existing) {
       // A translated catalog name replaces the English name the extension registered.

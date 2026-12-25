@@ -29,7 +29,7 @@ import ExtensionTerraformModal, { UninstallExtensionButton } from './ExtensionTe
 import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from './ExtensionCloudFormationModal';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
 import { extensionDisplayName } from './catalog-translations';
-import { installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
+import { availableRegionsOf, installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
@@ -304,7 +304,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         featureDisplayName={featureDisplayName}
         description={featureDescription}
         docsUrl={docsUrl}
-        availableRegions={catalogEntry?.availableRegions ?? []}
+        availableRegions={availableRegionsOf(catalogEntry)}
         currentRegion={awsRegion}
         marketplaceUrl={marketplaceUrl}
       />,
@@ -379,7 +379,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   const context: FeatureHostContext = {
     featureId,
     installedVersion: installed.installedVersion,
-    featureApiEndpoint: installed.featureApiEndpoint,
+    featureApiEndpoint: installed.featureApiEndpoint ?? null,
     getAuthToken,
     mainStackName,
     uiAccessAllowed: state === 'ACTIVE',

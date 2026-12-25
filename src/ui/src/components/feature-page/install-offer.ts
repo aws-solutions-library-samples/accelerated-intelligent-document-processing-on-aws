@@ -100,3 +100,12 @@ export function installedHasUpdate(installed: Pick<InstalledFeature, 'updateAvai
 export function pageOffersUpdate({ installed, entitlementState, isAdmin, terraformUnavailable }: UpdateOfferInput): boolean {
   return installedHasUpdate(installed) && entitlementState === 'ACTIVE' && isAdmin && !terraformUnavailable;
 }
+
+/**
+ * The Regions a catalog entry says the extension is published to. The schema types
+ * the list as `[String]`, so an item may be null; those are dropped. Empty when the
+ * entry is missing or sends no list (an open-source extension, or an older host).
+ */
+export function availableRegionsOf(catalogEntry: Pick<CatalogFeature, 'availableRegions'> | null | undefined): string[] {
+  return (catalogEntry?.availableRegions ?? []).filter((region): region is string => typeof region === 'string' && region !== '');
+}
