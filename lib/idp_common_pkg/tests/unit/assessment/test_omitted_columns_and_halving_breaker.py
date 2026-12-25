@@ -38,6 +38,7 @@ from idp_common.assessment.batching import (
 from idp_common.assessment.service import AssessmentCoreResult
 
 NOVA_LITE = "us.amazon.nova-lite-v1:0"
+# Stands in for the escalation model; any id with a larger output cap would do.
 SONNET = "us.anthropic.claude-sonnet-4-20250514-v1:0"
 
 
@@ -285,14 +286,14 @@ def test_one_failed_row_stops_halving_in_every_other_batch():
     stats = result["split_stats"]
     assert len(svc.primary_calls) == 14
     assert stats["oversized_row_fields"] == ["event_hours"]
-    assert stats["halving_stopped_batches"] == 2 + 7
+    assert stats["halving_stopped_calls"] == 2 + 7
     rows = result["assessment"]["event_hours"]
     # The first two rows ran out on their own; every other row is unscored for the
     # stated reason, with no escalation model to send it to.
     reasons = {row["hour_ref"]["confidence_reason"] for row in rows[2:]}
     assert reasons == {_UNASSESSED_HALVING_STOPPED_REASON}
     assert stats["unrecoverable_rows"] == 64
-    assert "Truncated batches not halved: 9" in format_split_stats_report(stats)
+    assert "Truncated calls not halved: 9" in format_split_stats_report(stats)
 
 
 def test_the_fan_out_is_not_re_chunked_at_the_row_that_failed():
@@ -303,7 +304,7 @@ def test_the_fan_out_is_not_re_chunked_at_the_row_that_failed():
     result = _run(svc, _hours(64), batch_size=8, max_concurrent_batches=4)
     assert len(svc.primary_calls) == 14
     assert max(svc.primary_calls[7:]) == 8
-    assert result["split_stats"]["halving_stopped_batches"] == 9
+    assert result["split_stats"]["halving_stopped_calls"] == 9
 
 
 def test_stopped_rows_go_to_one_escalation_round():
@@ -330,7 +331,7 @@ def test_halving_still_runs_when_no_single_row_fails():
     svc = TruncatesAbove(max_rows=2)
     result = _run(svc, _hours(32), batch_size=8, max_concurrent_batches=4)
     stats = result["split_stats"]
-    assert stats["halving_stopped_batches"] == 0
+    assert stats["halving_stopped_calls"] == 0
     assert stats["oversized_row_fields"] == []
     assert stats["unrecoverable_rows"] == 0
     assert all(
@@ -339,7 +340,76 @@ def test_halving_still_runs_when_no_single_row_fails():
     )
 
 
+class TruncatedReplyScoresSomeColumns:
+    """Every primary call truncates. A one-row call returns nothing; a longer one
+    still returns its rows with ``counted`` and ``credited_kw`` scored and
+    ``hour_ref`` left out, as a reply cut off after the sliced list would."""
+
+    def __init__(self):
+        self.calls: list[int] = []
+
+    def assess_results(self, **kw):
+        rows = kw["extraction_results"].get("event_hours") or []
+        self.calls.append(len(rows))
+        answer = (
+            []
+            if len(rows) == 1
+            else [{col: _leaf() for col in row if col != "hour_ref"} for row in rows]
+        )
+        return AssessmentCoreResult(
+            enhanced_assessment={"event_hours": answer, "customer": _leaf()},
+            parsing_succeeded=False,
+            truncated=True,
+            duration_seconds=0.1,
+            metering={"Assessment/bedrock/model": {"outputTokens": 10000}},
+        )
+
+
+def test_a_not_halved_batch_keeps_the_scores_its_reply_returned():
+    """When halving stops, only padding for rows the reply did not reach is
+    relabelled; a partly scored row keeps its scores, and its omitted column keeps
+    its own reason."""
+    svc = TruncatedReplyScoresSomeColumns()
+    result = _run(svc, _hours(8), batch_size=4, max_concurrent_batches=1)
+    rows = result["assessment"]["event_hours"]
+    assert result["split_stats"]["halving_stopped_calls"] == 2
+    # Rows 0 and 1 were each sent alone and got no reply at all.
+    assert rows[0]["counted"]["confidence_reason"] == (
+        "Not individually assessed (assessment returned fewer items than were "
+        "extracted)."
+    )
+    # Rows 2-7 came from calls that were not halved: their real scores survive.
+    for row in rows[2:]:
+        assert row["counted"] == _leaf()
+        assert row["credited_kw"] == _leaf()
+        assert row["hour_ref"]["confidence"] is None
+        assert row["hour_ref"]["confidence_reason"] == (
+            _UNASSESSED_OMITTED_COLUMN_REASON
+        )
+
+
+def test_a_not_halved_batch_labels_rows_its_reply_did_not_reach():
+    """A truncated reply that stops part-way through a batch that is not halved:
+    the rows it never reached say why they are unscored."""
+
+    class StopsAfterOneRow(TruncatedReplyScoresSomeColumns):
+        def assess_results(self, **kw):
+            core = super().assess_results(**kw)
+            core.enhanced_assessment["event_hours"] = core.enhanced_assessment[
+                "event_hours"
+            ][:1]
+            return core
+
+    result = _run(StopsAfterOneRow(), _hours(8), batch_size=4, max_concurrent_batches=1)
+    rows = result["assessment"]["event_hours"]
+    assert rows[4]["counted"] == _leaf()
+    for row in rows[5:]:
+        assert {leaf["confidence_reason"] for leaf in row.values()} == {
+            _UNASSESSED_HALVING_STOPPED_REASON
+        }
+
+
 def test_the_counter_survives_a_shard_merge():
-    a = {"halving_stopped_batches": 3}
-    b = {"halving_stopped_batches": 4}
-    assert merge_split_stats(a, b)["halving_stopped_batches"] == 7
+    a = {"halving_stopped_calls": 3}
+    b = {"halving_stopped_calls": 4}
+    assert merge_split_stats(a, b)["halving_stopped_calls"] == 7

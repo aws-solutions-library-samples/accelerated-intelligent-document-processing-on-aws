@@ -379,7 +379,7 @@ Simple extraction's truncated-reply recovery uses the same function.
 The activity is surfaced for visibility (only when a run actually had to shrink):
 
 - **`metadata.assessment_batch_split_stats`** on the section result — a dict with
-  `truncated_calls`, `splits`, `halving_stopped_batches`, `min_batch_size_used`,
+  `truncated_calls`, `splits`, `halving_stopped_calls`, `min_batch_size_used`,
   `rows_recovered_by_retry`,
   `unrecoverable_rows`, `derived_batch_size`, `configured_batch_size`,
   `escalation_model`, `escalation_rounds`, and `rows_recovered_by_escalation`,
@@ -584,11 +584,18 @@ list sent with every batch, or rows of the same shape) each batch halved down to
 single rows and failed there too. `assess_results_batched` now gives every batch of
 its first pass one shared `threading.Event`, set by `_assess_slice_adaptive` when a
 single row truncates. From then on a truncated batch of any size is called once and
-not halved: its unscored rows get `_UNASSESSED_HALVING_STOPPED_REASON` and go to the
-ladder, which (the field now being in `oversized_row_fields`) skips the same-model
-retry and escalates at most once, or leaves them unscored with that reason when no
-escalation model is configured. `split_stats["halving_stopped_batches"]` counts
-such batches and the processing report names the count. The batch-1 re-chunk no
+not halved. Every leaf its reply returned is kept; only reconciliation's padding
+for rows the reply did not reach is relabelled with
+`_UNASSESSED_HALVING_STOPPED_REASON` (`_mark_halving_stopped`). The unscored rows go
+to the ladder, which (the field now being in `oversized_row_fields`) skips the
+same-model retry and escalates at most once, or leaves them unscored when no
+escalation model is configured. `split_stats["halving_stopped_calls"]` counts the
+truncated calls that were not halved (a batch already halving when the breaker
+trips can contribute more than one) and the processing report names the count.
+The trade-off is deliberate: where the cause is not shared (one unusually large row
+among ordinary ones, with a batch size that is merely too large), rows that halving
+would have scored on the confidence model go to the escalation model instead, and
+stay unscored without one. The batch-1 re-chunk no
 longer re-chunks the fan-out at `min_batch_size_used` once the breaker has tripped,
 because that size is then the one row that failed. A sequential pass of N batches
 therefore makes at most one bisection's worth of calls plus one call per other

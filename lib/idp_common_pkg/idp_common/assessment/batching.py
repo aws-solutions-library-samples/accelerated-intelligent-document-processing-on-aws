@@ -1231,9 +1231,9 @@ def _new_split_stats() -> dict[str, Any]:
     return {
         "truncated_calls": 0,  # assessment calls that hit max_tokens
         "splits": 0,  # times a slice was halved and re-assessed
-        # Truncated batches NOT halved because a single row had already run out
+        # Truncated calls NOT halved because a single row had already run out
         # of the model's output budget in this pass (see _assess_slice_adaptive).
-        "halving_stopped_batches": 0,
+        "halving_stopped_calls": 0,
         "min_batch_size_used": None,  # smallest row-slice actually assessed
         "rows_recovered_by_retry": 0,  # unscored rows rescued in the retry phase
         "unrecoverable_rows": 0,  # rows still unscored after all recovery
@@ -1437,7 +1437,7 @@ def merge_split_stats(
     for key in (
         "truncated_calls",
         "splits",
-        "halving_stopped_batches",
+        "halving_stopped_calls",
         "rows_recovered_by_retry",
         "unrecoverable_rows",
         "rows_recovered_by_escalation",
@@ -1562,10 +1562,10 @@ def format_split_stats_report(stats: dict[str, Any] | None) -> str:
         )
     if stats.get("oversized_row_fields"):
         lines.append("  - " + _oversized_row_summary(stats))
-    if stats.get("halving_stopped_batches"):
+    if stats.get("halving_stopped_calls"):
         lines.append(
-            f"  - Truncated batches not halved: "
-            f"{stats.get('halving_stopped_batches')} (a single row had already "
+            f"  - Truncated calls not halved: "
+            f"{stats.get('halving_stopped_calls')} (a single row had already "
             "run out of the model's output budget, so their rows went to the "
             "escalation model, or were left unscored without one)"
         )
@@ -2528,6 +2528,34 @@ def audit_explainability(
     return gaps, issues
 
 
+def _mark_halving_stopped(row_assess: Any, data_row: Any) -> Any:
+    """Give the padding of a not-halved truncated batch its real reason.
+
+    Only padding reconciliation made for a row the truncated reply did not reach
+    (a leaf carrying :data:`_UNASSESSED_SHORT_RESPONSE_REASON`) is relabelled.
+    Every leaf the reply did return is kept as it is, scored or null, as is a
+    leaf reconciliation added for another reason (an omitted or echoed column):
+    replacing a partly scored row wholesale would discard the real scores in it.
+    """
+    if row_assess is None:
+        return _row_placeholder(data_row, _UNASSESSED_HALVING_STOPPED_REASON)
+    if not isinstance(row_assess, dict):
+        return row_assess
+
+    def _relabel(leaf: Any) -> Any:
+        if (
+            isinstance(leaf, dict)
+            and leaf.get("confidence") is None
+            and leaf.get("confidence_reason") == _UNASSESSED_SHORT_RESPONSE_REASON
+        ):
+            return {**leaf, "confidence_reason": _UNASSESSED_HALVING_STOPPED_REASON}
+        return leaf
+
+    if "confidence" in row_assess:
+        return _relabel(row_assess)
+    return {key: _relabel(leaf) for key, leaf in row_assess.items()}
+
+
 def _assess_slice_adaptive(
     one_call,
     *,
@@ -2572,8 +2600,10 @@ def _assess_slice_adaptive(
 
     **Halving breaker:** ``halving_breaker`` is shared by every batch of one
     primary pass. The terminal condition above sets it, and from then on a
-    truncated batch of any size in that pass is not halved: its unscored rows
-    get :data:`_UNASSESSED_HALVING_STOPPED_REASON` and go to the ladder, which
+    truncated batch of any size in that pass is not halved: the rows its reply
+    did not reach get :data:`_UNASSESSED_HALVING_STOPPED_REASON` (leaves the
+    reply returned are kept, see :func:`_mark_halving_stopped`), and its
+    unscored rows go to the ladder, which
     for an oversized field skips the same-model retry and escalates at most
     once. When one row cannot fit, the cause is usually shared by the other
     batches (a long list sent with every batch, or rows of the same shape), and
@@ -2612,7 +2642,7 @@ def _assess_slice_adaptive(
     )
     if halving_stopped:
         should_split = False
-        stats["halving_stopped_batches"] = stats.get("halving_stopped_batches", 0) + 1
+        stats["halving_stopped_calls"] = stats.get("halving_stopped_calls", 0) + 1
         logger.warning(
             "Assessment truncated for '%s' over %d rows; not halving, because a "
             "single row has already run out of the model's output budget in this "
@@ -2649,9 +2679,9 @@ def _assess_slice_adaptive(
         enhanced_rows = list(enhanced_rows)[: len(rows)]
         if halving_stopped:
             enhanced_rows = [
-                _row_placeholder(rows[i], _UNASSESSED_HALVING_STOPPED_REASON)
-                if i >= len(enhanced_rows) or _row_confidence_missing(enhanced_rows[i])
-                else enhanced_rows[i]
+                _mark_halving_stopped(
+                    enhanced_rows[i] if i < len(enhanced_rows) else None, rows[i]
+                )
                 for i in range(len(rows))
             ]
         scalars = {k: v for k, v in enhanced.items() if k != big_field}
@@ -3633,7 +3663,7 @@ def assess_results_batched(
                 for key in (
                     "truncated_calls",
                     "splits",
-                    "halving_stopped_batches",
+                    "halving_stopped_calls",
                     "rows_recovered_by_retry",
                     "rows_recovered_by_escalation",
                     "escalation_rounds",

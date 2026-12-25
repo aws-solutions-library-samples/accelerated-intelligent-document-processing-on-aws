@@ -1709,7 +1709,9 @@ instead of a confidence is treated as unscored and asked about again, and so is 
 row field the answer leaves out while scoring the row's other fields. Which fields
 a row must score comes from the class schema and the row's extracted values, not
 from the answer: a field with no extracted value needs no score, and a field the
-schema does not declare for the list's items is not required. The processing report
+schema does not declare for the list's items is not required. A field no model
+scores after the retries is reported as an unscored row, where it used to count
+as scored. The processing report
 shows the number of scopes when it shows the batch-splitting block, and the
 section's `split_stats` records it as `separate_scopes`.
 
@@ -1785,11 +1787,15 @@ extraction:
 >    reports, the call count is unchanged and what improves is the diagnosis.
 >
 >    Once one row has failed this way, the rest of the first pass stops halving
->    too: every other batch that truncates is tried once at its size, and its rows
->    go to the escalation model (or are left unscored, saying why, when none is
->    configured). When one row cannot fit, the cause is usually shared by every
->    batch, and halving each batch to single rows multiplied calls that all failed
->    the same way. The processing report counts these batches as "Truncated batches
+>    too: every other batch that truncates is tried once at its size, and the rows
+>    its reply did not score go to the escalation model (or are left unscored,
+>    saying why, when none is configured). When one row cannot fit, the cause is
+>    usually shared by every batch, and halving each batch to single rows
+>    multiplied calls that all failed the same way. Where it is not shared (one
+>    unusually large row among ordinary ones, with a batch size that is merely too
+>    large), the other rows are scored by the escalation model rather than by
+>    smaller batches on the confidence model, and without an escalation model they
+>    stay unscored. The processing report counts these calls as "Truncated calls
 >    not halved". On a 51-page
 >    settlement where every batch shared the cause, the pass made 85 calls in
 >    9 minutes instead of 251 calls in 30, and scored the same fields.
