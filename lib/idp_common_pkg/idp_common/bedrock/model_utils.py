@@ -842,19 +842,27 @@ def image_token_estimate_is_exact(model_id: Optional[str]) -> bool:
     """Whether ``estimate_image_tokens`` tracks what the model reports, rather
     than bounding it from above.
 
-    True for Claude, Nova 2 and OpenAI, whose estimates matched the reported usage
-    within 5% (Claude's tier cap over-states a downscaled image by up to that);
-    False for Nova 1 (its largest documented figure) and for an unknown model.
-    A caller writing an estimate into metering includes images only when True.
+    True for Claude, Nova 2 and OpenAI. The Claude and Nova 2 estimates matched
+    the reported usage within 5% (Claude's tier cap over-states a downscaled image
+    by up to that), and the OpenAI rule matched it exactly on GPT-6 Astra; the
+    GPT-5.4, GPT-5.5 and GPT-5.6 rules are the provider's documented ones, applied
+    but not checked against reported usage. False for Nova 1 (its largest
+    measured figure) and for an unknown model. A caller writing an estimate into
+    metering includes images only when True.
     """
     return image_token_rule(model_id) in ("anthropic", "nova-2", "openai")
 
 
 def _openai_image_tokens(width: int, height: int, model_id: str) -> int:
+    # An OpenAI model no row names (``openai.o5``, say) takes the last row's
+    # figures: the largest of the rules, so the conservative direction.
     max_side, budget = next(
-        (side, b)
-        for pattern, side, b in _OPENAI_AUTO_DETAIL_RULES
-        if pattern.search(model_id)
+        (
+            (side, b)
+            for pattern, side, b in _OPENAI_AUTO_DETAIL_RULES
+            if pattern.search(model_id)
+        ),
+        _OPENAI_AUTO_DETAIL_RULES[-1][1:],
     )
     w, h = float(width), float(height)
     if max(w, h) > max_side:

@@ -444,8 +444,10 @@ class TestExtraction:
     def test_the_stopped_input_counts_images_only_when_the_rule_is_exact(
         self, model, image_tokens
     ):
-        """A stopped Nova 2 Lite call on two 300-dpi pages is metered at its text
-        plus 464 image tokens: the legacy figure would have added 22,440."""
+        """A stopped call on two 300-dpi pages is metered at its text plus the
+        pages' image tokens when the model's rule tracks reported usage: 464 on
+        Nova 2 Lite, where the legacy figure would have added 22,440. The test
+        double meters every model under one key."""
         import io
 
         from PIL import Image
