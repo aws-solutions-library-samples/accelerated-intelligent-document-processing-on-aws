@@ -167,6 +167,10 @@ LG_LIVE_STRANGER = f"{LG_DEAD}-lma"
 LG_DEAD_EXTENSION = "pii-ext"
 # Deleted in another Region only.
 LG_DEAD_ELSEWHERE = "IDP-west"
+# A deleted IDP stack, and another solution's live stack whose name is the
+# solution's function prefix followed by that name.
+LG_DEAD_SHORT = "prod"
+LG_LIVE_PREFIXED = f"GENAIIDP-{LG_DEAD_SHORT}"
 
 LOG_GROUP_STACKS = [
     # (region, name, deleted, template)
@@ -178,6 +182,8 @@ LOG_GROUP_STACKS = [
     ("us-east-1", LG_LIVE_STRANGER, False, PLAIN_TEMPLATE),
     ("us-east-1", LG_DEAD_EXTENSION, True, PLAIN_TEMPLATE),
     ("us-west-2", LG_DEAD_ELSEWHERE, True, IDP_TEMPLATE),
+    ("us-east-1", LG_DEAD_SHORT, True, IDP_TEMPLATE),
+    ("us-east-1", LG_LIVE_PREFIXED, False, PLAIN_TEMPLATE),
 ]
 
 
@@ -211,6 +217,7 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     (f"/aws/lambda/{LG_DEAD}-agentcore-mcp-handler", LG_DEAD),
     (f"/aws/lambda/{LG_DEAD}-fp-register-feature", LG_DEAD),
     (f"/aws/lambda/GENAIIDP-{LG_DEAD}-MultiDocPrepare-img", LG_DEAD),
+    (f"/aws/lambda/GENAIIDP-{LG_DEAD}-MultiDocBuildRun", LG_DEAD),
     # A fixed name under a nested stack CloudFormation no longer lists.
     (
         f"/aws/lambda/{LG_DEAD}-APIRESOLVERSTACK-ALHEGKDOPZC5-AgentRequestHandler",
@@ -264,6 +271,11 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     # extension's stack, which can outlive it.
     (f"/aws/lambda/{LG_DEAD}-idp-data-generator-runtime-manager", ""),
     (f"/aws/vendedlogs/states/{LG_DEAD}-feature-confbench-testset-ingest", ""),
+    # A live stack named `GENAIIDP-<deleted stack>` owns its generated function
+    # names, which are not read as the deleted stack's with the prefix removed;
+    # without the live stack the prefixed name is the deleted stack's.
+    (f"/aws/lambda/GENAIIDP-{LG_DEAD_SHORT}-MultiDocPrepare-img", ""),
+    (f"/aws/lambda/{LG_LIVE_PREFIXED}-HookFunction-aBcD1234EfGh", ""),
     # A standalone extension stack is not an IDP stack, deleted or not.
     (f"/{LG_DEAD_EXTENSION}/lambda/PiiAnonymizerHookFunction", ""),
     # A rest that is not a shape the deleted stack's own groups have.

@@ -180,8 +180,8 @@ def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
         return None
     if log_group_name.startswith("/aws/lambda/"):
         function = log_group_name[len("/aws/lambda/") :]
-        if function.startswith("GENAIIDP-"):
-            function = function[len("GENAIIDP-") :]
+        # A `GENAIIDP-<stack>-...` name is handled by the caller, which tries the
+        # whole name first, so that a stack named `GENAIIDP-...` keeps its own.
         return function, "function"
     states = "/aws/vendedlogs/states/"
     if log_group_name.startswith(states):
@@ -637,6 +637,11 @@ class OrphanedResourceCleanup:
             return ""
         text, shape = split
         entry, rest = self._longest_known_stack(text)
+        if entry is None and shape == "function" and text.startswith("GENAIIDP-"):
+            # The solution prefixes some function names with GENAIIDP-; the
+            # stripped name is consulted only when no listed stack's name
+            # begins the whole one.
+            entry, rest = self._longest_known_stack(text[len("GENAIIDP-") :])
         if entry is None or not _remainder_fits(shape, rest):
             return ""
         return self._attribute_to_stack(entry)
