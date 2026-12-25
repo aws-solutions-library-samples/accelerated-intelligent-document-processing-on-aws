@@ -175,6 +175,16 @@ class TestRepetitionStreamWatch:
         assert watch.fired["period"] == len(LOOP_BLOCK)
         assert watch.fired["rows"] == 900 + STOP_MIN_PERIODS * len(LOOP_BLOCK)
 
+    def test_a_loop_in_a_list_nested_in_an_outer_array_is_stopped(self):
+        """The multi-instance shape (instances[0].Rows): the outer element stays
+        open, so nothing is dropped, and the inner list is still watched."""
+        rows = [_row(i) for i in range(900)] + LOOP_BLOCK * 6
+        text = json.dumps([{"Agency": "A", "LineItems": rows}], indent=2)
+        watch = RepetitionStreamWatch()
+        assert _feed(watch, text, size=5) is not None
+        assert watch.fired["period"] == len(LOOP_BLOCK)
+        assert text[watch.fired["chars"] - 1] == ","
+
     def test_once_fired_it_stays_fired(self):
         watch = RepetitionStreamWatch()
         assert _feed(watch, _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 6)) is not None
@@ -368,8 +378,8 @@ class TestExtraction:
         assert result.stopped_on_repetition["period"] == len(LOOP_BLOCK)
         assert len(result.extracted_fields["LineItems"]) == DISTINCT_ROWS
         assert result.extracted_fields["Agency"] == "BUYING TIME"
-        # The stop is reported as a loop, not as an output-ceiling truncation.
-        assert result.output_truncated is False
+        # The result is a prefix, so it is marked truncated like a ceiling cut.
+        assert result.output_truncated is True
 
     def test_the_stopped_call_is_metered_with_estimated_tokens(self):
         """Bedrock reports no usage for a stopped stream; without the estimate the
@@ -409,7 +419,11 @@ class TestExtraction:
             section_id="1",
         )
         codes = [i.code for i in issues]
-        assert svc.OUTPUT_TRUNCATED_CODE not in codes
+        # The truncation warning names the loop as its cause, not the budget.
+        truncated = [i for i in issues if i.code == svc.OUTPUT_TRUNCATED_CODE]
+        assert len(truncated) == 1, codes
+        assert "repetition loop" in truncated[0].message
+        assert "larger output budget would not help" in truncated[0].message
         found = [i for i in issues if i.code == svc.REPEATED_ROWS_CODE]
         assert len(found) == 1, codes
         assert "extraction stopped the response" in found[0].message

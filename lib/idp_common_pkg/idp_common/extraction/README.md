@@ -3422,13 +3422,13 @@ signals make both loud without changing what is extracted:
   have followed. A bracket that closes the wrong container switches it off, so it can
   only fail to stop. The client then closes the stream and returns the reply so far
   with the `stopReason` `stopped_by_watch`; the service trims it with the cut-off
-  thresholds, does **not** set `output_truncated` when the reply parsed (the stop is
-  the loop's, not the output ceiling's, so `extraction_output_truncated` and its advice
-  do not apply; a stopped reply the repair could not read is an unterminated fragment
-  and keeps that warning), and
-  records `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`,
-  `loop_rows` and `chars`, plus `chars_received`, `estimated_output_tokens` and
-  `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
+  thresholds, sets `output_truncated`, because the result is a prefix like a ceiling
+  cut (so every check that reads the flag says so, and `extraction_output_truncated`
+  names the loop as the cause and says a larger budget would not help), and records
+  `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`, `loop_rows` and
+  `chars` (the characters read up to the row that completed the evidence), plus
+  `chars_received` (everything received, which runs to the end of that delta),
+  `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
   estimates are written into the call's metering entry: output at
   `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
   replies), input as the preflight's text tokens only, a lower bound, because the

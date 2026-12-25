@@ -4864,7 +4864,21 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             can_use_agentic = not is_openai_responses_model(
                 self._pending_extraction_model or self.config.extraction.model
             )
-            if is_agentic:
+            if metadata.get("stopped_on_repetition"):
+                # Not the output budget: extraction stopped the response because
+                # it had fallen into a repetition loop (REPEATED_ROWS_CODE).
+                rec = (
+                    " Extraction stopped the response because it had fallen into "
+                    "a repetition loop (see extraction_repeated_rows_removed), so "
+                    "a larger output budget would not help; re-run the section, "
+                    "or use Advanced (agentic) extraction, which shards it across "
+                    "requests."
+                    if can_use_agentic
+                    else " Extraction stopped the response because it had fallen "
+                    "into a repetition loop (see extraction_repeated_rows_removed), "
+                    "so a larger output budget would not help; re-run the section."
+                )
+            elif is_agentic:
                 rec = (
                     " Reduce the rows a single shard is asked for "
                     "(extraction.agentic max_pages_per_shard) or split the document."
@@ -8293,15 +8307,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # the loop is removed here, before anything downstream reads the rows.
             # A finished response needs stronger evidence of a loop than a cut-off
             # one (#3031; idp_common.extraction.repetition).
-            # A response stopped on a loop was cut off by that stop, not by the
-            # output ceiling: its tail is the loop, which is reported as such
-            # (REPEATED_ROWS_CODE) rather than as a truncation whose remedy is
-            # a bigger budget or Advanced mode. The JSON repair above read the
-            # cut as a truncation, so that flag is cleared here, but only when
-            # the reply parsed: a stopped reply the repair could not read is an
-            # unterminated fragment, and the truncation warning is its signal.
-            if stopped_on_repetition is not None and parsing_succeeded:
-                output_truncated = False
+            # A response stopped on a loop is a prefix, like one the ceiling cut
+            # off: anything the model would have written after the stop is
+            # absent. It is therefore marked truncated, so every check that
+            # reads that flag says so, and the truncation warning names the
+            # stop as its cause rather than the output budget.
+            if stopped_on_repetition is not None:
+                output_truncated = True
             if parsing_succeeded and isinstance(extracted_fields, dict):
                 extracted_fields, repeated_rows_removed = collapse_repetition_loops(
                     extracted_fields,
