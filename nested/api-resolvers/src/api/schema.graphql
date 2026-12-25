@@ -3166,6 +3166,10 @@ type Mutation {
     enableCodeIntelligence: Boolean
     enableExternalMcpAgents: Boolean
     toolMetadata: ToolMetadataInput
+    # The language the web UI is in (fr-CA, ko). The processor answers in it only
+    # when it is exactly one of the translated UI languages; anything else reads
+    # as English.
+    locale: String
   ): AgentChatMessage
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
     @aws_iam
@@ -3329,6 +3333,7 @@ type Mutation {
     content: String           # used by processor publishes (delta/final/error/status)
     role: String
     isProcessing: Boolean
+    locale: String            # the web UI's language; the reply is in it when it is a translated one
   ): ChatDocumentMessage
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]

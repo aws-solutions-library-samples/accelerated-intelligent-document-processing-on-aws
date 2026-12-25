@@ -490,6 +490,46 @@ class TestInputSourceDispatch:
         # Nothing was submitted and nothing was built, so nothing was paid for.
         assert client.batch.process.called is False
         assert mock_cls.called is False
+        # No --region given, so the remedy names none.
+        assert "--region" not in result.output
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_config_remedy_names_the_commands_region(
+        self, runner, tmp_path, command
+    ):
+        """Pasted as printed, the remedy uploads to and processes on the same stack."""
+        directory = tmp_path / "documents"
+        directory.mkdir()
+        config = tmp_path / "config.yaml"
+        config.write_text("classes: []\n", encoding="utf-8")
+        patcher, mock_cls, client = patched_client()
+        try:
+            result = runner.invoke(
+                cli,
+                [
+                    command,
+                    "--stack-name",
+                    "my-stack",
+                    "--region",
+                    "us-west-2",
+                    "--dir",
+                    str(directory),
+                    "--config",
+                    str(config),
+                ],
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 1, result.output
+        assert (
+            "idp-cli config-upload --stack-name my-stack --region us-west-2 "
+            "--config-file"
+        ) in result.output
+        assert (
+            "idp-cli process --stack-name my-stack --region us-west-2 ... "
+            "--config-profile <name>"
+        ) in result.output
 
     def test_the_config_refusal_is_about_the_option_not_the_file(
         self, runner, tmp_path
@@ -705,8 +745,41 @@ class TestMonitorFlag:
 
         assert result.exit_code == 0, result.output
         monitor.assert_called_once_with(
-            client=client, batch_id="cli-batch-xyz", refresh_interval=11
+            client=client,
+            batch_id="cli-batch-xyz",
+            refresh_interval=11,
+            region=None,
         )
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    def test_the_monitor_is_told_the_region_its_hints_must_name(
+        self, runner, tmp_path, command
+    ):
+        """A hint printed when the watch stops names the stack in the command's
+        Region; without it the stack is looked up in the default Region."""
+        directory = tmp_path / "documents"
+        directory.mkdir()
+        patcher, mock_cls, client = patched_client()
+        try:
+            with patch("idp_cli.cli._monitor_progress") as monitor:
+                result = runner.invoke(
+                    cli,
+                    [
+                        command,
+                        "--stack-name",
+                        "my-stack",
+                        "--region",
+                        "us-west-2",
+                        "--dir",
+                        str(directory),
+                        "--monitor",
+                    ],
+                )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        assert monitor.call_args.kwargs["region"] == "us-west-2"
 
     def test_without_monitor_nothing_is_watched(self, runner, tmp_path):
         directory = tmp_path / "documents"
@@ -825,6 +898,75 @@ class TestTestSetPath:
         }
         assert "Batch ID: test-run-42" in result.output
         assert "Documents queued: 6" in result.output
+
+    @pytest.mark.parametrize("command", PROCESS_COMMANDS)
+    @pytest.mark.parametrize("monitor_flag", [False, True])
+    def test_a_test_run_names_test_result_with_its_run_id(
+        self, runner, command, monitor_flag
+    ):
+        """The run's scores are read with ``test-result --test-run-id``, which
+        ``status`` does not show, so the command says how, with the same stack and
+        Region it ran against, whether or not it watched the run."""
+        patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-42", queued=1
+        )
+        args = [
+            command,
+            "--stack-name",
+            "my-stack",
+            "--region",
+            "us-west-2",
+            "--test-set",
+            "fcc-example-test",
+        ] + (["--monitor"] if monitor_flag else [])
+        try:
+            with patch("idp_cli.cli._monitor_progress", return_value=0) as monitor:
+                result = runner.invoke(cli, args)
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        assert monitor.called is monitor_flag
+        assert (
+            "idp-cli test-result --stack-name my-stack --region us-west-2 "
+            "--test-run-id test-run-42 --wait"
+        ) in result.output
+
+    def test_a_test_run_hint_without_a_region_names_none(self, runner):
+        patcher, mock_cls, client = patched_client()
+        client.batch.process_test_set.return_value = process_result(
+            batch_id="test-run-42", queued=1
+        )
+        try:
+            result = runner.invoke(
+                cli,
+                ["process", "--stack-name", "my-stack", "--test-set", "fcc"],
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        assert (
+            "idp-cli test-result --stack-name my-stack --test-run-id test-run-42 --wait"
+        ) in result.output
+        assert "--region" not in result.output
+
+    def test_a_batch_that_is_not_a_test_run_names_no_test_result(
+        self, runner, tmp_path
+    ):
+        directory = tmp_path / "documents"
+        directory.mkdir()
+        patcher, mock_cls, client = patched_client()
+        try:
+            result = runner.invoke(
+                cli, ["process", "--stack-name", "my-stack", "--dir", str(directory)]
+            )
+        finally:
+            patcher.stop()
+
+        assert result.exit_code == 0, result.output
+        assert "test-result" not in result.output
 
     def test_a_pinned_config_revision_reaches_the_test_set_path(self, runner):
         """`--config-revision` is honoured on `--test-set`, as it is on the others.
@@ -1699,6 +1841,7 @@ class TestRerunResults:
             batch_id=None,
             refresh_interval=5,
             document_ids=["a.pdf", "b.pdf"],
+            region=None,
         )
 
     def test_monitoring_a_batch_rerun_watches_the_documents_it_queued(self, runner):
@@ -1734,6 +1877,8 @@ class TestRerunResults:
                         "--monitor",
                         "--refresh-interval",
                         "9",
+                        "--region",
+                        "us-west-2",
                     ],
                 )
         finally:
@@ -1744,6 +1889,7 @@ class TestRerunResults:
             batch_id="batch-7",
             refresh_interval=9,
             document_ids=["batch-7/a.pdf"],
+            region="us-west-2",
         )
 
     def test_nothing_queued_means_nothing_monitored(self, runner):
