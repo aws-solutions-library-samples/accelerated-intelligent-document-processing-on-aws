@@ -641,8 +641,9 @@ at once within `TEST_CPUS` CPUs, for `make test` as well (`LARGE_ROOTS` there na
 the suites that get xdist workers, and says to re-derive the list by **timing rather
 than counting tests** — the count is a poor proxy), and the
 job is split into `static_checks`, `unit_tests`, `package_tests` and `ui_tests` so
-the lint half stops waiting on the test half. A merge-request pipeline went from
-111 minutes to 14.
+the lint half stops waiting on the test half. The job split, with `-n auto` on the
+largest suites and the suites still one after another, took a merge-request pipeline
+from 111 minutes to 14.
 
 The stage now costs its slowest member instead of the sum, at the price of building
 the Python environment four times — more runner minutes for less wall-clock. ⚠️

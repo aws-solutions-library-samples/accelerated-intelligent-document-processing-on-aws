@@ -64,6 +64,9 @@ class Suite:
         self.stdout = stdout
         self.returncode: int | None = None
         self.terminated = False
+        self.ignores_terminate = False
+        self.killed = False
+        self.reaped = False
 
     @property
     def cpus(self) -> int:
@@ -73,13 +76,20 @@ class Suite:
         return self.returncode
 
     def wait(self, timeout: float | None = None) -> int:
+        if self.killed:
+            self.returncode = -9
         if self.returncode is None:
             raise subprocess.TimeoutExpired(self.root, timeout or 0)
+        self.reaped = True
         return self.returncode
 
     def terminate(self) -> None:
         self.terminated = True
-        self.returncode = -15
+        if not self.ignores_terminate:
+            self.returncode = -15
+
+    def kill(self) -> None:
+        self.killed = True
 
 
 class Machine:
@@ -309,6 +319,20 @@ def test_an_interrupted_run_leaves_no_suite_running(runner, monkeypatch) -> None
 
     assert machine.started == SMALL[:3]
     assert all(suite.terminated for suite in machine.suites)
+
+
+def test_a_suite_that_ignores_the_first_signal_is_killed_and_reaped(
+    runner, monkeypatch
+) -> None:
+    monkeypatch.setattr(runner, "_STOP_GRACE_SECONDS", 0)
+    polite, stubborn = (Suite(["pytest", root], stdout=None) for root in SMALL[:2])
+    stubborn.ignores_terminate = True
+
+    runner._stop([polite, stubborn])
+
+    assert polite.terminated and not polite.killed
+    assert stubborn.killed
+    assert polite.reaped and stubborn.reaped
 
 
 def test_the_package_job_starts_exactly_the_suites_no_tree_measures(

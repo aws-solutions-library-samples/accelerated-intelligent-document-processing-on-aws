@@ -36,9 +36,10 @@ default:
 # invocations ran serial, single-process, on a 16-vCPU runner. Its suites now run
 # several at once (see TEST_CPUS in scripts/run_all_tests.py) AND the job is split,
 # because the two fixes address different halves — the first shortens the suites, the
-# split stops the lint half from waiting on the test half. Measured on this
-# repository: a 111-minute merge-request pipeline became 14 minutes, and the stage's
-# cost is now its slowest job rather than the sum.
+# split stops the lint half from waiting on the test half. The stage's cost is now its
+# slowest job rather than the sum. Measured on this repository with the split and with
+# `-n auto` on the largest suites, which still ran one at a time then: a 111-minute
+# merge-request pipeline became 14 minutes.
 #
 # The cost of the split, stated plainly: the Python environment is now built in
 # four jobs instead of one, so the pipeline burns MORE runner minutes than it did

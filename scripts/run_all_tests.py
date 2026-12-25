@@ -529,6 +529,8 @@ def _stop(processes: list[subprocess.Popen[str]]) -> None:
                 process.wait(max(0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 getattr(process, end)()
+    for process in processes:
+        process.wait()
 
 
 def _run_roots(

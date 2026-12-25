@@ -1005,7 +1005,7 @@ the failures this repo keeps re-learning.
 | `ruff check`, `ruff format --check`, `check_lint_debt.py`, `make typecheck-pr` | **< 1 min** | every fixer agent, first, stopping on failure |
 | the targeted tests for the change (**first, as a fast fail** — ~6–8 s), then the whole `idp_common` unit suite — ⚠️ **with bounded workers**, see below | **~171 s at `-n 4`** | every fixer agent |
 | `check_coverage_debt.py`, with a report present | seconds | every fixer agent |
-| `make test-packages-cicd` (~5 min on 4 CPUs; it no longer runs the `scripts` suites), `python3 scripts/coverage_all.py --only scripts`, `make test` (65 roots), `make lint-cicd`, `make typecheck`, `make test-hooks` | **minutes to tens of minutes** | **the merge agent and the batch integration agent — not fixer agents** |
+| `make test-packages-cicd` (~5 min on 4 CPUs when it ran one suite at a time; it does not run the `scripts` suites), `python3 scripts/coverage_all.py --only scripts`, `make test` (65 roots), `make lint-cicd`, `make typecheck`, `make test-hooks` | **minutes to tens of minutes** | **the merge agent and the batch integration agent — not fixer agents** |
 
 ⚠️ **Every fixer agent must cap its worker count. `make test-cicd` defaults to
 `pytest -n auto`, which takes *every* core**, so N agents running it unbounded is
@@ -1031,7 +1031,9 @@ is 30% slower in batch wall clock at 2.5x the load, because oversubscription spe
 difference on context switching. Capped runs are also predictable, which matters when you
 are deciding whether a run has hung. Figures in section 5.
 
-⚠️ **`PYTEST_PARALLEL` is the only correct place for `-n`.** Passing
+⚠️ **`-n` goes in `PYTEST_PARALLEL` for `lib/idp_common_pkg` and in `PYTEST_XDIST` for
+`make terraform-binary-tests`, and nowhere else.** `make test` and `make
+test-packages-cicd` take `TEST_CPUS`, and stop with an error if `PYTEST_XDIST` is set. Passing
 one through `PYTEST_ARGS` puts two `-n` flags on one command line; pytest then collects
 nothing and exits 5, which reads as a pass to anything checking only for absence of
 failures.
@@ -1537,13 +1539,13 @@ Battery wall-clock on this host: the `idp_common` unit suite is **77 s** alone a
 `-n auto`, **171 s** as one of four concurrent `-n 4` runs, and **224–243 s** as one
 of four concurrent `-n auto` runs — so its cost is a property of how many are running
 and with what worker cap, not of the suite. `make test-packages-cicd` **~5 min** on 4
-CPUs (305 s, 2026-11-12, after it stopped running the suites coverage measures);
+CPUs (305 s, 2026-11-12, when it still ran one suite at a time);
 `pytest scripts/tests` **6–7 min**; the cheap checks **under a minute**.
 
 **So the two levers are independent and both matter:** N bounds how many agents run,
 and the worker cap bounds what each one costs — `PYTEST_PARALLEL` for
-`lib/idp_common_pkg` and `TEST_CPUS` for `make test` and `make test-packages-cicd`,
-both of which have to be passed. Raising N without capping workers makes the run slower, which is why the
+`lib/idp_common_pkg`, `TEST_CPUS` for `make test` and `make test-packages-cicd`, and
+`PYTEST_XDIST` for `make terraform-binary-tests`. Each caps only its own targets. Raising N without capping workers makes the run slower, which is why the
 gate tier in section 2 requires the cap.
 
 **So: start at N = 4 on a 16-core host. Cap at 6.** Check before each dispatch:
