@@ -508,7 +508,11 @@ def _cpu_limit() -> int:
 
 
 def _cpus_for(root: str, limit: int) -> int:
-    """The CPUs one root counts for, which is also its number of workers."""
+    """The CPUs one root counts for, which is also its number of workers.
+
+    Processes that a suite's own tests start are not counted, so the load can
+    briefly exceed ``TEST_CPUS``.
+    """
     if root not in LARGE_ROOTS or limit == 1:
         return 1
     return max(2, limit // 2)

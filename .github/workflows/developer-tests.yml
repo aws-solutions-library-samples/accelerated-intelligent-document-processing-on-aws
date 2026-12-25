@@ -316,8 +316,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
         with:
-          # Full history: `scripts/tests` includes test_no_skip_ci_markers.py,
-          # which scans the commits after a pinned start point.
+          # Full history was added for test_no_skip_ci_markers.py, which now runs in
+          # `scripts_coverage`. It is kept until it is measured that no suite left in
+          # this job needs it.
           fetch-depth: 0
 
       - name: Set up Git safe directory
