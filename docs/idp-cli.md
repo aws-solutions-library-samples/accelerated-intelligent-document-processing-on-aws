@@ -4002,7 +4002,7 @@ idp-cli clean-test-run-reporting [OPTIONS]
 - `--stack-name` (required): CloudFormation stack name
 - `--since`: Only look at reporting partitions on or after this date (`YYYY-MM-DD`)
 - `--until`: Only look at reporting partitions on or before this date (`YYYY-MM-DD`)
-- `--apply`: Delete the objects found; without it nothing is deleted
+- `--apply`: Delete the objects found; without it nothing is deleted. Without `--force` it first lists the folders it treats as deleted runs and the number of objects, then asks
 - `--force` / `-y`: Skip the confirmation prompt with `--apply`
 - `--region`: AWS region (optional)
 

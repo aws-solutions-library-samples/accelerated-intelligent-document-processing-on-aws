@@ -3466,7 +3466,7 @@ Delete the reporting rows that Test Studio runs deleted by an earlier release le
 - `until` (`datetime.date`, optional): Only list reporting partitions on or before this date
 - `dry_run` (bool, default `True`): Report what would be deleted without deleting
 
-**Returns:** `dict` with `deletedCount`, `unverifiedCount` (objects whose name matched a deleted run but whose rows could not be read, which are left), `listedCount`, the `deleted` and `unverified` object keys, `dryRun` and `reportingBucket`. Raises `IDPProcessingError` if the cleanup fails.
+**Returns:** `dict` with `deletedCount`, `unverifiedCount` (objects whose name matched a deleted run but whose rows could not be read, which are left), `listedCount`, the `deleted` and `unverified` object keys, `runs` (the folders treated as deleted runs: named like a run, with no run record), `readerMissing` (true when pyarrow is not installed, so no object's rows could be read), `dryRun` and `reportingBucket`. Raises `IDPProcessingError` if the cleanup fails.
 
 ```python
 report = client.testing.delete_deleted_runs_reporting_rows()

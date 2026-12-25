@@ -9497,6 +9497,20 @@ def _date_option(value: Optional[str], name: str):
         sys.exit(1)
 
 
+def _print_run_folders(runs) -> None:
+    """List the folders clean-test-run-reporting treats as deleted test runs."""
+    if not runs:
+        return
+    console.print(
+        f"Folders treated as deleted test runs ({len(runs)}), matched by the "
+        "run-id name shape and the absence of a run record:"
+    )
+    for run_id in runs[:50]:
+        console.print(f"  • {escape(str(run_id))}")
+    if len(runs) > 50:
+        console.print(f"  … and {len(runs) - 50} more")
+
+
 @cli.command(name="clean-test-run-reporting")
 @click.option("--stack-name", required=True, help="CloudFormation stack name")
 @click.option("--region", default=None, help="AWS region")
@@ -9549,23 +9563,33 @@ def clean_test_run_reporting(
     since_date = _date_option(since, "--since")
     until_date = _date_option(until, "--until")
 
-    if apply and not force:
-        console.print(
-            "[yellow]This deletes the reporting rows of every Test Studio run that "
-            "no longer exists.[/yellow]"
-        )
-        if not click.confirm("Do you want to proceed?"):
-            console.print("[yellow]Aborted by user[/yellow]")
-            sys.exit(0)
+    def run_cleanup(dry_run: bool):
+        with console.status("Listing the reporting bucket..."):
+            return client.testing.delete_deleted_runs_reporting_rows(
+                since=since_date, until=until_date, dry_run=dry_run
+            )
 
     try:
         from idp_sdk import IDPClient
 
         client = IDPClient(stack_name=stack_name, region=region)
-        with console.status("Listing the reporting bucket..."):
-            result = client.testing.delete_deleted_runs_reporting_rows(
-                since=since_date, until=until_date, dry_run=not apply
+        if apply and not force:
+            # Show what would go, and how it was chosen, before asking.
+            preview = run_cleanup(True)
+            _print_run_folders(preview.get("runs") or [])
+            if not preview["deletedCount"]:
+                console.print("Nothing to delete.")
+                sys.exit(0)
+            console.print(
+                f"[yellow]This deletes {escape(str(preview['deletedCount']))} "
+                "reporting object(s). Folders are recognised as test runs by their "
+                "name shape alone, so check that none of those listed is your own "
+                "upload folder.[/yellow]"
             )
+            if not click.confirm("Do you want to proceed?"):
+                console.print("[yellow]Aborted by user[/yellow]")
+                sys.exit(0)
+        result = run_cleanup(not apply)
     except Exception as e:
         logger.error(f"Error cleaning test-run reporting rows: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
@@ -9590,16 +9614,8 @@ def clean_test_run_reporting(
                 f"read. Install it from this checkout with {install} and run the "
                 "command again.[/yellow]"
             )
-    runs = result.get("runs") or []
-    if runs:
-        console.print(
-            f"Folders treated as deleted test runs ({len(runs)}), matched by the "
-            "run-id name shape and the absence of a run record:"
-        )
-        for run_id in runs[:50]:
-            console.print(f"  • {escape(str(run_id))}")
-        if len(runs) > 50:
-            console.print(f"  … and {len(runs) - 50} more")
+    if not (apply and not force):
+        _print_run_folders(result.get("runs") or [])
     if not apply and result["deletedCount"]:
         console.print(
             "Check that none of those folders is your own upload folder, then run "

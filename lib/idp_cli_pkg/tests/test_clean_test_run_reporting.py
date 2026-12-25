@@ -195,3 +195,38 @@ def test_the_sdk_reads_the_bucket_from_the_contract_first(stack):
     report = TestStudioProcessor("stack", REGION).delete_deleted_runs_reporting_rows()
     assert report["reportingBucket"] == BUCKET
     assert report["deleted"] == [_key(f"{GONE}/a.pdf")]
+
+
+def test_apply_lists_the_folders_before_asking_and_deletes_nothing_when_declined():
+    from idp_cli.cli import cli
+
+    client = MagicMock()
+    client.testing.delete_deleted_runs_reporting_rows.return_value = {
+        "deletedCount": 4,
+        "unverifiedCount": 0,
+        "listedCount": 9,
+        "deleted": ["a", "b", "c", "d"],
+        "unverified": [],
+        "readerMissing": False,
+        "runs": [GONE],
+        "dryRun": True,
+        "reportingBucket": BUCKET,
+    }
+    with patch("idp_sdk.IDPClient", return_value=client):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "clean-test-run-reporting",
+                "--stack-name",
+                "s",
+                "--region",
+                REGION,
+                "--apply",
+            ],
+            input="n\n",
+        )
+    assert result.exit_code == 0, result.output
+    assert result.output.index(GONE) < result.output.index("Do you want to proceed?")
+    assert "name shape" in result.output
+    calls = client.testing.delete_deleted_runs_reporting_rows.call_args_list
+    assert [c.kwargs["dry_run"] for c in calls] == [True]
