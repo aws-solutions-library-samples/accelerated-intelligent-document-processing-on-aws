@@ -2442,8 +2442,11 @@ The assessment service includes comprehensive error handling:
 - Automatic fallback to default confidence scores (0.5) when LLM response parsing fails,
   including a reply that is valid JSON but not an object (a bare number, string or
   `null`, or a one-element array holding one)
-- In the batched path, a slice whose service returns a non-object assessment is read
-  as unassessed, like a list the reply left out, and its rows go to the recovery ladder
+- In the batched path (`assess_results_batched`, which accepts any service with
+  `assess_results`), a call whose service returns a non-object assessment is read as
+  a reply that left every field out, with a warning: its rows become unscored
+  placeholders for the recovery ladder, on the sliced, single-call and retry paths
+  alike
 - Detailed error logging for troubleshooting
 - Continued processing of other sections
 

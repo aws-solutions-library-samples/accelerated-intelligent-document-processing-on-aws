@@ -113,9 +113,12 @@ def test_a_slice_whose_service_returns_a_non_dict_is_unassessed(returned, caplog
             reconcile=_rows_only_reconciler(None),
             stats=stats,
         )
-    assert out["rows"] == []
+    # Read as a reply that left the list out: one unscored placeholder per row.
+    assert len(out["rows"]) == len(rows)
+    for row in out["rows"]:
+        assert all(leaf["confidence"] is None for leaf in row.values())
     assert out["scalars"] == {}
-    assert "treating the slice as unassessed" in caplog.text
+    assert "treating it as unassessed" in caplog.text
 
 
 class _NonDictService:
@@ -125,16 +128,39 @@ class _NonDictService:
         return AssessmentCoreResult(enhanced_assessment=None, parsing_succeeded=False)
 
 
-def test_a_batched_list_keeps_every_row_when_the_service_returns_a_non_dict():
-    rows = _rows(6)
+@pytest.mark.parametrize(
+    ("n_rows", "batch_size"),
+    [
+        (6, 2),  # sliced: every batch goes through _assess_slice_adaptive
+        (2, 50),  # one call for the section, then the missing-row retry
+    ],
+)
+def test_a_list_keeps_every_row_when_the_service_returns_a_non_dict(n_rows, batch_size):
+    rows = _rows(n_rows)
     out = assess_results_batched(
         _NonDictService(),
         class_label="invoice",
         extraction_results={"Total": "1.00", "Transactions": rows},
         document_text="t",
         page_images=[],
-        batch_size=2,
-        max_retries=0,
+        batch_size=batch_size,
+        max_retries=1,
         geometry_mode="off",
     )
     assert len(out["assessment"]["Transactions"]) == len(rows)
+
+
+def test_a_section_with_no_list_survives_a_non_dict_reply():
+    out = assess_results_batched(
+        _NonDictService(),
+        class_label="invoice",
+        extraction_results={"Total": "1.00", "Date": "2024-01-01"},
+        document_text="t",
+        page_images=[],
+        batch_size=50,
+        max_retries=1,
+        geometry_mode="off",
+    )
+    assert set(out["assessment"]) == {"Total", "Date"}
+    for leaf in out["assessment"].values():
+        assert leaf["confidence"] is None

@@ -865,6 +865,26 @@ def _rows_only_reconciler(
     return _reconcile
 
 
+def _assessment_object(core: Any, scope: str) -> dict[str, Any]:
+    """``core.enhanced_assessment`` as a dict, or ``{}`` when it is not one.
+
+    ``assess_results_batched`` accepts any service with ``assess_results``, and
+    the reconcile passes a non-dict through unchanged, so every reader here would
+    otherwise call ``.get`` on it. A non-dict has assessed nothing, so it is read
+    as a reply that left every field out, and its rows go to the ladder.
+    """
+    assessment = getattr(core, "enhanced_assessment", None)
+    if isinstance(assessment, dict):
+        return assessment
+    logger.warning(
+        "Assessment for %s returned %s instead of an object; treating it as "
+        "unassessed.",
+        scope,
+        type(assessment).__name__,
+    )
+    return {}
+
+
 def _iter_confidence_leaves(node: Any) -> Iterator[dict[str, Any]]:
     """Yield every confidence leaf in an assessment subtree.
 
@@ -2674,19 +2694,10 @@ def _assess_slice_adaptive(
             should_split = False
 
     if not should_split:
-        enhanced = reconcile(core.enhanced_assessment, slice_results)
-        if not isinstance(enhanced, dict):
-            # The reconcile passes a non-dict through unchanged. A service
-            # returning one has assessed nothing in this slice, so it is read as
-            # an omitted field is: no rows and no scalars, left to the ladder.
-            logger.warning(
-                "Assessment for '%s' over %d rows returned %s instead of an "
-                "object; treating the slice as unassessed.",
-                big_field,
-                len(rows),
-                type(enhanced).__name__,
-            )
-            enhanced = {}
+        enhanced = reconcile(
+            _assessment_object(core, f"'{big_field}' over {len(rows)} rows"),
+            slice_results,
+        )
         enhanced_rows = (
             enhanced.get(big_field) if isinstance(enhanced.get(big_field), list) else []
         )
@@ -3297,7 +3308,9 @@ def assess_results_batched(
     if not list_fields:
         core = _one_call(extraction_results)
         merged_assessment = reconcile_assessment_to_data(
-            core.enhanced_assessment, extraction_results, class_schema=class_schema
+            _assessment_object(core, "the section"),
+            extraction_results,
+            class_schema=class_schema,
         )
         merged_alerts = list(core.confidence_threshold_alerts or [])
         merged_metering = core.metering or {}
@@ -4068,7 +4081,7 @@ def _retry_missing_scalars(
         added_duration += core.duration_seconds or 0.0
         measured_call_seconds = float(core.duration_seconds or 0.0)
 
-        retry_assessment = core.enhanced_assessment or {}
+        retry_assessment = _assessment_object(core, "a scalar retry")
         recovered_any = False
         for field in missing:
             candidate = retry_assessment.get(field)
