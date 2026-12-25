@@ -78,10 +78,27 @@ def test_without_labels_only_the_language_is_set():
     assert "list_available_extensions" not in text
 
 
-def test_the_labels_file_ships_with_the_package():
-    # pyproject.toml's package-data and MANIFEST.in carry labels.json into every
-    # function image; without it this import-time read fails on a Lambda.
-    assert ui_language.LABELS_FILE.is_file()
+def test_a_missing_labels_file_reads_as_english(monkeypatch, tmp_path, caplog):
+    # Whether the file ships is checked on a built wheel, in
+    # tests/unit/config/test_default_prompt_files.py. Here: if it is ever absent,
+    # chat degrades to English instead of failing every turn.
+    monkeypatch.setattr(ui_language, "LABELS_FILE", tmp_path / "missing.json")
+    ui_language._labels.cache_clear()
+    try:
+        assert ui_language.resolve_ui_locale("fr-CA") is None
+        assert ui_language.language_instruction("fr-CA") == ""
+        assert "UI labels unavailable" in caplog.text
+    finally:
+        ui_language._labels.cache_clear()
+
+
+def test_english_never_reads_the_labels_file(monkeypatch):
+    def fail():
+        raise AssertionError("read the labels file for an English turn")
+
+    monkeypatch.setattr(ui_language, "_labels", fail)
+    for value in (None, "", "en", 3):
+        assert ui_language.language_instruction(value) == ""
 
 
 def test_a_label_with_a_line_break_stays_on_its_line(monkeypatch):

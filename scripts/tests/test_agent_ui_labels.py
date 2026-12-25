@@ -65,7 +65,11 @@ def test_every_translated_ui_language_is_covered():
         if path.stem != "en" and not path.stem.startswith("amplify")
     }
     assert catalogs, "no translated catalog found"
-    assert set(data["locales"]) == catalogs
+    assert set(data["locales"]) == catalogs, (
+        "every committed catalog must be declared in KNOWN_LOCALES in "
+        "src/ui/src/i18n/locales.ts (a catalog nobody declared enables nothing), and "
+        "labels.json regenerated with python3 scripts/generate_agent_ui_labels.py"
+    )
 
 
 def test_every_label_is_one_an_agent_prompt_names_in_english():

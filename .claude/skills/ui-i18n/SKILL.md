@@ -109,6 +109,9 @@ flag:
 - an entry whose English changed but whose translation did not (only its
   `sourceHash` moved): check that the translation still says what the new English
   says.
+- a changed `LABEL_IDS` label (`scripts/generate_agent_ui_labels.py`) or extension
+  catalog name with no regenerated `labels.json`, or a renamed English label still
+  spelled the old way in the Quick Start or Agent Chat prompt.
 
 The review is advisory. Only `make check-ui-i18n-catalog` blocks a merge: on a stale
 entry, an entry the build rejects (for example a changed argument or tag), or a dead

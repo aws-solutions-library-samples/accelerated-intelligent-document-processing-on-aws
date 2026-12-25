@@ -21,10 +21,13 @@ the instruction is empty, so an English turn's prompt is unchanged.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 LABELS_FILE = Path(__file__).with_name("labels.json")
 
@@ -33,7 +36,20 @@ _LINE_BREAKS = re.compile(r"[\r\n\v\f\x85\u2028\u2029]+")
 
 @lru_cache(maxsize=1)
 def _labels() -> dict:
-    return json.loads(LABELS_FILE.read_text(encoding="utf-8"))
+    """The generated labels, or none when the file cannot be read.
+
+    This is read on every chat turn, so a missing or unreadable file must not take
+    chat down: it is logged, and every language then reads as English.
+    """
+    try:
+        data = json.loads(LABELS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("UI labels unavailable (%s); replying in English", exc)
+        return {"locales": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("locales"), dict):
+        logger.warning("UI labels file has no locales; replying in English")
+        return {"locales": {}}
+    return data
 
 
 def supported_ui_locales() -> tuple[str, ...]:
@@ -51,7 +67,11 @@ def resolve_ui_locale(value: Any) -> Optional[str]:
     the value that reaches a prompt is always one of :func:`supported_ui_locales`.
     ``None`` means English.
     """
-    if isinstance(value, str) and value in _labels()["locales"]:
+    # A value that cannot be a translated language never reads the file, so an
+    # English turn does not depend on it.
+    if not isinstance(value, str) or not value or value == "en":
+        return None
+    if value in _labels()["locales"]:
         return value
     return None
 
