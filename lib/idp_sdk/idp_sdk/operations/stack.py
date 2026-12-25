@@ -877,7 +877,11 @@ class StackOperation:
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
         empties only after the custom resources that read them; removes every address in
         the module's ``retainedAddresses`` (as ``module.idp.<address>``) from
-        the state, skipping any not in it; then runs ``destroy -auto-approve``.
+        the state, skipping any not in it, with the policies of every retained
+        role; then runs ``destroy -auto-approve``. Last, the deployment's retained
+        API Gateway logging role is kept while the Region's account setting names
+        it and deleted once nothing does (``apigw_logging_role.settle``); what the
+        user must know about it is in the result's ``warnings``.
 
         With ``assume_role_arn``, the provider blocks of the idp-cli ``main.tf``
         in the directory are rewritten to assume that role first; without it

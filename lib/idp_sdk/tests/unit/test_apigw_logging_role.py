@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_sdk._core import apigw_logging_role as subject
@@ -180,6 +181,76 @@ def test_a_role_that_cannot_be_deleted_is_kept_and_said_to_be_unused(aws):
     )
     assert settled.action == subject.KEPT
     assert "Nothing uses it" in (settled.note or "")
+
+
+def _denied(operation: str) -> ClientError:
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, operation)
+
+
+class _IamRefusing:
+    """moto's IAM, refusing ``get_role`` for the named roles with AccessDenied."""
+
+    def __init__(self, iam, refused: set):
+        self.iam = iam
+        self.refused = refused
+
+    def get_role(self, RoleName: str):
+        if RoleName in self.refused:
+            raise _denied("GetRole")
+        return self.iam.get_role(RoleName=RoleName)
+
+    def __getattr__(self, name: str):
+        return getattr(self.iam, name)
+
+
+def _never_delete(_iam, name: str) -> bool:
+    raise AssertionError(f"{name} must not be deleted")
+
+
+def test_a_role_that_cannot_be_read_is_kept(aws):
+    """Not NoSuchEntity, so the role may exist and be the one the setting names."""
+    iam, apigateway, role = aws
+    _set(apigateway, role(OURS))
+    settled = subject.settle(
+        apigateway, _IamRefusing(iam, {OURS}), OURS, REGION, delete_role=_never_delete
+    )
+    assert settled.action == subject.KEPT
+    assert "could not be read" in (settled.note or "")
+
+
+def test_a_role_is_kept_when_the_role_the_setting_names_cannot_be_read(aws):
+    """Whether the named role exists is unknown, so the setting is neither
+    repaired nor treated as naming a working role; this role is kept."""
+    iam, apigateway, role = aws
+    role(OURS)
+    other = role(OTHER)
+    _set(apigateway, other)
+    settled = subject.settle(
+        apigateway, _IamRefusing(iam, {OTHER}), OURS, REGION, delete_role=_never_delete
+    )
+    assert settled.action == subject.KEPT
+    assert _setting(apigateway) == other
+
+
+def test_a_refused_repair_keeps_the_role_and_says_logging_is_broken(aws):
+    iam, apigateway, role = aws
+    role(OURS)
+    _set(
+        apigateway, "arn:aws:iam::123456789012:role/deleted-role"
+    )  # arn-partition-ok: test fixture
+
+    class RefusingUpdate:
+        def get_account(self):
+            return apigateway.get_account()
+
+        def update_account(self, **_):
+            raise _denied("UpdateAccount")
+
+    settled = subject.settle(
+        RefusingUpdate(), iam, OURS, REGION, delete_role=_never_delete
+    )
+    assert settled.action == subject.KEPT
+    assert "not working" in (settled.note or "") and "refused" in (settled.note or "")
 
 
 # ------------------------------------------------------------- CloudFormation
