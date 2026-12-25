@@ -103,8 +103,9 @@ export function pageOffersUpdate({ installed, entitlementState, isAdmin, terrafo
 
 /**
  * The Regions a catalog entry says the extension is published to. The schema types
- * the list as `[String]`, so an item may be null; those are dropped. Empty when the
- * entry is missing or sends no list (an open-source extension, or an older host).
+ * the list as `[String]`, so an item may be null; null and empty items are dropped.
+ * Empty when the entry is missing or sends no list (an open-source extension, or
+ * an older host).
  */
 export function availableRegionsOf(catalogEntry: Pick<CatalogFeature, 'availableRegions'> | null | undefined): string[] {
   return (catalogEntry?.availableRegions ?? []).filter((region): region is string => typeof region === 'string' && region !== '');

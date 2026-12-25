@@ -3,9 +3,23 @@
 
 import { createIntl, defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
-import type { FeatureEntitlement, FeatureEntitlementState } from '../../types/feature-platform';
+import type {
+  FeatureEntitlement,
+  FeatureEntitlementSource,
+  FeatureEntitlementState,
+  FeatureLicenseMode,
+} from '../../types/feature-platform';
 
+/**
+ * The wire value: a schema `String`, so any string. The tables and comparisons
+ * below are typed with `FeatureEntitlementSource`, so a misspelled source in them
+ * is a compile error rather than a grant that silently reads as verified.
+ */
 type Source = FeatureEntitlement['source'];
+
+const sourceIs = (source: Source | null | undefined, value: FeatureEntitlementSource): boolean => source === value;
+
+const licenseModeIs = (mode: string | null | undefined, value: FeatureLicenseMode): boolean => mode === value;
 
 /**
  * The only source that represents a **real** subscription check.
@@ -39,7 +53,7 @@ type Source = FeatureEntitlement['source'];
  * about OSS should branch on `source === 'oss'` explicitly rather than reading
  * this as "unlicensed".
  */
-const CHECKED_SOURCES: ReadonlySet<Source> = new Set<Source>(['marketplace-live']);
+const CHECKED_SOURCES: ReadonlySet<Source> = new Set<FeatureEntitlementSource>(['marketplace-live']);
 
 export function isVerifiedEntitlement(state: FeatureEntitlementState | undefined, source: Source | undefined): boolean {
   return state === 'ACTIVE' && !!source && CHECKED_SOURCES.has(source);
@@ -175,7 +189,7 @@ const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 type Formatter = Pick<IntlShape, 'formatMessage'>;
 
-const SOURCE_LABELS: Partial<Record<NonNullable<Source>, TypedMessageDescriptor<NoMessageValues>>> = {
+const SOURCE_LABELS: Partial<Record<FeatureEntitlementSource, TypedMessageDescriptor<NoMessageValues>>> = {
   'marketplace-live': messages.sourceMarketplaceLive,
   simulated: messages.sourceSimulated,
   advisory: messages.sourceAdvisory,
@@ -187,12 +201,12 @@ const SOURCE_LABELS: Partial<Record<NonNullable<Source>, TypedMessageDescriptor<
 /** `intl` formats the label in the UI's language; without it the label is English. */
 export function sourceDisplayLabel(source: Source | undefined, intl: Formatter = englishIntl): string {
   if (!source) return intl.formatMessage(messages.sourceUnknown);
-  const label = SOURCE_LABELS[source];
+  const label = (SOURCE_LABELS as Partial<Record<string, TypedMessageDescriptor<NoMessageValues>>>)[source];
   return label ? intl.formatMessage(label) : source;
 }
 
 /** Sources that grant access without a real subscription check behind it. */
-const UNVERIFIED_SOURCES: ReadonlySet<Source> = new Set<Source>([
+const UNVERIFIED_SOURCES: ReadonlySet<Source> = new Set<FeatureEntitlementSource>([
   'auto', // checks switched off stack-wide
   'advisory', // live check unreachable, allowed rather than locked out
   'simulated', // seller-side API against a simulator or custom endpoint
@@ -212,9 +226,9 @@ export function isUnverifiedGrant(state: FeatureEntitlementState | undefined, so
 
 /** Human-readable explanation of why a grant is unverified, in the UI's language when given `intl`. */
 export function unverifiedReason(source: Source | undefined, intl: Formatter = englishIntl): string {
-  if (source === 'auto') return intl.formatMessage(messages.reasonAuto);
-  if (source === 'advisory') return intl.formatMessage(messages.reasonAdvisory);
-  if (source === 'simulated') return intl.formatMessage(messages.reasonSimulated);
+  if (sourceIs(source, 'auto')) return intl.formatMessage(messages.reasonAuto);
+  if (sourceIs(source, 'advisory')) return intl.formatMessage(messages.reasonAdvisory);
+  if (sourceIs(source, 'simulated')) return intl.formatMessage(messages.reasonSimulated);
   return intl.formatMessage(messages.reasonOther);
 }
 
@@ -235,7 +249,7 @@ export function licenseModeMismatchNote(entitlement: FeatureEntitlement | null |
   if (!entitlement?.licenseModeMismatch) return null;
   const declared = entitlement.declaredLicenseMode;
   const inCatalog = entitlement.catalogLicenseMode;
-  if (declared === 'marketplace-live' && inCatalog === 'simulated') {
+  if (licenseModeIs(declared, 'marketplace-live') && licenseModeIs(inCatalog, 'simulated')) {
     // The reported case, and the one that actually misleads: the page would
     // otherwise show a simulator-backed subscription the extension will ignore.
     return intl.formatMessage(messages.mismatchLiveVsSimulated);
