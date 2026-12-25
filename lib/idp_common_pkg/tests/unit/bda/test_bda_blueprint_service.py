@@ -1971,14 +1971,16 @@ class TestBlueprintNameSanitization:
 
         ``get_or_create_project_for_version`` is declared to return ``str`` because
         its callers pass the result straight into BDA APIs that require one. The one
-        path that could have produced ``None`` is a missing
-        ``CONFIGURATION_TABLE_NAME``; every other failure in the method already
+        path that could have produced ``None`` is a missing configuration table
+        (``configuration_table_name``, captured from ``CONFIGURATION_TABLE_NAME``
+        at construction); every other failure in the method already
         raises. Returning ``None`` there surfaced as
         ``TypeError: 'NoneType' object is not iterable`` two frames away, in
         ``_blueprint_lookup``, because ``_retrieve_all_blueprints`` answers ``None``
         for an absent ARN — so the caller reported a type error rather than a
         configuration problem.
         """
+        service.configuration_table_name = None
         with patch.dict("os.environ", {}, clear=True):
             with pytest.raises(RuntimeError, match="CONFIGURATION_TABLE_NAME"):
                 service.get_or_create_project_for_version("v1")
