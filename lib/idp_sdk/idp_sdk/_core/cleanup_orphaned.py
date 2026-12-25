@@ -120,8 +120,9 @@ class OrphanedResourceCleanup:
         # every other sweep, which matches by name, still uses _deleted_stacks.
         self._deleted_stack_instances: List[Dict] = []
         # Live stacks that are not IDP stacks, by name. They are never cleaned
-        # up, but a name in here protects resources named after it; see
-        # discover_idp_stacks.
+        # up; a name in here is only taken out of _deleted_stacks, so that a
+        # deleted IDP stack whose name another solution's live stack holds has
+        # nothing swept by name. get_stack_state answers UNKNOWN for them.
         self._live_other_stacks: Dict[str, Dict] = {}
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
@@ -160,7 +161,9 @@ class OrphanedResourceCleanup:
         Identifies IDP stacks by their CloudFormation Description, which must
         begin with "AWS GenAI IDP Accelerator" (``is_idp_stack_summary``), never
         by their name. A live stack that is not an IDP stack is recorded too, in
-        ``_live_other_stacks``, so that the resources named after it are kept.
+        ``_live_other_stacks``, and a deleted IDP stack whose name it holds is
+        left out of ``_deleted_stacks``, so the resources named after it are
+        kept.
 
         Args:
             regions: List of regions to check (defaults to IDP_REGIONS)
@@ -288,12 +291,6 @@ class OrphanedResourceCleanup:
         stack_name_upper = stack_name.upper()
 
         for name, info in self._active_stacks.items():
-            if name.upper() == stack_name_upper:
-                return ("ACTIVE", info)
-
-        # A live stack of another solution under this name: its resources are
-        # not IDP's, but they are live, so they are reported as ACTIVE and kept.
-        for name, info in self._live_other_stacks.items():
             if name.upper() == stack_name_upper:
                 return ("ACTIVE", info)
 

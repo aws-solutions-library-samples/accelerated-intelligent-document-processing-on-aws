@@ -161,7 +161,8 @@ def test_a_live_stack_of_another_solution_protects_a_deleted_idp_stacks_name(aws
     create_table("acme-docs-TrackingTable-1AB")
 
     cleanup = discovered()
-    assert cleanup.get_stack_state("acme-docs")[0] == "ACTIVE"
+    # Not reported as an IDP stack, and not as a deleted one.
+    assert cleanup.get_stack_state("acme-docs") == ("UNKNOWN", None)
     assert "acme-docs" not in cleanup._deleted_stacks
 
     results = cleanup.cleanup_dynamodb_tables(auto_approve=True)
@@ -174,7 +175,7 @@ def test_a_live_stack_of_another_solution_protects_a_deleted_idp_stacks_name(aws
 
 @pytest.mark.unit
 def test_only_idp_stacks_are_reported_as_active_idp_stacks(aws):
-    """The live stack of another solution is protected, not counted as IDP."""
+    """A live stack of another solution is not counted or reported as IDP."""
     deploy("acme-docs", IDP_TEMPLATE)
     deploy("IDP-other", OTHER_TEMPLATE)
 
