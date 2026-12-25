@@ -5,10 +5,10 @@
  * TypeScript mirror of the feature-platform GraphQL types
  * (see the `Feature Platform (optional)` blocks in nested/api-resolvers/src/api/schema.graphql).
  *
- * These are intentionally hand-written (not generated) so the UI can compile
- * before the main stack's codegen runs. Once EnableFeaturePlatform is merged
- * into the main schema and codegen runs, these types can move into
- * src/ui/src/graphql/generated/ and this file becomes a re-export shim.
+ * Codegen also emits these types into src/ui/src/graphql/generated/schema-types.ts.
+ * This file keeps hand-written copies of the subset the feature platform UI
+ * uses, so that code compiles without a codegen run, and it holds UI-only
+ * types the schema has no equivalent for (such as the `Locale` fields).
  */
 
 import type { Locale } from '../i18n/locales';

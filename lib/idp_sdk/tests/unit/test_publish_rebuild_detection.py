@@ -624,6 +624,7 @@ def test_the_dependency_map_covers_every_component_and_its_sources():
         "nested/multi-doc-discovery/Dockerfile",
         "nested/multi-doc-discovery/requirements.txt",
         "nested/workflows/src/engine_build",
+        "feature-platform/main-stack-extensions/appsync",
     }
     assert {path for paths in deps.values() for path in paths} & retired == set()
     # The handler source is a separate tree from the nested stack directory.
