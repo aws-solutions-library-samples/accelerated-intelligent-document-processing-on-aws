@@ -6,14 +6,13 @@ Analytics Agent implementation using Strands framework.
 """
 
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict
 
 import boto3
 import strands
 
-from idp_common import section_vectors
+from idp_common import deployment_env, section_vectors
 from idp_common.ui_language import tool_agent_language_instruction
 
 from ..common.config import (
@@ -371,7 +370,7 @@ def create_analytics_agent(
 
     # Initialize code interpreter tools
     # Get region from session or environment variable
-    region = session.region_name or os.environ.get("AWS_REGION", "us-west-2")
+    region = session.region_name or deployment_env.getenv("AWS_REGION", "us-west-2")
     logger.info(f"Initializing CodeInterpreterTools with region: {region}")
     code_interpreter_tools = CodeInterpreterTools(session, region=region)
 

@@ -96,20 +96,20 @@ class TestChatProcessorSetupEnv:
 
         import os
 
-        # Use patch.dict so env vars set by _setup_env() don't leak to other tests
-        with patch.dict(os.environ, os.environ.copy(), clear=True):
-            processor = ChatProcessor(stack_name="IDP", region="us-east-1")
-            processor._setup_env()
+        before = dict(os.environ)
+        processor = ChatProcessor(stack_name="IDP", region="us-east-1")
+        processor._setup_env()
 
-            assert os.environ.get("AWS_STACK_NAME") == "IDP"
-            assert os.environ.get("ATHENA_DATABASE") == "idp_reporting_db"
-            assert os.environ.get("CONFIGURATION_TABLE_NAME") == "IDP-ConfigTable-ABC"
-            assert os.environ.get("TRACKING_TABLE_NAME") == "IDP-TrackingTable-DEF"
-            assert (
-                os.environ.get("ATHENA_OUTPUT_LOCATION")
-                == "s3://reporting-bucket/athena-results/"
-            )
-            assert processor._env_ready is True
+        # Recorded for the agents' scope (deployment_env.agent_scope), and not
+        # written to the process environment.
+        env = processor._env
+        assert env["AWS_STACK_NAME"] == "IDP"
+        assert env["ATHENA_DATABASE"] == "idp_reporting_db"
+        assert env["CONFIGURATION_TABLE_NAME"] == "IDP-ConfigTable-ABC"
+        assert env["TRACKING_TABLE_NAME"] == "IDP-TrackingTable-DEF"
+        assert env["ATHENA_OUTPUT_LOCATION"] == "s3://reporting-bucket/athena-results/"
+        assert processor._env_ready is True
+        assert dict(os.environ) == before
 
     @patch("idp_sdk._core.chat_processor.StackInfo")
     def test_a_host_publishing_the_contract_is_read_without_cloudformation(
@@ -136,20 +136,22 @@ class TestChatProcessorSetupEnv:
 
         import os
 
-        with patch.dict(os.environ, os.environ.copy(), clear=True):
-            ChatProcessor(stack_name="IDP", region="us-east-1")._setup_env()
+        before = dict(os.environ)
+        processor = ChatProcessor(stack_name="IDP", region="us-east-1")
+        processor._setup_env()
+        env = processor._env
 
-            assert sorted(mock_info.contract_values.call_args.args[0]) == sorted(
-                CHAT_CONTRACT.values()
-            )
-            assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-ConfigTable-SSM"
-            assert os.environ["TRACKING_TABLE_NAME"] == "IDP-TrackingTable-SSM"
-            assert os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] == "IDP-MemoryTable-SSM"
-            assert os.environ["ATHENA_DATABASE"] == "idp_reporting_db_ssm"
-            assert (
-                os.environ["ATHENA_OUTPUT_LOCATION"]
-                == "s3://reporting-bucket-ssm/athena-results/"
-            )
+        assert sorted(mock_info.contract_values.call_args.args[0]) == sorted(
+            CHAT_CONTRACT.values()
+        )
+        assert env["CONFIGURATION_TABLE_NAME"] == "IDP-ConfigTable-SSM"
+        assert env["TRACKING_TABLE_NAME"] == "IDP-TrackingTable-SSM"
+        assert env["ID_HELPER_CHAT_MEMORY_TABLE"] == "IDP-MemoryTable-SSM"
+        assert env["ATHENA_DATABASE"] == "idp_reporting_db_ssm"
+        assert (
+            env["ATHENA_OUTPUT_LOCATION"] == "s3://reporting-bucket-ssm/athena-results/"
+        )
+        assert dict(os.environ) == before
         mock_info._get_stack_outputs.assert_not_called()
         mock_info.cfn.get_paginator.assert_not_called()
 
@@ -179,11 +181,13 @@ class TestChatProcessorSetupEnv:
         monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
         boto3.setup_default_session(region_name="eu-central-1")
 
-        with patch.dict(os.environ, os.environ.copy(), clear=True):
-            ChatProcessor(stack_name="IDP")._setup_env()
+        processor = ChatProcessor(stack_name="IDP")
+        processor._setup_env()
 
-            assert os.environ.get("AWS_REGION") == "eu-central-1"
-            assert os.environ.get("BEDROCK_REGION") == "eu-central-1"
+        assert processor._env["AWS_REGION"] == "eu-central-1"
+        assert processor._env["BEDROCK_REGION"] == "eu-central-1"
+        assert os.environ["AWS_DEFAULT_REGION"] == "us-east-1"
+        assert "BEDROCK_REGION" not in os.environ
 
     @patch("idp_sdk._core.chat_processor.StackInfo")
     def test_setup_env_cached(self, mock_stack_info_cls):

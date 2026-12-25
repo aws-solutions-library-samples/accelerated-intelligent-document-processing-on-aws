@@ -1006,6 +1006,19 @@ This tests:
   DynamoDB directly. If you grep and find it, that is why — do not set it to a
   URL, and do not expect streaming to depend on it.
 
+#### Reading a stack value from agent code
+
+Read a stack value (`TRACKING_TABLE_NAME`, `AWS_STACK_NAME`, `ATHENA_DATABASE`,
+`AWS_REGION` and the others in `idp_common.deployment_env.AGENT_VARIABLES` and
+`SCOPED_VARIABLES`) with `deployment_env.getenv`, not `os.environ`, and build a
+boto3 client or session with `region_name=deployment_env.bound_region()`. In a
+Lambda both read the environment exactly as before. The SDK's chat
+(`idp_sdk/_core/chat_processor.py`) serves several stacks from one process and
+binds each stack's values with `deployment_env.agent_scope` rather than setting
+them in the environment, so a reader of `os.environ` would get another stack's
+value, or none. A process-wide cache of something stack-specific must be keyed by
+the binding.
+
 ### CloudFormation Resources
 
 The system is deployed via CloudFormation with these key resources:

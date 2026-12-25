@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.37 |
+| **Version** | 3.38 |
 | **Last Updated** | 2026-12-25 |
 | **Applies to release** | v0.7.0 |
 | **Last reviewed against version** | 0.7.0 |
@@ -384,6 +384,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.38 | 2026-12-25 | **A control change, not a re-review - `Last reviewed against version` stays at 0.7.0.** **KB.T03** (`feature-threats/knowledge-base.md`, `deliverables/threat-model.tc.json`): with OpenSearch Serverless the index custom resource's role holds `aoss:APIAccessAll` on this stack's collection only, as `KnowledgeBaseServiceRole` does, instead of on every collection in the account and Region, so the data access policy is no longer the only thing keeping it out of another deployment's collection. No rating changes. |
 | 3.37 | 2026-12-25 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.0.** **KB.T03** (`feature-threats/knowledge-base.md`, `deliverables/threat-model.tc.json`): with OpenSearch Serverless the data access policy names the index custom resource's role in the template beside the knowledge base's service role, and the custom resource no longer adds its own session to the policy or writes its description at run time. That role loses every OpenSearch Serverless control-plane grant (it keeps `aoss:APIAccessAll`), so it can neither change the stack's policy nor add one of its own. The evidence cell cites the tests that now cover the policy's principals and the role's grants. No threat is added or removed, and no rating or status changes. |
 | 3.36 | 2026-12-24 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.0.** **UI.T04** (`feature-threats/web-ui.md`, `architecture/data-flows.md`): the Monaco editor's files move to `monaco/<version>/vs/`, named after the pinned npm version, and join the content-hashed files under `assets/` as the only files the Web UI deployer serves immutable; every other file stays `no-cache` whatever the bundle manifest says. **UI.T01** (`feature-threats/web-ui.md`, `deliverables/implementation-guide.md`): the editor's path is updated to `monaco/<version>/vs/`. No rating changes. |
 | 3.35 | 2026-12-24 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.0.** **UI.T01** and **UI.T07** (`feature-threats/web-ui.md`, `architecture/system-overview.md`, `architecture/data-flows.md`, `deliverables/implementation-guide.md`, `risk-assessment/risk-matrix.md`) and **FEAT.T01** (`feature-threats/feature-platform.md`): the web UI serves the Monaco editor from its own origin (`monaco/vs/`, copied in by the UI build), and the content security policy in both hosting modes drops the CDN source from `script-src` and `style-src`; the open self-hosting item in the web UI gap table is closed. **AGT.T02** (`feature-threats/agent-analysis.md`): every analytics `executeCode` call now starts with a run-time guard in the session's Python process that refuses processes, sockets and name resolution, native code, reads of `/proc`, `/sys` and `/dev`, and writes outside the working and temporary directories, and the text check also refuses annotations that are not type names and the functions that evaluate them. No rating changes. |

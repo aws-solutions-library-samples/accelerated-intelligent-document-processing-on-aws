@@ -15,8 +15,9 @@ understood. The stub declares the exact serialised request, so a renamed field o
 a missing pagination cursor fails the invoke itself. moto cannot substitute —
 invoking a moto Lambda needs Docker and a real deployment package.
 
-``ChatProcessor`` does not call a service directly. It exports environment
-variables that ``idp_common``'s agent framework reads, then builds a
+``ChatProcessor`` does not call a service directly. It records the stack values
+that ``idp_common``'s agent framework reads, binds them around the agents' work
+(``idp_common.deployment_env.agent_scope``), then builds a
 conversational orchestrator and consumes its async event stream. So the things
 worth testing are the *composition* decisions: which agents are enabled, which
 session the orchestrator gets, and what is stripped from the streamed text before
@@ -33,10 +34,8 @@ put stand-in modules in ``sys.modules`` under the two names the processor import
 in ``sys.modules`` is returned without its parents being loaded). ``idp_common``
 itself is never stubbed out.
 
-A first-party defect and a cross-stack contamination behaviour are both pinned
-below rather than fixed, each named in the test that holds it:
-``test_query_cannot_find_the_knowledge_base_function_on_any_stack`` and
-``test_an_absent_output_leaves_a_previous_stacks_value_in_place``.
+A first-party defect is pinned below rather than fixed, named in the test that
+holds it: ``test_query_cannot_find_the_knowledge_base_function_on_any_stack``.
 """
 
 from __future__ import annotations
@@ -694,12 +693,12 @@ def _chat_processor(region: str | None = REGION, *, env_ready: bool = True):
 
 
 class TestChatEnvironment:
-    """``_setup_env`` publishes the variables ``idp_common``'s agents read.
+    """``_setup_env`` records the values ``idp_common``'s agents read.
 
     An unset variable does not raise: the agent that needed it loses a tool, or
-    queries the wrong resource. So the assertions are on the exported values, and
-    the whole ``os.environ`` is snapshotted and restored so nothing leaks into
-    another test in the session.
+    queries the wrong resource. So the assertions are on the recorded values, which
+    the processor binds around its agents' work (``deployment_env.agent_scope``),
+    and on ``os.environ`` being left exactly as it was.
     """
 
     def test_the_agent_environment_is_built_from_the_live_stack(self, aws_credentials):
@@ -709,20 +708,23 @@ class TestChatEnvironment:
             _create_stack()
             proc = _chat_processor(env_ready=False)
 
+            before = dict(os.environ)
             proc._setup_env()
+            env = proc._env
 
-            assert os.environ["AWS_STACK_NAME"] == STACK
-            assert os.environ["TRACKING_TABLE_NAME"] == "idp-tracking-table"
-            assert os.environ["CONFIGURATION_TABLE_NAME"] == "idp-configuration-table"
-            assert os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] == "idp-chat-memory-table"
-            assert os.environ["ATHENA_DATABASE"] == "idp_reporting_db"
+            assert env["AWS_STACK_NAME"] == STACK
+            assert env["TRACKING_TABLE_NAME"] == "idp-tracking-table"
+            assert env["CONFIGURATION_TABLE_NAME"] == "idp-configuration-table"
+            assert env["ID_HELPER_CHAT_MEMORY_TABLE"] == "idp-chat-memory-table"
+            assert env["ATHENA_DATABASE"] == "idp_reporting_db"
             assert (
-                os.environ["ATHENA_OUTPUT_LOCATION"]
+                env["ATHENA_OUTPUT_LOCATION"]
                 == "s3://idp-reporting-bucket/athena-results/"
             )
-            assert os.environ["CLOUDWATCH_LOG_GROUP_PREFIX"] == f"/aws/lambda/{STACK}"
-            assert os.environ["SETTINGS_PARAMETER_NAME"] == f"{STACK}-Settings"
+            assert env["CLOUDWATCH_LOG_GROUP_PREFIX"] == f"/aws/lambda/{STACK}"
+            assert env["SETTINGS_PARAMETER_NAME"] == f"{STACK}-Settings"
             assert proc._env_ready is True
+            assert dict(os.environ) == before
 
     def test_discovery_runs_once(self, aws_credentials):
         """Repeated ``send_message`` calls must not re-walk the stack each time.
@@ -740,29 +742,18 @@ class TestChatEnvironment:
             )
             proc._setup_env()  # must be a no-op
 
-    def test_an_absent_output_leaves_a_previous_stacks_value_in_place(
+    def test_an_absent_output_does_not_fall_through_to_another_stacks_value(
         self, aws_credentials
     ):
-        """DEFECT, pinned as-is: cross-stack contamination of the agent env.
+        """A value the stack does not have is bound empty, not left to the environment.
 
-        ``_setup_env`` writes each variable only ``if v:``, so a resource the
-        stack does not have leaves whatever was already in ``os.environ``
-        untouched instead of clearing it. Because these variables live in the
-        *process* environment and the SDK supports addressing several stacks from
-        one client (``IDPClient(stack_name=...)`` plus per-call ``stack_name``
-        overrides), a second ``ChatProcessor`` for a stack with no reporting
-        database inherits the first stack's ``ATHENA_DATABASE``.
-
-        Observable consequence: the analytics agent runs Athena queries against a
-        *different stack's* database and answers confidently from the wrong
-        data — no exception, no warning, and the answer looks entirely normal.
-        The same applies to ``ATHENA_OUTPUT_LOCATION``,
-        ``ID_HELPER_CHAT_MEMORY_TABLE`` and the two table names.
-
-        Pinned rather than fixed: the fix (clear, or set unconditionally) is a
-        production change, and an unconditional write has its own consequence for
-        a caller who set one of these deliberately.
+        The SDK addresses several stacks from one process, so a reporting database
+        the environment names (another stack's, or one a previous chat left) must
+        not be what the analytics agent queries for a stack that has none: it
+        would answer confidently from another stack's data.
         """
+        from idp_common import deployment_env
+
         with mock_aws(), patch.dict("os.environ"):
             import os
 
@@ -770,10 +761,20 @@ class TestChatEnvironment:
             os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] = "a-different-memory-table"
             _create_stack(drop_outputs=("ReportingDatabase", "S3ReportingBucketName"))
 
-            _chat_processor(env_ready=False)._setup_env()
+            proc = _chat_processor(env_ready=False)
+            proc._setup_env()
 
+            with proc._scope():
+                assert deployment_env.getenv("ATHENA_DATABASE") == ""
+                assert deployment_env.getenv("ATHENA_OUTPUT_LOCATION") == ""
+                assert (
+                    deployment_env.getenv("ID_HELPER_CHAT_MEMORY_TABLE")
+                    == "idp-chat-memory-table"
+                )
             assert os.environ["ATHENA_DATABASE"] == "a_different_stacks_db"
-            assert os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] == "idp-chat-memory-table"
+            assert (
+                os.environ["ID_HELPER_CHAT_MEMORY_TABLE"] == "a-different-memory-table"
+            )
 
     def test_no_explicit_region_falls_back_to_the_session_region(
         self, aws_credentials, aws_region
@@ -789,10 +790,12 @@ class TestChatEnvironment:
 
             _create_stack()
 
-            _chat_processor(region=None, env_ready=False)._setup_env()
+            proc = _chat_processor(region=None, env_ready=False)
+            proc._setup_env()
 
-            assert os.environ["BEDROCK_REGION"] == aws_region
-            assert os.environ["AWS_REGION"] == aws_region
+            assert proc._env["BEDROCK_REGION"] == aws_region
+            assert proc._env["AWS_REGION"] == aws_region
+            assert "BEDROCK_REGION" not in os.environ
 
 
 class TestOrchestratorComposition:

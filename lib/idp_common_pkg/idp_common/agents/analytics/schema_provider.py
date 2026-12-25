@@ -6,7 +6,6 @@ Schema provider for analytics agents - generates comprehensive database descript
 """
 
 import logging
-import os
 import re
 import threading
 import time
@@ -15,6 +14,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 import boto3
 from botocore.config import Config
 
+from idp_common import deployment_env
 from idp_common.config import get_config
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 SECTION_TABLE_LISTING_TTL_SECONDS = 60.0
 
 # A failed listing is cached too, so one agent turn pays its timeout once.
-_section_table_cache: Dict[str, Tuple[float, Optional[Dict[str, str]]]] = {}
+_section_table_cache: Dict[
+    Tuple[Optional[str], str], Tuple[float, Optional[Dict[str, str]]]
+] = {}
 _section_table_cache_lock = threading.Lock()
 
 # The listing is a convenience: a catalog that cannot be reached (a private
@@ -56,18 +58,21 @@ def _list_section_tables() -> Optional[Dict[str, str]]:
     described under the name the reporting writer gives a class no other class
     holds.
     """
-    database = os.environ.get("ATHENA_DATABASE")
+    database = deployment_env.getenv("ATHENA_DATABASE")
     if not database:
         return None
+    # Keyed by Region as well: two stacks in different Regions may name their
+    # reporting databases alike, and one process can chat with both.
+    cache_key = (deployment_env.bound_region(), database)
     now = time.monotonic()
     with _section_table_cache_lock:
-        cached = _section_table_cache.get(database)
+        cached = _section_table_cache.get(cache_key)
         if cached and now - cached[0] < SECTION_TABLE_LISTING_TTL_SECONDS:
             return cached[1]
     try:
-        paginator = boto3.client("glue", config=_GLUE_CONFIG).get_paginator(
-            "get_tables"
-        )
+        paginator = boto3.client(
+            "glue", config=_GLUE_CONFIG, region_name=deployment_env.bound_region()
+        ).get_paginator("get_tables")
         locations: Dict[str, str] = {}
         # Filtered here rather than with ``Expression``, whose pattern syntax
         # is not one the name's characters can be trusted to pass through.
@@ -84,10 +89,10 @@ def _list_section_tables() -> Optional[Dict[str, str]]:
             f"class under its default table name: {e}"
         )
         with _section_table_cache_lock:
-            _section_table_cache[database] = (now, None)
+            _section_table_cache[cache_key] = (now, None)
         return None
     with _section_table_cache_lock:
-        _section_table_cache[database] = (now, locations)
+        _section_table_cache[cache_key] = (now, locations)
     return locations
 
 

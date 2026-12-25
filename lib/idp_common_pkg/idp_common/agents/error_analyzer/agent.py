@@ -11,6 +11,7 @@ from typing import Optional
 import boto3
 import strands
 
+from idp_common import deployment_env
 from idp_common.config import get_config
 from idp_common.ui_language import tool_agent_language_instruction
 
@@ -55,7 +56,7 @@ def create_error_analyzer_agent(
 
     # Create session if not provided
     if session is None:
-        session = boto3.Session()
+        session = boto3.Session(region_name=deployment_env.bound_region())
 
     # Create agent with specific tools - let LLM choose directly
     tools = [
