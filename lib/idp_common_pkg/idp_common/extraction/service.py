@@ -1382,7 +1382,9 @@ class ExtractionService:
         """``extraction.agentic.single_agent_token_limit``, clamped to the model (#2873).
 
         0 means off. A positive limit is lowered to the page-text room the
-        extraction model's context window leaves (the shard budget's derivation,
+        extraction model's context window leaves, and never above the window less
+        the prompt and the page images at their real cost (the shard budget's
+        derivation,
         ignoring any ``shard_token_budget`` override, which bounds a SHARD and is
         not a statement about what one agent can read), so a configured 150,000
         on a 200K-context model does not send one agent more than it can read.

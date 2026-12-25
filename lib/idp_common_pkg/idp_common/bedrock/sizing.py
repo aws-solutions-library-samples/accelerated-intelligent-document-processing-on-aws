@@ -57,7 +57,9 @@ logger = logging.getLogger(__name__)
 # Claude) is subtracted from the input side, but Bedrock does not count
 # ``maxTokens`` against the input window: Sonnet 5 accepted a 111,176-token
 # prompt with ``maxTokens`` 128,000, measured. So on the shipped defaults a
-# Sonnet 5 section that one agent reads with 20 attached pages sent at most
+# Sonnet 5 section that one agent reads with 20 attached pages (a 27-page
+# package of about 30,000 OCR characters, about 7,600 tokens by the chars/4 estimate, so
+# within ``single_agent_token_limit``; Bedrock counted 15,958) sent at most
 # 110,296 prompt tokens (55% of the window, two agent requests, in-process
 # through ``ExtractionService.process_document_section``), although the plan had
 # booked 32,000 for its images. The case that comes nearest the window is a
@@ -86,7 +88,13 @@ logger = logging.getLogger(__name__)
 # ``model_config_limits.yaml`` (their plans are unchanged); a much smaller buffer
 # can make it bind on the 300K Nova models (below about 0.035), which is the cap
 # doing its job. It is what keeps the property ``test_sizing_image_reserve.py``
-# pins true for every model.
+# pins true for every model. The cap is the window itself, with no
+# ``context_buffer`` behind it: where it binds, the planned text, prompt and
+# images add up to the whole window, and the margin is only what the estimates
+# over-state. The image side over-states (the render box is larger than a real
+# page); the text side may not, because chars/4 under-counts dense numeric text
+# (the 27-page package above: about 7,600 estimated, 15,958 counted). It is a bound on
+# a model sized with fallback limits, not a guarantee.
 _TOKENS_PER_IMAGE = 1600
 
 

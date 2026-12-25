@@ -2296,7 +2296,9 @@ Key behaviors:
   difference, because it is subtracted from the input side although Bedrock does
   not count `maxTokens` against the input window (Sonnet 5 accepted a
   111,176-token prompt with `maxTokens` 128,000). In-process, a 27-page Sonnet 5
-  section sent to one agent with 20 attached pages sent at most 110,296 prompt
+  section (about 7,600 OCR tokens by the chars/4 estimate, so within
+  `single_agent_token_limit`; Bedrock counted 15,958) sent to one agent with 20
+  attached pages sent at most 110,296 prompt
   tokens, 55% of the window, against the 32,000 the plan had booked for its images.
   Replacing the flat figure with the real one would put Sonnet 5's shard budget on
   the 2,000-token floor and clamp `single_agent_token_limit` to 0, so the figure
@@ -2310,7 +2312,10 @@ Key behaviors:
   the limits file knows at the default `context_buffer`. With the image cap off (`0`)
   the cap is best-effort: it prices `max_pages_per_shard` images (or 20 when that is
   off too), but the repack can put more pages than that in one shard, so the
-  request-size guard is then the only real backstop. It binds for a
+  request-size guard is then the only real backstop. The cap is the window itself,
+  with no `context_buffer` behind it, and chars/4 can under-count dense text (by
+  about 2x on the package above), so where it binds it is a bound, not a guarantee.
+  It binds for a
   model the file does not know, such as an application inference profile ARN,
   whose fallback limits carry an 8,000-token output cap and whose images are
   priced by the legacy (w*h)/750 rule: there a full shard with ten 300-dpi pages
