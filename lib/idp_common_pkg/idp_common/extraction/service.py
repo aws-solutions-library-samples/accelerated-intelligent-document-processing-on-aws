@@ -3233,6 +3233,7 @@ class ExtractionService:
         token figures because a request can be rejected for either reason, and the
         failure message has to be able to tell them apart (#994).
         """
+        from idp_common.bedrock.model_utils import image_token_estimate_is_exact
         from idp_common.bedrock.sizing import _TOKENS_PER_IMAGE
 
         text_tokens = estimate_tokens(system_prompt or "")
@@ -3265,6 +3266,8 @@ class ExtractionService:
         self._last_simple_input_estimate = {
             "estimated_input_tokens": estimate,
             "estimated_text_tokens": text_tokens,
+            "estimated_image_tokens": image_tokens,
+            "image_tokens_exact": image_token_estimate_is_exact(model_id),
             "max_input_tokens": max_input,
             "pages": pages,
             "images": images,
@@ -3311,11 +3314,14 @@ class ExtractionService:
     ) -> int:
         """Tokens one image block costs, from its pixel dimensions.
 
-        Delegates to ``bedrock.model_utils.estimate_image_tokens``, which applies
-        Claude's 28px-patch math and the per-model visual-token CAP. The older
-        uncapped (w*h)/750 figure over-stated a full-page scan by ~2.4x, which is
-        what made a per-image dimension rejection look like a context-window
-        overflow (#994). Falls back to ``fallback`` when the bytes are unreadable.
+        Delegates to ``bedrock.model_utils.estimate_image_tokens``, which prices
+        the image by the model family's documented rule (Claude's capped 28px
+        patches, Nova 2's flat per-image figure, Nova 1's largest documented
+        figure, OpenAI's 32px patches). The uncapped (w*h)/750 figure it replaced
+        for these families over-stated a full-page scan by ~2.4x on Claude, which
+        made a per-image dimension rejection look like a context-window overflow
+        (#994), and a Nova 2 Lite request by 15x. Falls back to ``fallback`` when
+        the bytes are unreadable.
         """
         from idp_common.bedrock.model_utils import estimate_image_tokens
 
@@ -8531,10 +8537,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         - output: the characters received over
           :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
-        - input: the text tokens of this call's preflight estimate, a lower
-          bound. Its image figure is left out: for a model other than Claude it
-          is the legacy (width x height)/750 per image, which overstated a Nova 2
-          Lite request of 7,750 input tokens as 116,678.
+        - input: this call's preflight estimate. Its image tokens are included
+          only when the model's image rule tracks reported usage
+          (``image_token_estimate_is_exact``: Claude, Nova 2 and OpenAI); for
+          Nova 1 the image figure is an upper bound and for an unknown model the
+          legacy (width x height)/750, so there only the text tokens are written,
+          a lower bound.
         """
         from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
 
@@ -8545,12 +8553,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         output_tokens = math.ceil(
             len(extracted_text or "") / STOPPED_OUTPUT_CHARS_PER_TOKEN
         )
-        input_tokens = int(
-            (getattr(self, "_last_simple_input_estimate", None) or {}).get(
-                "estimated_text_tokens"
-            )
-            or 0
-        )
+        preflight = getattr(self, "_last_simple_input_estimate", None) or {}
+        input_tokens = int(preflight.get("estimated_text_tokens") or 0)
+        if preflight.get("image_tokens_exact"):
+            input_tokens += int(preflight.get("estimated_image_tokens") or 0)
         evidence["chars_received"] = len(extracted_text or "")
         evidence["estimated_output_tokens"] = output_tokens
         evidence["estimated_input_tokens"] = input_tokens
