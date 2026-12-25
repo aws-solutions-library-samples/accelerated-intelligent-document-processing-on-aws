@@ -30,6 +30,7 @@ import { getInboxPreferences as getInboxPreferencesQuery, listInboxMessages as l
 import type { InboxMessage, InboxMessageType, ListInboxMessagesQuery } from '../../graphql/generated/operation-types';
 import useInbox from '../../hooks/use-inbox';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { usePaginationLabels } from '../common/labels';
 import useLocalStorage from '../common/local-storage';
@@ -658,8 +659,11 @@ const InboxMessagesTable = (): React.JSX.Element => {
       width: INBOX_COLUMN_WIDTHS.type,
       cell: (m) => <span title={typeLabel(m.type)}>{messageCategory(m.type, typeLabel(m.type), intl)}</span>,
       sortingField: 'type',
-      sortingComparator: (a, b) =>
-        messageCategory(a.type, typeLabel(a.type), intl).localeCompare(messageCategory(b.type, typeLabel(b.type), intl)),
+      sortingComparator: compareByShownText(
+        (m: InboxMessage) => messageCategory(m.type, typeLabel(m.type), intl),
+        intl.locale,
+        (m) => m.type,
+      ),
     },
     {
       id: 'severity',

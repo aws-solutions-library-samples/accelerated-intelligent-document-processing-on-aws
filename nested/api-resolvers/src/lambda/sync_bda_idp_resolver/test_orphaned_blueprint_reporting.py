@@ -72,10 +72,17 @@ def _event(direction="idp_to_bda", project_arn=PROJECT_ARN):
 def bda_service(monkeypatch):
     """Double the blueprint service; `orphaned_blueprint_arns` is what is varied.
 
-    ``CONFIGURATION_TABLE_NAME`` is cleared so the resolver builds no
-    ``ConfigurationManager`` and touches no DynamoDB.
+    The configuration manager is a double too, so nothing touches DynamoDB. Its
+    ``get_configuration`` answers a profile, because the resolver refuses a profile
+    that does not exist before anything else (``test_missing_profile.py``).
     """
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "IDP-ConfigurationTable")
+    manager = MagicMock()
+    manager.get_bda_project_arn.return_value = None
+    monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: manager)
+    monkeypatch.setattr(
+        index, "configured_backend_for_version", lambda *a, **k: index.BACKEND_BDA
+    )
     # PROJECT_ARN's Region: an explicit ARN must be in this deployment's Region.
     monkeypatch.setenv("AWS_REGION", "us-east-1")
 
