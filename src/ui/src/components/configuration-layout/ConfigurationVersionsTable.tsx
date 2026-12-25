@@ -18,6 +18,7 @@ import {
   Modal,
 } from '@cloudscape-design/components';
 import { useCollection } from '@cloudscape-design/collection-hooks';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { useFormatters } from '../../i18n/format';
 import { configurationProfileHref } from '../../routes/constants';
 
@@ -62,28 +63,323 @@ interface ConfigurationVersionsTableProps {
 
 type TypeFilter = 'all' | 'managed' | 'custom';
 
-// One-line explanations shown on hover for the version Type/state badges.
-const BADGE_TOOLTIPS = {
-  managed:
-    'Stack-managed: shipped with the solution. A stack update records a new revision of it rather than overwriting silently; not directly editable.',
-  custom: 'Custom: a user-created profile you can freely edit, save, and delete.',
-  active: 'Active: the profile used to process newly uploaded documents.',
-};
+type Count = { readonly count: number };
+type Profile = { readonly profile: string };
 
-const PAGE_SIZE_OPTIONS = [
-  { value: 5, label: '5 profiles' },
-  { value: 10, label: '10 profiles' },
-  { value: 20, label: '20 profiles' },
-  { value: 50, label: '50 profiles' },
-];
+const messages = defineMessages<{
+  tooltipManaged: NoMessageValues;
+  tooltipCustom: NoMessageValues;
+  tooltipActive: NoMessageValues;
+  pageSizeOption: Count;
+  columnName: NoMessageValues;
+  columnType: NoMessageValues;
+  columnDescription: NoMessageValues;
+  columnCreated: NoMessageValues;
+  columnUpdated: NoMessageValues;
+  columnHistory: NoMessageValues;
+  badgeManaged: NoMessageValues;
+  badgeCustom: NoMessageValues;
+  badgeActive: NoMessageValues;
+  historyAriaLabel: Profile;
+  revisionCount: Count;
+  historyButton: NoMessageValues;
+  noMatchTitle: NoMessageValues;
+  noMatchBody: NoMessageValues;
+  deleteErrorHeader: NoMessageValues;
+  loading: NoMessageValues;
+  selectionGroupLabel: NoMessageValues;
+  selectAll: NoMessageValues;
+  selectProfile: Profile;
+  emptyTitle: NoMessageValues;
+  emptyBody: NoMessageValues;
+  header: Count;
+  compare: Count;
+  activate: NoMessageValues;
+  import: NoMessageValues;
+  cannotDeleteActive: { readonly profiles: string };
+  cannotDeleteManaged: { readonly profiles: string };
+  deleteSelected: Count;
+  createProfile: NoMessageValues;
+  searchPlaceholder: NoMessageValues;
+  filterAll: Count;
+  filterManaged: Count;
+  filterCustom: Count;
+  preferencesTitle: NoMessageValues;
+  preferencesConfirm: NoMessageValues;
+  cancel: NoMessageValues;
+  pageSize: NoMessageValues;
+  visibleColumns: NoMessageValues;
+  profileProperties: NoMessageValues;
+  wrapLines: NoMessageValues;
+  wrapLinesDescription: NoMessageValues;
+  deleteHeader: NoMessageValues;
+  delete: NoMessageValues;
+  deleteOne: Profile;
+  deleteMany: Count;
+}>({
+  tooltipManaged: {
+    id: 'configuration.versionsTable.tooltipManaged',
+    defaultMessage:
+      'Stack-managed: shipped with the solution. A stack update records a new revision of it rather than overwriting silently; not directly editable.',
+    description: 'Configuration Profiles table: hover text of the Managed badge in the Type column.',
+  },
+  tooltipCustom: {
+    id: 'configuration.versionsTable.tooltipCustom',
+    defaultMessage: 'Custom: a user-created profile you can freely edit, save, and delete.',
+    description: 'Configuration Profiles table: hover text of the Custom badge in the Type column.',
+  },
+  tooltipActive: {
+    id: 'configuration.versionsTable.tooltipActive',
+    defaultMessage: 'Active: the profile used to process newly uploaded documents.',
+    description: 'Configuration Profiles table: hover text of the Active badge in the Type column.',
+  },
+  pageSizeOption: {
+    id: 'configuration.versionsTable.pageSizeOption',
+    defaultMessage: '{count, plural, one {# profile} other {# profiles}}',
+    description:
+      'Configuration Profiles table preferences: one page-size choice. {count} is the number of configuration profiles per page.',
+  },
+  columnName: {
+    id: 'configuration.versionsTable.columnName',
+    defaultMessage: 'Profile Name',
+    description: 'Configuration Profiles table: column header, and its entry in the visible-columns preference, for the profile name.',
+  },
+  columnType: {
+    id: 'configuration.versionsTable.columnType',
+    defaultMessage: 'Type',
+    description: 'Configuration Profiles table: column header showing whether a profile is Managed or Custom, and whether it is Active.',
+  },
+  columnDescription: {
+    id: 'configuration.versionsTable.columnDescription',
+    defaultMessage: 'Description',
+    description: "Configuration Profiles table: column header for the profile's description.",
+  },
+  columnCreated: {
+    id: 'configuration.versionsTable.columnCreated',
+    defaultMessage: 'Created',
+    description: 'Configuration Profiles table: column header for the date and time the profile was created.',
+  },
+  columnUpdated: {
+    id: 'configuration.versionsTable.columnUpdated',
+    defaultMessage: 'Updated',
+    description: 'Configuration Profiles table: column header for the date and time the profile was last updated.',
+  },
+  columnHistory: {
+    id: 'configuration.versionsTable.columnHistory',
+    defaultMessage: 'History',
+    description: "Configuration Profiles table: column header for the link that opens a profile's revision history.",
+  },
+  badgeManaged: {
+    id: 'configuration.versionsTable.badgeManaged',
+    defaultMessage: 'Managed',
+    description: 'Configuration Profiles table, Type column: badge on a stack-managed configuration profile.',
+  },
+  badgeCustom: {
+    id: 'configuration.versionsTable.badgeCustom',
+    defaultMessage: 'Custom',
+    description: 'Configuration Profiles table, Type column: badge on a user-created configuration profile.',
+  },
+  badgeActive: {
+    id: 'configuration.versionsTable.badgeActive',
+    defaultMessage: 'Active',
+    description: 'Configuration Profiles table, Type column: badge on the active configuration profile (masculine: le profil).',
+  },
+  historyAriaLabel: {
+    id: 'configuration.versionsTable.historyAriaLabel',
+    defaultMessage: 'Revision history for {profile}',
+    description: 'Configuration Profiles table: screen-reader label of the History link of one row. {profile} is the profile name.',
+  },
+  revisionCount: {
+    id: 'configuration.versionsTable.revisionCount',
+    defaultMessage: '{count, plural, one {# revision} other {# revisions}}',
+    description:
+      "Configuration Profiles table, History column: link text opening a profile's revision history. {count} is the number of revisions recorded (1 or more).",
+  },
+  historyButton: {
+    id: 'configuration.versionsTable.historyButton',
+    defaultMessage: 'History',
+    description:
+      'Configuration Profiles table, History column: link text for a profile with no revisions recorded yet; opens its revision history.',
+  },
+  noMatchTitle: {
+    id: 'configuration.versionsTable.noMatchTitle',
+    defaultMessage: 'No matches',
+    description: 'Configuration Profiles table: title shown when the search matches no profile.',
+  },
+  noMatchBody: {
+    id: 'configuration.versionsTable.noMatchBody',
+    defaultMessage: "We can't find a match.",
+    description: 'Configuration Profiles table: text under "No matches" when the search matches no profile.',
+  },
+  deleteErrorHeader: {
+    id: 'configuration.versionsTable.deleteErrorHeader',
+    defaultMessage: 'Cannot Delete Profile',
+    description: 'Configuration Profiles page: header of the error shown when the selected profiles cannot be deleted.',
+  },
+  loading: {
+    id: 'configuration.versionsTable.loading',
+    defaultMessage: 'Loading profiles...',
+    description: 'Configuration Profiles table: shown while the list of configuration profiles loads.',
+  },
+  selectionGroupLabel: {
+    id: 'configuration.versionsTable.selectionGroupLabel',
+    defaultMessage: 'Profile selection',
+    description: 'Configuration Profiles table: screen-reader label of the group of row selection checkboxes.',
+  },
+  selectAll: {
+    id: 'configuration.versionsTable.selectAll',
+    defaultMessage: 'Select all profiles',
+    description: 'Configuration Profiles table: screen-reader label of the checkbox that selects every profile.',
+  },
+  selectProfile: {
+    id: 'configuration.versionsTable.selectProfile',
+    defaultMessage: 'Select profile {profile}',
+    description: "Configuration Profiles table: screen-reader label of one row's selection checkbox. {profile} is the profile name.",
+  },
+  emptyTitle: {
+    id: 'configuration.versionsTable.emptyTitle',
+    defaultMessage: 'No profiles',
+    description: 'Configuration Profiles table: title shown when there are no configuration profiles.',
+  },
+  emptyBody: {
+    id: 'configuration.versionsTable.emptyBody',
+    defaultMessage: 'No configuration profiles found.',
+    description: 'Configuration Profiles table: text under "No profiles" when there are no configuration profiles.',
+  },
+  header: {
+    id: 'configuration.versionsTable.header',
+    defaultMessage: 'Configuration Profiles ({count})',
+    description: 'Heading of the Configuration Profiles table. {count} is the number of profiles the current filter shows.',
+  },
+  compare: {
+    id: 'configuration.versionsTable.compare',
+    defaultMessage: 'Compare profiles ({count})',
+    description:
+      'Configuration Profiles table: button that compares the selected profiles with each other (not the revisions of one profile). {count} is the number of profiles selected.',
+  },
+  activate: {
+    id: 'configuration.versionsTable.activate',
+    defaultMessage: 'Activate',
+    description: 'Configuration Profiles table: button that makes the selected profile the active one, used for newly uploaded documents.',
+  },
+  import: {
+    id: 'configuration.versionsTable.import',
+    defaultMessage: 'Import',
+    description: 'Configuration Profiles table: button that imports a configuration file or library configuration as a new profile.',
+  },
+  cannotDeleteActive: {
+    id: 'configuration.versionsTable.cannotDeleteActive',
+    defaultMessage: 'Cannot delete active or default profiles: {profiles}',
+    description: 'Configuration Profiles page: delete error. {profiles} is a comma-separated list of the selected profile names refused.',
+  },
+  cannotDeleteManaged: {
+    id: 'configuration.versionsTable.cannotDeleteManaged',
+    defaultMessage: 'Cannot delete stack-managed profiles: {profiles}',
+    description:
+      'Configuration Profiles page: delete error. {profiles} is a comma-separated list of the selected stack-managed profile names.',
+  },
+  deleteSelected: {
+    id: 'configuration.versionsTable.deleteSelected',
+    defaultMessage: 'Delete Selected ({count})',
+    description: 'Configuration Profiles table: button that deletes the selected profiles. {count} is the number of profiles selected.',
+  },
+  createProfile: {
+    id: 'configuration.versionsTable.createProfile',
+    defaultMessage: 'Create profile',
+    description: 'Configuration Profiles table: button that opens the dialog creating a new profile as a copy of an existing one.',
+  },
+  searchPlaceholder: {
+    id: 'configuration.versionsTable.searchPlaceholder',
+    defaultMessage: 'Search profiles...',
+    description: 'Configuration Profiles table: placeholder of the search box.',
+  },
+  filterAll: {
+    id: 'configuration.versionsTable.filterAll',
+    defaultMessage: 'All ({count})',
+    description: 'Configuration Profiles table: filter choice showing every profile (les profils). {count} is the number of profiles.',
+  },
+  filterManaged: {
+    id: 'configuration.versionsTable.filterManaged',
+    defaultMessage: 'Managed ({count})',
+    description: 'Configuration Profiles table: filter choice showing only stack-managed profiles (plural). {count} is how many there are.',
+  },
+  filterCustom: {
+    id: 'configuration.versionsTable.filterCustom',
+    defaultMessage: 'Custom ({count})',
+    description: 'Configuration Profiles table: filter choice showing only user-created profiles (plural). {count} is how many there are.',
+  },
+  preferencesTitle: {
+    id: 'configuration.versionsTable.preferencesTitle',
+    defaultMessage: 'Preferences',
+    description: 'Title of the Configuration Profiles table preferences dialog.',
+  },
+  preferencesConfirm: {
+    id: 'configuration.versionsTable.preferencesConfirm',
+    defaultMessage: 'Confirm',
+    description: 'Configuration Profiles table preferences dialog: button that applies the preferences.',
+  },
+  cancel: {
+    id: 'configuration.versionsTable.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Configuration Profiles table: button that closes the preferences dialog or the delete confirmation without changes.',
+  },
+  pageSize: {
+    id: 'configuration.versionsTable.pageSize',
+    defaultMessage: 'Page size',
+    description: 'Configuration Profiles table preferences dialog: title of the page-size choice.',
+  },
+  visibleColumns: {
+    id: 'configuration.versionsTable.visibleColumns',
+    defaultMessage: 'Visible columns',
+    description: 'Configuration Profiles table preferences dialog: title of the column choice.',
+  },
+  profileProperties: {
+    id: 'configuration.versionsTable.profileProperties',
+    defaultMessage: 'Profile properties',
+    description: 'Configuration Profiles table preferences dialog: heading of the group of columns that can be shown.',
+  },
+  wrapLines: {
+    id: 'configuration.versionsTable.wrapLines',
+    defaultMessage: 'Wrap lines',
+    description: 'Configuration Profiles table preferences dialog: label of the option that wraps long text in cells.',
+  },
+  wrapLinesDescription: {
+    id: 'configuration.versionsTable.wrapLinesDescription',
+    defaultMessage: 'Select to wrap long text in table cells',
+    description: 'Configuration Profiles table preferences dialog: explanation under "Wrap lines".',
+  },
+  deleteHeader: {
+    id: 'configuration.versionsTable.deleteHeader',
+    defaultMessage: 'Delete configuration profiles',
+    description: 'Header of the dialog that confirms deleting the selected configuration profiles.',
+  },
+  delete: {
+    id: 'configuration.versionsTable.delete',
+    defaultMessage: 'Delete',
+    description: 'Button of the delete confirmation dialog that deletes the selected configuration profiles.',
+  },
+  deleteOne: {
+    id: 'configuration.versionsTable.deleteOne',
+    defaultMessage: 'Permanently delete the configuration profile "{profile}" and its revision history? This action cannot be undone.',
+    description: 'Delete confirmation dialog, when one configuration profile is selected. {profile} is its name.',
+  },
+  deleteMany: {
+    id: 'configuration.versionsTable.deleteMany',
+    defaultMessage: 'Permanently delete these {count} configuration profiles and their revision histories? This action cannot be undone.',
+    description:
+      'Delete confirmation dialog, when two or more configuration profiles are selected; their names are listed below it. {count} is how many.',
+  },
+});
 
-const VISIBLE_CONTENT_OPTIONS = [
-  { id: 'versionName', label: 'Profile Name', editable: false },
-  { id: 'type', label: 'Type' },
-  { id: 'description', label: 'Description' },
-  { id: 'createdAt', label: 'Created' },
-  { id: 'updatedAt', label: 'Updated' },
-  { id: 'history', label: 'History' },
+const PAGE_SIZES = [5, 10, 20, 50];
+
+const VISIBLE_CONTENT_OPTIONS: { id: string; label: MessageDescriptor; editable?: boolean }[] = [
+  { id: 'versionName', label: messages.columnName, editable: false },
+  { id: 'type', label: messages.columnType },
+  { id: 'description', label: messages.columnDescription },
+  { id: 'createdAt', label: messages.columnCreated },
+  { id: 'updatedAt', label: messages.columnUpdated },
+  { id: 'history', label: messages.columnHistory },
 ];
 
 const DEFAULT_PREFERENCES = {
@@ -111,6 +407,7 @@ const ConfigurationVersionsTable = ({
   canActivate = false,
   canDelete = false,
 }: ConfigurationVersionsTableProps): React.JSX.Element => {
+  const intl = useIntl();
   const { formatDateTime } = useFormatters();
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -135,7 +432,7 @@ const ConfigurationVersionsTable = ({
   const allColumnDefinitions = [
     {
       id: 'versionName',
-      header: 'Profile Name',
+      header: intl.formatMessage(messages.columnName),
       cell: (item: ConfigVersion) => (
         <Box color={item.isActive ? 'text-status-success' : 'inherit'}>
           {/* A real link, so the profile's page opens in a new tab on a modifier-click. */}
@@ -146,21 +443,27 @@ const ConfigurationVersionsTable = ({
     },
     {
       id: 'type',
-      header: 'Type',
+      header: intl.formatMessage(messages.columnType),
       cell: (item: ConfigVersion) => (
         <SpaceBetween direction="horizontal" size="xxs">
           {isVersionManaged(item) ? (
-            <span title={BADGE_TOOLTIPS.managed}>
-              <Badge color="blue">Managed</Badge>
+            <span title={intl.formatMessage(messages.tooltipManaged)}>
+              <Badge color="blue">
+                <FormattedMessage {...messages.badgeManaged} />
+              </Badge>
             </span>
           ) : (
-            <span title={BADGE_TOOLTIPS.custom}>
-              <Badge color="grey">Custom</Badge>
+            <span title={intl.formatMessage(messages.tooltipCustom)}>
+              <Badge color="grey">
+                <FormattedMessage {...messages.badgeCustom} />
+              </Badge>
             </span>
           )}
           {item.isActive && (
-            <span title={BADGE_TOOLTIPS.active}>
-              <Badge color="green">Active</Badge>
+            <span title={intl.formatMessage(messages.tooltipActive)}>
+              <Badge color="green">
+                <FormattedMessage {...messages.badgeActive} />
+              </Badge>
             </span>
           )}
         </SpaceBetween>
@@ -174,12 +477,12 @@ const ConfigurationVersionsTable = ({
     },
     {
       id: 'description',
-      header: 'Description',
+      header: intl.formatMessage(messages.columnDescription),
       cell: (item: ConfigVersion) => item.description || '-',
     },
     {
       id: 'createdAt',
-      header: 'Created',
+      header: intl.formatMessage(messages.columnCreated),
       cell: (item: ConfigVersion) => (item.createdAt ? formatDateTime(new Date(item.createdAt)) : '-'),
       sortingField: 'createdAt',
       // 200 rather than 180: the Korean date (`2026. 12. 4. 오전 4:55:24`) is wider than the
@@ -188,22 +491,24 @@ const ConfigurationVersionsTable = ({
     },
     {
       id: 'updatedAt',
-      header: 'Updated',
+      header: intl.formatMessage(messages.columnUpdated),
       cell: (item: ConfigVersion) => (item.updatedAt ? formatDateTime(new Date(item.updatedAt)) : '-'),
       sortingField: 'updatedAt',
       width: 200,
     },
     {
       id: 'history',
-      header: 'History',
+      header: intl.formatMessage(messages.columnHistory),
       cell: (item: ConfigVersion) => (
         <Button
           variant="inline-link"
           iconName="undo"
           onClick={() => onShowHistory?.(item.versionName)}
-          ariaLabel={`Revision history for ${item.versionName}`}
+          ariaLabel={intl.formatMessage(messages.historyAriaLabel, { profile: item.versionName })}
         >
-          {item.latestRevision ? `${item.latestRevision} revision${item.latestRevision === 1 ? '' : 's'}` : 'History'}
+          {item.latestRevision
+            ? intl.formatMessage(messages.revisionCount, { count: item.latestRevision })
+            : intl.formatMessage(messages.historyButton)}
         </Button>
       ),
       width: 130,
@@ -233,9 +538,11 @@ const ConfigurationVersionsTable = ({
       empty: (
         <Box margin={{ vertical: 'xs' }} textAlign="center" color="inherit">
           <SpaceBetween size="m">
-            <b>No matches</b>
+            <b>
+              <FormattedMessage {...messages.noMatchTitle} />
+            </b>
             <Box variant="p" color="inherit">
-              We can&apos;t find a match.
+              <FormattedMessage {...messages.noMatchBody} />
             </Box>
           </SpaceBetween>
         </Box>
@@ -243,9 +550,11 @@ const ConfigurationVersionsTable = ({
       noMatch: (
         <Box margin={{ vertical: 'xs' }} textAlign="center" color="inherit">
           <SpaceBetween size="m">
-            <b>No matches</b>
+            <b>
+              <FormattedMessage {...messages.noMatchTitle} />
+            </b>
             <Box variant="p" color="inherit">
-              We can&apos;t find a match.
+              <FormattedMessage {...messages.noMatchBody} />
             </Box>
           </SpaceBetween>
         </Box>
@@ -256,7 +565,7 @@ const ConfigurationVersionsTable = ({
   return (
     <SpaceBetween size="s">
       {deleteError && (
-        <Alert type="error" dismissible onDismiss={() => setDeleteError(null)} header="Cannot Delete Profile">
+        <Alert type="error" dismissible onDismiss={() => setDeleteError(null)} header={intl.formatMessage(messages.deleteErrorHeader)}>
           {deleteError}
         </Alert>
       )}
@@ -265,7 +574,7 @@ const ConfigurationVersionsTable = ({
         columnDefinitions={columnDefinitions}
         items={items}
         loading={loading}
-        loadingText="Loading profiles..."
+        loadingText={intl.formatMessage(messages.loading)}
         resizableColumns
         stripedRows
         // The profile table sits ABOVE the configuration editor, so its vertical
@@ -287,24 +596,28 @@ const ConfigurationVersionsTable = ({
         }}
         trackBy="versionName"
         ariaLabels={{
-          selectionGroupLabel: 'Profile selection',
-          allItemsSelectionLabel: () => 'Select all profiles',
-          itemSelectionLabel: (_sel, item) => `Select profile ${item.versionName}`,
+          selectionGroupLabel: intl.formatMessage(messages.selectionGroupLabel),
+          allItemsSelectionLabel: () => intl.formatMessage(messages.selectAll),
+          itemSelectionLabel: (_sel, item) => intl.formatMessage(messages.selectProfile, { profile: item.versionName }),
         }}
         wrapLines={preferences.wrapLines}
         empty={
           <Box margin={{ vertical: 'xs' }} textAlign="center" color="inherit">
             <SpaceBetween size="m">
-              <b>No profiles</b>
+              <b>
+                <FormattedMessage {...messages.emptyTitle} />
+              </b>
               <Box variant="p" color="inherit">
-                No configuration profiles found.
+                <FormattedMessage {...messages.emptyBody} />
               </Box>
             </SpaceBetween>
           </Box>
         }
         header={
           <SpaceBetween size="s">
-            <Header variant="h1">Configuration Profiles ({filteredItemsCount})</Header>
+            <Header variant="h1">
+              <FormattedMessage {...messages.header} values={{ count: filteredItemsCount ?? 0 }} />
+            </Header>
             {/* Action buttons row */}
             <SpaceBetween direction="horizontal" size="xs">
               {/* "profiles" is explicit because the revision-history panel has its
@@ -312,7 +625,7 @@ const ConfigurationVersionsTable = ({
                   identically-labelled compare actions on different axes is the
                   ambiguity this feature exists to remove. */}
               <Button onClick={onCompareVersions} disabled={selectedVersionsForCompare.length < 2}>
-                Compare profiles ({selectedVersionsForCompare.length})
+                <FormattedMessage {...messages.compare} values={{ count: selectedVersionsForCompare.length }} />
               </Button>
               {canActivate && (
                 <Button
@@ -322,12 +635,12 @@ const ConfigurationVersionsTable = ({
                     versions.find((v) => v.versionName === selectedVersionsForCompare[0])?.isActive
                   }
                 >
-                  Activate
+                  <FormattedMessage {...messages.activate} />
                 </Button>
               )}
               {isAdmin && (
                 <Button variant="normal" onClick={() => onImportAsNewVersion?.()} iconName="upload">
-                  Import
+                  <FormattedMessage {...messages.import} />
                 </Button>
               )}
               {/* Delete is deliberately NOT the primary button: a destructive action
@@ -348,11 +661,11 @@ const ConfigurationVersionsTable = ({
                     });
 
                     if (activeVersions.length > 0) {
-                      setDeleteError(`Cannot delete active or default profiles: ${activeVersions.join(', ')}`);
+                      setDeleteError(intl.formatMessage(messages.cannotDeleteActive, { profiles: activeVersions.join(', ') }));
                       return;
                     }
                     if (managedVersions.length > 0) {
-                      setDeleteError(`Cannot delete stack-managed profiles: ${managedVersions.join(', ')}`);
+                      setDeleteError(intl.formatMessage(messages.cannotDeleteManaged, { profiles: managedVersions.join(', ') }));
                       return;
                     }
 
@@ -362,7 +675,7 @@ const ConfigurationVersionsTable = ({
                   }}
                   disabled={selectedVersionsForCompare.length === 0}
                 >
-                  Delete Selected ({selectedVersionsForCompare.length})
+                  <FormattedMessage {...messages.deleteSelected} values={{ count: selectedVersionsForCompare.length }} />
                 </Button>
               )}
               {/* Creating a profile from an existing one used to require opening the
@@ -377,7 +690,7 @@ const ConfigurationVersionsTable = ({
                   disabled={!!createProfileDisabledReason}
                   disabledReason={createProfileDisabledReason}
                 >
-                  Create profile
+                  <FormattedMessage {...messages.createProfile} />
                 </Button>
               )}
             </SpaceBetween>
@@ -385,14 +698,17 @@ const ConfigurationVersionsTable = ({
         }
         filter={
           <SpaceBetween direction="horizontal" size="m">
-            <TextFilter {...filterProps} {...({ placeholder: 'Search profiles...' } as Record<string, unknown>)} />
+            <TextFilter
+              {...filterProps}
+              {...({ placeholder: intl.formatMessage(messages.searchPlaceholder) } as Record<string, unknown>)}
+            />
             <SegmentedControl
               selectedId={typeFilter}
               onChange={({ detail }) => setTypeFilter(detail.selectedId as TypeFilter)}
               options={[
-                { id: 'all', text: `All (${versions.length})` },
-                { id: 'managed', text: `Managed (${managedCount})` },
-                { id: 'custom', text: `Custom (${customCount})` },
+                { id: 'all', text: intl.formatMessage(messages.filterAll, { count: versions.length }) },
+                { id: 'managed', text: intl.formatMessage(messages.filterManaged, { count: managedCount }) },
+                { id: 'custom', text: intl.formatMessage(messages.filterCustom, { count: customCount }) },
               ]}
             />
           </SpaceBetween>
@@ -400,9 +716,9 @@ const ConfigurationVersionsTable = ({
         pagination={<Pagination {...paginationProps} />}
         preferences={
           <CollectionPreferences
-            title="Preferences"
-            confirmLabel="Confirm"
-            cancelLabel="Cancel"
+            title={intl.formatMessage(messages.preferencesTitle)}
+            confirmLabel={intl.formatMessage(messages.preferencesConfirm)}
+            cancelLabel={intl.formatMessage(messages.cancel)}
             preferences={preferences}
             onConfirm={({ detail }) =>
               setPreferences({
@@ -412,21 +728,21 @@ const ConfigurationVersionsTable = ({
               })
             }
             pageSizePreference={{
-              title: 'Page size',
-              options: PAGE_SIZE_OPTIONS,
+              title: intl.formatMessage(messages.pageSize),
+              options: PAGE_SIZES.map((value) => ({ value, label: intl.formatMessage(messages.pageSizeOption, { count: value }) })),
             }}
             visibleContentPreference={{
-              title: 'Visible columns',
+              title: intl.formatMessage(messages.visibleColumns),
               options: [
                 {
-                  label: 'Profile properties',
-                  options: VISIBLE_CONTENT_OPTIONS,
+                  label: intl.formatMessage(messages.profileProperties),
+                  options: VISIBLE_CONTENT_OPTIONS.map((option) => ({ ...option, label: intl.formatMessage(option.label) })),
                 },
               ],
             }}
             wrapLinesPreference={{
-              label: 'Wrap lines',
-              description: 'Select to wrap long text in table cells',
+              label: intl.formatMessage(messages.wrapLines),
+              description: intl.formatMessage(messages.wrapLinesDescription),
             }}
           />
         }
@@ -436,12 +752,12 @@ const ConfigurationVersionsTable = ({
       <Modal
         visible={!!pendingDeleteVersions}
         onDismiss={() => setPendingDeleteVersions(null)}
-        header="Delete configuration profiles"
+        header={intl.formatMessage(messages.deleteHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setPendingDeleteVersions(null)}>
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button
                 variant="primary"
@@ -452,7 +768,7 @@ const ConfigurationVersionsTable = ({
                   setPendingDeleteVersions(null);
                 }}
               >
-                Delete
+                <FormattedMessage {...messages.delete} />
               </Button>
             </SpaceBetween>
           </Box>
@@ -461,8 +777,8 @@ const ConfigurationVersionsTable = ({
         <SpaceBetween size="s">
           <Box>
             {pendingDeleteVersions && pendingDeleteVersions.length === 1
-              ? `Permanently delete the configuration profile "${pendingDeleteVersions[0]}" and its revision history? This action cannot be undone.`
-              : `Permanently delete these ${pendingDeleteVersions?.length ?? 0} configuration profiles and their revision histories? This action cannot be undone.`}
+              ? intl.formatMessage(messages.deleteOne, { profile: pendingDeleteVersions[0] })
+              : intl.formatMessage(messages.deleteMany, { count: pendingDeleteVersions?.length ?? 0 })}
           </Box>
           {pendingDeleteVersions && pendingDeleteVersions.length > 1 && (
             <ul>

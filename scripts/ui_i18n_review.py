@@ -180,6 +180,8 @@ STYLE_RULES = {
         "- Assign is attribuer, with its forms attribué (agreeing in gender and number), "
         "attribution, réattribuer, désattribuer and non attribué; never assigner, "
         "affecter or assignation.\n"
+        "- Refresh (reload what a page shows) is actualiser, as in Actualiser and "
+        "Actualiser les messages; never rafraîchir.\n"
         "- AWS and other product names stay as they are; descriptive feature names are "
         "translated as the glossary says.\n"
         "- The typographic apostrophe ’, and « » quotation marks.\n"

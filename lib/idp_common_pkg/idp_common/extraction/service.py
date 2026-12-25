@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -55,7 +56,10 @@ from idp_common.extraction.page_type_resolver import (
     PageTypePresence,
     resolve_page_types,
 )
-from idp_common.extraction.repetition import collapse_repetition_loops
+from idp_common.extraction.repetition import (
+    RepetitionStreamWatch,
+    collapse_repetition_loops,
+)
 from idp_common.extraction.sharding import (
     DEFAULT_MAX_PAGES_PER_SHARD,
     DEFAULT_SHARD_TOKEN_BUDGET,
@@ -202,6 +206,16 @@ class ExtractionConfig(BaseModel):
     system_prompt: str
 
 
+#: Characters per output token used to meter a reply stopped mid-stream, which
+#: Bedrock reports no usage for. Measured on Amazon Nova 2 Lite's JSON extraction
+#: replies on 2026-12-24: 190,573 characters for 64,000 tokens, 46,866 for
+#: 15,739 and 93,566 for 31,381, all 2.98. The chars/4 heuristic used for prompts
+#: would understate them by a quarter. The watch runs for every model on the
+#: Simple path, so a stopped reply from another model is metered at this ratio
+#: too; it was measured on Nova 2 Lite only.
+STOPPED_OUTPUT_CHARS_PER_TOKEN = 3.0
+
+
 class ExtractionResult(BaseModel):
     """Result from model extraction."""
 
@@ -216,6 +230,11 @@ class ExtractionResult(BaseModel):
     """Rows removed, per list path, from the repetition loop the response ended
     in, cut off or finished (``idp_common.extraction.repetition``). None when
     none were."""
+    stopped_on_repetition: dict[str, Any] | None = None
+    """Set when the streamed response was stopped because it had fallen into a
+    repetition loop (``RepetitionStreamWatch``): the watch's evidence plus the
+    estimated tokens of the stopped call, which Bedrock does not report. None
+    when the response was read to its end."""
     schema_analysis: dict[str, Any] | None = None
     ocr_analysis: dict[str, Any] | None = None
     instance_count: int = 0
@@ -233,7 +252,15 @@ class ExtractionResult(BaseModel):
     ``extracted_fields``. None when detection is off, unsupported on this path,
     or the model did not answer. Greater than the number of records actually in
     the result means records were silently lost — see
-    ``extraction_multi_instance_suspected``."""
+    ``extraction_multi_instance_suspected``.
+
+    On a sharded Advanced section it is the largest answer any shard gave for its
+    own pages (#772), which is a lower bound: see ``instance_probe_shards``."""
+    instance_probe_shards: dict[str, Any] | None = None
+    """Set when ``instance_probe`` came from the shards of a sharded section
+    (#772): ``{"per_shard": [...], "shards_probed": int, "num_shards": int}``.
+    Each shard counted only its own pages, so the section holds AT LEAST
+    ``instance_probe`` documents, possibly more."""
 
 
 _ESCALATION_FAILED_PREFIX = "escalation call failed: "
@@ -2189,7 +2216,7 @@ class ExtractionService:
         # is added to a COPY, so the off-schema filter, the JSON-Schema
         # validator and every downstream stage still see only the declared
         # fields. (Agentic extraction carries the same probe on its transport
-        # model for the unsharded call instead — see _agentic_probe_model.)
+        # models instead — see _agentic_probe_model and _agentic_shard_model.)
         wire_schema, probe_added = self._build_wire_schema(class_schema, class_label)
         attribute_descriptions = self._format_schema_for_prompt(wire_schema)
 
@@ -3237,6 +3264,7 @@ class ExtractionService:
         pages = len(self._page_images or []) or images
         self._last_simple_input_estimate = {
             "estimated_input_tokens": estimate,
+            "estimated_text_tokens": text_tokens,
             "max_input_tokens": max_input,
             "pages": pages,
             "images": images,
@@ -4011,21 +4039,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         Skipped when detection is disabled. Also skipped when Advanced (agentic)
         extraction is in use — not because agentic is uncovered, but because it
-        does not read this schema: ``_agentic_probe_model`` puts the same probe
-        onto the generated transport model for the UNSHARDED agentic call
-        (GitHub #772, option 1). Two things made agentic more than a one-line
-        change, and the second is why the sharded path is still not probed:
-
-        * The agentic path is driven by a generated **Pydantic model**
-          (``create_pydantic_model_from_json_schema(self._class_schema, …)`` →
-          ``structured_output_async(data_format=…)``), not by a JSON-Schema dict,
-          so a property added to the schema copy here never reaches the wire. The
-          probe would have to be generated onto the model and stripped off the
-          validated object.
-        * Agentic **shards by page range** when a section is long enough, so each
-          shard would answer the count for its own pages. Summing double-counts a
-          document that spans a shard boundary and taking the max under-counts, so
-          the reconciliation rule is a real decision rather than a detail.
+        does not read this schema. The agentic path is driven by a generated
+        **Pydantic model** (``create_pydantic_model_from_json_schema`` →
+        ``structured_output_async(data_format=…)``), not by a JSON-Schema dict, so
+        a property added to the schema copy here never reaches the wire. The probe
+        is generated onto the model instead: ``_agentic_probe_model`` for the
+        unsharded call (#772, option 1) and ``_agentic_shard_model`` for every
+        shard (#772, option 2). A shard answers the count for its own pages only,
+        so the section reports the largest shard answer as a lower bound
+        ("at least N"); summing would double-count a document that spans a shard
+        boundary.
 
         Simple extraction — the default, and the mode in which the silent loss was
         reported — is covered on both its prompt and forced-tool paths. Note the
@@ -4123,10 +4146,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         the integrated-assessment lift and every downstream stage see only the
         declared fields.
 
-        Only the single-agent path is probed (option 1 of #772). A sharded
-        section would answer per shard, and neither sum (double-counts a document
-        spanning a boundary) nor max (under-counts records spread across shards)
-        is right; that reconciliation is a separate decision. A run resumed from
+        This is the single-agent path (option 1 of #772); a sharded section is
+        probed per shard through ``_agentic_shard_model`` and reports the largest
+        shard answer as a lower bound (option 2). A run resumed from
         a VALIDATED checkpoint (``existing_data`` present) keeps its existing
         model, since that data was validated against it; a resume from a raw
         buffer checkpoint has no existing model and is probed like a fresh run.
@@ -4147,6 +4169,87 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             return dynamic_model, False
         self._instance_probe_requested = True
         return self._transport_model(wire, class_label), True
+
+    def _agentic_shard_model(self, class_label: str) -> Any:
+        """The SHARD transport model, with the multi-instance detection probe on
+        it when detection is enabled (#772, option 2).
+
+        Both shard runtimes use it: the in-process scheduler for every shard and
+        the merge, and the Step Functions route through ``_build_agentic_shard_plan``
+        for each shard Lambda and the merge step. The model is marked with
+        ``runtime.attach_instance_probe``, which is what tells ``extract_one_shard``
+        to remove each shard's answer from its fields and persist it beside them.
+        Without detection, or for a class that declares a property of the probe's
+        name, this is exactly ``_shard_transport_model(self._class_schema, …)``.
+        """
+        schema = self._class_schema
+        added = False
+        if self.config.extraction.multi_instance_detection.enabled:
+            from idp_common.extraction.instance_probe import augment_schema_with_probe
+
+            wire, added = augment_schema_with_probe(
+                self._class_schema,
+                class_label,
+                self.config.extraction.multi_instance_detection.question,
+            )
+            if added and isinstance(wire, dict):
+                schema = wire
+            else:
+                added = False
+        model = self._shard_transport_model(schema, class_label)
+        if added:
+            from idp_common.extraction.runtime import attach_instance_probe
+
+            attach_instance_probe(model)
+            self._instance_probe_requested = True
+        return model
+
+    @staticmethod
+    def _carries_probe(model: Any) -> bool:
+        """Whether ``model`` was built by ``_agentic_shard_model`` with the probe."""
+        from idp_common.extraction.runtime import carries_instance_probe
+
+        return carries_instance_probe(model)
+
+    def _take_merged_instance_probe(
+        self, metering: Any
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        """Remove the shard merge's probe marker from ``metering`` (#772).
+
+        Returns ``(lower_bound, shards)``: the largest count any shard gave for
+        its own pages and ``{"per_shard", "shards_probed", "num_shards"}``, or
+        ``(None, None)`` when the section was not sharded or no shard was probed.
+        A shard persisted before the probe reached the sharded path reads as not
+        probed, never as a count. Also removes the probe field from the collated
+        per-shard assessment, so it is never scored as a declared field.
+        """
+        if not isinstance(metering, dict):
+            return None, None
+        from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+        from idp_common.extraction.runtime import MERGED_INSTANCE_PROBE_KEY
+
+        merged_assessment = metering.get("_merged_assessment")
+        if isinstance(merged_assessment, dict):
+            merged_assessment.pop(INSTANCE_PROBE_FIELD, None)
+        marker = metering.pop(MERGED_INSTANCE_PROBE_KEY, None)
+        if not isinstance(marker, dict):
+            return None, None
+        shards = {
+            "per_shard": marker.get("per_shard"),
+            "shards_probed": marker.get("shards_probed"),
+            "num_shards": marker.get("num_shards"),
+        }
+        value = marker.get("value")
+        if isinstance(value, int) and value >= 1:
+            logger.info(
+                "Multi-instance probe: the shards of this section report at least "
+                "%d '%s' document(s) (per shard: %s)",
+                value,
+                self._class_label,
+                shards["per_shard"],
+            )
+            return value, shards
+        return None, shards
 
     def _read_instance_probe(self, extracted_fields: Any) -> int | None:
         """Pop the multi-instance probe from a parsed result and return its value.
@@ -4333,6 +4436,15 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         probe = result.instance_probe
         if probe is not None:
             meta["instance_probe"] = probe
+        if result.instance_probe_shards is not None:
+            # #772: the count came from the shards, each of which saw only its own
+            # pages, so it is "at least N". A one-shard plan saw every page.
+            meta["instance_probe_shards"] = result.instance_probe_shards
+            if (
+                probe is not None
+                and (result.instance_probe_shards.get("num_shards") or 0) > 1
+            ):
+                meta["instance_probe_lower_bound"] = True
         if probe is not None and probe > max(instance_count, 1):
             meta["instance_extracted_count"] = instance_count
             instance_count = probe
@@ -4844,7 +4956,24 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             can_use_agentic = not is_openai_responses_model(
                 self._pending_extraction_model or self.config.extraction.model
             )
-            if is_agentic:
+            if metadata.get("stopped_on_repetition"):
+                # Not the output budget: extraction stopped the response because
+                # it had fallen into a repetition loop (REPEATED_ROWS_CODE).
+                rec = (
+                    " Extraction stopped the response because it had fallen into "
+                    "a repetition loop (see extraction_repeated_rows_removed), so "
+                    "a larger output budget would not help. If the document's list "
+                    "really does repeat, use Advanced (agentic) extraction, which "
+                    "shards the section across requests and is not stopped this "
+                    "way."
+                    if can_use_agentic
+                    else " Extraction stopped the response because it had fallen "
+                    "into a repetition loop (see extraction_repeated_rows_removed), "
+                    "so a larger output budget would not help. If the document's "
+                    "list really does repeat, split the document so that no one "
+                    "section holds four copies of the repeated rows."
+                )
+            elif is_agentic:
                 rec = (
                     " Reduce the rows a single shard is asked for "
                     "(extraction.agentic max_pages_per_shard) or split the document."
@@ -4910,7 +5039,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # own, cut off or not, because a finished response can loop too, and the
         # rows kept are a judgement a reviewer should be able to see.
         repeated = metadata.get("repeated_rows_removed") or {}
-        if repeated:
+        stopped = metadata.get("stopped_on_repetition") or {}
+        if repeated or stopped:
             counts = ", ".join(f"{name}: {count}" for name, count in repeated.items())
             issues.append(
                 ProcessingIssue(
@@ -4921,13 +5051,28 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "The model's extraction response ended by repeating the same "
                         "block of rows "
                         + (
-                            "until it was cut off"
+                            "until extraction stopped the response, so the model "
+                            "could not spend its whole output budget on the loop"
+                            if stopped
+                            else "until it was cut off"
                             if metadata.get("output_truncated")
                             else "several times before it stopped"
                         )
-                        + f", so the repeated rows were removed ({counts}). Every "
-                        "row the response held is kept once; rows that were "
-                        "genuinely identical inside that block are kept once too."
+                        + (
+                            f", and the repeated rows were removed ({counts}). "
+                            "Every row the response held is kept once; rows that "
+                            "were genuinely identical inside that block are kept "
+                            "once too."
+                            if counts
+                            else "."
+                        )
+                        + (
+                            " The response was stopped mid-reply, so any field or "
+                            "row the model had not yet written is absent from this "
+                            "section."
+                            if stopped
+                            else ""
+                        )
                     ),
                     root_cause=(
                         "repetition loop in the model "
@@ -4938,6 +5083,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     details={
                         "repeated_rows_removed": dict(repeated),
                         "output_truncated": bool(metadata.get("output_truncated")),
+                        "stopped_on_repetition": dict(stopped) or None,
                     },
                 )
             )
@@ -5601,22 +5747,27 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if instance_source == "suspected" and instance_count > 1:
             extracted_n = int(metadata.get("instance_extracted_count") or 1)
             missing = max(instance_count - extracted_n, 0)
+            # #772: on a sharded section the count is the largest any shard gave
+            # for its own pages, so the section holds at least that many.
+            lower_bound = bool(metadata.get("instance_probe_lower_bound"))
+            at_least = "at least " if lower_bound else ""
             issues.append(
                 ProcessingIssue(
                     stage="extraction",
                     severity="warning",
                     code="extraction_multi_instance_suspected",
                     message=(
-                        f"These pages appear to contain {instance_count} separate "
-                        f"'{self._class_label}' records, but extraction returned "
-                        f"{extracted_n}. {missing} record(s) are NOT in the "
+                        f"These pages appear to contain {at_least}{instance_count} "
+                        f"separate '{self._class_label}' records, but extraction "
+                        f"returned {extracted_n}. {at_least.capitalize()}{missing} "
+                        f"record(s) are NOT in the "
                         f"result. Review the section, then either split it "
                         f"(classification sectionSplitting) or turn on "
                         f"multi-instance extraction for this class so every "
                         f"record is extracted."
                     ),
                     root_cause=(
-                        f"the extraction model reported {instance_count} "
+                        f"the extraction model reported {at_least}{instance_count} "
                         f"instance(s) in this section while returning "
                         f"{extracted_n}; the class schema describes a single "
                         f"record, so the additional records had nowhere to go "
@@ -5628,6 +5779,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "instance_count": instance_count,
                         "extracted_instance_count": extracted_n,
                         "detection": "model_self_report",
+                        "lower_bound": lower_bound,
                         "agentic": is_agentic,
                     },
                 )
@@ -7324,6 +7476,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         output_repaired = False
         repair_method = None
         repeated_rows_removed: dict[str, int] = {}
+        stopped_on_repetition: dict[str, Any] | None = None
 
         # Multi-instance tracking (see _normalize_list_result). Stays 0/None on
         # the agentic path, which validates through a Pydantic model and so can
@@ -7331,10 +7484,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         instance_count = 0
         recovered_instances: list[dict[str, Any]] | None = None
         # The model's own answer to "how many documents of this class are in
-        # these pages" (#753). Set by the shared pop below on the Simple path, and
-        # by the immediate pop after the unsharded agentic call (#772); None when
-        # detection is off, on sharded agentic sections, and on resumed runs.
+        # these pages" (#753). Set by the shared pop below on the Simple path, by
+        # the immediate pop after the unsharded agentic call, and from the shards'
+        # answers on a sharded agentic section, where it is a lower bound (#772).
+        # None when detection is off and on resumed runs.
         instance_probe: int | None = None
+        instance_probe_shards: dict[str, Any] | None = None
 
         # Initialize analysis tracking
         schema_analysis: dict[str, Any] | None = None
@@ -7623,9 +7778,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # explicitly asks for null (#1078). Used for the shard tools and for
                 # the merge; `dynamic_model` stays the whole-section model and is what
                 # escalation and the completeness check below read.
-                shard_model = self._shard_transport_model(
-                    self._class_schema, section_info.class_label
-                )
+                shard_model = self._agentic_shard_model(section_info.class_label)
                 structured_data, response_with_metering = _asyncio.run(
                     concurrent_structured_output_async(
                         model_id=model_id,
@@ -7687,11 +7840,23 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # Multi-instance detection probe (#772): read and REMOVE it now, before
             # validation/escalation rebuild the model and before the integrated
             # assessment is lifted, so only declared fields flow on. Popped
-            # unconditionally, like the Simple path — an echoed field must never
-            # reach inference_result.
-            agentic_probe = self._read_instance_probe(extracted_fields)
-            if agentic_probe is not None:
-                instance_probe = agentic_probe
+            # unconditionally on the single-agent path, like the Simple path — an
+            # echoed field must never reach inference_result. On the sharded path
+            # each shard's answer is already gone, and the merged result holds the
+            # field only as the shard model's empty slot, so it is removed only when
+            # that model carries the probe: a class that declares a property of the
+            # same name keeps it (#772).
+            if not shard_payloads or self._carries_probe(type(structured_data)):
+                agentic_probe = self._read_instance_probe(extracted_fields)
+                if agentic_probe is not None:
+                    instance_probe = agentic_probe
+            # The sharded path: each shard's answer was removed in the runtime and
+            # the merge left the lower bound on metering (#772).
+            shard_probe, instance_probe_shards = self._take_merged_instance_probe(
+                metering
+            )
+            if shard_probe is not None:
+                instance_probe = shard_probe
             # #2876: the opt-in correction pass, for a sharded section only, after
             # the probe is removed. Not after a time-limited shard: this
             # invocation is then nearly spent.
@@ -7884,6 +8049,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # response end to end and so fails every attempt the same way.
                 # Ignored for a Lambda hook or an OpenAI Responses model.
                 "stream": True,
+                # A response that falls into a repetition loop (the same block of
+                # rows again and again, #3031) is stopped once the loop is
+                # certain, instead of running to the output ceiling. The rows it
+                # would have repeated are the ones collapse_repetition_loops
+                # removes below anyway (#3083).
+                "stream_watch": RepetitionStreamWatch,
             }
             if output_config is not None:
                 invoke_kwargs["output_config"] = output_config
@@ -8010,6 +8181,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 dict(response_with_metering)
             )
             metering = response_with_metering["metering"]
+            stopped_on_repetition = self._stopped_on_repetition(
+                response_with_metering, metering, extracted_text
+            )
+            if stopped_on_repetition is not None:
+                logger.warning(
+                    "Extraction response for %s fell into a repetition loop and was "
+                    "stopped after %s rows of one list (a block of %s rows repeated "
+                    "over %s rows); about %s output tokens were spent",
+                    section_info.class_label,
+                    stopped_on_repetition.get("rows"),
+                    stopped_on_repetition.get("period"),
+                    stopped_on_repetition.get("loop_rows"),
+                    stopped_on_repetition.get("estimated_output_tokens"),
+                )
 
             # Structured outputs: a reply that ended normally IS the JSON, so it
             # is parsed directly — no fenced-block heuristics, no repair. Any other
@@ -8235,9 +8420,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # the loop is removed here, before anything downstream reads the rows.
             # A finished response needs stronger evidence of a loop than a cut-off
             # one (#3031; idp_common.extraction.repetition).
+            # A response stopped on a loop is a prefix, like one the ceiling cut
+            # off: anything the model would have written after the stop is
+            # absent. It is therefore marked truncated, so every check that
+            # reads that flag says so, and the truncation warning names the
+            # stop as its cause rather than the output budget.
+            if stopped_on_repetition is not None:
+                output_truncated = True
             if parsing_succeeded and isinstance(extracted_fields, dict):
                 extracted_fields, repeated_rows_removed = collapse_repetition_loops(
-                    extracted_fields, finished=not output_truncated
+                    extracted_fields,
+                    finished=not (output_truncated or stopped_on_repetition),
                 )
                 if repeated_rows_removed:
                     logger.warning(
@@ -8313,12 +8506,60 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             output_repaired=output_repaired,
             repair_method=repair_method,
             repeated_rows_removed=repeated_rows_removed or None,
+            stopped_on_repetition=stopped_on_repetition,
             schema_analysis=schema_analysis,
             ocr_analysis=ocr_analysis,
             instance_count=instance_count,
             recovered_instances=recovered_instances,
             instance_probe=instance_probe,
+            instance_probe_shards=instance_probe_shards,
         )
+
+    def _stopped_on_repetition(
+        self,
+        response_with_metering: dict[str, Any],
+        metering: dict[str, Any],
+        extracted_text: str,
+    ) -> dict[str, Any] | None:
+        """The evidence of a response the stream watch stopped, or None.
+
+        Bedrock reports usage in a stream's last event, which a stopped stream
+        never reads, so the stopped call's metering entry would hold only its
+        request count and price at zero. Its tokens are estimated instead and
+        written into the entry, and the estimates are kept with the evidence so a
+        report can tell them from measured counts:
+
+        - output: the characters received over
+          :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
+        - input: the text tokens of this call's preflight estimate, a lower
+          bound. Its image figure is left out: for a model other than Claude it
+          is the legacy (width x height)/750 per image, which overstated a Nova 2
+          Lite request of 7,750 input tokens as 116,678.
+        """
+        from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
+
+        raw = response_with_metering.get("response")
+        if not isinstance(raw, dict) or raw.get("stopReason") != STOPPED_BY_WATCH:
+            return None
+        evidence: dict[str, Any] = dict(raw.get("stoppedByWatch") or {})
+        output_tokens = math.ceil(
+            len(extracted_text or "") / STOPPED_OUTPUT_CHARS_PER_TOKEN
+        )
+        input_tokens = int(
+            (getattr(self, "_last_simple_input_estimate", None) or {}).get(
+                "estimated_text_tokens"
+            )
+            or 0
+        )
+        evidence["chars_received"] = len(extracted_text or "")
+        evidence["estimated_output_tokens"] = output_tokens
+        evidence["estimated_input_tokens"] = input_tokens
+        for usage in metering.values():
+            if isinstance(usage, dict) and "outputTokens" not in usage:
+                usage["inputTokens"] = input_tokens
+                usage["outputTokens"] = output_tokens
+                usage["totalTokens"] = input_tokens + output_tokens
+        return evidence
 
     def _split_inline_confidence(
         self, parsed: dict[str, Any], metering: dict[str, Any]
@@ -9222,6 +9463,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             metadata["repair_method"] = result.repair_method
         if result.repeated_rows_removed:
             metadata["repeated_rows_removed"] = dict(result.repeated_rows_removed)
+        if result.stopped_on_repetition:
+            metadata["stopped_on_repetition"] = dict(result.stopped_on_repetition)
 
         # Add full-schema validation outcome (set by _validate_and_maybe_escalate
         # on the agentic path, or _validate_simple_result on the simple path, when
@@ -10585,10 +10828,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # SHARD transport model — scalar leaves nullable so the agent can abstain on
         # a cell (#782), and a required array or nested object nullable too because a
         # shard is told to leave an out-of-shard field null (#1078). `required` is
-        # KEPT in both, so an omitted key or an empty tool call still fails.
-        shard_model = self._shard_transport_model(
-            self._class_schema, section_info.class_label
-        )
+        # KEPT in both, so an omitted key or an empty tool call still fails. It
+        # carries the multi-instance detection probe when detection is on (#772).
+        shard_model = self._agentic_shard_model(section_info.class_label)
 
         schema_analysis = self._analyze_schema_for_table_requirements(
             self._class_schema
@@ -10911,6 +11153,15 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         )
         structured_data = shard_model(**merged_dict)
         extracted_fields = structured_data.model_dump(mode="json")
+        # #772: as on the in-process path, the probe field comes off the merged
+        # result before the correction pass, and the shards' persisted answers give
+        # the section its lower-bound count. Only a model carrying the probe has the
+        # slot to remove; a class declaring a property of that name keeps it.
+        if self._carries_probe(shard_model):
+            self._read_instance_probe(extracted_fields)
+        instance_probe, instance_probe_shards = self._take_merged_instance_probe(
+            merged_metering
+        )
         if conflicts:
             merged_metering["_shard_scalar_conflicts"] = conflicts
         # #2876: the opt-in correction pass. This merge runs in its own
@@ -10982,6 +11233,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             metering=merged_metering,
             parsing_succeeded=parsing_succeeded,
             total_duration=time.time() - t0,
+            instance_probe=instance_probe,
+            instance_probe_shards=instance_probe_shards,
         )
         self._save_results(document, section, result, section_info, section_id, t0)
         return document
