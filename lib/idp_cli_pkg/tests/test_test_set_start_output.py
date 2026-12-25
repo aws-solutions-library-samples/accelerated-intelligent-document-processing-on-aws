@@ -6,9 +6,10 @@
 The command starts the run through the SDK (`client.batch.process_test_set`) and
 prints what the SDK reports as it goes. These tests run the command end to end with a
 real `IDPClient` and `BatchOperation`, a fake Lambda and CloudFormation client, and a
-`moto` test set bucket, and compare the whole output with the lines the command has
-always printed, so a change to either layer that alters what a user sees fails here.
-The expected text was recorded from the command before it called the SDK for this.
+`moto` test set bucket, and compare the command's whole output, verbatim, so a
+change to either layer that alters what a user sees fails here. The text was first
+recorded from the command before it called the SDK for this; the closing
+`test-result` hint was added with #3128.
 """
 
 import io
@@ -118,7 +119,7 @@ def run_command(args, *, functions=(RESOLVER, RUNNER), files=3, **lambda_kwargs)
 
 
 @pytest.mark.unit
-def test_a_test_run_start_prints_what_it_always_printed():
+def test_a_test_run_start_prints_its_whole_output():
     result, fake = run_command(["--number-of-files", "2", "--context", "nightly"])
     assert result.exit_code == 0, result.output
     assert result.output == (

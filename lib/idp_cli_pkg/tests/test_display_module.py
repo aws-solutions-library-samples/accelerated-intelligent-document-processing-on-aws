@@ -2038,6 +2038,19 @@ def test_document_monitoring_instructions_print_a_bracketed_stack_as_written(
 
 
 @pytest.mark.unit
+def test_test_result_instructions_print_a_bracketed_run_and_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_test_result_instructions("st[blue]ack", BRACKETED_BATCH)
+
+    assert (
+        f"idp-cli test-result --stack-name st[blue]ack --test-run-id {BRACKETED_BATCH}"
+        in capture.get()
+    )
+
+
+@pytest.mark.unit
 def test_batch_submission_summary_prints_a_bracketed_batch_id_as_written(
     pinned_display_console,
 ):
