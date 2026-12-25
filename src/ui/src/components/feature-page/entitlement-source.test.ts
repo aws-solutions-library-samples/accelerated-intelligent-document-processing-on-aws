@@ -11,6 +11,7 @@ import {
   unverifiedReason,
 } from './entitlement-source';
 import type { FeatureEntitlement } from '../../types/feature-platform';
+import { type FeatureEntitlementSource } from '../../types/feature-platform';
 
 describe('isVerifiedEntitlement', () => {
   it('is true only for ACTIVE from the real buyer-side check', () => {
@@ -71,7 +72,14 @@ describe('isUnverifiedGrant', () => {
   });
 
   it('never overlaps with isVerifiedEntitlement', () => {
-    const sources = ['marketplace-live', 'simulated', 'auto', 'advisory', 'oss', 'none'] as const;
+    const sources = [
+      'marketplace-live',
+      'simulated',
+      'auto',
+      'advisory',
+      'oss',
+      'none',
+    ] as const satisfies readonly FeatureEntitlementSource[];
     for (const source of sources) {
       expect(isVerifiedEntitlement('ACTIVE', source) && isUnverifiedGrant('ACTIVE', source)).toBe(false);
     }
@@ -91,7 +99,7 @@ describe('sourceDisplayLabel', () => {
   it('passes an unrecognised source through verbatim rather than hiding it', () => {
     // A source we don't know about is worth seeing raw — inventing a friendly
     // name for it would be the one case where the label misleads.
-    expect(sourceDisplayLabel('brand-new-mode' as never)).toBe('brand-new-mode');
+    expect(sourceDisplayLabel('brand-new-mode')).toBe('brand-new-mode');
   });
 
   it('does not throw on a missing source', () => {
