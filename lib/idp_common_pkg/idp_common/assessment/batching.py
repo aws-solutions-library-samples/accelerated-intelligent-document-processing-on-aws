@@ -755,6 +755,8 @@ def reconcile_assessment_to_data(
             # An expected column the answer left out entirely is the same gap: the
             # other columns' leaves make the row read as scored. Which columns are
             # expected comes from the schema and the data, never from the answer.
+            # (A whole-row leaf only reaches here when the row has no scalar value
+            # to fan out to; the guard keeps column keys off a confidence leaf.)
             omitted = (
                 []
                 if "confidence" in row_assess

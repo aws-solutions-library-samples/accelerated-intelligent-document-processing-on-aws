@@ -9096,6 +9096,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     max_escalation_rounds=confidence_cfg.max_escalation_rounds,
                     deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
                     model_id=confidence_cfg.model,
+                    # The schema the authoritative reconcile above uses, so the
+                    # recovery slices expect the same row columns it does.
+                    class_schema=self._class_schema or None,
                 )
             )
             retry_metering = utils.merge_metering_data(

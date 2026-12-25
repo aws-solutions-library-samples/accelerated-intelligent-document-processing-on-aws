@@ -469,7 +469,8 @@ mode complete correctly on the first try:
    unscored, a null or blank value needs no score, and a group or list column is
    still judged by its own leaves. Every reconcile of a pass (each batch, each
    recovery slice and the final assembly) receives the same `class_schema`, and so
-   does the integrated path's reconcile in `ExtractionService`; without a schema
+   do the integrated path's reconcile and recovery slices in `ExtractionService`;
+   without a schema
    every populated scalar column is expected. Measured on the same settlement:
    Claude Sonnet 5, as the escalation model, scored two of three columns on 24
    rows and left `hour_ref` out, and those rows read as scored. Because a row is
