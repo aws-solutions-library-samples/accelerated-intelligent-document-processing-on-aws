@@ -7544,6 +7544,14 @@ def config_sync_blueprints(
             )
 
         if is_cleanup:
+            if result.refused:
+                # Refused before it read anything: no count means "none found".
+                console.print(
+                    "[red]✗ Orphaned blueprint cleanup did not run; nothing was "
+                    "deleted[/red]"
+                )
+                console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+                sys.exit(1)
             deleted = result.cleanup_deleted_count or 0
             failed = result.cleanup_failed_count or 0
             if result.success:

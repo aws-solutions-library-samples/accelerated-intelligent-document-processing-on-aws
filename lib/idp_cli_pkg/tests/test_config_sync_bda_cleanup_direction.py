@@ -361,3 +361,26 @@ class TestARefusedSyncSaysItDidNotRun:
         assert "completed with issues" in flat
         assert "Classes synced: 1" in flat
         assert "did not run" not in flat
+
+
+@pytest.mark.unit
+def test_a_refused_cleanup_says_it_did_not_run_and_shows_no_counts():
+    """A cleanup refused for a profile that does not exist reads as not having run,
+    not as one that "did not complete" with zero deletions."""
+    error = "Configuration profile 'lendnig' does not exist on stack s"
+    result = ConfigSyncBdaResult(
+        success=False,
+        direction="cleanup_orphaned",
+        cleanup_deleted_count=0,
+        cleanup_failed_count=0,
+        refused=True,
+        error=error,
+    )
+    with patch("idp_sdk.IDPClient", return_value=_client(result)):
+        run = CliRunner().invoke(cli, [*CLEANUP_ARGS, "--force"])
+    flat = _flat(run)
+    assert run.exit_code == 1, run.output
+    assert "Orphaned blueprint cleanup did not run; nothing was deleted" in flat
+    assert error in flat
+    assert "did not complete" not in flat
+    assert "Blueprints deleted" not in flat
