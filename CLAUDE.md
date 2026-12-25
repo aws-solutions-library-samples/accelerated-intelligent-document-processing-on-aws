@@ -566,6 +566,12 @@ against real Bedrock and Textract with the CI account's credentials, deploys
 nothing, is `allow_failure: true` and absent from `SHARED_GATES` (footnote ⁶ in
 the same file), and is to be made blocking after a week of green runs.
 
+One thing runs only on GitHub, and it is not a gate either: the **emulator tests**
+(`.github/workflows/emulator-tests.yml`), which run the checkout's templates and handlers
+on AWS's emulator in Docker with scripted model answers. The workflow is path-filtered, so
+its context can never be a required check, and it is absent from `SHARED_GATES`
+(footnote ⁸ in the same file).
+
 ### The advisory AI review runs on both platforms
 
 `ai_mr_review` in `.gitlab-ci.yml` and `ai_pr_review` in

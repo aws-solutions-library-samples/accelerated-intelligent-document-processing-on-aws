@@ -35,7 +35,7 @@ record of its last run.
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
 | [6. Live-stack tiers](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) | **yes** | ❌ manual, except the ZAP DAST and deploy-variant rows (GitLab weekly schedule, while it is active) | see the table |
 | [7. Benchmarks](#7-benchmarks) | **yes** | ❌ manual | `make benchmark-release` |
-| [8. Emulator tests](#8-emulator-tests) | no, but needs Docker | ❌ on demand | `make -f emulator-tests/Makefile emulator-test` |
+| [8. Emulator tests](#8-emulator-tests) | no, but needs Docker | ⚠️ GitHub, advisory, when a template, a handler or `idp_common` changes | `make -f emulator-tests/Makefile emulator-test` |
 
 `make test` and `make lint` are the two commands to run before opening a pull
 request. `make all` is both.
@@ -838,6 +838,9 @@ They have a Makefile of their own, and `make test` does not run them. The emulat
 run container images, so a pass says nothing about a function's image. The
 [Emulator Tests](./emulator-tests/index.md) pages say what they cover, what a pass does not
 prove, how to add one and how to read a failure.
+
+GitHub also runs them on a pull request that changes a template, the workflow, a Lambda
+handler, `idp_common` or the tests. The result is advisory: it does not block a merge.
 
 ## Where results are recorded
 

@@ -118,6 +118,10 @@ MUST_STAY_ADVISORY = {
         "dep-audit.yml is paths-filtered to the files that can change its verdict, "
         "and also runs nightly; a PR touching none of them never reports it"
     ),
+    "Emulator Tests (advisory)": (
+        "emulator-tests.yml is paths-filtered to the files whose connections it "
+        "tests; a PR touching none of them never reports it"
+    ),
     "Test Results": "action-created via check_name:, behind a conditional step",
     "AI PR Review (advisory)": (
         "ai-pr-review.yml is an advisory model review, not a gate: a job-level "

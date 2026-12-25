@@ -37,6 +37,7 @@ its `make` target and the skill that documents how to run it.
 | Seller-service live activation + payload probe | `python feature-platform/seller-entitlement-service/tests/dynamic_activation_test.py --endpoint … --product-id …` | `feature-platform/seller-entitlement-service/README.md` |
 | Seller-service test-stack teardown (incl. retained KMS key + table) | `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh --stack-name …-citest` | `feature-platform/seller-entitlement-service/README.md` |
 | Run security tests + curate a public-safe snapshot | `make security-results [STACK_NAME=… REGION=…]` (offline-only if no stack) | `.claude/skills/curate-security-results/SKILL.md` |
+| Emulator tests: the templates and handlers on AWS's emulator in Docker, with scripted model answers (advisory on GitHub⁸; no stack, no AWS account) | `make -f emulator-tests/Makefile emulator-test` (`ONLY=<theme>/<scenario>` for one) | `emulator-tests/CLAUDE.md` |
 | Cross-feature edge sweep (advisory: one model review of each edge of `scripts/tests/feature_edges.yaml` the last day's commits touched; no stack) | `make ai-edge-sweep-plan` (selection only, no model) · `make ai-edge-sweep` (`SCOPE=all` for every edge) | `.claude/skills/edge-sweep/SKILL.md` |
 
 The user-facing version of this map — every layer, including the ones that *do* run
@@ -2587,6 +2588,22 @@ both CIs run is its offline tests, `scripts/sdlc/tests/test_cfn_upgrade_test.py`
 `scripts/sdlc/tests/test_weekly_cfn_upgrade.py`, inside the `scripts/sdlc/tests` suite.
 A red run fails that scheduled pipeline and posts to Slack like the other weekly runs,
 and blocks no merge.
+
+⁸ **The emulator tests are advisory, are not a gate, and run on GitHub only.** The
+`emulator_tests` job in `.github/workflows/emulator-tests.yml` deploys the checkout's
+templates to a pinned release of AWS's emulator in Docker, runs the checkout's handlers on
+the runner, and answers every model call from a file.
+[`docs/emulator-tests/`](../../../docs/emulator-tests/index.md) says what a pass does not
+prove.
+
+- **It needs no AWS account**, so a pull request from a fork runs it like any other.
+- **Its result cannot block a merge.** The workflow is path-filtered to the templates, the
+  workflow, the handlers, `idp_common` and the tests, so its context can never be a required
+  check (`MUST_STAY_ADVISORY` in `scripts/tests/test_check_branch_protection.py`), and it is
+  absent from `SHARED_GATES`. As a gate it would block merges on the emulator's own defects.
+- **What it leaves behind.** The `emulator-tests-verdict` artifact holds `verdict.json`,
+  which names each failed test's workflow state, its input and the handler's traceback, and
+  the log of every function.
 
 Notes:
 - **Every push runs fast_checks** (all nine jobs but `dep_audit`), so

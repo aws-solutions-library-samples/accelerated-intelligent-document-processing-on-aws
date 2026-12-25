@@ -1,0 +1,82 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# Emulator tests: this checkout's templates and handlers, deployed to AWS's emulator in
+# Docker, with scripted model answers (docs/emulator-tests/). No AWS account and no
+# credentials, so a fork's pull request runs them too.
+#
+# ⚠️ NOT A GATE, and GitHub only. It is absent from SHARED_GATES in
+# scripts/tests/test_ci_gate_parity.py, because a defect of the emulator would otherwise
+# block merges with no change to the code. Its `paths:` filter also means that its context
+# can never be a required check: a pull request that touches none of these files never
+# reports it.
+
+name: Emulator Tests
+
+on:
+  pull_request:
+    branches:
+      - "**"
+    # The parts whose connections the tests check: the templates, the workflow, the
+    # handlers and the library they share. A change to the web UI alone does not start them.
+    paths:
+      - ".github/workflows/emulator-tests.yml"
+      - "emulator-tests/**"
+      - "lib/idp_common_pkg/idp_common/**"
+      - "nested/**"
+      - "patterns/**"
+      - "src/lambda/**"
+      - "template.yaml"
+      - "terraform/translator/**"
+  # A manual run, for a pull request whose run did not start.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  emulator_tests:
+    name: Emulator Tests (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # On the runner itself and not in a container, because the tests start a container and
+    # reach it on this host's loopback address.
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      - name: Install Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+
+      - name: Install the Python environment and the browser
+        run: make -f emulator-tests/Makefile emulator-setup
+
+      - name: Check the test support code, without Docker
+        run: make -f emulator-tests/Makefile emulator-check
+
+      - name: Run the emulator tests
+        run: make -f emulator-tests/Makefile emulator-test
+
+      - name: Upload the verdict and the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emulator-tests-verdict
+          path: |
+            scratch/emulator-tests/verdict.json
+            scratch/emulator-tests/logs/
+            test-reports/emulator-tests.xml
+          if-no-files-found: ignore
+          retention-days: 7

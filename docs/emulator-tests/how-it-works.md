@@ -118,5 +118,6 @@ makes a second run wait, whichever checkout it starts from.
 ## Why these tests are not a gate
 
 The emulator is software with faults of its own, and a merge should not wait for them. The
-tests therefore run on demand, and `make test` leaves them out. The emulator's version is
+tests therefore run on demand, `make test` leaves them out, and the GitHub job that runs them
+on a pull request is advisory. The emulator's version is
 pinned, so a new release of it cannot change a result by itself.
