@@ -1704,7 +1704,8 @@ batches. The same happens when another list is longer than one confidence call
 would carry on its own: sent unbatched with every batch, it would get no row
 limit, and Amazon Nova Lite can repeat rows past the end of a long list until its
 output limit, so it is scored in batches of its own instead. Every field and every
-row is still scored once. The processing report
+row is still scored once. A row field the model answers with its extracted value
+instead of a confidence is treated as unscored and asked about again. The processing report
 shows the number of scopes when it shows the batch-splitting block, and the
 section's `split_stats` records it as `separate_scopes`.
 

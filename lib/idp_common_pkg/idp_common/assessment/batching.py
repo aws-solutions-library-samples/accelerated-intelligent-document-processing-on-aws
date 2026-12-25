@@ -521,6 +521,17 @@ _UNASSESSED_OMITTED_FIELD_REASON = (
 )
 
 
+#: ``confidence_reason`` for a list-row column the confidence response answered
+#: with a bare value (``"hour_ref": "TS09-20270211-HE22"``) where a confidence
+#: object belongs. Measured on Amazon Nova Lite over 12-row batches of a key
+#: column: whole batches came back with that column echoed and the other columns
+#: scored, which read as a scored row, so no recovery rung re-asked for it.
+_UNASSESSED_VALUE_RETURNED_REASON = (
+    "Not individually assessed (the confidence response returned the extracted "
+    "value for this field instead of a confidence)."
+)
+
+
 def _is_content_filter_block(error: BaseException) -> bool:
     """``bedrock_utils.is_content_filter_block``, imported where it is used."""
     from idp_common.utils.bedrock_utils import is_content_filter_block
@@ -633,6 +644,27 @@ def reconcile_assessment_to_data(
             }
             if cols:
                 return cols
+        if isinstance(row_assess, dict) and isinstance(data_row, dict):
+            # A populated scalar column answered with a bare value is no
+            # assessment of it. Left in place it reads as part of a scored row,
+            # so the row is never re-asked and the value sits where the UI and
+            # grounding expect a confidence object.
+            echoed = [
+                sub
+                for sub, sv in data_row.items()
+                if sv is not None
+                and not isinstance(sv, (dict, list))
+                and sub in row_assess
+                and row_assess[sub] is not None
+                and not isinstance(row_assess[sub], (dict, list))
+            ]
+            if echoed:
+                row_assess = dict(row_assess)
+                for sub in echoed:
+                    row_assess[sub] = {
+                        "confidence": None,
+                        "confidence_reason": _UNASSESSED_VALUE_RETURNED_REASON,
+                    }
         return row_assess
 
     for field, data_val in extraction_results.items():

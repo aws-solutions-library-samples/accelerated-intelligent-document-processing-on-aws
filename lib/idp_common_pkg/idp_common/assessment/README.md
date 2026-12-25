@@ -449,6 +449,13 @@ mode complete correctly on the first try:
    list no longer than its own batch still rides every batch, because a call of
    its own would repeat the page images.
 
+   `reconcile_assessment_to_data` also replaces a list-row column the model
+   answered with a bare value (`"hour_ref": "TS09-20270211-HE22"`) instead of a
+   confidence object with a null-confidence leaf whose reason says so. Nova Lite
+   did that to a key column across whole 12-row batches while scoring the other
+   columns, and the row then read as scored, so no recovery rung asked for it
+   again. As a null leaf it is retried like any other unscored row.
+
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
    1-column list, 13 for 3 columns and 5 for 8 (Nova Lite: 12, 12 and 5, because

@@ -187,3 +187,57 @@ def test_a_short_second_list_still_rides_every_batch():
     assert all(len(c["site_events"]) == 5 for c in svc.calls)
     assert result["split_stats"]["separate_scopes"] is None
     assert result["split_stats"]["separated_lists"] == []
+
+
+class EchoesTheKeyColumnOnce(LoopsPastTheCeiling):
+    """Answers the first call with ``hour_ref`` echoed as its value in every row,
+    as Nova Lite did on whole 12-row batches, and scores everything after that."""
+
+    def assess_results(self, *, extraction_results, **kw):
+        core = super().assess_results(extraction_results=extraction_results, **kw)
+        if len(self.calls) == 1 and not core.truncated:
+            for row, data in zip(
+                core.enhanced_assessment.get("event_hours") or [],
+                extraction_results.get("event_hours") or [],
+            ):
+                row["hour_ref"] = data["hour_ref"]
+        return core
+
+
+@pytest.mark.unit
+def test_a_column_answered_with_its_value_is_asked_again_and_scored():
+    section = {"customer": "x", "event_hours": _event_hours(10)}
+    svc = EchoesTheKeyColumnOnce()
+    result = _run(svc, section)
+
+    rows = result["assessment"]["event_hours"]
+    assert all(_row_scored(r) for r in rows)
+    assert len(svc.calls) == 2
+    assert [r["hour_ref"] for r in svc.calls[1]["event_hours"]] == [
+        r["hour_ref"] for r in section["event_hours"]
+    ]
+    assert result["split_stats"]["rows_recovered_by_retry"] == 10
+
+
+@pytest.mark.unit
+def test_a_column_answered_with_its_value_is_never_kept_as_its_assessment():
+    """With no recovery call left, the column carries a null confidence and the
+    reason, never the extracted value in place of a confidence object."""
+    from idp_common.assessment.batching import reconcile_assessment_to_data
+
+    data = {"event_hours": _event_hours(2)}
+    assessment = {
+        "event_hours": [
+            {
+                "hour_ref": data["event_hours"][i]["hour_ref"],
+                "counted": {"confidence": 0.9},
+                "credited_kw": {"confidence": 0.9},
+            }
+            for i in range(2)
+        ]
+    }
+    rows = reconcile_assessment_to_data(assessment, data)["event_hours"]
+    for row in rows:
+        assert row["hour_ref"]["confidence"] is None
+        assert "instead of a confidence" in row["hour_ref"]["confidence_reason"]
+        assert row["counted"] == {"confidence": 0.9}
