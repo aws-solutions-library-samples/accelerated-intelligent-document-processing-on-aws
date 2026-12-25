@@ -400,6 +400,14 @@ def _template_function_suffixes() -> List[Tuple[str, str, str]]:
         found += [(rel, "function", m) for m in function.findall(text)]
         found += [(rel, "function", m) for m in lambda_group.findall(text)]
         found += [(rel, "states", m) for m in states_group.findall(text)]
+        # A name built from a second substitution cannot be checked against a
+        # fixed list, so the harvest fails rather than skipping it.
+        unparsed = re.findall(
+            rf"(?:FunctionName|LogGroupName):\s*!Sub\s*[\"']?"
+            rf"(?:/aws/lambda/|/aws/vendedlogs/states/)?(?:GENAIIDP-)?{stack}-\$\{{",
+            text,
+        )
+        assert unparsed == [], (rel, unparsed)
     return found
 
 
@@ -482,10 +490,13 @@ def test_an_extension_name_carrying_the_main_stack_name_is_not_attributed():
     groups = [name for name in extension_names if "runtime-manager" in name]
     groups += [name for name in extension_names if name.startswith("feature-")]
     assert groups, "the extension templates no longer name groups this way"
+    # Substitute the real feature ids, which carry hyphens, and a one-letter one.
+    feature_ids = ["x", "idp-data-generator", "confbench-testset"]
     for name in groups:
-        concrete = re.sub(r"\$\{[^}]+\}", "x", name)
-        assert not module_under_test._remainder_fits("function", concrete), name
-        assert not module_under_test._remainder_fits("states", concrete), name
+        for feature_id in feature_ids:
+            concrete = re.sub(r"\$\{[^}]+\}", feature_id, name)
+            assert not module_under_test._remainder_fits("function", concrete), concrete
+            assert not module_under_test._remainder_fits("states", concrete), concrete
 
 
 # ---------------------------------------------------------------------------

@@ -306,7 +306,7 @@ class OrphanedResourceCleanup:
         # nothing in it is attributed; cleanup_log_groups reports that.
         self._stacks_by_region: Dict[str, Dict[str, Dict[str, Any]]] = {}
         # The Regions discovery tried to list, whether or not the listing worked.
-        self._regions_scanned: List[str] = []
+        self._regions_scanned: set = set()
         self._discovery_complete = False
         # stack_name -> (verdict, reason), ("", "") once confirmed gone; see
         # _still_present_elsewhere.
@@ -356,7 +356,7 @@ class OrphanedResourceCleanup:
         """
         if regions is None:
             regions = IDP_REGIONS
-        self._regions_scanned.extend(regions)
+        self._regions_scanned.update(regions)
 
         console.print("[bold blue]Discovering IDP stacks across regions...[/bold blue]")
 
@@ -1090,7 +1090,7 @@ class OrphanedResourceCleanup:
             else:
                 reason = (
                     "it is not among the Regions checked for stacks: include it "
-                    "in --check-stack-regions"
+                    "in --check-stack-regions (regions= in the SDK)"
                 )
             results["errors"].append(
                 f"No log group in {self.region} was examined: {reason}"
