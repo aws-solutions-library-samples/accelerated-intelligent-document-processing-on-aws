@@ -2596,6 +2596,30 @@ class _CallTimer:
         return getattr(self._service, name)
 
 
+def _own_batch_capacity(
+    model_id: str | None, rows: list[Any], geometry_mode: str | None
+) -> int:
+    """Rows of ``rows`` one confidence call on ``model_id`` carries on its own.
+
+    Measured against the model's capacity with no operator ceiling, so a pinned
+    ``list_batch_size: 1`` does not give every two-row list a call of its own.
+    A list whose rows are not objects (strings, numbers) is counted as one leaf a
+    row through ``bedrock.sizing`` directly: the value-length fallback in
+    :func:`compute_token_aware_batch_size` would import the extraction package
+    into the Assessment Lambda for it.
+    """
+    if count_row_columns(rows) is not None:
+        return compute_token_aware_batch_size(model_id, rows, geometry_mode, 0)
+    from idp_common.bedrock.sizing import confidence_rows_per_call
+
+    return max(
+        1,
+        confidence_rows_per_call(
+            _confidence_output_cap(model_id), 1, geometry_mode, model_id=model_id
+        ),
+    )
+
+
 def _assess_in_separate_scopes(
     assess_scope: Callable[[dict[str, Any]], dict[str, Any]],
     *,
@@ -2903,14 +2927,7 @@ def assess_results_batched(
             for k, v in fixed_results.items()
             if isinstance(v, list)
             and v
-            # Only rows whose width can be counted: sizing an opaque-row list
-            # would import the extraction package into the Assessment Lambda
-            # (see the comment above) for a list this check cannot judge.
-            and count_row_columns(v) is not None
-            # Against the model's capacity (no operator ceiling): a pinned
-            # ``list_batch_size: 1`` must not give every two-row list a call.
-            and len(v)
-            > compute_token_aware_batch_size(confidence_model_id, v, geometry_mode, 0)
+            and len(v) > _own_batch_capacity(confidence_model_id, v, geometry_mode)
         ]
 
         # #2805: the fixed part alone leaves no room for one row, so every slice of

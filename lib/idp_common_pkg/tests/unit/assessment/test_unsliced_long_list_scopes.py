@@ -284,23 +284,27 @@ def test_a_pinned_batch_size_of_one_does_not_separate_a_short_list():
 
 
 @pytest.mark.unit
-def test_a_long_list_of_opaque_rows_is_not_sized_by_the_probe(monkeypatch):
+def test_a_long_list_of_opaque_rows_is_batched_without_the_value_sizer(monkeypatch):
     """Sizing a list of strings takes the opaque-row path, which imports the
-    extraction package; the probe leaves such a list riding instead."""
+    extraction package. The probe counts such a list at one leaf a row instead,
+    and still gives a long one batches of its own."""
     from idp_common.assessment import batching as mod
 
     sized: list[Any] = []
     real = mod.compute_token_aware_batch_size
 
-    def recording(model_id, rows, *a, **kw):
-        sized.append(rows)
-        return real(model_id, rows, *a, **kw)
+    def recording(model_id, rows, geometry_mode, configured, **kw):
+        # The probe asks with no ceiling (0); the notes scope's own batching,
+        # which sizes it as its sliced list like any section, asks with 25.
+        if configured == 0:
+            sized.append(rows)
+        return real(model_id, rows, geometry_mode, configured, **kw)
 
     monkeypatch.setattr(mod, "compute_token_aware_batch_size", recording)
     notes = [f"note {i}" for i in range(60)]
     section = {"customer": "x", "event_hours": _event_hours(200), "notes": notes}
     svc = LoopsPastTheCeiling()
-    assess_results_batched(
+    result = assess_results_batched(
         svc,
         class_label="demand_response_settlement",
         extraction_results=section,
@@ -312,3 +316,5 @@ def test_a_long_list_of_opaque_rows_is_not_sized_by_the_probe(monkeypatch):
         escalation_enabled=False,
     )
     assert not any(rows is notes for rows in sized)
+    assert result["split_stats"]["separated_lists"] == ["notes"]
+    assert result["split_stats"]["truncated_calls"] == 0
