@@ -31,7 +31,7 @@ Authoring the *feature itself* (manifest + UI bundle + CFN template) is
 differs. Build and test as an OSS extension first; the Marketplace path layers
 on entitlement + a per-Region seller bucket later.
 
-### Marketplace catalog schema (1.1)
+### Marketplace catalog schema (1.2)
 
 ```yaml
 schemaVersion: "1.2"
@@ -1595,7 +1595,7 @@ features:
         templateKey: "extensions/my-feature/template.yaml"
 ```
 
-See [Marketplace catalog schema (1.1)](#marketplace-catalog-schema-11) for the
+See [Marketplace catalog schema (1.2)](#marketplace-catalog-schema-12) for the
 four rules the host relies on. In short:
 
 `templateKey` is **version-free**: each publish overwrites
@@ -1676,7 +1676,8 @@ How the UI uses it:
   another `fr-*` one; a field the chosen translation lacks stays English. In English,
   and in a language you give no translation for, it shows the English.
 - A translated name is shown for an installed extension too, in place of the English
-  name its `RegisterFeature` custom resource registered. Without one, the registered
+  name its `RegisterFeature` custom resource registered, including as the title of the
+  side-navigation section an extension declares with `nav`. Without one, the registered
   name is shown, as before.
 - A host older than this release ignores the map and shows the English, so a release
   with translations installs on it unchanged.
