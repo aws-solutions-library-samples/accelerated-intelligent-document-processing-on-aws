@@ -2224,10 +2224,9 @@ def test_delete_removes_the_profiles_own_project_and_says_so(monkeypatch):
             return True
 
     class _Service:
-        blueprint_name_prefix = STACK
-
-        def __init__(self, arn, region):
+        def __init__(self, arn, region, stack_name=None):
             self.blueprint_creator = _Creator()
+            self.blueprint_name_prefix = stack_name
 
         def delete_project(self, arn):
             deleted.append(arn)
