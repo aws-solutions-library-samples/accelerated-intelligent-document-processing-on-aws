@@ -20,8 +20,8 @@ settings cache. They start from unrelated values in the environment, and check
 that each turn reads its own stack's values and that ``os.environ`` is unchanged.
 
 The agent framework's two modules are stood in in ``sys.modules``, as in
-``test_search_and_chat_processors.py``, because importing the real registry calls
-Secrets Manager.
+``test_search_and_chat_processors.py``, because listing agents through the real
+factory calls Secrets Manager.
 """
 
 from __future__ import annotations

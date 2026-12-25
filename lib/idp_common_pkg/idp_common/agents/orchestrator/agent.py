@@ -270,7 +270,7 @@ def create_orchestrator_agent(
 
         from ..factory import agent_factory
 
-        info = agent_factory._registry[agent_id]
+        info = agent_factory.agent_info(agent_id)
         agent_name = info["agent_name"]
         agent_description = info["agent_description"]
         sample_queries = info["sample_queries"]

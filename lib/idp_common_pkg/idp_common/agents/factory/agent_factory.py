@@ -5,7 +5,7 @@
 Factory for creating IDP agents.
 """
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from idp_common import deployment_env
 
@@ -32,9 +32,49 @@ def _memory_expiry_seconds() -> Optional[int]:
 class IDPAgentFactory:
     """Factory for creating and managing IDP agents."""
 
-    def __init__(self):
-        """Initialize the factory with an empty registry."""
+    def __init__(
+        self,
+        dynamic_agents: Optional[Callable[[], Mapping[str, Dict[str, Any]]]] = None,
+    ):
+        """Initialize the factory with an empty registry.
+
+        Args:
+            dynamic_agents: Returns the agents of the deployment the current call
+                serves, by agent id, in the shape of a registry entry. Asked on
+                every lookup, so a process that serves several stacks (each bound
+                with ``idp_common.deployment_env``) sees each stack's own; the
+                global factory passes the External MCP agents
+                (``external_mcp.registration.external_mcp_agents``). An agent
+                registered with :meth:`register_agent` wins over one of these with
+                the same id.
+        """
         self._registry: Dict[str, Dict[str, Any]] = {}
+        self._dynamic_agents = dynamic_agents
+
+    def _dynamic(self) -> Mapping[str, Dict[str, Any]]:
+        if self._dynamic_agents is None:
+            return {}
+        return self._dynamic_agents()
+
+    def _entries(self) -> Dict[str, Dict[str, Any]]:
+        """Every agent of the current call: the registered ones, then the dynamic."""
+        entries = dict(self._registry)
+        for agent_id, info in self._dynamic().items():
+            entries.setdefault(agent_id, info)
+        return entries
+
+    def agent_info(self, agent_id: str) -> Dict[str, Any]:
+        """The registry entry of ``agent_id`` for the current call.
+
+        Raises:
+            ValueError: If agent_id is not registered
+        """
+        info = self._registry.get(agent_id)
+        if info is None:
+            info = self._dynamic().get(agent_id)
+        if info is None:
+            raise ValueError(f"Agent ID '{agent_id}' not found in registry")
+        return info
 
     def register_agent(
         self,
@@ -86,7 +126,7 @@ class IDPAgentFactory:
                 "sample_queries": info["sample_queries"],
                 "opt_in": info.get("opt_in"),
             }
-            for agent_id, info in self._registry.items()
+            for agent_id, info in self._entries().items()
         ]
 
     def create_agent(self, agent_id: str, **kwargs) -> IDPAgent:
@@ -103,10 +143,7 @@ class IDPAgentFactory:
         Raises:
             ValueError: If agent_id is not registered
         """
-        if agent_id not in self._registry:
-            raise ValueError(f"Agent ID '{agent_id}' not found in registry")
-
-        info = self._registry[agent_id]
+        info = self.agent_info(agent_id)
         creator_func = info["creator_func"]
 
         # Call creator function which now returns a Strands agent
@@ -152,9 +189,7 @@ class IDPAgentFactory:
             ValueError: If any agent_id is not registered
         """
         # Validate all agent IDs exist
-        for agent_id in agent_ids:
-            if agent_id not in self._registry:
-                raise ValueError(f"Agent ID '{agent_id}' not found in registry")
+        infos = {agent_id: self.agent_info(agent_id) for agent_id in agent_ids}
 
         # Import orchestrator here to avoid circular imports
         from ..orchestrator.agent import create_orchestrator_agent
@@ -163,7 +198,7 @@ class IDPAgentFactory:
         orchestrator_agent = create_orchestrator_agent(agent_ids=agent_ids, **kwargs)
 
         # Create orchestrator metadata
-        agent_names = [self._registry[aid]["agent_name"] for aid in agent_ids]
+        agent_names = [infos[aid]["agent_name"] for aid in agent_ids]
         orchestrator_description = (
             f"Orchestrator agent that routes queries to: {', '.join(agent_names)}"
         )
@@ -203,8 +238,7 @@ class IDPAgentFactory:
 
         logger = logging.getLogger(__name__)
 
-        if agent_id not in self._registry:
-            raise ValueError(f"Agent ID '{agent_id}' not found in registry")
+        info = self.agent_info(agent_id)
 
         from ..utils.conversation_manager import DropAndSlideConversationManager
         from ..utils.memory_provider import DynamoDBMemoryHookProvider
@@ -242,7 +276,6 @@ class IDPAgentFactory:
             )
             logger.info(f"Created memory provider for session {session_id}")
 
-        info = self._registry[agent_id]
         creator_func = info["creator_func"]
         agent = creator_func(config=config, session=session, hooks=hooks, **kwargs)
 
@@ -313,8 +346,7 @@ class IDPAgentFactory:
 
         # Validate all agent IDs exist
         for agent_id in agent_ids:
-            if agent_id not in self._registry:
-                raise ValueError(f"Agent ID '{agent_id}' not found in registry")
+            self.agent_info(agent_id)
 
         # Import orchestrator and utilities here to avoid circular imports
         from ..orchestrator.agent import create_orchestrator_agent

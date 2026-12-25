@@ -24,10 +24,10 @@ session the orchestrator gets, and what is stripped from the streamed text befor
 a caller sees it.
 
 **Why the agent framework is injected rather than imported.** The real
-``idp_common.agents.factory`` package registers external MCP agents at import
-time, and that registration makes a live Secrets Manager ``GetSecretValue`` call
-— verified by importing it, which emits an ``AccessDeniedException`` notice. A
-unit test that imports it therefore reaches the network, takes as long as the
+``idp_common.agents.factory`` reads the stack's External MCP Agents secret when
+it is first asked for the agents of that stack, which is a live Secrets Manager
+``GetSecretValue`` call. A unit test that lists agents through it therefore
+reaches the network, takes as long as the
 credential chain does, and behaves differently in CI than locally. The tests here
 put stand-in modules in ``sys.modules`` under the two names the processor imports
 *inside* its methods, which short-circuits the real import entirely (a name found

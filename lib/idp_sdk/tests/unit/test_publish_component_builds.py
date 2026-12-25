@@ -198,6 +198,95 @@ def test_the_tools_run_in_the_publish_region_and_this_process_is_left_alone(
     assert dict(os.environ) == before
 
 
+@pytest.mark.parametrize("realtime", [False, True])
+def test_the_mirrors_buildkit_image_and_python_reach_the_tools_not_this_process(
+    tmp_path, monkeypatch, realtime
+):
+    """The publish's mirror settings, ``BUILDKIT_IMAGE`` and ``PYTHON``.
+
+    ``sam build`` (and the ``make`` it runs), npm, pip, uv and the builder
+    creation read these from their environment. The publish resolves them, then
+    hands each tool a copy of the environment carrying them, leaving this
+    process's environment as it found it, so another publish or other work in
+    the same process never inherits them. The child reports what it received.
+    """
+    import json
+    import os
+    import shutil
+
+    from idp_sdk._core import publish as publish_mod
+
+    repo_root = Path(__file__).resolve().parents[4]
+    shutil.copytree(repo_root / "images", tmp_path / "images")
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "UV_INDEX_URL",
+        "PIP_INDEX_URL",
+        "npm_config_registry",
+        "NPM_CONFIG_REGISTRY",
+        "NODE_MIRROR",
+        "BUILDKIT_IMAGE",
+        "PYTHON",
+        "IDP_REGISTRY_MIRRORS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    before = dict(os.environ)
+
+    pub, _ = make_publisher()
+    pub.check_parameters(
+        [
+            "bucket",
+            "prefix",
+            "eu-central-1",
+            "--python-index-url",
+            "https://pypi.example.com/simple",
+            "--npm-registry",
+            "https://npm.example.com/",
+            "--node-mirror",
+            "https://node.example.com/",
+        ]
+    )
+    pub.apply_mirror_settings()
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        publish_mod.subprocess,
+        "run",
+        lambda cmd, **kw: (
+            subprocess.CompletedProcess(cmd, 0, stdout="pip 25\n", stderr="")
+            if cmd[1:3] == ["-m", "pip"]
+            else real_run(cmd, **kw)
+        ),
+    )
+    pub._export_build_python()
+    monkeypatch.setattr(publish_mod.subprocess, "run", real_run)
+    out = tmp_path / "env.json"
+
+    ok, _ = pub.run_subprocess_with_logging(
+        py_script(
+            tmp_path,
+            "probe.py",
+            "import json, os\n"
+            f"open({str(out)!r}, 'w').write(json.dumps(dict(os.environ)))\n",
+        ),
+        "probe",
+        realtime=realtime,
+    )
+
+    assert ok is True
+    seen = json.loads(out.read_text())
+    assert (
+        seen["UV_INDEX_URL"]
+        == seen["PIP_INDEX_URL"]
+        == ("https://pypi.example.com/simple")
+    )
+    assert seen["npm_config_registry"] == "https://npm.example.com/"
+    assert seen["NODE_MIRROR"] == "https://node.example.com/"
+    assert "@sha256:" in seen["BUILDKIT_IMAGE"]
+    assert seen["PYTHON"] == sys.executable
+    assert seen["AWS_DEFAULT_REGION"] == "eu-central-1"
+    assert dict(os.environ) == before
+
+
 def test_a_failing_command_reports_the_return_code_stdout_stderr_and_cwd(tmp_path):
     """The error message is the only diagnostic a non-verbose run keeps.
 

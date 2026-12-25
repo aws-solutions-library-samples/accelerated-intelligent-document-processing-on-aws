@@ -23,8 +23,9 @@ Output (gitignored, under `dist/manifests/`):
 
 `idp-cli publish` (and the SDK's `publish.build()`) takes one setting per mirror. Each
 defaults from the first non-empty standard environment variable listed, so a host or CI
-runner already configured for a mirror needs no flag at all. The values are exported to
-every tool the publish runs: `npm ci` for the UI and the container image builds. All of
+runner already configured for a mirror needs no flag at all. The values are passed to
+every tool the publish runs, in that tool's environment, leaving the publishing
+process's own environment unchanged: `npm ci` for the UI and the container image builds. All of
 them run on the publishing host (or, for two optional images, in the remote arm64
 builder described below); a deployed stack builds nothing and downloads no package, so
 only the publishing side needs these mirrors.

@@ -735,7 +735,7 @@ entries:
 
   external-mcp-agent:
     surfaces:
-      - "agent:<dynamic: create_mcp_agent_wrapper()>"
+      - "agent:<dynamic: _creator(mcp_config)>"
       - construct:lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py::create_external_mcp_agent::Agent
       - construct:lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py::_create_mcp_client_with_transport::MCPClient
     note: >-
@@ -746,9 +746,10 @@ entries:
       caller supplies one, and neither the orchestrator nor the submitAgentQuery
       processor does, so create_external_mcp_agent connects, lists the server's
       tools and then raises "model_id parameter is required", which it reports as a
-      failure to connect. Registration does run (registry.py, at import, with a
-      placeholder model id), on the cold start of every function that imports the
-      agent registry, whether or not a request opts in: it reads the secret,
+      failure to connect. Registration does run (external_mcp/registration.py,
+      with a placeholder model id), once per stack and process, the first time a
+      call serving that stack lists or looks up the registered agents, whether or
+      not a request opts in: it reads that stack's secret,
       obtains a Cognito token when the entry carries all four Cognito fields, and
       lists each server's tools. The remote tool names and the administrator's
       agent_description become the agent's description, which the orchestrator's
