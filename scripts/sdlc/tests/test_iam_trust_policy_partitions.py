@@ -513,6 +513,24 @@ def test_service_role_docs_list_the_same_iam_actions():
     )
 
 
+def test_govcloud_runner_can_inspect_network_interfaces_in_its_region():
+    runner = load_template(REPO_ROOT / "scripts/sdlc/cfn/govcloud-runner.yml")
+    policies = runner["Resources"]["RunnerRole"]["Properties"]["Policies"]
+    grants = [
+        statement
+        for policy in policies
+        for statement in policy["PolicyDocument"]["Statement"]
+        if "ec2:DescribeNetworkInterfaces" in statement["Action"]
+    ]
+
+    (grant,) = grants
+    assert grant["Effect"] == "Allow"
+    assert grant["Resource"] == "*"
+    assert grant["Condition"] == {
+        "StringEquals": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}
+    }
+
+
 def test_govcloud_runner_can_clean_up_retained_keys_by_stack_tag():
     runner = load_template(REPO_ROOT / "scripts/sdlc/cfn/govcloud-runner.yml")
     key = load_template(REPO_ROOT / "template.yaml")["Resources"][

@@ -88,6 +88,8 @@ Resources:
                   - logs:DescribeResourcePolicies
                   - codebuild:BatchGetBuilds
                   - bedrock:ListKnowledgeBases
+                  # Teardown verifies Lambda ENI release after stack deletion.
+                  - ec2:DescribeNetworkInterfaces
                 Resource: '*'
                 Condition:
                   StringEquals:

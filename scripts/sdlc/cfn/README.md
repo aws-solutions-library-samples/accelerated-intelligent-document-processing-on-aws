@@ -102,6 +102,10 @@ pipeline builds the container images on a commercial runner, then deploys,
 tests and tears down the stack in GovCloud. Follow the child pipeline through
 `govcloud_teardown`.
 
+If teardown reports missing permissions in an existing CI account, update its
+runner IAM stack with the current `govcloud-runner.yml`. Teardown uses the
+runner role to stop test-stack Glue crawlers and verify Lambda network-interface cleanup.
+
 For an account with a manually created role of the default name, either import
 it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,
 or deploy with a different `RunnerRoleName` and switch both GitLab variables
