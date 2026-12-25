@@ -100,6 +100,10 @@ export default tseslint.config(
       'react/function-component-definition': ['error', { namedComponents: 'arrow-function' }],
       'react/require-default-props': 'off',
       'react/no-array-index-key': 'warn',
+      // A hook called after an early return, in a callback or in a function React does
+      // not recognise as a component runs on some renders and not others, which crashes
+      // the component or hands one hook's state to another.
+      'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'off',
 
       // Import rules. `virtual:` is the Vite virtual-module scheme (the i18n catalogs,
