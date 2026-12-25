@@ -153,6 +153,19 @@ def _table_listing_entry(
     return entry
 
 
+def _shared_table_note(claimants: List[Tuple[Dict[str, Any], str]]) -> str:
+    """A line naming the other classes that resolve to the same table, if any."""
+    if len(claimants) < 2:
+        return ""
+    others = ", ".join(f'"{name}"' for _schema, name in claimants[1:])
+    return (
+        f"**Shared name**: class(es) {others} resolve to this table name too. "
+        "It holds the rows of whichever class was reported first, and the other "
+        "has a suffixed name; filter on `section_classification` to tell them "
+        "apart.\n"
+    )
+
+
 def _shared_names(section_tables: List[Tuple[Dict[str, Any], str, str]]) -> set:
     """The table names more than one class in a listing resolved to."""
     seen: set = set()
@@ -1378,10 +1391,13 @@ def _get_specific_document_sections_table_info(
         # writer's own naming rule.
         matching_schema = None
         section_tables, _locations = _section_tables(classes or [])
-        for schema, _class_name, resolved_name in section_tables:
-            if resolved_name == table_name:
-                matching_schema = schema
-                break
+        claimants = [
+            (schema, name)
+            for schema, name, resolved_name in section_tables
+            if resolved_name == table_name
+        ]
+        if claimants:
+            matching_schema = claimants[0][0]
 
         if not matching_schema:
             msg = f"**Error**: Could not find configuration for table `{table_name}`."
@@ -1398,7 +1414,7 @@ def _get_specific_document_sections_table_info(
 
 **Class**: "{class_name}"  
 **Description**: {class_desc}
-
+{_shared_table_note(claimants)}
 ### Complete Schema:
 
 #### Standard Columns (present in all document_sections tables):

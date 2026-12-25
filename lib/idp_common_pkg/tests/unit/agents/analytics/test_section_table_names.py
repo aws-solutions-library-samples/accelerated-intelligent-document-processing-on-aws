@@ -226,3 +226,16 @@ def test_without_a_catalog_colliding_classes_are_told_they_share_a_name():
         os.environ.pop("ATHENA_DATABASE", None)
         overview = get_database_overview(_config(["Bank-Statement", "bank_statement"]))
     assert overview.count("another class listed here has the same name") == 2
+
+
+def test_table_info_for_a_shared_name_names_the_other_class():
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("ATHENA_DATABASE", None)
+        info = get_table_info(
+            ["document_sections_bank_statement"],
+            _config(["Bank-Statement", "bank_statement"]),
+        )
+    assert '**Class**: "Bank-Statement"' in info
+    assert '**Shared name**: class(es) "bank_statement"' in info
+    alone = get_table_info(["document_sections_w2"], _config(["W2"]))
+    assert "Shared name" not in alone
