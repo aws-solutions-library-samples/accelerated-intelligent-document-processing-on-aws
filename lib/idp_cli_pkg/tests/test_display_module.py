@@ -857,6 +857,42 @@ def test_monitoring_instructions_print_commands_that_can_be_pasted(
 
     assert "idp-cli status --stack-name my-stack --batch-id batch-9" in rendered
     assert "idp-cli status --stack-name my-stack --batch-id batch-9 --wait" in rendered
+    assert "--region" not in rendered
+
+
+@pytest.mark.unit
+def test_every_hint_names_the_region_the_command_was_given(pinned_display_console):
+    """Without it a pasted hint reads the stack in the default Region."""
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_instructions("my-stack", "batch-9", "us-west-2")
+        display.show_document_monitoring_instructions(
+            "my-stack", ["b/a.pdf"], "us-west-2"
+        )
+        display.show_test_result_instructions("my-stack", "run-1", "us-west-2")
+    rendered = capture.get()
+
+    stack = "--stack-name my-stack --region us-west-2"
+    assert f"idp-cli status {stack} --batch-id batch-9\n" in rendered
+    assert f"idp-cli status {stack} --batch-id batch-9 --wait" in rendered
+    assert f"idp-cli status {stack} --document-id b/a.pdf" in rendered
+    assert f"idp-cli test-result {stack} --test-run-id run-1 --wait" in rendered
+
+
+@pytest.mark.unit
+def test_the_test_result_hint_names_the_run_by_its_test_run_id(
+    pinned_display_console,
+):
+    """``test-result`` takes ``--test-run-id``; it has no ``--batch-id``."""
+    with pinned_display_console.capture() as capture:
+        display.show_test_result_instructions("my-stack", "fake-w2-20261225-010203")
+    rendered = capture.get()
+
+    assert (
+        "idp-cli test-result --stack-name my-stack "
+        "--test-run-id fake-w2-20261225-010203 --wait"
+    ) in rendered
+    assert "--batch-id" not in rendered
+    assert "--region" not in rendered
 
 
 @pytest.mark.unit

@@ -929,6 +929,34 @@ class TestMonitorProgress:
         assert batch_asked == []
         assert "idp-cli status --stack-name my-stack --batch-id batch-1" in out
 
+    def test_the_hint_after_an_error_names_the_commands_region(
+        self, monkeypatch, pinned_console
+    ):
+        """``process --region us-west-2 --monitor`` suggests a command that reads
+        the same stack, not the stack of that name in the default Region."""
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, _ = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+
+        def get_status(_batch_id):
+            raise RuntimeError("DynamoDB is unavailable")
+
+        client.batch.get_status = get_status  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            code = cli_module._monitor_progress(
+                client=client,
+                batch_id="batch-1",
+                refresh_interval=1,
+                region="us-west-2",
+            )
+        out = captured.get()
+
+        assert code == 2
+        assert (
+            "idp-cli status --stack-name my-stack --region us-west-2 "
+            "--batch-id batch-1 --wait"
+        ) in out
+
     @pytest.mark.parametrize("stop", ["error", "interrupt"])
     def test_the_hints_for_documents_name_documents(
         self, monkeypatch, pinned_console, stop

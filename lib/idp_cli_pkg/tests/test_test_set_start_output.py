@@ -31,6 +31,13 @@ NESTED = (
     "arn:aws:cloudformation:us-east-1:123456789012:stack/"
     "IDP-APIRESOLVERSTACK-1A2B/11111111-2222-3333-4444-555555555555"
 )
+# How to read the run's scores, printed after it starts: `status` does not show
+# them, and `test-result` takes the run's id as `--test-run-id`.
+TEST_RESULT_HINT = (
+    "To get the test run's results once it is evaluated:\n"
+    f"  idp-cli test-result --stack-name {STACK} --test-run-id run-1 --wait\n"
+    "\n"
+)
 RESOURCES = {
     "InputBucket": "idp-input",
     "OutputBucket": "idp-output",
@@ -123,7 +130,7 @@ def test_a_test_run_start_prints_what_it_always_printed():
         "\n"
         "Batch ID: run-1\n"
         "Documents queued: 2\n"
-        "\n"
+        "\n" + TEST_RESULT_HINT
     )
     assert fake.payloads[1] == (
         RUNNER,
@@ -146,7 +153,7 @@ def test_a_missing_resolver_is_a_warning_and_the_run_still_starts():
         "\n"
         "Batch ID: run-1\n"
         "Documents queued: 2\n"
-        "\n"
+        "\n" + TEST_RESULT_HINT
     )
 
 
