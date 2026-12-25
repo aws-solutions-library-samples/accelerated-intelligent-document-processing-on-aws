@@ -63,11 +63,11 @@ def test_french_names_the_language_and_the_labels_the_user_sees():
 
 
 def test_a_label_the_catalog_does_not_translate_is_given_in_english():
-    # ko.json has no translation for the configuration editor's section headings,
-    # so the Korean UI shows them in English, and the agent is told so.
+    # The extension catalog gives no Korean names, so the Korean UI shows them in
+    # English, and the agent is told so.
     text = ui_language.language_instruction("ko")
     assert "한국어 (ko)" in text
-    assert '"Summarization (Optional)": "Summarization (Optional)"' in text
+    assert '"Test Set Generator": "Test Set Generator"' in text
     assert '"Upload Documents": "문서 업로드"' in text
 
 
