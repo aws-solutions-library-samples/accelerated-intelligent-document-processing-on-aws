@@ -1,5 +1,6 @@
 ---
 title: "Document Knowledge Base Query"
+description: "Document knowledge base query feature"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Benchmark Studies"
+description: "Single-question measurements made during development (confidence calibration, prompt caching and others)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

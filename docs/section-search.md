@@ -1,5 +1,6 @@
 ---
 title: "Section Search"
+description: "Find sections by what their pages look like, from an embedding of every classified section kept in an Amazon S3 Vectors index"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

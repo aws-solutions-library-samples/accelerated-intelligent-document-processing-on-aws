@@ -1,5 +1,6 @@
 ---
 title: "Extraction & Confidence"
+description: "Extraction configuration, per-field confidence scoring, and bounding-box geometry (consolidates the former Extraction, Assessment, and Assessment Bounding Boxes guides)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

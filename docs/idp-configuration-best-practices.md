@@ -1,5 +1,6 @@
 ---
 title: "IDP Configuration Best Practices Guide"
+description: "Guidelines for effective configuration design"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

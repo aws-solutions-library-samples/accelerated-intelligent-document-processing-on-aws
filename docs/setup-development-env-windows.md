@@ -1,5 +1,6 @@
 ---
 title: "Development Environment Setup Guide on Windows (Native)"
+description: "Native Windows development environment setup"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

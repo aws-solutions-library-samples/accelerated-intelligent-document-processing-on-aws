@@ -1,5 +1,6 @@
 ---
 title: "Deploying IDP in a Private Network"
+description: "Runbook for a fully private or air-gapped deployment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

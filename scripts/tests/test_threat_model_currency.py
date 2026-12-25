@@ -399,7 +399,7 @@ class TestDiscoverability:
 
     def test_the_page_exists_with_frontmatter_and_licence(self):
         text = DOC.read_text(encoding="utf-8")
-        assert re.match(r'---\ntitle: "[^"\n]+"\n---', text), (
+        assert re.match(r'---\ntitle: "[^"\n]+"\n(?:[a-z_]+: [^\n]*\n)*---', text), (
             "docs/*.md needs YAML frontmatter with a title; the docs site keys off it"
         )
         assert "SPDX-License-Identifier: MIT-0" in _before_first_h1(text)

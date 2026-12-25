@@ -1,5 +1,6 @@
 ---
 title: "Installing First-Party Packages Safely"
+description: "Why the packages in `lib/` must be installed from a local checkout, never by bare name"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Dependency Mirroring for Air-Gapped Builds"
+description: "Listing every Python and Node.js dependency for mirroring into an artifact repository"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

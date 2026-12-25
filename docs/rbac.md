@@ -1,5 +1,6 @@
 ---
 title: "Role-Based Access Control (RBAC)"
+description: "Server-side role enforcement at the API layer, UI controls, and configuration-profile scoping"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

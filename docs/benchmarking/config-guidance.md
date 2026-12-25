@@ -1,5 +1,6 @@
 ---
 title: "Configuration Guidance"
+description: "Measured guidance for choosing configuration options, from the benchmark suite"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

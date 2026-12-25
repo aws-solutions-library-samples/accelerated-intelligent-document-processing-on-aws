@@ -1,5 +1,6 @@
 ---
 title: "Blogs, Customer Stories & Research"
+description: "AWS blog deep-dives into the accelerator, independent analyst reports, customer references with real-world metrics, and peer-reviewed research papers"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

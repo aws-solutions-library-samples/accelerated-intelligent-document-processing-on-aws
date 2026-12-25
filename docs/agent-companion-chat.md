@@ -1,5 +1,6 @@
 ---
 title: "Agent Companion Chat"
+description: "Conversational agent for document analysis"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

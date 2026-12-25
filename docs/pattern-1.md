@@ -1,5 +1,6 @@
 ---
 title: "Blueprint Mode: Bedrock Data Automation (BDA)"
+description: "Bedrock Data Automation (BDA), the default Blueprint mode service: concepts and behavior"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

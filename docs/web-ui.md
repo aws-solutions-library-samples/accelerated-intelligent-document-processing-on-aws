@@ -1,5 +1,6 @@
 ---
 title: "GenAIIDP Web User Interface"
+description: "Web interface features and usage"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

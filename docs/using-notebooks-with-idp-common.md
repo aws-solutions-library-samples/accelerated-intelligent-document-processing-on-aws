@@ -1,5 +1,6 @@
 ---
 title: "Using Notebooks with IDP Common Library"
+description: "Guide for using Jupyter notebooks with the IDP Common Library"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

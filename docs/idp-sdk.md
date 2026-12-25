@@ -1,5 +1,6 @@
 ---
 title: "IDP SDK Documentation"
+description: "Python SDK for programmatic access"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
