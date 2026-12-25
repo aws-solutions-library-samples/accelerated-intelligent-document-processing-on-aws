@@ -36,6 +36,7 @@ const schema = {
       properties: {
         model: { type: 'string', description: 'Model' },
         model_lambda_hook_arn: { type: 'string', description: 'Hook ARN', adminOnly: true },
+        hook_prompt: { type: 'string', description: 'Prompt', format: 'textarea', adminOnly: true },
         postHook: {
           type: 'array',
           description: 'Post-step hooks',
@@ -52,6 +53,7 @@ const formValues = {
   summarization: {
     model: 'some-model',
     model_lambda_hook_arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-x',
+    hook_prompt: 'a prompt',
     postHook: [{ arn: 'arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-post' }],
   },
 };
@@ -100,6 +102,16 @@ describe('Admin-only settings in the configuration editor', () => {
     fireEvent.click(expand!);
 
     expect(readOnly(inputWithValue(container, formValues.summarization.postHook[0].arn))).toBe(true);
+  });
+
+  it('keep a read-only prompt read-only in the expanded editor', () => {
+    const { getByText } = renderBuilder();
+
+    fireEvent.click(getByText('Expand editor'));
+
+    const modalTextareas = Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea')).filter((el) => el.rows === 28);
+    expect(modalTextareas).toHaveLength(1);
+    expect(modalTextareas[0].readOnly).toBe(true);
   });
 
   it('are not shown read-only while the role is still loading', () => {

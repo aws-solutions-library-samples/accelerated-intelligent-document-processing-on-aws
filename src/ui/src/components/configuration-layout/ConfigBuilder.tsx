@@ -1892,6 +1892,9 @@ const ConfigBuilder = ({
   }
 
   function renderInputField(key: string, property: SchemaProperty, value: unknown, path: string): React.JSX.Element {
+    // `readOnly` is restored once renderField returns, so a handler that runs later
+    // reads this copy, taken while the field renders.
+    const readOnlyAtRender = readOnly;
     // Special handling for fields with default values
     let displayValue = value;
 
@@ -2058,7 +2061,7 @@ const ConfigBuilder = ({
               <Button
                 variant="inline-link"
                 iconName="expand"
-                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property), readOnly })}
+                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property), readOnly: readOnlyAtRender })}
               >
                 Expand editor
               </Button>
