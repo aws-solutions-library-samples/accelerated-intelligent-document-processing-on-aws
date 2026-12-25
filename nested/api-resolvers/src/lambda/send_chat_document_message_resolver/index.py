@@ -326,10 +326,10 @@ def handler(event, _context):  # noqa: ANN001
     # Only a model the chat panel offers: the schema's chat models or the
     # document's configured one. A ValueError here is the dispatcher's 400; the
     # processor applies the same check again before it calls Bedrock.
-    # A document withheld from this caller is answered as a key that tracks
-    # nothing, here and in the processor, so neither says whether it exists.
-    # An identity-less invocation (None) is served without that rule, as the
-    # processor serves it.
+    # A withheld or untracked document was already refused above, so the groups
+    # passed here only keep the two checks consistent; the processor applies the
+    # same rule when it is invoked directly. An identity-less invocation (None) is
+    # served without that rule, as the processor serves it.
     forwarded_identity = _forwarded_identity(event)
     check_requested_chat_model_for_document(
         ui_model_id,

@@ -199,6 +199,24 @@ def test_a_reviewer_is_refused_a_test_studio_run_document(wired, field, marker):
     assert wired["lambda"].calls == []
 
 
+@pytest.mark.parametrize("field", ["revealProtectedValues", "protectReviewEdits"])
+def test_a_reviewer_is_refused_an_untracked_key_like_a_withheld_one(wired, field):
+    wired["tracking"].items["doc#gone/doc.pdf"] = None
+    event = _event(
+        field,
+        ["Reviewer", "PiiRevealer"],
+        objectKey="gone/doc.pdf",
+        content="{}",
+        edits="[]",
+    )
+    with pytest.raises(PermissionError) as refused:
+        index.lambda_handler(event, None)
+    assert str(refused.value) == (
+        "Unauthorized: you are not permitted to act on that document."
+    )
+    assert wired["lambda"].calls == []
+
+
 @pytest.mark.parametrize("role", ["Admin", "Author"])
 def test_a_test_studio_role_reveals_a_test_studio_run_document(wired, role):
     key, rows = _RUN_DOCUMENTS["submission-source"]

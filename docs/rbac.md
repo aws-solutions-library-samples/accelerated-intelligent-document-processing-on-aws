@@ -329,8 +329,9 @@ For a caller without Test Studio:
   its evaluation report and its staged ground truth. An object under a run's folder
   whose document row is gone is refused on its key. `getDocument`,
   `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
-  `listDocumentHistory` and a document chat turn refuse a key no document is
-  tracked under too, wherever it is, with the same message, so the answer says
+  `listDocumentHistory`, a document chat turn, `revealProtectedValues`,
+  `protectReviewEdits` and the Error Analyzer agent's document tools refuse a key no
+  document is tracked under too, wherever it is, with the same message, so the answer says
   neither which test-run documents nor which runs exist. `getStepFunctionExecution`
   answers a name no execution has with the refusal an out-of-scope execution gets,
   for the same reason, to every caller but an Admin and an unscoped caller with
