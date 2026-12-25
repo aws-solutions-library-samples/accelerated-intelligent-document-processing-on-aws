@@ -239,7 +239,7 @@ LOG_GROUP_CASES: List[Tuple[str, str]] = [
     (f"/aws/vendedlogs/states/{LG_DEAD}-workflows", LG_DEAD),
     (f"/aws/vendedlogs/states/{LG_DEAD_PATTERN}/workflow", LG_DEAD_PATTERN),
     (f"/aws/vendedlogs/states/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0/workflow", LG_DEAD),
-    # The groups CodeBuild created for the build projects of releases before 0.7.
+    # The groups CodeBuild created for the build projects of releases before 0.6.15.
     (f"/aws/codebuild/{LG_DEAD}-webui-build", LG_DEAD),
     (f"/aws/codebuild/{LG_DEAD_PATTERN}-docker-build", LG_DEAD_PATTERN),
     (f"/aws/codebuild/{LG_DEAD}-PATTERNSTACK-13EM4XD634FB0-docker-build", LG_DEAD),

@@ -493,7 +493,7 @@ def test_the_apis_own_log_group_is_deleted_with_it(cleanup):
 
     That group is created by AppSync rather than by CloudFormation, so nothing
     else in this module can find it — ``cleanup_log_groups`` cannot attribute it
-    to a stack (see the AppSync-arm test above). This is the only path that
+    to a stack, because its name carries the API id and no stack name. This is the only path that
     removes it, which is why its absence afterwards is asserted here.
     """
     ids = seed_appsync_apis()
