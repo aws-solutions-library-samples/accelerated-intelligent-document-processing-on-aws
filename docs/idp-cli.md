@@ -261,13 +261,16 @@ Three commands take no `--region` because they make no AWS calls at all:
 
 #### Printed commands name the same deployment
 
-Every `idp-cli` command the CLI prints for you to run next (a "Next steps" line,
-the command that resumes a watch, the remedy in an error message) names the same
+Every `idp-cli` command the CLI composes for you to run next (a "Next steps" line,
+the command that resumes a watch, the remedy it prints beside an error) names the same
 `--stack-name` and, when the command was given them, the same `--region` and
 `--profile`. A stack name alone does not say which deployment it is: pasted
 without them, the command reads the stack of that name in the default Region and
 account. A command that works out its Region before calling AWS, such as
-`deploy`, names the Region it found:
+`deploy`, names the Region it found. An error message that comes from the SDK and
+is printed as it is (such as a refused blueprint sync's pointer to
+`idp-cli config-list`) can still name a command without them; add the same
+`--stack-name`, `--region` and `--profile` when you run it.
 
 ```bash
 idp-cli config-activate --stack-name my-stack --config-profile v3 --region eu-west-1

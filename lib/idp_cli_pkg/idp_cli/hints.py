@@ -7,10 +7,11 @@ A printed follow-up command has to read the same deployment as the command that
 printed it. ``--stack-name`` alone does not say which one: the same stack name in
 another Region, or under another AWS profile, is a different stack, so a hint
 without the ``--region`` and ``--profile`` the user ran with reads the stack of
-that name in the default Region and account (#3128). Every printed ``idp-cli``
-command is built here, by :func:`command`, so that it carries them;
-``lib/idp_cli_pkg/tests/test_cli_hints.py`` fails on a printed command spelled out
-anywhere else.
+that name in the default Region and account (#3128). Every ``idp-cli`` command
+the CLI package composes is built here, by :func:`command`, so that it carries them;
+``lib/idp_cli_pkg/tests/test_cli_hints.py`` fails on one spelled out elsewhere in
+``idp_cli``. A message the SDK composes and the CLI prints as it is (an error text
+naming ``idp-cli config-list``, say) is not built here and names no Region.
 """
 
 from __future__ import annotations
