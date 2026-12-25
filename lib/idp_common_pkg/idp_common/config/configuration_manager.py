@@ -2152,6 +2152,42 @@ class ConfigurationManager:
             exists=record is not None,
         )
 
+    def revision_run_refusal(
+        self, profile: str, revision: Optional[int]
+    ) -> Optional[str]:
+        """Why a caller who is not an Admin may not run `profile` at `revision`, or None.
+
+        Choosing which revision of a profile new documents run is the same
+        decision as restoring that revision, so it follows the same rule
+        (:meth:`profile_write_refusal`):
+
+        - no revision named, or the profile's published revision: anyone who may
+          use the profile may run it;
+        - any other revision of a profile the caller may write: allowed, since the
+          caller could restore that revision and run it anyway;
+        - any other revision of ``default`` or of a stack-managed profile: Admins
+          only.
+
+        Upload and reprocess apply it to the revision the caller names, for a
+        caller who is not an Admin.
+        """
+        if revision is None:
+            return None
+        try:
+            number = int(revision)
+        except (TypeError, ValueError):
+            return "revision must be a whole number"
+        published = self.resolve_published_revision(profile)
+        if published is not None and number == published:
+            return None
+        if self.profile_write_refusal(profile) is None:
+            return None
+        return (
+            f"Only an Admin can run a revision of Configuration Profile "
+            f"'{profile}' other than its current one. Leave the revision unset to "
+            f"run its current configuration."
+        )
+
     def _stored_managed(self, profile: str, head: Dict[str, Any]) -> bool:
         """Whether a listed profile head is stored as stack-managed.
 
@@ -2577,6 +2613,65 @@ class ConfigurationManager:
             if not last_key:
                 return True
             scan_kwargs["ExclusiveStartKey"] = last_key
+
+    def profiles_for_bda_project(self, arn: str) -> List[str]:
+        """The profiles this deployment associates with the project ``arn``.
+
+        A profile is associated when its head records ``arn`` as its
+        ``BdaProjectArn``, or when this deployment created the project for it (its
+        ``BdaProject#<profile>`` or ``TextractInsightsProject#<profile>`` row
+        names ``arn``), whether or not it still links it, as long as the profile still
+        exists: that row outlives a deleted profile. Sorted, without
+        duplicates. Every read is consistent and a failed read raises, so "cannot
+        tell" never reads as "no profile".
+        """
+        if not arn:
+            return []
+        head_prefix = f"{CONFIG_TYPE_CONFIG}#"
+        created_prefixes = ("BdaProject#", "TextractInsightsProject#")
+        scan_kwargs: Dict[str, Any] = {
+            "FilterExpression": (
+                "(begins_with(Configuration, :head) AND BdaProjectArn = :arn) OR "
+                "((begins_with(Configuration, :bda) OR "
+                "begins_with(Configuration, :textract)) AND ProjectArn = :arn)"
+            ),
+            "ExpressionAttributeValues": {
+                ":head": head_prefix,
+                ":bda": created_prefixes[0],
+                ":textract": created_prefixes[1],
+                ":arn": arn,
+            },
+            "ProjectionExpression": "Configuration",
+            "ConsistentRead": True,
+        }
+        linked = set()
+        created_for = set()
+        while True:
+            response = self.table.scan(**scan_kwargs)
+            for item in response.get("Items", []):
+                key = str(item.get("Configuration") or "")
+                if key.startswith(head_prefix) and len(key) > len(head_prefix):
+                    linked.add(key[len(head_prefix) :])
+                    continue
+                for prefix in created_prefixes:
+                    if key.startswith(prefix) and len(key) > len(prefix):
+                        created_for.add(key[len(prefix) :])
+                        break
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        # A project-created row outlives a deleted profile, so only a profile that
+        # still exists is associated through one.
+        for profile in sorted(created_for - linked):
+            head = self.table.get_item(
+                Key={"Configuration": f"{head_prefix}{profile}"},
+                ProjectionExpression="Configuration",
+                ConsistentRead=True,
+            ).get("Item")
+            if head:
+                linked.add(profile)
+        return sorted(linked)
 
     def set_bda_project_arn(
         self, version: str, arn: str, sync_status: str = "synced"

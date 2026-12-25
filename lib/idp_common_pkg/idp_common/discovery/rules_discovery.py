@@ -38,6 +38,9 @@ from idp_common.config.configuration_manager import (
 from idp_common.config.models import IDPConfig
 from idp_common.config.rule_specificity import RuleFinding, find_document_specific_rules
 from idp_common.config.schema_constants import (
+    LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
+    X_AWS_IDP_DOCUMENT_NAME_REGEX,
+    X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_POLICY_GROUP,
     X_AWS_IDP_POLICY_UPLOADS,
 )
@@ -1750,9 +1753,13 @@ class RulesDiscovery:
             return None
 
         def has_regex(pc: Dict[str, Any]) -> bool:
+            # The legacy page-content spelling counts because rule validation
+            # still reads it (with a rename warning) when the current key is
+            # absent.
             return bool(
-                pc.get("x-aws-idp-document-name-regex")
-                or pc.get("x-aws-idp-page-content-regex")
+                pc.get(X_AWS_IDP_DOCUMENT_NAME_REGEX)
+                or pc.get(X_AWS_IDP_PAGE_CONTENT_REGEX)
+                or pc.get(LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX)
             )
 
         unmatched = [

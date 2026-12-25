@@ -83,6 +83,7 @@ The rule validation service uses a three-step approach:
 
 - **Policy Classification**:
   - Deterministic regex matching against `x-aws-idp-document-name-regex` and `x-aws-idp-document-page-content-regex`
+  - A policy class that sets only the misspelt `x-aws-idp-page-content-regex` (`LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX`) has it read as its page-content pattern, with a warning naming the class and the key to rename it to; the web UI's Policy Schema editor loads it under the current key, so a save there renames it
   - A pattern that does not compile is ignored and logged as an error (`idp_common.config.stored_patterns.compile_stored_pattern`), so only its policy class is left without a pattern; a profile save refuses such a pattern
   - Filters rule validation to only relevant policy types
   - Reduces processing time and costs by skipping irrelevant policies

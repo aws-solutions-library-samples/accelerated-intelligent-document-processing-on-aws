@@ -32,8 +32,8 @@ from idp_sdk.models import (
 if TYPE_CHECKING:
     # Type-only. `idp_common` is imported lazily inside every method that needs it —
     # the CLI pays that import cost per command — so this must not become a runtime
-    # import. It is here so the ONE call that decides whether an account-wide
-    # destructive operation proceeds is checkable: with `manager` inferred as Unknown,
+    # import. It is here so the ONE call that decides whether a destructive
+    # blueprint cleanup proceeds is checkable: with `manager` inferred as Unknown,
     # a wrong argument shape at that call site produced a `TypeError` the outer
     # handler turned into `success=False`, i.e. a false refusal of *every* cleanup,
     # and both the suite and basedpyright were silent.
@@ -1371,7 +1371,8 @@ class ConfigOperation:
                     if bda_orphaned_arns:
                         logger.error(
                             "BDA sync left %d orphaned blueprint(s) in the account; "
-                            "run the orphaned-blueprint cleanup to remove them: %s",
+                            "when this stack created the profile's project, run the "
+                            "orphaned-blueprint cleanup to remove them: %s",
                             len(bda_orphaned_arns),
                             bda_orphaned_arns,
                         )
@@ -1643,9 +1644,9 @@ class ConfigOperation:
 
         Returns a failing ``ConfigSyncBdaResult`` to return, or ``None`` to proceed.
 
-        The cleanup's only safety mechanism is the class list it reads from the named
-        profile: every blueprint carrying the stack's name prefix that no class
-        accounts for is deleted, account-wide. `cleanup_orphaned_blueprints` turns a
+        The cleanup's main safety mechanism is the class list it reads from the named
+        profile: every blueprint the stack owns that no class accounts for, and no
+        other project uses, is deleted. `cleanup_orphaned_blueprints` turns a
         `get_configuration` that answers `None` into `current_classes = []` and then
         deletes everything, reporting `success=True` with a deletion count — an
         answer no caller can tell apart from a correct one.
@@ -1729,11 +1730,14 @@ class ConfigOperation:
         Bedrock Data Automation or Amazon Textract Insights). ``sync_bda`` is this
         method's former name and remains an alias.
 
-        ``'cleanup_orphaned'`` is not a sync: it deletes every blueprint carrying the
-        stack's name prefix that no class in the named profile accounts for. That is an
-        **account-wide** scan rather than a project-scoped one, which is what makes it
-        the only way to remove a blueprint a replace-mode sync disassociated but could
-        not delete — such a blueprint is invisible to every project-scoped read. It
+        ``'cleanup_orphaned'`` is not a sync: it deletes every blueprint this stack owns
+        that no class in the named profile accounts for and no other project in the
+        account associates. A blueprint is the stack's when the profile's project is one
+        the stack's configuration table records and associates it, or when a
+        replace-mode sync recorded it there after removing it from such a project and
+        failing to delete it, which is what makes this the only way to remove such a
+        blueprint: it is invisible to every project-scoped read. A blueprint named for
+        the stack that neither covers is left alone (#3101). It
         reports its outcome in ``cleanup_deleted_count`` and ``cleanup_failed_count``
         rather than in the class counts, because it processes no classes and reporting
         a blueprint as a synced class is a wrong answer rather than an imprecise one.
@@ -1786,8 +1790,8 @@ class ConfigOperation:
             # blueprint-name prefixes from the named profile's classes, and
             # `cleanup_orphaned_blueprints` reduces a `get_configuration` that
             # answers `None` to `current_classes = []`. An empty expected set means
-            # every blueprint carrying the stack's prefix matches nothing, so all of
-            # them are deleted — and it reports `success=True` with a deletion count,
+            # every blueprint the stack owns matches nothing, so all of them are
+            # deleted — and it reports `success=True` with a deletion count,
             # which is indistinguishable from having done the right thing.
             #
             # `get_configuration` answers `None` for two different inputs, and both
@@ -1800,7 +1804,7 @@ class ConfigOperation:
             #
             # A profile that exists and declares no classes is a different answer and
             # is allowed through: "keep nothing" is a real instruction, and deleting
-            # every prefixed blueprint is the correct response to it. What must not
+            # every blueprint the stack owns is the correct response to it. What must not
             # happen is "could not find out what to keep" being executed as if it
             # were that.
             #
@@ -1940,7 +1944,8 @@ class ConfigOperation:
             orphaned_arns = list(bda_service.orphaned_blueprint_arns)
             if orphaned_arns:
                 logger.error(
-                    "BDA sync left %d orphaned blueprint(s) in the account; run the "
+                    "BDA sync left %d orphaned blueprint(s) in the account; when "
+                    "this stack created the profile's project, run the "
                     "orphaned-blueprint cleanup to remove them: %s",
                     len(orphaned_arns),
                     orphaned_arns,

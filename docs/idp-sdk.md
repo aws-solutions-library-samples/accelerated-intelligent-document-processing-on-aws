@@ -2720,21 +2720,26 @@ deletes run before the last steps of a sync. `config.activate()` reports the sam
 as `bda_orphaned_blueprint_arns`.
 
 ⚠️ The remedy is **`config.sync_bda(direction="cleanup_orphaned")`** — the same call as a
-sync, with a direction that is not one. It deletes every blueprint carrying the stack's
-name prefix that the named profile's classes do not account for, **account-wide**, which
-is what makes it the only thing that can reach a blueprint no project-scoped read can
-see. A blueprint that another project uses (one a profile links, or one this deployment
-created and still records) is kept, and when that cannot be read nothing is deleted and
-`success` is False. Because the scope is the account and the survivors are otherwise
-decided by the profile you name, naming the wrong profile can still delete blueprints you
-wanted. It reports
+sync, with a direction that is not one. It deletes the blueprints this stack owns that
+the named profile's classes do not account for: those the profile's project associates,
+when the stack's configuration table records that project, and those a replace-mode sync
+recorded there after removing them from the project and failing to delete them, which is
+what makes it the only thing that can reach a blueprint no project-scoped read can see.
+A blueprint is deleted only when it is also named `<stack>-`, is not AWS-managed and no
+other project in the account associates it in either stage; a matching name alone is not
+ownership, because `<stack>-` also starts every blueprint of a stack whose name extends
+this one. When any of that cannot be read, nothing is deleted and `success` is False, and
+so it is when the profile's project is not one the stack created: its blueprints are not
+examined.
+Because the survivors are otherwise decided by the profile you name, naming the wrong
+profile can still delete blueprints you wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
 processes no classes. It returns `success=False` without deleting anything unless the
 profile **exists** — a name that is not a profile is refused, and so is having none at
 all (you passed none and none is active) — because either yields an empty set of classes
-to keep, which is indistinguishable from "keep nothing" and would delete every prefixed
-blueprint in the account. A profile that exists with no classes *is* honoured, and does
-delete them all. The `syncBdaIdp` API operation with
+to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
+the stack owns. A profile that exists with no classes *is* honoured, and does delete them
+all. The `syncBdaIdp` API operation with
 `direction: "cleanup_orphaned"` is the same operation through the resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
