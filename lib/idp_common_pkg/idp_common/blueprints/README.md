@@ -20,6 +20,7 @@ Textract Insights. This package serves both.
 | `runtime.py` | `BlueprintRuntime`: starts a job on the service the project belongs to |
 | `results.py` | `BlueprintJobResults`: reads a finished job's results from S3 |
 | `optimizer.py` | `BlueprintOptimizer`: blueprint optimization from ground truth, which uses a Bedrock Data Automation API |
+| `profile_delete.py` | `delete_profile`: deletes a configuration profile with the project it owns and that project's blueprints, for the Web UI's resolver and the SDK's `config.delete` alike. It raises `ProfileDeleteRefused` first, deleting nothing, while a prefix or attribute mapping names the profile or when the mappings cannot be read (`refuse_while_mapped`). Pass `stack_name`: without it the blueprint service reads `STACK_NAME` from the environment |
 | `blueprint_class.py`, `schema_converter.py` | Class-name escaping and schema helpers shared by both backends |
 
 Bedrock Data Automation used as an OCR backend in Pipeline mode is not Blueprint
