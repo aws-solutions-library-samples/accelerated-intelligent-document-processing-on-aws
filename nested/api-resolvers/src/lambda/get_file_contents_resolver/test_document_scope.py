@@ -1561,3 +1561,87 @@ def test_a_viewer_still_reads_an_upload_in_a_folder(run_documents):
         None,
     )
     assert result["presignedUrl"].startswith("https://")
+
+
+# --------------------------------------------------------------------------- #
+# A key no document owns gets one answer, inside a run's folder or outside it
+# --------------------------------------------------------------------------- #
+def _untracked_uris():
+    """Missing keys under a run's folder and elsewhere, in each document bucket."""
+    return [
+        f"s3://{OUTPUT_BUCKET}/{RUN_ID}/nothing.pdf/pages/1/image.jpg",
+        f"s3://{OUTPUT_BUCKET}/elsewhere/nothing.pdf/pages/1/image.jpg",
+        f"s3://{INPUT_BUCKET}/{RUN_ID}/nothing.pdf",
+        f"s3://{INPUT_BUCKET}/elsewhere/nothing.pdf",
+        f"s3://{BASELINE_BUCKET}/{RUN_ID}/nothing.pdf/sections/1/result.json",
+        f"s3://{BASELINE_BUCKET}/elsewhere/nothing.pdf/sections/1/result.json",
+    ]
+
+
+def _answer(index, event):
+    """The status-shaped outcome of one call: the class and text of what it raised,
+    or ``ok``."""
+    try:
+        index.handler(event, None)
+    except Exception as exc:  # noqa: BLE001 - the outcome is what is compared
+        return type(exc).__name__, str(exc)
+    return "ok", ""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [("Viewer",), ("Reviewer",)])
+@pytest.mark.parametrize(
+    "field", ["getFileContents", "getFilePresignedUrl", "getFilePresignedUrls"]
+)
+def test_an_untracked_key_gets_one_answer_inside_and_outside_a_run_folder(
+    run_documents, groups, field
+):
+    index = run_documents
+    answers = {
+        uri: _answer(
+            index,
+            _event(
+                field,
+                [uri] if field == "getFilePresignedUrls" else uri,
+                email=UNSCOPED_EMAIL,
+                groups=groups,
+            ),
+        )
+        for uri in _untracked_uris()
+    }
+    assert set(answers.values()) == {
+        ("ResourceAccessDenied", index.document_scope.REFUSAL)
+    }, answers
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
+def test_a_role_with_test_studio_is_told_an_untracked_key_is_missing(
+    run_documents, groups
+):
+    index = run_documents
+    for uri in _untracked_uris():
+        assert _answer(
+            index, _event("getFileContents", uri, email=UNSCOPED_EMAIL, groups=groups)
+        ) == ("ValueError", "File not found")
+
+
+@pytest.mark.unit
+def test_a_reviewer_still_reads_a_case_result_outside_any_document(
+    resolver, run_documents
+):
+    index = run_documents
+    key = "cases/case-1/step-1/review/result-0123456789abcdef01234.json"
+    resolver[1].put_object(
+        Bucket=OUTPUT_BUCKET, Key=key, Body=b"{}"
+    )
+    result = index.handler(
+        _event(
+            "getFileContents",
+            f"s3://{OUTPUT_BUCKET}/{key}",
+            email=UNSCOPED_EMAIL,
+            groups=("Reviewer",),
+        ),
+        None,
+    )
+    assert result["content"] == "{}"

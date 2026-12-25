@@ -708,11 +708,20 @@ def assert_not_test_run_document(
 
     The owner is found as :func:`assert_document_in_scope` finds it, and the rule
     is ``testrun_documents.is_test_run_document`` applied to it: its TestSetId or
-    SubmissionSource, or its key under a test run's folder. A key no tracked
-    document owns is judged on its own first folder, so an evaluation report or a
-    staged ground-truth object under a run whose document row is gone is refused
-    too. The refusal is the one an out-of-scope read gets, so it does not say which
-    rule refused.
+    SubmissionSource, or its key under a test run's folder.
+
+    **A key no tracked document owns is refused too**, wherever it is. Judging such
+    a key on its first folder alone would refuse it under a run's folder and send it
+    to S3 everywhere else, where a missing object answers "File not found", so the
+    two answers together would say which folders are runs. Refusing every untracked
+    key gives one answer to both, which is the rule
+    :func:`assert_document_in_scope` applies to a scoped caller and the rule
+    ``idp_common.document_scope.assert_not_hidden_test_run_document`` applies to
+    the document operations. An evaluation report or staged ground truth under a
+    run whose document row is gone is refused by the same branch. The one untracked
+    store served is the Output bucket's :data:`CASE_RESULTS_FOLDER`, whose name no
+    run id can take. The refusal is the one an out-of-scope read gets, so it does not
+    say which rule refused.
     """
     candidates = document_key_candidates(
         bucket,
@@ -726,13 +735,37 @@ def assert_not_test_run_document(
     # Never empty here: `document_key_candidates` refuses a key that names no object
     # as malformed (a 400) before any candidate list exists.
     owner = resolver.owning_record(candidates)
-    owner_key, item = owner if owner is not None else (candidates[0], None)
+    if owner is None:
+        if (
+            output_bucket
+            and bucket == output_bucket
+            and candidates[-1] == CASE_RESULTS_FOLDER
+        ):
+            # A workflow case's review result is stored outside any document, and
+            # a Reviewer reads it. Its folder is a fixed name no run id can take,
+            # so serving it says nothing about which folders are runs.
+            return
+        logger.warning(
+            "Refusing a document-bucket read: no tracked document owns this key, and "
+            "the caller has no Test Studio role, so the answer must not say whether "
+            "the key's folder is a Test Studio run's."
+        )
+        raise ResourceAccessDenied(REFUSAL)
+    owner_key, item = owner
     if testrun_documents.is_test_run_document(owner_key, item, resolver.run_exists):
         logger.warning(
             "Refusing a document-bucket read: the object belongs to a document a "
             "Test Studio run submitted, and the caller has no Test Studio role."
         )
         raise ResourceAccessDenied(REFUSAL)
+
+
+#: The Output-bucket folder workflow case review results are published under,
+#: ``cases/<case>/<step>/review/result-<cycle>.json``
+#: (``idp_common.review_queues.results.case_result_key``). Those objects belong to
+#: no tracked document. A test run's id always ends in its ``-YYYYMMDD-HHMMSS``
+#: start time, so this folder is never a run's.
+CASE_RESULTS_FOLDER = "cases"
 
 
 #: The groups that read human-review data: the operations that serve it
