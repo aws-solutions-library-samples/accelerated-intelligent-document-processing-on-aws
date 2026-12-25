@@ -3,6 +3,7 @@
 
 """Testing operations for IDP SDK."""
 
+from datetime import date
 from typing import List, Optional
 
 from idp_sdk._core.naming import resolve_config_profile
@@ -238,3 +239,41 @@ class TestingOperation:
 
         except Exception as e:
             raise IDPProcessingError(f"Failed to abort test runs: {e}") from e
+
+    def delete_deleted_runs_reporting_rows(
+        self,
+        stack_name: Optional[str] = None,
+        *,
+        since: Optional[date] = None,
+        until: Optional[date] = None,
+        dry_run: bool = True,
+        **kwargs,
+    ) -> dict:
+        """Delete the reporting rows left by Test Studio runs deleted earlier.
+
+        Deleting a test run deletes its rows from the reporting database. A run
+        deleted before that left them in place; this finds the reporting objects
+        whose documents all belong to runs that no longer exist and deletes them.
+        Another run's objects, and every other document's, are left alone. Runs
+        with your own AWS credentials.
+
+        Args:
+            stack_name: Optional stack name override
+            since: Only list ``date=`` partitions on or after this date
+            until: Only list ``date=`` partitions on or before this date
+            dry_run: Report what would be deleted without deleting (default True)
+            **kwargs: Additional parameters
+
+        Returns:
+            Dict with ``deletedCount``, ``unverifiedCount``, ``listedCount``, the
+            ``deleted`` and ``unverified`` object keys, ``dryRun`` and
+            ``reportingBucket``. ``unverified`` objects matched a run's name but
+            their rows could not be read to confirm it, and were left.
+
+        Raises:
+            IDPProcessingError: If the cleanup fails
+        """
+        processor = self._get_processor(stack_name)
+        return processor.delete_deleted_runs_reporting_rows(
+            since=since, until=until, dry_run=dry_run
+        )

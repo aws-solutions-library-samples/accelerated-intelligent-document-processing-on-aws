@@ -1650,6 +1650,25 @@ revisions:
 
 For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
 
+### Deleting test runs
+Deleting a run from **Test Executions** removes its record, its documents, the
+ground truth staged for it in the Evaluation Baseline bucket, and its documents'
+rows in the [reporting database](reporting-database.md): the evaluation, section,
+metering, review and rule validation objects the reporting step wrote for each of
+the run's documents. They are found by the names the reporting step gives each
+document, so no other run's rows and no other document's are removed. The
+reporting bucket is listed from the day before the run was created to the day
+after it completed, with no upper bound for an aborted run, whose documents
+can finish after the abort. The rows are deleted in the background just after the run is deleted;
+if that fails, `clean-test-run-reporting` below removes them. The hourly and daily metering rollups combine many
+documents in a row and are not changed.
+
+A run deleted by an earlier release left its reporting rows in place. To remove
+them, run `idp-cli clean-test-run-reporting --stack-name <stack>` to see what
+would be deleted, then again with `--apply`
+([`clean-test-run-reporting`](idp-cli.md#clean-test-run-reporting)). The Analytics
+agent leaves out the rows of any folder named like a run either way.
+
 ### Test States
 - **QUEUED**: File copying jobs queued in SQS
 - **RUNNING**: Files being copied and processed

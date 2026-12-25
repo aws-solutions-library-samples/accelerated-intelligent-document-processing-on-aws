@@ -130,6 +130,28 @@ cost.unpriced_row_count   # rows left out of the figure
 exact pricing key with a longest-suffix walk, no substring matching, and `None`
 rather than $0.00 for a unit nothing declares non-chargeable.
 
+### Deleting documents' reporting objects (`document_objects.py`)
+
+`delete_document_objects(s3_client, bucket, document_ids, since=, until=)` deletes
+the Parquet objects that hold the rows of the given documents, which is what the
+Delete Tests resolver calls for a deleted Test Studio run's documents. A file name
+the writer builds is the document id encoded by `object_names.encode_name_component`
+followed by `_` or `.parquet`; the encoding is injective and never contains `_`, so
+the part before the first `_` names exactly one document, and a name that merely
+starts with the same characters (another run's, or a longer key's) is never
+selected. A name from an earlier release (`/` written as `_`) is ambiguous, so such
+an object is deleted only after its owner metadata or its `document_id` column shows
+it holds these documents' rows only; one that cannot be read is left and reported in
+`CleanupResult.unverified`. The bucket is listed folder by folder, `date=` partitions
+outside `[since, until]` are not listed, and the Athena query-result folders are
+never listed.
+
+`delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
+`idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under
+a folder with the run-id shape (`TEST_RUN_ID_FOLDER_PATTERN`, which the Analytics
+agent's query filter imports from here) whose run `run_exists` reports gone, and
+defaults to a dry run.
+
 ## Features
 
 - **Modular Design**: Each data type has its own processing method, making it easy to add support for new data types
