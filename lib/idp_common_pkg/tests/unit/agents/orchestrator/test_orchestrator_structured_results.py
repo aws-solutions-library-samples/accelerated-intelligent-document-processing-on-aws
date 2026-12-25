@@ -95,3 +95,23 @@ def test_a_prose_reply_is_handed_on_unchanged(monkeypatch):
         isinstance(e, dict) and "structured_data_detected" in e for e in events
     )
     assert events[-1] == reply
+
+
+@pytest.mark.unit
+def test_a_prose_reply_with_a_code_block_is_handed_on_whole(monkeypatch):
+    # The fence pattern matches every fence, and the code block alone used to be
+    # handed on, without the prose around it.
+    reply = (
+        "The handler retries three times:\n\n```python\nfor i in range(3):\n"
+        "    call()\n```\n\nSo a fourth failure is final."
+    )
+    assert _events(monkeypatch, reply)[-1] == reply
+
+
+@pytest.mark.unit
+def test_fenced_json_outside_the_result_format_is_handed_on_as_json(monkeypatch):
+    reply = '```json\n{"responseType": "table", "tableData": "rows"}\n```'
+    events = _events(monkeypatch, reply)
+
+    assert events[-1] == '{"responseType": "table", "tableData": "rows"}'
+    assert {"structured_data_detected": True, "responseType": "table"} in events

@@ -180,25 +180,31 @@ def create_orchestrator_agent(
                                     # The result object wherever it is in the
                                     # reply, so a sentence before it or a code
                                     # fence around it does not hide it. With no
-                                    # valid result object the reply is handled as
-                                    # it always was.
+                                    # valid result object, a reply whose first
+                                    # code fence holds JSON is handed on as that
+                                    # JSON, and any other reply as it is: the
+                                    # fence pattern matches every fence, so taking
+                                    # its body unconditionally would hand on only
+                                    # the first code block of a prose answer.
                                     found = find_agent_response_json(response_text)
+                                    parsed = found
+                                    cleaned_response = response_text
                                     if found is not None:
                                         cleaned_response = json.dumps(
                                             found, ensure_ascii=False
                                         )
                                     else:
-                                        cleaned_response = extract_json_from_markdown(
+                                        extracted = extract_json_from_markdown(
                                             response_text
                                         )
+                                        try:
+                                            parsed = json.loads(extracted)
+                                            cleaned_response = extracted
+                                        except json.JSONDecodeError:
+                                            parsed = None
 
                                     # Check if this is structured data (table/plot)
                                     try:
-                                        parsed = (
-                                            found
-                                            if found is not None
-                                            else json.loads(cleaned_response)
-                                        )
                                         response_type = parsed.get("responseType")
 
                                         if response_type in ["table", "plotData"]:
