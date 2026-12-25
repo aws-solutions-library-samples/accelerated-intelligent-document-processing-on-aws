@@ -96,16 +96,27 @@ def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
         return ""
     entry = _labels()["locales"][tag]
     language = f"{entry['displayName']} ({tag})"
+    if ui_labels:
+        # The agents' own prompts are English and say nothing about language.
+        rule = (
+            f"Write every reply in {language}, whatever language these "
+            "instructions, tool results or earlier messages are in, unless the "
+            "user asks you to use another language."
+        )
+    else:
+        # The document chat's prompt is the profile's, which an Author may have
+        # written to ask for a language; that request stands.
+        rule = (
+            f"Write every reply in {language}, unless the instructions above or "
+            "the user ask for another language."
+        )
     lines = [
         "",
         "# Language",
-        f"The user's web UI is in {language}. Write every reply in {language}, "
-        "whatever language these instructions, tool results or earlier messages "
-        "are in, unless the user asks you to use another language. Keep exactly "
-        "as they are: names and values that come from tools or from the user's "
-        "documents (configuration profile, document class, field and sample "
-        "names, file names), and any JSON you are told to return exactly as "
-        "received.",
+        f"The user's web UI is in {language}. {rule} Keep exactly as they are: "
+        "names and values that come from tools or from the user's documents "
+        "(configuration profile, document class, field and sample names, file "
+        "names), and any JSON you are told to return exactly as received.",
     ]
     if ui_labels:
         lines += [

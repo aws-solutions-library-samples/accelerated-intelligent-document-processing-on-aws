@@ -74,6 +74,8 @@ def test_a_label_the_catalog_does_not_translate_is_given_in_english():
 def test_without_labels_only_the_language_is_set():
     text = ui_language.language_instruction("fr-CA", ui_labels=False)
     assert "Français (Canada) (fr-CA)" in text
+    # The document chat's profile prompt may name a language; it is not overridden.
+    assert "unless the instructions above or the user ask" in text
     assert "Afficher/modifier la configuration" not in text
     assert "list_available_extensions" not in text
 
@@ -88,6 +90,21 @@ def test_a_missing_labels_file_reads_as_english(monkeypatch, tmp_path, caplog):
         assert ui_language.resolve_ui_locale("fr-CA") is None
         assert ui_language.language_instruction("fr-CA") == ""
         assert "UI labels unavailable" in caplog.text
+    finally:
+        ui_language._labels.cache_clear()
+
+
+@pytest.mark.parametrize("content", ["[]", '{"locales": []}', "{}"])
+def test_a_labels_file_without_locales_reads_as_english(
+    monkeypatch, tmp_path, caplog, content
+):
+    path = tmp_path / "labels.json"
+    path.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(ui_language, "LABELS_FILE", path)
+    ui_language._labels.cache_clear()
+    try:
+        assert ui_language.resolve_ui_locale("fr-CA") is None
+        assert "has no locales" in caplog.text
     finally:
         ui_language._labels.cache_clear()
 

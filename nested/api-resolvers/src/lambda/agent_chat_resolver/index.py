@@ -286,7 +286,8 @@ def handler(event, context):
         # The language the caller's web UI is in. Passed on only as a short
         # string; the processor uses it only when it is exactly one of the
         # translated UI languages (idp_common.ui_language.resolve_ui_locale), so
-        # any other value reads as English there.
+        # any other value reads as English there. The streaming route bounds it at
+        # the same 35 characters (chat_stream_processor/app.py, _ChatRequest).
         locale = arguments.get("locale")
         if not isinstance(locale, str) or len(locale) > 35:
             locale = ""

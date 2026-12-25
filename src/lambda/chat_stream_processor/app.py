@@ -142,7 +142,8 @@ class _ChatRequest(BaseModel):
     prompt: str = Field(default="", max_length=100_000)
     # The language the web UI is in (``fr-CA``). Bounded here; the processor uses
     # it only when it is exactly one of the translated UI languages, so any other
-    # string reads as English.
+    # string reads as English. The same 35-character bound is applied by
+    # nested/api-resolvers/src/lambda/agent_chat_resolver/index.py.
     locale: str = Field(default="", max_length=35)
 
 
