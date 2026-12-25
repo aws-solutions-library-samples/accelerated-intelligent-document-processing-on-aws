@@ -15,6 +15,7 @@ import oss_handler
 import oss_utils
 import pytest
 from opensearchpy import AuthorizationException
+from opensearchpy import ConnectionError as OpenSearchConnectionError
 
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing
@@ -149,7 +150,8 @@ def test_a_create_waits_while_the_new_policy_takes_effect(monkeypatch, oss):
     resource runs, so the collection can refuse the first requests (403)."""
     harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
     refused = AuthorizationException("403 not authorized")
-    oss.indices.exists.side_effect = [refused, refused, False]
+    unanswered = OpenSearchConnectionError("connection refused")
+    oss.indices.exists.side_effect = [unanswered, refused, False]
     response = harness.invoke(
         oss_handler.lambda_handler, testing.event("Create", PROPS)
     )

@@ -859,7 +859,8 @@ Resources:
       # which needs aoss:APIAccessAll plus the data access policy that names this
       # role). It calls no OpenSearch Serverless control-plane API, so it holds none:
       # with aoss:CreateAccessPolicy it could add a data access policy admitting any
-      # principal to the collection.
+      # principal to the collection. The name stays Part2, the inline policy
+      # earlier releases deployed, so an update edits it in place.
       - PolicyName: AOSSPermissionsPart2 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
         PolicyDocument:
           Version: '2012-10-17'

@@ -20,6 +20,7 @@ from time import monotonic, sleep
 
 from aws_lambda_powertools import Logger
 from opensearchpy import AuthorizationException, NotFoundError
+from opensearchpy import ConnectionError as OpenSearchConnectionError
 
 logger = Logger(
     service="amazon_bedrock_knowledge_base_infra_setup_lambda",
@@ -127,19 +128,20 @@ def wait_for_index_access(oss_http_client, index_name):
     The template grants this function's role in the data access policy, and
     CloudFormation or Terraform makes or changes that policy just before this
     resource runs, so the first requests can be refused (403) until the change
-    takes effect. Any other error, or a refusal that lasts beyond
+    takes effect, and a collection endpoint made moments earlier may not answer
+    yet. Both are retried; any other error, or either one lasting beyond
     ``ACCESS_WAIT_SECONDS``, is raised.
     """
     deadline = monotonic() + ACCESS_WAIT_SECONDS
     while True:
         try:
             return index_exists(oss_http_client, index_name)
-        except AuthorizationException as e:
+        except (AuthorizationException, OpenSearchConnectionError) as e:
             if monotonic() >= deadline:
                 raise
             logger.info(
-                "Collection refused the request ({}); waiting for the data access "
-                "policy to take effect".format(e)
+                "Collection refused or did not answer the request ({}); waiting for "
+                "the data access policy and the endpoint to take effect".format(e)
             )
             sleep(ACCESS_POLL_SECONDS)
 
