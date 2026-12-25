@@ -7155,6 +7155,14 @@
     "message": "이 페이지에는 별도의 {className} 레코드 {count}개가 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
     "sourceHash": "d5f4acba33e04898"
   },
+  "documents.sections.multiInstance.suspectedBodyAtLeast": {
+    "message": "이 페이지에는 별도의 {className} 레코드가 {count}개 이상 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "abcc3773e036dd06"
+  },
+  "documents.sections.multiInstance.suspectedBodyAtLeastNoClass": {
+    "message": "이 페이지에는 별도의 레코드가 {count}개 이상 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
+    "sourceHash": "49b076e6a2d9d399"
+  },
   "documents.sections.multiInstance.suspectedBodyNoClass": {
     "message": "이 페이지에는 별도의 레코드 {count}개가 포함된 것으로 보이지만 첫 번째 레코드만 추출되었습니다. 나머지는 결과에 없습니다.",
     "sourceHash": "3120f0ee6ebb6acd"
