@@ -75,7 +75,8 @@ const useLocaleCollection = <T>(allItems: ReadonlyArray<T>, options: UseCollecti
       return;
     }
     // The collection stores whatever state it is given and reads it with optional chaining, so
-    // an empty state is "not sorted"; its type only admits a column.
+    // an empty state is "not sorted"; its type only admits a column. Internal behaviour rather
+    // than API, so the hook test "back to no sort when there is no default" pins it.
     setSorting(null as unknown as SortingState<T>);
   }, [locale]);
 

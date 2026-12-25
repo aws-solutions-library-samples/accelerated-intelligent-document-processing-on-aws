@@ -385,21 +385,21 @@ export const formatSize = (size: number | null | undefined, locale: Locale): str
   return `${formatFixed(size / (1024 * 1024), locale, 1)} MB`;
 };
 
-/**
- * Comparators for the sortable document columns.
- *
- * Module-level on purpose: Cloudscape decides which header carries the sorted
- * chevron by comparing the comparator (or the sorting field) it was handed back
- * with the ones on the current column definitions. The definitions here are
- * written inline in the table, so an inline comparator is a new function on
- * every render — the rows would stay sorted while the chevron fell back to
- * "sortable", i.e. the same complaint this fixes, one click later.
- *
- * Comparators rather than `sortingField` for the same identity reason in
- * reverse: "Extraction labels" and "Review state" are two renderings of
- * `labelSource`, so a shared `sortingField` marks both headers as sorted at
- * once, and neither can order by what its own column shows.
- */
+// Comparators for the sortable document columns.
+//
+// Stable on purpose: Cloudscape decides which header carries the sorted chevron by
+// comparing the comparator (or the sorting field) it was handed back with the ones on
+// the current column definitions. The definitions here are written inline in the
+// table, so an inline comparator is a new function on every render — the rows would
+// stay sorted while the chevron fell back to "sortable", i.e. the same complaint this
+// fixes, one click later. So each is module-level, or, for the Document column, made
+// once per page with `useMemo`.
+//
+// Comparators rather than `sortingField` for the same identity reason in reverse:
+// "Extraction labels" and "Review state" are two renderings of `labelSource`, so a
+// shared `sortingField` marks both headers as sorted at once, and neither can order by
+// what its own column shows.
+
 /**
  * Documents by name, collated for the locale `locale()` returns (`intl.locale`) when they are
  * compared, rather than the browser's language. A getter rather than a value so that one

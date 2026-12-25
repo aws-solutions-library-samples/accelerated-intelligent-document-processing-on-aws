@@ -215,7 +215,7 @@ locale collates for the browser, and French (Canada) orders accents differently 
   named `useCollection` import outside the hook and tests. On a language switch a column the
   hook sorts stays sorted, in the new language; a column sorted by its own comparator cannot
   follow (the sorting state holds the comparator from the click), so the table goes back to its
-  default sort.
+  default sort, or to none when it has no default state.
 - **A comparator the table matches by identity** (a column with no `sortingField`) must stay
   the same function across a language switch: read the locale through a ref, as
   `compareByObjectKey` in `TestSetDetail.tsx` does, rather than rebuilding it per locale.
