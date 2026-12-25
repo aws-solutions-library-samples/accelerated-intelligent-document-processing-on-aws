@@ -261,6 +261,25 @@ downloaded from an EU stack.
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
 
+#### Printed commands name the same deployment
+
+Every `idp-cli` command the CLI composes for you to run next (a "Next steps" line,
+the command that resumes a watch, the remedy it prints beside an error) names the same
+`--stack-name` and, when the command was given them, the same `--region` and
+`--profile`. A stack name alone does not say which deployment it is: pasted
+without them, the command reads the stack of that name in the default Region and
+account. A command that works out its Region before calling AWS, such as
+`deploy`, names the Region it found. An error message that comes from the SDK and
+is printed as it is (such as a refused blueprint sync's pointer to
+`idp-cli config-list`) can still name a command without them; add the same
+`--stack-name`, `--region` and `--profile` when you run it.
+
+```bash
+idp-cli config-activate --stack-name my-stack --config-profile v3 --region eu-west-1
+# ✗ Failed to activate configuration profile 'v3': ... does not exist
+# Use 'idp-cli config-list --stack-name my-stack --region eu-west-1' to see available versions
+```
+
 ### How idp-cli finds a deployment
 
 `--stack-name` names a deployment, whether CloudFormation or Terraform deployed it.
@@ -1568,7 +1587,8 @@ idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-2026122
 
 Every follow-up command the command prints (that one, and the `idp-cli status`
 commands shown when a watch stops) names the same stack and, when the command
-was given one, the same `--region`.
+was given them, the same `--region` and `--profile` (see
+[Printed commands name the same deployment](#printed-commands-name-the-same-deployment)).
 
 **Examples:**
 
@@ -4423,8 +4443,8 @@ idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
 **A profile that does not exist is refused.** A sync of a name that is not a profile —
-a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile and
-changes nothing, and so does running with no profile at all (you named none and none is
+a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile,
+says the sync did not run, and changes nothing, and so does running with no profile at all (you named none and none is
 active). Before 0.7.1 such a sync created a blueprint project for the mistyped name, and
 `bda-to-idp` in `replace` mode wrote a profile record under it. A profile that exists
 and declares no classes is synced as it is.

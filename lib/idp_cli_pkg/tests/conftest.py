@@ -125,6 +125,12 @@ def hermetic_aws_environment(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # `main()` records the --profile it was given for the commands the CLI prints
+    # (`idp_cli.hints`); a test that runs `main()` with one would otherwise put
+    # `--profile` into the printed commands of every later test on the worker.
+    from idp_cli import hints
+
+    monkeypatch.setattr(hints, "_invocation_profile", None)
 
 
 @pytest.fixture(autouse=True)
