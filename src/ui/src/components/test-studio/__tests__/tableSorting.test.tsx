@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import ClassificationErrorsPanel from '../ClassificationErrorsPanel';
@@ -41,17 +42,19 @@ describe('the classification errors table', () => {
   it('reorders its rows when a sortable header is clicked', async () => {
     const user = userEvent.setup();
     render(
-      <ClassificationErrorsPanel
-        classificationErrors={{
-          errors: [
-            { doc_key: 'c.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-            { doc_key: 'a.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-            { doc_key: 'b.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-          ],
-          total: 3,
-        }}
-        testSetId="ts1"
-      />,
+      <IntlProvider locale="en" defaultLocale="en">
+        <ClassificationErrorsPanel
+          classificationErrors={{
+            errors: [
+              { doc_key: 'c.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+              { doc_key: 'a.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+              { doc_key: 'b.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+            ],
+            total: 3,
+          }}
+          testSetId="ts1"
+        />
+      </IntlProvider>,
     );
 
     const docKeys = (): string[] =>
