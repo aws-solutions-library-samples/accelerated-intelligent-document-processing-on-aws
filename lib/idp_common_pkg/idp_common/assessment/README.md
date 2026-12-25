@@ -2439,7 +2439,11 @@ Here's a comprehensive example showing all three attribute types in a single ass
 The assessment service includes comprehensive error handling:
 
 ### Parsing Failures
-- Automatic fallback to default confidence scores (0.5) when LLM response parsing fails
+- Automatic fallback to default confidence scores (0.5) when LLM response parsing fails,
+  including a reply that is valid JSON but not an object (a bare number, string or
+  `null`, or a one-element array holding one)
+- In the batched path, a slice whose service returns a non-object assessment is read
+  as unassessed, like a list the reply left out, and its rows go to the recovery ladder
 - Detailed error logging for troubleshooting
 - Continued processing of other sections
 

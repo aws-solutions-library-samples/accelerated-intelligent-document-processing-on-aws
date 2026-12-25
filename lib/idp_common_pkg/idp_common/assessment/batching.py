@@ -2675,6 +2675,18 @@ def _assess_slice_adaptive(
 
     if not should_split:
         enhanced = reconcile(core.enhanced_assessment, slice_results)
+        if not isinstance(enhanced, dict):
+            # The reconcile passes a non-dict through unchanged. A service
+            # returning one has assessed nothing in this slice, so it is read as
+            # an omitted field is: no rows and no scalars, left to the ladder.
+            logger.warning(
+                "Assessment for '%s' over %d rows returned %s instead of an "
+                "object; treating the slice as unassessed.",
+                big_field,
+                len(rows),
+                type(enhanced).__name__,
+            )
+            enhanced = {}
         enhanced_rows = (
             enhanced.get(big_field) if isinstance(enhanced.get(big_field), list) else []
         )
