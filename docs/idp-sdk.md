@@ -2731,7 +2731,11 @@ profile **exists** — a name that is not a profile is refused, and so is having
 all (you passed none and none is active) — because either yields an empty set of classes
 to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
 the stack owns. A profile that exists with no classes *is* honoured, and does delete them
-all. The `syncBdaIdp` API operation with
+all. The three sync directions refuse the same inputs, with `success=False` and nothing
+created or written: before 0.7.1 they created a blueprint project for the name, and
+`bda_to_idp` in `replace` mode wrote a profile record under it. The `syncBdaIdp` API
+operation refuses them too, in every direction and for an Admin as well, with the same
+message. The `syncBdaIdp` API operation with
 `direction: "cleanup_orphaned"` is the same operation through the resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.

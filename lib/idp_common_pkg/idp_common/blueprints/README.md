@@ -448,6 +448,21 @@ which is what stops the UI auto-dismissing the message), and the SDK returns it 
 `ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
 `config-activate` print.
 
+### A profile that does not exist is refused, not read as empty
+
+`get_configuration` answers `None` for a profile that does not exist, and the blueprint
+operations used to read that as a profile with no classes. For
+`cleanup_orphaned_blueprints` an empty class list means "keep nothing", so a mistyped
+profile name deleted every blueprint the stack owns and reported success; a sync created
+a project for the name, and `bda_to_idp` in replace mode wrote a profile record under
+it. Both methods now read the profile first and refuse a missing one, or a falsy
+`version` (which reads the bare `Config` key): the cleanup with a `success: False`
+answer that deletes nothing, the sync by raising. `missing_profile_refusal(manager,
+version, direction)` is the same check for a caller that has not built a service yet, and
+returns the message; the `syncBdaIdp` resolver and `ConfigOperation.sync_bda` call it
+before they resolve or create a project, so all three give the same message. A profile
+that exists and declares no classes is not refused.
+
 ### The orphaned-blueprint cleanup deletes only what the stack owns
 
 `cleanup_orphaned_blueprints(version)` deletes a blueprint only when all of these hold:

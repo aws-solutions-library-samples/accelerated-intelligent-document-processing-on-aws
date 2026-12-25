@@ -513,3 +513,70 @@ def test_the_textract_insights_association_read_pages_and_raises(monkeypatch):
     with stub, pytest.raises(ClientError, match="AccessDenied"):
         creator.blueprints_associated_by_projects()
     stub.assert_no_pending_responses()
+
+
+def _rows(world) -> List[str]:
+    return sorted(
+        item["Configuration"] for item in world["tables"]["IDP1"].scan()["Items"]
+    )
+
+
+@pytest.mark.parametrize("version", ["lendnig", "   ", None])
+def test_a_profile_that_does_not_exist_deletes_nothing(world, monkeypatch, version):
+    """A profile that does not exist read as one with no classes, so every
+    blueprint IDP1 owns matched no class and was deleted, with success=True."""
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+    rows = _rows(world)
+
+    result = svc.cleanup_orphaned_blueprints(version)
+
+    assert result["success"] is False, result
+    assert result["deleted_count"] == 0
+    assert "No blueprint was deleted" in result["message"]
+    assert account.deleted == []
+    assert _rows(world) == rows
+
+
+def test_a_profile_that_exists_with_no_classes_keeps_nothing(world, monkeypatch):
+    """Control for the test above: "keep nothing" from a profile that exists is
+    an instruction, and both of IDP1's project blueprints are deleted."""
+    ConfigurationManager(table_name=TABLES["IDP1"], region=REGION).save_configuration(
+        CONFIG_TYPE_CONFIG, IDPConfig(classes=[]), version="empty"
+    )
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+
+    result = svc.cleanup_orphaned_blueprints("empty")
+
+    assert result["success"] is True, result
+    assert sorted(account.deleted) == ["IDP1-Invoice-a1a1", "IDP1-Old-b2b2"]
+
+
+@pytest.mark.parametrize(
+    "direction,mode",
+    [
+        ("bda_to_idp", "replace"),
+        ("bda_to_idp", "merge"),
+        ("idp_to_bda", "replace"),
+        ("bidirectional", "replace"),
+    ],
+)
+def test_a_sync_of_a_profile_that_does_not_exist_writes_nothing(
+    world, monkeypatch, direction, mode
+):
+    """A replace-mode `bda_to_idp` wrote the project's classes into
+    `Config#<name>`, creating a profile record for a name nobody had."""
+    account = world["account"]
+    svc = _service("IDP1", world["p1"], account, monkeypatch)
+    rows = _rows(world)
+    projects = {key: list(arns) for key, arns in account.projects.items()}
+
+    with pytest.raises(Exception, match="'lendnig' does not exist"):
+        svc.create_blueprints_from_custom_configuration(
+            version="lendnig", sync_direction=direction, sync_mode=mode
+        )
+
+    assert _rows(world) == rows
+    assert account.projects == projects
+    assert account.deleted == []

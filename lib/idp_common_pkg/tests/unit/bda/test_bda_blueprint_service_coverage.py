@@ -2333,11 +2333,13 @@ class TestSyncDirectionAndMode:
         service.config_manager.get_configuration.return_value = None
         _wire_project(service, [_bda_blueprint("Invoice")])
 
-        result = service.create_blueprints_from_custom_configuration(
-            version="ghost", sync_direction="idp_to_bda"
-        )
+        with pytest.raises(Exception, match="'ghost' does not exist"):
+            service.create_blueprints_from_custom_configuration(
+                version="ghost", sync_direction="idp_to_bda"
+            )
 
-        assert result == []
+        service.blueprint_creator.list_blueprints.assert_not_called()
+        service.config_manager.handle_update_custom_configuration.assert_not_called()
         service.blueprint_creator.delete_blueprint.assert_not_called()
         service.blueprint_creator.create_blueprint.assert_not_called()
 
@@ -2529,6 +2531,9 @@ class TestCleanupOrphanedBlueprints:
             "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
         }
         service.blueprint_creator.blueprints_associated_by_projects.return_value = set()
+        # A profile that exists and declares no classes; tests that need classes
+        # set them with `_config`.
+        self._config(service, [])
         return service
 
     def _config(self, service: Any, classes: list[dict]) -> None:
@@ -2853,13 +2858,37 @@ class TestCleanupOrphanedBlueprints:
             "failed_count": 0,
             "details": [],
         }
-        service.config_manager.get_configuration.assert_not_called()
+        # The profile is read first, so a missing one is refused before anything.
+        service.config_manager.get_configuration.assert_called_once()
         service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_a_version_that_does_not_exist_deletes_nothing(self, service):
+        """Not a version with no classes: read as one, every blueprint the stack
+        owns was an orphan and was deleted with success=True."""
+        service.config_manager.get_configuration.return_value = None
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Invoice-aaaa",
+                    "blueprintArn": "arn:aws:x:::b/a",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+
+        result = service.cleanup_orphaned_blueprints("ghost")
+
+        assert result["success"] is False
+        assert result["deleted_count"] == 0
+        assert "'ghost' does not exist" in result["message"]
+        service.blueprint_creator.list_blueprints.assert_not_called()
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+        service.config_manager.table.scan.assert_not_called()
 
     def test_a_version_with_no_classes_makes_every_owned_blueprint_an_orphan(
         self, service
     ):
-        service.config_manager.get_configuration.return_value = None
         self._account(
             service,
             [
