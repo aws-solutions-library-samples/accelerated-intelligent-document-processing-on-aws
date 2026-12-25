@@ -3,7 +3,7 @@
 
 /**
  * TypeScript mirror of the feature-platform GraphQL types
- * (see subscription-features/feature-platform/main-stack-extensions/appsync/feature-platform.graphql).
+ * (see the `Feature Platform (optional)` blocks in nested/api-resolvers/src/api/schema.graphql).
  *
  * These are intentionally hand-written (not generated) so the UI can compile
  * before the main stack's codegen runs. Once EnableFeaturePlatform is merged
