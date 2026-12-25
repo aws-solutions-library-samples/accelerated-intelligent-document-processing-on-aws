@@ -2844,8 +2844,9 @@ failure is raised as `ExtractionInputTooLarge` with an explanation and the remed
 estimated request size, the window, and "use Advanced extraction or split the document")
 in the Step Functions cause and the extraction log, and it is deliberately not retried.
 The pre-flight estimate is logged before the call. It counts text at four characters
-per token and prices each page image by the model family's documented rule, each
-checked against the usage Bedrock reported for the same images:
+per token and prices each page image by the model family's documented rule. The
+"reported" figures are the usage Bedrock reported for the same images; the rows
+marked not measured, and Nova Premier, use the provider's rule unchecked:
 
 | Model family | One 2550 x 3300 page (300 dpi) | Rule |
 |---|---|---|

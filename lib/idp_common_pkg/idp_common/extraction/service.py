@@ -3239,6 +3239,9 @@ class ExtractionService:
         text_tokens = estimate_tokens(system_prompt or "")
         images = 0
         image_tokens = 0
+        # An image whose bytes cannot be read is priced at the sizing reserve,
+        # which is no model's rule, so the total is then not written as metering.
+        image_fallback = False
         max_image_dimension = 0
         image_encoded_bytes = image.request_image_encoded_bytes(
             [{"content": content or []}]
@@ -3256,6 +3259,8 @@ class ExtractionService:
                 size = self._image_dimensions(block["image"])
                 if size:
                     max_image_dimension = max(max_image_dimension, size[0], size[1])
+                else:
+                    image_fallback = True
         estimate = text_tokens + image_tokens
         max_input = 0
         try:
@@ -3267,7 +3272,9 @@ class ExtractionService:
             "estimated_input_tokens": estimate,
             "estimated_text_tokens": text_tokens,
             "estimated_image_tokens": image_tokens,
-            "image_tokens_exact": image_token_estimate_is_exact(model_id),
+            "image_tokens_exact": (
+                image_token_estimate_is_exact(model_id) and not image_fallback
+            ),
             "max_input_tokens": max_input,
             "pages": pages,
             "images": images,

@@ -761,7 +761,7 @@ _HIGH_RES_MODEL_PATTERN = re.compile(
 # Every other family has its own documented rule, and pricing one family's images
 # by another's rule is not a safe over-statement: the uncapped (w*h)/750 figure put
 # a Nova 2 Lite request of 7,750 real input tokens at 116,678, which is what the
-# "request too large" explanation then quoted (#3086). The rules below are each
+# "request too large" explanation then quoted (#3108). The rules below are each
 # provider's, checked against the usage Bedrock reported for the same images on
 # 2026-12-25 (us-west-2; real figures in the comments).
 #

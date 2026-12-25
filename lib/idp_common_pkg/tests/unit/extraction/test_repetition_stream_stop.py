@@ -467,6 +467,18 @@ class TestExtraction:
             text_tokens + image_tokens
         )
 
+    def test_an_unreadable_image_keeps_the_stopped_input_to_text(self):
+        """An image whose bytes do not decode is priced at the 1,600 sizing
+        reserve, which is no model's rule, so it is not metered even on Nova 2."""
+        page = {"image": {"format": "png", "source": {"bytes": b"not an image"}}}
+        _, result = _streaming_invoke(
+            _answer(UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 37),
+            model="us.amazon.nova-2-lite-v1:0",
+            content=[page, {"text": "prompt"}],
+        )
+        usage = result.metering["Extraction/bedrock/us.amazon.nova-2-lite-v1:0"]
+        assert usage["inputTokens"] == len("sys") // 4 + len("prompt") // 4
+
     def test_a_long_genuine_list_is_read_to_its_end(self):
         rows = [_row(i) for i in range(800)]
         _, result = _streaming_invoke(_answer(rows), "end_turn")
