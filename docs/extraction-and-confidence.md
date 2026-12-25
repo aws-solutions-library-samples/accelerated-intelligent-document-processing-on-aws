@@ -1271,7 +1271,10 @@ number of records in the result, the section raises
 `extraction_multi_instance_suspected` (severity **warning**) naming both numbers,
 reports the model's count as the section's instance count, and emits a
 `MultiInstanceSectionsSuspected` CloudWatch metric. The badge in the Sections
-panel says the records are *missing*, not that they were extracted.
+panel says the records are *missing*, not that they were extracted, and its
+popover says how many were: "only the first" when the result holds one record,
+"2 of the 4" when it holds two. A section processed before the extracted count
+reached the API keeps the "only the first" wording.
 
 ```yaml
 extraction:

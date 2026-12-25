@@ -667,7 +667,9 @@ edges:
           module (terraform_unavailable_reason, and _terraform_unavailable in the
           catalog and launch-URL Lambdas), whose sentence the web UI recognises to
           show it in the UI's language (pinned by
-          test_the_web_ui_recognises_the_unavailable_reason_it_translates)
+          test_the_web_ui_recognises_the_unavailable_reason_it_translates), as it
+          recognises load_verified_module's sentence for a missing module pointer
+          (pinned by test_the_web_ui_recognises_the_missing_pointer_reason_it_translates)
     sides:
       feature-sdk:
         - lib/idp_sdk/idp_sdk/operations/terraform.py

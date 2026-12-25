@@ -1305,8 +1305,6 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   settings, help text and options are translated in French (Canada) and show their English in
   Korean until they are translated; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
-- `(Active)`, which marks the active configuration profile in the profile lists of the
-  **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page, and the error shown when the grouping cannot be saved on the document page
   or on a document's edit page;
@@ -1318,7 +1316,10 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
-  fallbacks shown when an error has no text of its own, such as `Unknown error`;
+  fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
+  the per-run detail after a Test Studio abort that could not confirm every document stopped:
+  the warning's first sentence is translated, and the list of runs and reasons after it is the
+  backend's;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types and for the review queues, such as the **Default** queue;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,

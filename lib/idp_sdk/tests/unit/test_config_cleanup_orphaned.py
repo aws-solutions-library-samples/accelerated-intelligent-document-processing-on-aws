@@ -131,6 +131,9 @@ class TestTheCleanupBranchExists:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -194,7 +197,7 @@ class TestTheCountsAreReportedAsBlueprints:
 
         # The log line is asserted because an unbiased mutation of the `if not
         # succeeded:` guard around it survived every other assertion here. This is
-        # an account-wide destructive operation, so a partial failure that leaves no
+        # a destructive operation, so a partial failure that leaves no
         # trace in the logs is how it goes unnoticed on a Lambda caller with no
         # console.
         assert "did not complete" in caplog.text
@@ -217,7 +220,7 @@ class TestTheCountsAreReportedAsBlueprints:
         The service does not produce that shape today — its `success` is
         `failed_count == 0` — so this covers the belt rather than an observed bug.
         Kept because it is the direction that matters: this is a destructive
-        account-wide operation, and a future service change that reported `success`
+        destructive operation, and a future service change that reported `success`
         per-phase rather than per-blueprint would otherwise turn two undeleted
         blueprints into exit 0. Dropping `and failed == 0` left the suite green.
         """
@@ -272,6 +275,9 @@ class TestTheCountsAreReportedAsBlueprints:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -315,7 +321,7 @@ class TestTheProfileMustExist:
     Everything above this class doubles the service too, which means it
     cannot see what the service does with a profile that does not exist — and what it
     does is reduce `get_configuration(...) is None` to `current_classes = []`, so the
-    expected-prefix set comes out empty, every blueprint carrying the stack's prefix
+    expected-prefix set comes out empty, every blueprint the stack owns
     matches nothing, and all of them are deleted with `success=True` and a deletion
     count. That answer is indistinguishable from a correct one.
 
@@ -354,7 +360,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
 
         def _delete(arn, _version):
             deleted.append(arn)
@@ -375,6 +389,9 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.list_config_versions.return_value = [
             {"versionName": existing_profile, "isActive": active}
         ]
@@ -511,7 +528,7 @@ class TestTheProfileMustExist:
     def test_a_profile_that_exists_with_no_classes_does_delete_everything(self, ops):
         """The distinction the refusal draws, stated as a test.
 
-        "Keep nothing" is a real instruction and deleting every prefixed blueprint is
+        "Keep nothing" is a real instruction and deleting every blueprint the stack owns is
         the right response to it. The refusal is about "could not find out what to
         keep", which arrives at the service identically. Without this test the
         refusal could be widened to cover an empty class list and nothing would
@@ -524,7 +541,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
         deleted: list = []
         creator.delete_blueprint.side_effect = lambda arn, _v: (
             deleted.append(arn) or True
@@ -532,6 +557,9 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.get_configuration.return_value = empty
 
         from idp_common.blueprints.service import BlueprintService

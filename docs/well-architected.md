@@ -368,7 +368,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 168 IAM policy statements are written against `Resource: "*"` — 58 in
+extensions and the example IAM roles, 169 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the

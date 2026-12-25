@@ -236,6 +236,14 @@ profile is chosen you can instead pin an earlier one:
 The revision picker appears only when the profile actually has history — a
 dropdown whose only entry is "Current" is noise rather than a choice.
 
+Uploading or reprocessing under a revision other than the current one is allowed to
+the users who could restore that revision: an Author for a profile they can edit, and
+only an Admin for `default` or a stack-managed profile, and the Upload Documents
+and Reprocess Document pickers offer anyone else only the current configuration of
+those profiles. Test Executions and draft
+labels can pin any revision of a profile you can use, because their results stay in
+Test Studio. See [Running a chosen revision](rbac.md#running-a-chosen-revision).
+
 A pinned revision is read the way the profile itself is read. Every setting the
 revision holds is used as saved, an empty one included: a revision that stored an
 empty `max_tokens` still requests the model's maximum output. A setting the revision
