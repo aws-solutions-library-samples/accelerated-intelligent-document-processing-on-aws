@@ -4,8 +4,8 @@
 """``s3.write_content`` stores each object with its content type.
 
 The type is inferred from the content when the caller gives none, and the caller's
-wins when it does. A reversed condition sent no ``ContentType`` at all, and no test
-noticed (#3182).
+wins when it does. The test was written against a fault the rest of the suite let
+through (#3182): with the condition reversed, no ``ContentType`` would be sent at all.
 """
 
 from unittest.mock import MagicMock, patch

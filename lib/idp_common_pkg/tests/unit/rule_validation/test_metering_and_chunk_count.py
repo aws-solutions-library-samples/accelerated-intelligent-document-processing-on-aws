@@ -5,10 +5,10 @@
 
 Token use from each rule question is merged into ``token_metrics``, which becomes the
 document's metering and so its reported cost. The number of chunks a section was
-split into is recorded on the result and in the section file saved to S3. Each could
-be broken by a small fault that no test noticed (#3182): ``metering and {}`` in place
-of ``metering or {}`` merged nothing, and dropping the running total left the count at
-0.
+split into is recorded on the result and in the section file saved to S3. The tests
+were written against two faults the rest of the suite let through (#3182): with
+``metering and {}`` in place of ``metering or {}`` nothing would be merged, and without
+the running total the count would always be 0.
 """
 
 from __future__ import annotations

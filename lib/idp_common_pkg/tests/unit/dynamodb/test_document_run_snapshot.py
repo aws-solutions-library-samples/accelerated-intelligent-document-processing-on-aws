@@ -4,9 +4,9 @@
 """The run record ``create_document_run`` writes keeps the run's timestamps.
 
 A prior version of a document is rendered from its run record, so each timestamp the
-document carries has to be copied onto it under the attribute the reader expects. A
-reversed condition on the start time dropped it from every run, and no test noticed
-(#3182).
+document carries has to be copied onto it under the attribute the reader expects. The
+tests were written against a fault the rest of the suite let through (#3182): with the
+condition on the start time reversed, it would be dropped from every run.
 """
 
 from unittest.mock import MagicMock
