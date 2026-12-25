@@ -479,7 +479,9 @@ data are bounded in code rather than by the prompt:
   read from the tracking table's `TypeDateIndex` once the newest execution of the
   index backfill state machine has succeeded, and cached per container for
   `STUDIO_RUNS_CACHE_TTL_SECONDS`; while the backfill runs or after it fails the
-  query is refused). The statement sent is the one
+  query is refused), and drops every row whose key's first folder has a run id's
+  shape (`TEST_RUN_ID_FOLDER_PATTERN`), which covers a run deleted since and so
+  no longer listed. The statement sent is the one
   sqlglot generates from the rewritten tree, parsed once more to check that every
   table reference carries its limit. `REPORTING_TABLES` names each table and its
   profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
@@ -626,7 +628,8 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
   document's profile is in the caller's `allowedConfigVersions`
   (`document_scope.assert_document_in_scope`), and a Test Studio run's document is
   refused to a caller with no Test Studio group
-  (`document_scope.assert_not_hidden_test_run_document`).
+  (`document_scope.assert_not_hidden_test_run_document`), as is a key no document
+  is tracked under.
 - **`authorize_stack_wide_read(operation)`** applies the rule of
   `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
   Author or Annotator, and no configuration scope.

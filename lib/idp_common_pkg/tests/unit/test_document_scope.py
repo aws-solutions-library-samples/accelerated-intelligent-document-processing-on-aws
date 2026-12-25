@@ -225,3 +225,69 @@ def test_refuse_if_scoped():
     ds.refuse_if_scoped(None, operation="listX")
     with pytest.raises(PermissionError, match="^Unauthorized: listX"):
         ds.refuse_if_scoped(["acme-*"], operation="listX")
+
+
+def _read(ddb, tracking, claims, key):
+    return ds.authorize_document_read(
+        {"identity": {"claims": claims}},
+        key,
+        users_table_name="users",
+        dynamodb=ddb,
+        tracking_table=tracking,
+    )
+
+
+@pytest.mark.unit
+def test_a_read_is_refused_the_same_way_for_every_document_withheld_or_missing(tables):
+    # A caller without Test Studio gets one answer for a run's document, a missing
+    # key under a run's folder and a missing key elsewhere; a scoped caller gets the
+    # same answer for an out-of-scope document and a missing key.
+    ddb, tracking = tables
+    tracking.put_item(Item={"PK": "testrun#Set-20261224-101010", "SK": "metadata"})
+    tracking.put_item(
+        Item={
+            "PK": "doc#Set-20261224-101010/x.pdf",
+            "SK": "none",
+            "ConfigVersion": "acme-invoices",
+            "TestSetId": "set",
+        }
+    )
+    refused = []
+    for claims, key in (
+        (OPEN, "Set-20261224-101010/x.pdf"),
+        (OPEN, "Set-20261224-101010/missing.pdf"),
+        (OPEN, "elsewhere/missing.pdf"),
+        (SCOPED, "g/x.pdf"),
+        (SCOPED, "missing/x.pdf"),
+    ):
+        with pytest.raises(PermissionError) as exc:
+            _read(ddb, tracking, claims, key)
+        refused.append(str(exc.value))
+    assert set(refused) == {ds.REFUSAL}
+    # What each may read is still read.
+    _read(ddb, tracking, OPEN, "g/x.pdf")
+    _read(ddb, tracking, SCOPED, "a/x.pdf")
+    author = {**OPEN, "cognito:groups": ["Author"]}
+    _read(ddb, tracking, author, "Set-20261224-101010/x.pdf")
+
+
+@pytest.mark.unit
+def test_an_untracked_key_is_refused_without_test_studio_unless_the_caller_opts_out(
+    tables,
+):
+    _, tracking = tables
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        ds.assert_not_hidden_test_run_document(
+            OPEN, "nowhere/missing.pdf", tracking_table=tracking
+        )
+    # A caller that hands in a key that need not be a document keeps the test-run
+    # rule only.
+    ds.assert_not_hidden_test_run_document(
+        OPEN, "nowhere/missing.pdf", tracking_table=tracking, refuse_untracked=False
+    )
+    # A role with Test Studio is not refused, and nothing is read for it.
+    ds.assert_not_hidden_test_run_document(
+        {"cognito:groups": ["Author"]},
+        "nowhere/missing.pdf",
+        tracking_table=lambda: pytest.fail("read for a caller with Test Studio"),
+    )

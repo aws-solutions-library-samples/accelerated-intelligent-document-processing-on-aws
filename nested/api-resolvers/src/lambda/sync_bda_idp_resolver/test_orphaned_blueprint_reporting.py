@@ -6,8 +6,8 @@ A replace-mode sync rewrites the BDA project's blueprint list *before* deleting 
 blueprints it removed, because BDA refuses to delete a blueprint a project still
 associates. A delete that then fails leaves a blueprint that is already out of the
 project — invisible to every project-scoped read — and still in the account, where it
-counts against the blueprint limit and can still be matched by name prefix. Only the
-account-wide cleanup will find it.
+counts against the blueprint limit. The sync records it on the profile's tracking row,
+and only the orphaned-blueprint cleanup, which reads that record, will find it.
 
 The sync's per-class status list cannot carry that: the orphan belongs to no class, and
 every consumer of that list *counts* it into "classes synced" and "classes failed", so

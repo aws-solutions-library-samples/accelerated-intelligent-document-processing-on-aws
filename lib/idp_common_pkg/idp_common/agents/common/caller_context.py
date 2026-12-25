@@ -184,8 +184,10 @@ def authorize_document(object_key: str, item: Any = document_scope.ABSENT) -> No
 
     The two checks ``getDocument`` applies: the document's profile must be in the
     caller's scope, and a Test Studio run's document is refused to a caller with
-    no Test Studio group. ``item`` is the document's tracking row when the tool has
-    already read it (``None`` for no row), so it is not read twice.
+    no Test Studio group. A key no document is tracked under is refused to both
+    kinds of caller too, so a tool answers it as ``getDocument`` does. ``item`` is
+    the document's tracking row when the tool has already read it (``None`` for no
+    row), so it is not read twice.
     """
     record = _recorded()
     if record.operator:

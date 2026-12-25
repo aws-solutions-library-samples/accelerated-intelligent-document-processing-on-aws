@@ -21639,6 +21639,14 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.canvas.readOnlyAttributes": {
+    "message": "Cliquez sur un attribut pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
+    "sourceHash": "b4c27a480215f53d"
+  },
+  "schemaBuilder.canvas.readOnlyRules": {
+    "message": "Cliquez sur une règle pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
+    "sourceHash": "55ef864604a87b89"
+  },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
     "sourceHash": "476e4ceeaa062e72"

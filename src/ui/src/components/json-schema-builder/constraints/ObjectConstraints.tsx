@@ -1,5 +1,6 @@
 import React from 'react';
 import { Header, FormField, Input, Checkbox } from '@cloudscape-design/components';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -16,6 +17,7 @@ interface ObjectConstraintsProps {
 }
 
 const ObjectConstraints = ({ attribute, onUpdate }: ObjectConstraintsProps): React.JSX.Element | null => {
+  const readOnly = useSchemaBuilderReadOnly();
   if (attribute.type !== 'object' || attribute.$ref) return null;
 
   return (
@@ -24,6 +26,7 @@ const ObjectConstraints = ({ attribute, onUpdate }: ObjectConstraintsProps): Rea
 
       <FormField label="Min Properties" description="Minimum number of properties">
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.minProperties?.toString() || ''}
           onChange={({ detail }) => onUpdate({ minProperties: detail.value ? parseInt(detail.value, 10) : undefined })}
@@ -32,6 +35,7 @@ const ObjectConstraints = ({ attribute, onUpdate }: ObjectConstraintsProps): Rea
 
       <FormField label="Max Properties" description="Maximum number of properties">
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.maxProperties?.toString() || ''}
           onChange={({ detail }) => onUpdate({ maxProperties: detail.value ? parseInt(detail.value, 10) : undefined })}
@@ -39,6 +43,7 @@ const ObjectConstraints = ({ attribute, onUpdate }: ObjectConstraintsProps): Rea
       </FormField>
 
       <Checkbox
+        readOnly={readOnly}
         checked={attribute.additionalProperties === false}
         onChange={({ detail }) => onUpdate({ additionalProperties: detail.checked ? false : undefined })}
       >
