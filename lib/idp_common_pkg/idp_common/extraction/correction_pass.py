@@ -393,6 +393,15 @@ def build_prompt(
     }
 
 
+def correction_targets(
+    merged: dict[str, Any], conflicts: list[dict[str, Any]] | None
+) -> int:
+    """How many values the prompt asks the agent to look at: the empty paths it
+    lists and the conflicts, which is what the expected answer is sized by."""
+    merged = {k: v for k, v in merged.items() if k != _probe_field()}
+    return len(empty_paths(merged)) + len(conflicts or [])
+
+
 def prompt_tokens(prompt: dict[str, Any]) -> int:
     """The prompt's estimated size, at the ~4 characters a token the planner uses."""
     from idp_common.extraction.sharding import estimate_tokens

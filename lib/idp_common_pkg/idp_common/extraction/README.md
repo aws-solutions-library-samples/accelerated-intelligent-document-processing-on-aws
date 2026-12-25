@@ -2341,7 +2341,14 @@ Key behaviors:
   one that would empty a populated value; then validates the corrected result with the shard transport
   model and discards every correction if it fails. The pass never raises: it is
   skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
-  does not fit the model's window, the Lambda deadline is moved
+  does not fit the model's window (`bedrock.sizing.correction_pass_room`, #3161: the
+  prompt's chars/4 estimate at `_TEXT_UNDERCOUNT_FACTOR` (2.2x), the
+  `MAX_PAGE_IMAGES` images at `image_window_tokens`, the expected answer from
+  `correction_targets` (`correction_output_reserve`, never above the output cap; the
+  request still asks for the full cap) and the agent's overhead must fit the window,
+  and by the plain estimate its `context_buffer` share; a model with no limits row
+  takes the fallback limits; a skip logs a warning and the figures go in
+  `metadata.correction_pass.reason`), the Lambda deadline is moved
   `RESERVE_SECONDS` (150 s) earlier for the agent (`lambda_deadline.earlier_deadline`, restored on
   exit) so its deadline guard stops
   it with that left, and a failed or time-limited agent changes nothing. Its usage is
@@ -2360,7 +2367,8 @@ Key behaviors:
   a path, so a correction to it is recorded as rejected ("path not in the
   result"); and the retry stops at the same grounding deadline grounding uses, so
   a retry that runs to it leaves grounding no time and grounding records
-  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py`.
+  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py` and
+  `test_correction_pass_sizing.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
