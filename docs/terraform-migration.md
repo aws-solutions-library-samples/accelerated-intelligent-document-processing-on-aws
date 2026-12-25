@@ -837,7 +837,18 @@ is upstream's, deleted at the old destroy, so `aws lambda get-function --functio
 a module from release 0.7.1 or later waits 25 minutes before deleting its roles, so
 that time has usually passed when it returns.
 A function of another deployment on the same security group keeps an interface
-`in-use`, so the `available` filter leaves it alone.
+`in-use`, so the `available` filter leaves it alone, but an interface of a deployment
+whose functions were deleted shortly before is `available` too. So before deleting one,
+check that the function its description names is one of the old deployment's, which
+are listed in the saved old state:
+
+```bash
+jq -r '.resources[] | select(.type == "aws_lambda_function")
+  | .instances[].attributes.function_name' old-idp.tfstate
+```
+
+This assumes the security group is used only by the two deployments, as the
+procedure's own steps leave it.
 
 Giving the new deployment a security group of its own would make its functions create
 their own interfaces, with their own roles, so that only the old deployment's interfaces
