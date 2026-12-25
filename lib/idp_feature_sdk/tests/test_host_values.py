@@ -902,3 +902,61 @@ def test_an_unreadable_logging_bucket_is_not_read_as_absent(values):
     ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
     with pytest.raises(hv.HostValueSourceError):
         hv.published_logging_bucket(ssm, "h")
+
+
+_KEY = "arn:aws:kms:us-east-1:111122223333:key/example"  # arn-partition-ok: test value
+
+
+def test_the_reporting_bucket_key_is_a_host_value_of_revision_six():
+    assert "ReportingBucketKmsKeyArn" in hv.HOST_VALUE_NAMES
+    assert hv.REPORTING_BUCKET_KMS_KEY_NAME == "ReportingBucketKmsKeyArn"
+    assert int(hv.REPORTING_BUCKET_KMS_KEY_REVISION) == 6
+    assert int(hv.CONTRACT_REVISION) >= int(hv.REPORTING_BUCKET_KMS_KEY_REVISION)
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        # 0.7.0: no ContractRevision, so revision 1; the name is not read.
+        ({}, None, ["ContractRevision"]),
+        # A revision before 6 is not asked for the name, even if it held one.
+        (
+            {"ContractRevision": "5", "ReportingBucketKmsKeyArn": _KEY},
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {"ContractRevision": "6", "ReportingBucketKmsKeyArn": _KEY},
+            _KEY,
+            ["ContractRevision", "ReportingBucketKmsKeyArn"],
+        ),
+        # Revision 6 with no reporting bucket (the parameter is conditional).
+        (
+            {"ContractRevision": "6"},
+            None,
+            ["ContractRevision", "ReportingBucketKmsKeyArn"],
+        ),
+    ],
+)
+def test_the_reporting_bucket_key_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_reporting_bucket_kms_key(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {
+            "ContractRevision": "6",
+            "ReportingBucketKmsKeyArn": _Error("ThrottlingException"),
+        },
+    ],
+)
+def test_an_unreadable_reporting_bucket_key_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_reporting_bucket_kms_key(ssm, "h")

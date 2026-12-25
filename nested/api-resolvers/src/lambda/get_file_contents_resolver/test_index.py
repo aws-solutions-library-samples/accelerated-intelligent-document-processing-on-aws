@@ -465,7 +465,12 @@ class TestRefusalsAreDistinguishableFromFaults:
 
 
 def _resolver_env(logical_id):
-    """The `Environment.Variables` map for one function, parsed from the template.
+    """The `Environment.Variables` map for one function, parsed from the template."""
+    return _resolver_properties(logical_id)["Environment"]["Variables"]
+
+
+def _resolver_properties(logical_id):
+    """The `Properties` of one function, parsed from the template.
 
     The template is SAM/CFN, so it carries short-form intrinsics (`!Ref`, `!Sub`,
     `!If`) that a plain safe_load rejects. Resolving them is not the point here — only
@@ -490,8 +495,7 @@ def _resolver_env(logical_id):
 
     template = Path(__file__).resolve().parents[3] / "template.yaml"
     doc = yaml.load(template.read_text(), Loader=_Loader)  # nosec B506 - custom SafeLoader subclass
-    resource = doc["Resources"][logical_id]
-    return resource["Properties"]["Environment"]["Variables"]
+    return doc["Resources"][logical_id]["Properties"]
 
 
 @pytest.mark.unit
@@ -558,11 +562,15 @@ class TestTheAllowListFailsClosed:
             )
 
     def test_every_name_the_code_reads_is_either_wired_or_knowingly_unwired(self):
-        """`_ALLOWED_BUCKETS_ENV` names eight variables; the template sets six.
+        """`_ALLOWED_BUCKETS_ENV` names more variables than the template sets.
 
         Not a defect — an unset name simply contributes nothing to the allow-list —
         but it is the kind of drift that makes the set above look bigger than the
         protection actually is, so it is pinned rather than left to be discovered.
+
+        The reporting bucket is unwired on purpose: nothing the web UI opens is
+        there and the function's role holds no grant on it, so wiring it made a
+        read there a server fault rather than a refusal.
         """
         import index
 
@@ -570,10 +578,35 @@ class TestTheAllowListFailsClosed:
         wired = {n for n in index._ALLOWED_BUCKETS_ENV if n in env}
         unwired = set(index._ALLOWED_BUCKETS_ENV) - wired
 
-        assert unwired == {"DISCOVERY_BUCKET", "WORKING_BUCKET"}, (
+        assert unwired == {"DISCOVERY_BUCKET", "REPORTING_BUCKET", "WORKING_BUCKET"}, (
             "the set of bucket env vars the template does not wire has changed: "
             f"{sorted(unwired)}. An object in an unwired bucket is unreachable "
             "through this resolver."
+        )
+
+    def test_every_wired_bucket_is_one_the_role_can_read(self):
+        """A bucket on the allow-list that the role cannot read is not a refusal but
+        a server fault on every request: S3 answers AccessDenied, which this
+        resolver reports as a 500. The reporting bucket was in that state (wired,
+        with no read grant), so the allow-list and the grants are compared here.
+        """
+        import index
+
+        properties = _resolver_properties("GetFileContentsResolverFunction")
+        env = properties["Environment"]["Variables"]
+        readable = {
+            policy["S3ReadPolicy"]["BucketName"]
+            for policy in properties["Policies"]
+            if isinstance(policy, dict) and "S3ReadPolicy" in policy
+        }
+        unreadable = {
+            name: env[name]
+            for name in index._ALLOWED_BUCKETS_ENV
+            if name in env and env[name] not in readable
+        }
+        assert unreadable == {}, (
+            f"{sorted(unreadable)} are allow-listed but GetFileContentsResolverFunction "
+            "has no S3ReadPolicy on them, so every read there fails as a server fault"
         )
 
 

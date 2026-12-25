@@ -285,6 +285,17 @@ Parameters:
       write Athena query results (e.g. idp-monitor) can grant themselves scoped
       s3 access. Leave blank to skip the export.
 
+  ReportingBucketKmsKeyArn:
+    Type: String
+    Default: ''
+    Description: >-
+      The main stack's ReportingBucketKmsKeyArn: the KMS key of an existing
+      reporting bucket encrypted with a key of its own, or blank. The stack
+      publishes the key that encrypts the reporting bucket's objects as the host
+      value ReportingBucketKmsKeyArn: this key when it is set, otherwise
+      CustomerManagedEncryptionKeyArn, which encrypts the bucket the main stack
+      creates.
+
   ConfigurationBucketName:
     Type: String
     Default: ''
@@ -471,6 +482,7 @@ Conditions:
   HasConfigurationTable: !Not [!Equals [!Ref ConfigurationTableName, '']]
   HasConfigurationBucket: !Not [!Equals [!Ref ConfigurationBucketName, '']]
   HasReportingBucket: !Not [!Equals [!Ref ReportingBucketName, '']]
+  HasReportingBucketOwnKmsKey: !Not [!Equals [!Ref ReportingBucketKmsKeyArn, '']]
   HasOutputBucket: !Not [!Equals [!Ref OutputBucketName, '']]
   HasWorkingBucket: !Not [!Equals [!Ref WorkingBucketName, '']]
   HasInputBucket: !Not [!Equals [!Ref InputBucketName, '']]
@@ -478,6 +490,13 @@ Conditions:
   HasTestSetBucket: !Not [!Equals [!Ref TestSetBucketName, '']]
   HasDiscoveryBucket: !Not [!Equals [!Ref DiscoveryBucketName, '']]
   HasCustomerManagedEncryptionKey: !Not [!Equals [!Ref CustomerManagedEncryptionKeyArn, '']]
+  # The host value ReportingBucketKmsKeyArn has a value: a reporting bucket, and
+  # either its own key or the host's key, which encrypts the bucket it creates.
+  HasReportingBucketKmsKey: !And
+    - !Condition HasReportingBucket
+    - !Or
+      - !Condition HasReportingBucketOwnKmsKey
+      - !Condition HasCustomerManagedEncryptionKey
   HasSellerBuckets: !Not [!Equals [!Join ['', !Ref SellerBucketObjectArns], '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   HasLoggingBucket: !Not [!Equals [!Ref LoggingBucketName, '']]
@@ -2487,8 +2506,9 @@ Resources:
   # absence as revision 1 (the 0.7.0 set) and resolves the host through
   # CloudFormation. Revision 3 adds the client values the API resolver stack
   # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
-  # value LoggingBucketName (below), and revision 5 the simulator control
-  # endpoint below. Revisions add names within
+  # value LoggingBucketName (below), revision 5 the simulator control
+  # endpoint below, and revision 6 the host value ReportingBucketKmsKeyArn
+  # (below). Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2497,7 +2517,7 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ContractRevision'
       Type: String
       Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
-      Value: '5'
+      Value: '6'
 
   # The marketplace simulator's IAM-authorized control endpoint
   # (idp_feature_sdk.host_values.SIMULATOR_CONTROL_ENDPOINT_NAME), which
@@ -2667,6 +2687,20 @@ Resources:
       Type: String
       Description: Host value ReportingBucketArn for extensions (same value as the export).
       Value: !Sub 'arn:${AWS::Partition}:s3:::${ReportingBucketName}'
+
+  # A host value (with its export below) from contract revision 6: the KMS key
+  # that encrypts the reporting bucket's objects, which an extension that reads
+  # them or writes Athena query results there needs kms:Decrypt and
+  # kms:GenerateDataKey on. An extension that reads it needs a host of revision 6
+  # or later.
+  HostValueReportingBucketKmsKeyArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasReportingBucketKmsKey
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ReportingBucketKmsKeyArn'
+      Type: String
+      Description: Host value ReportingBucketKmsKeyArn for extensions (same value as the export).
+      Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
 
   HostValueReportingBucketNameParameter:
     Type: AWS::SSM::Parameter
@@ -3117,4 +3151,15 @@ Outputs:
     Value: !Sub 'arn:${AWS::Partition}:s3:::${ReportingBucketName}'
     Export:
       Name: !Sub '${MainStackName}-ReportingBucketArn'
+
+  ReportingBucketKmsKeyArn:
+    Condition: HasReportingBucketKmsKey
+    Description: >-
+      The KMS key that encrypts the main stack's Reporting bucket objects: its
+      ReportingBucketKmsKeyArn when set, otherwise the main stack's own key.
+      Feature stacks that read reporting data or write Athena query results
+      there grant themselves kms:Decrypt and kms:GenerateDataKey on it.
+    Value: !If [HasReportingBucketOwnKmsKey, !Ref ReportingBucketKmsKeyArn, !Ref CustomerManagedEncryptionKeyArn]
+    Export:
+      Name: !Sub '${MainStackName}-ReportingBucketKmsKeyArn'
 

@@ -80,6 +80,9 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "OutputBucketName",
     "PoliciesTableName",
     "ReportingBucketArn",
+    # Revision 6: the KMS key that encrypts the reporting bucket's objects, for an
+    # extension that reads them or writes Athena query results there.
+    "ReportingBucketKmsKeyArn",
     "ReportingBucketName",
     "TestSetBucketName",
     "TrackingTableArn",
@@ -113,13 +116,23 @@ DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
 #: its own). Absent means revision 1, the set 0.7.0 publishes.
 CONTRACT_REVISION_NAME = "ContractRevision"
 #: The revision a host of this release publishes. Revision 4 adds the host value
-#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), and revision 5
-#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
-CONTRACT_REVISION = "5"
+#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), revision 5
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host value
+#: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`).
+CONTRACT_REVISION = "6"
 #: The revision that added the host value ``LoggingBucketName``.
 LOGGING_BUCKET_REVISION = "4"
 #: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
 LOGGING_BUCKET_NAME = "LoggingBucketName"
+#: The revision that added the host value ``ReportingBucketKmsKeyArn``.
+REPORTING_BUCKET_KMS_KEY_REVISION = "6"
+#: ``/idp/<host>/ReportingBucketKmsKeyArn``: the KMS key that encrypts the
+#: reporting bucket's objects. The host's ``ReportingBucketKmsKeyArn`` parameter
+#: when it is set (an existing bucket with a key of its own), otherwise the host's
+#: own key, ``CustomerManagedEncryptionKeyArn``, which encrypts the bucket the
+#: host creates. Published, like ``ReportingBucketName``, when the host has a
+#: reporting bucket.
+REPORTING_BUCKET_KMS_KEY_NAME = "ReportingBucketKmsKeyArn"
 #: The client values, published from revision 2: what ``idp-cli`` and the SDK
 #: read, with the host values ``InputBucketName``, ``OutputBucketName``,
 #: ``ConfigurationBucketName``, ``TestSetBucketName``,
@@ -785,6 +798,18 @@ def published_logging_bucket(ssm: Any, host: str) -> Optional[str]:
     if published_contract_revision(ssm, host) < int(LOGGING_BUCKET_REVISION):
         return None
     return _read_optional(ssm, parameter_name(host, LOGGING_BUCKET_NAME))
+
+
+def published_reporting_bucket_kms_key(ssm: Any, host: str) -> Optional[str]:
+    """The KMS key that encrypts the host's reporting bucket (the host value
+    ``ReportingBucketKmsKeyArn``), or None when the host does not publish it: a host
+    of a contract revision earlier than :data:`REPORTING_BUCKET_KMS_KEY_REVISION`,
+    or one with no reporting bucket. Read only from a host whose
+    ``ContractRevision`` is that revision or later, as the compatibility rule says.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(REPORTING_BUCKET_KMS_KEY_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, REPORTING_BUCKET_KMS_KEY_NAME))
 
 
 def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:

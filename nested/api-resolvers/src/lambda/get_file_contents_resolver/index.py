@@ -832,12 +832,12 @@ def handler(event, context):
         #
         # ⚠️ S3 answers a missing key with 403 AccessDenied rather than 404 when the
         # reader lacks s3:ListBucket on the bucket, so an absent object can land here
-        # and be reported as a fault. That is not hypothetical in this deployment:
-        # REPORTING_BUCKET is in the allow-list above but the function's Policies
-        # block grants it no S3ReadPolicy, and s3:GetObjectVersion is granted only on
-        # the output bucket — so every read there fails this way whether or not the
-        # object exists. The log line below is what distinguishes it; the message to
-        # the caller deliberately cannot, because guessing would be worse.
+        # and be reported as a fault. Every bucket the template allow-lists has an
+        # S3ReadPolicy (which includes s3:ListBucket), and `test_index.py` holds the
+        # two together, so this is a missing grant or a key or bucket policy rather
+        # than an absent object on a bucket the role cannot list. The log line below
+        # is what distinguishes it; the message to the caller deliberately cannot,
+        # because guessing would be worse.
         #
         # The raw S3 message is NOT returned. It distinguished NoSuchBucket from
         # AccessDenied from Forbidden, which made this a working existence oracle

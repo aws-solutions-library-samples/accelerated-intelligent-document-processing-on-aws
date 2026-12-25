@@ -19,8 +19,10 @@ holding S3 access to the bucket fails until it is given the key or added to a li
 below. Conditional policy entries are read in both arms, and a standalone
 ``AWS::IAM::Policy`` or ``AWS::IAM::ManagedPolicy`` resource that grants S3 access to
 the bucket is reported as well. The other nested stacks are not passed the key; a principal in one of them
-that read the bucket directly would need the parameter wired to that stack first, and
-is not seen by this test.
+that read the bucket directly would need the parameter wired to that stack first. The
+pattern stack, whose functions hand their reporting rows to the reporting writer
+rather than writing them, is held to having no such principal at all
+(``test_the_pattern_stack_holds_no_grant_on_the_reporting_bucket``).
 """
 
 from __future__ import annotations
@@ -35,6 +37,10 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "template.yaml"
 API_RESOLVERS = REPO_ROOT / "nested" / "api-resolvers" / "template.yaml"
+PATTERN = REPO_ROOT / "patterns" / "unified" / "template.yaml"
+FEATURE_PLATFORM = (
+    REPO_ROOT / "feature-platform" / "main-stack-extensions" / "template.yaml"
+)
 
 KEY_PARAMETER = "ReportingBucketKmsKeyArn"
 KEY_CONDITION = "HasReportingBucketKmsKey"
@@ -269,3 +275,74 @@ def test_the_api_resolver_stack_receives_the_key():
     }
     passed = _resource(TEMPLATE, "APIRESOLVERSTACK")["Properties"]["Parameters"]
     assert passed[KEY_PARAMETER] == {"Fn::Ref": KEY_PARAMETER}
+
+
+def test_the_pattern_stack_holds_no_grant_on_the_reporting_bucket():
+    """The pattern stack receives the reporting bucket's name but not its key.
+
+    Its functions that produce reporting rows (evaluation, rule validation) pass the
+    bucket's name to the reporting writer (``SaveReportingFunctionName``), which
+    writes there under its own role and its own grant on the key. A grant on the
+    bucket here is one nothing uses, and on a bucket with a key of its own it would
+    not work either. ``RuleValidationPolicyClassificationFunction`` held
+    ``S3CrudPolicy`` on it.
+    """
+    found = sorted(
+        name
+        for name, resource in _doc(PATTERN)["Resources"].items()
+        if resource.get("Type") in PRINCIPAL_TYPES
+        and _touches_the_reporting_bucket(resource)
+    )
+    assert found == [], (
+        f"{found} hold S3 access to the reporting bucket in the pattern stack, "
+        "which is not passed ReportingBucketKmsKeyArn: write through the "
+        "reporting writer instead"
+    )
+
+
+def test_the_feature_platform_publishes_the_key_to_extensions():
+    """An extension that reads reporting data has the bucket's name and ARN as host
+    values, and from contract revision 6 the key that encrypts its objects: the
+    host's ``ReportingBucketKmsKeyArn`` when set, otherwise the host's own key,
+    which encrypts the bucket the host creates. Without it an extension had no way
+    to grant itself the key of a bucket encrypted with one of its own.
+    """
+    passed = _resource(TEMPLATE, "FeaturePlatformStack")["Properties"]["Parameters"]
+    assert passed[KEY_PARAMETER] == {"Fn::Ref": KEY_PARAMETER}
+
+    platform = _doc(FEATURE_PLATFORM)
+    assert platform["Parameters"][KEY_PARAMETER].get("Default") == ""
+    conditions = platform["Conditions"]
+    assert conditions["HasReportingBucketOwnKmsKey"] == {
+        "Fn::Not": [{"Fn::Equals": [{"Fn::Ref": KEY_PARAMETER}, ""]}]
+    }
+    assert conditions["HasReportingBucketKmsKey"] == {
+        "Fn::And": [
+            {"Fn::Condition": "HasReportingBucket"},
+            {
+                "Fn::Or": [
+                    {"Fn::Condition": "HasReportingBucketOwnKmsKey"},
+                    {"Fn::Condition": "HasCustomerManagedEncryptionKey"},
+                ]
+            },
+        ]
+    }
+    expected = {
+        "Fn::If": [
+            "HasReportingBucketOwnKmsKey",
+            {"Fn::Ref": KEY_PARAMETER},
+            {"Fn::Ref": "CustomerManagedEncryptionKeyArn"},
+        ]
+    }
+    parameter = platform["Resources"]["HostValueReportingBucketKmsKeyArnParameter"]
+    assert parameter["Condition"] == "HasReportingBucketKmsKey"
+    assert parameter["Properties"]["Name"] == {
+        "Fn::Sub": "/idp/${MainStackName}/ReportingBucketKmsKeyArn"
+    }
+    assert parameter["Properties"]["Value"] == expected
+    output = platform["Outputs"][KEY_PARAMETER]
+    assert output["Condition"] == "HasReportingBucketKmsKey"
+    assert output["Value"] == expected
+    assert output["Export"]["Name"] == {
+        "Fn::Sub": "${MainStackName}-ReportingBucketKmsKeyArn"
+    }

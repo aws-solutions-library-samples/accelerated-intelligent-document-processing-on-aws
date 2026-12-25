@@ -4579,8 +4579,6 @@ Resources:
           - UseCanadaKnowledgeBaseModel
           - "ca.amazon.nova-lite-v1:0"
           - !Ref KnowledgeBaseModelId
-        ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
-        ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
         # TestResultsResolverFunction queries the reporting bucket through Athena.
         ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
@@ -4816,6 +4814,10 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
+        # The existing bucket's own key, or blank: the nested stack publishes the
+        # key that encrypts the bucket's objects as the host value
+        # ReportingBucketKmsKeyArn (this key, or CustomerManagedEncryptionKeyArn).
+        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.
