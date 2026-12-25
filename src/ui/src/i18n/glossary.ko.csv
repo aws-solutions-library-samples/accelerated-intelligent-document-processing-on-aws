@@ -79,6 +79,7 @@ downstream processing,다운스트림 처리,Noun phrase.
 e-mail,이메일,Noun.
 e-mail address,이메일 주소,Noun phrase.
 earlier reviews,이전 검토,"Noun phrase, plural."
+Eligible Annotators,대상 주석 작성자,"Noun phrase; the review queue setting that lists who may work a queue."
 end date,종료 날짜,Noun phrase.
 endpoint,엔드포인트,Noun; AWS console usage.
 error analyzer,Error Analyzer,"Agent name as the backend sends it, so it stays English like Code Intelligence and Analytics; the agent behind a document's Troubleshoot button (문제 해결)."
@@ -131,6 +132,7 @@ page,페이지,Noun.
 page class,페이지 클래스,Noun phrase.
 page grouping,페이지 그룹화,Noun phrase.
 page size,페이지 크기,Noun phrase.
+pattern,패턴,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info."
 PDF viewer,PDF 뷰어,Noun phrase (component).
 pending reviews,대기 중인 검토,Noun phrase.
 placeholder,자리 표시자,"Noun; a {NAME} token in a prompt template, filled in at run time. Also an input's placeholder text."
@@ -218,5 +220,6 @@ user guide,사용 설명서,Noun phrase; AWS docs usage.
 user management,사용자 관리,Noun phrase.
 user name,사용자 이름,Noun phrase; matches the sign-in form's Username.
 version history,버전 기록,Noun phrase.
+viewer,뷰어,"Role name."
 web UI,웹 UI,Noun phrase.
 workflow,워크플로,Noun; AWS Korean console spelling (no 우).

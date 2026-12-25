@@ -826,6 +826,7 @@
         "idp_sdk/_core/images/terraform_tools.py": 91.46,
         "idp_sdk/_core/images/tools.py": 91.4,
         "idp_sdk/_core/kb_ingestion.py": 95.21,
+        "idp_sdk/_core/lambda_enis.py": 98.13,
         "idp_sdk/_core/load_test.py": 100.0,
         "idp_sdk/_core/manifest_parser.py": 98.88,
         "idp_sdk/_core/naming.py": 100.0,

@@ -132,6 +132,9 @@ class FakeDeployer:
         self.calls["cleanup_retained_resources"] = identifier
         return self.cleanup_result
 
+    def release_lambda_enis(self, stack_name, result):
+        self.calls["release_lambda_enis"] = stack_name
+
     # -- reads -------------------------------------------------------------
     def _stack_exists(self, name):
         self.calls["_stack_exists"] = name
@@ -601,6 +604,7 @@ class TestDelete:
             "stack_name": STACK_NAME,
             "empty_buckets": True,
             "wait": False,
+            "defer_eni_release": True,
         }
 
     def test_an_initiated_delete_counts_as_a_successful_initiation(
