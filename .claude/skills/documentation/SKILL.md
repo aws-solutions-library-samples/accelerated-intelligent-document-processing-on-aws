@@ -89,8 +89,10 @@ relabel instead, because deep links and the Marketplace landing slug are public.
 the page a one-line `description:` in its frontmatter, then run `make docs-index` to
 regenerate `docs/README.md` from the sidebar. `scripts/tests/test_docs_index.py` fails
 when a published page is in no group or in two, when a slug names no page, or when
-`docs/README.md` is stale. `sync-sidebar.mjs` still parks an unplaced page in
-"New & Uncategorized" at build time, but that test fails until it is placed.
+`docs/README.md` is stale. `make docs-build` runs `sync-sidebar.mjs`, which parks an
+unplaced top-level page in "New & Uncategorized" so the build shows it; the test
+reports a page parked there as unplaced, so it keeps failing until the page is moved
+into a real group.
 
 ## CHANGELOG.md
 Update for ALL user-facing changes. Format:

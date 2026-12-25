@@ -292,7 +292,7 @@ def test_the_page_is_reachable() -> None:
     """An unlinked runbook is one nobody finds under pressure."""
     assert '{ label: "Release Runbook", slug: "release-runbook" }' in SIDEBAR.read_text(
         encoding="utf-8"
-    ), "add docs/release-runbook.md to the Monitoring & Operations sidebar group"
+    ), "add docs/release-runbook.md to the Contributing sidebar group"
     assert "(./release-runbook.md)" in DOCS_INDEX.read_text(encoding="utf-8"), (
         "add docs/release-runbook.md to the docs/README.md index"
     )

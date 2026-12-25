@@ -381,7 +381,7 @@ def test_the_page_is_reachable() -> None:
     """An unlinked page is one nobody finds, which is the same as not writing it."""
     assert '{ label: "Testing", slug: "testing" }' in SIDEBAR.read_text(
         encoding="utf-8"
-    ), "add docs/testing.md to the Evaluation & Testing sidebar group"
+    ), "add docs/testing.md to the Contributing sidebar group"
     assert "(./testing.md)" in DOCS_INDEX.read_text(encoding="utf-8"), (
         "add docs/testing.md to the docs/README.md index"
     )

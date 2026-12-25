@@ -407,7 +407,7 @@ class TestDiscoverability:
     def test_the_page_is_in_the_docs_site_sidebar(self):
         assert '{ label: "Threat Model", slug: "threat-model" }' in SIDEBAR.read_text(
             encoding="utf-8"
-        ), "add docs/threat-model.md to the Planning & Security sidebar group"
+        ), "add docs/threat-model.md to the Guides > Secure sidebar group"
 
     def test_the_page_is_in_the_docs_index(self):
         assert "(./threat-model.md)" in DOCS_INDEX.read_text(encoding="utf-8"), (

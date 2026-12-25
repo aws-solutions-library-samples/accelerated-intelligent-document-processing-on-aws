@@ -173,3 +173,20 @@ def test_render_nests_subgroups_and_keeps_order(tmp_path):
 def test_frontmatter_value_tolerates_a_leading_blank_line():
     assert gen.frontmatter_value('\n---\ntitle: "T"\n---\n', "title") == "T"
     assert gen.frontmatter_value("no frontmatter", "title") is None
+
+
+def test_page_parked_by_sync_sidebar_is_not_a_placement():
+    sidebar = [
+        {"label": "G", "items": [{"label": "A", "slug": "a"}]},
+        {"label": gen.UNCATEGORIZED_LABEL, "items": [{"label": "New", "slug": "new"}]},
+    ]
+    findings = gen.coverage_findings(sidebar, _pages("a", "new"))
+    assert findings == [
+        "parked in 'New & Uncategorized' by sync-sidebar.mjs, not placed: new",
+        "published but in no sidebar group: docs/new.md",
+    ]
+
+
+def test_block_comment_holding_a_bracket_does_not_end_the_sidebar():
+    config = 'sidebar: [ /* ] */ { label: "G", items: [{ label: "A", slug: "a" }] } ],'
+    assert list(gen.iter_slugs(gen.load_sidebar(config))) == ["a"]

@@ -46,6 +46,9 @@ SITE_URL = (
 )
 LANDING_SLUG = "index"
 
+#: The group ``docs-site/sync-sidebar.mjs`` adds at build time for unplaced pages.
+UNCATEGORIZED_LABEL = "New & Uncategorized"
+
 #: Directories under ``docs/`` whose pages ``docs-site/setup.sh`` publishes. Top-level
 #: ``docs/*.md`` pages are published too, except ``docs/README.md`` itself.
 PUBLISHED_SUBDIRS = (
@@ -128,6 +131,12 @@ def _sidebar_literal(config_text: str) -> str:
         if config_text.startswith("//", i):
             newline = config_text.find("\n", i)
             i = len(config_text) if newline == -1 else newline
+            continue
+        if config_text.startswith("/*", i):
+            close = config_text.find("*/", i + 2)
+            if close == -1:
+                raise SidebarParseError(f"unterminated comment at offset {i}")
+            i = close + 2
             continue
         if char == "[":
             depth += 1
@@ -261,8 +270,19 @@ def iter_autogenerate_dirs(items: list[dict]):
 
 
 def coverage_findings(sidebar: list[dict], pages: dict[str, Page]) -> list[str]:
-    """Return one line per page in no group or in two, and per dead slug."""
+    """Return one line per page in no group or in two, and per dead slug.
+
+    The group ``docs-site/sync-sidebar.mjs`` writes for pages nobody has placed does
+    not count as a placement: its pages are reported, so running ``make docs-build``
+    cannot turn an unplaced page into a placed one.
+    """
     findings: list[str] = []
+    parked = [g for g in sidebar if g.get("label") == UNCATEGORIZED_LABEL]
+    for slug in iter_slugs(parked):
+        findings.append(
+            f"parked in {UNCATEGORIZED_LABEL!r} by sync-sidebar.mjs, not placed: {slug}"
+        )
+    sidebar = [g for g in sidebar if g.get("label") != UNCATEGORIZED_LABEL]
     slugs = list(iter_slugs(sidebar))
     autodirs = list(iter_autogenerate_dirs(sidebar))
     seen: dict[str, int] = {}
