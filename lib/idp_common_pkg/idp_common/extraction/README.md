@@ -3432,8 +3432,8 @@ signals make both loud without changing what is extracted:
   estimates are written into the call's metering entry: output at
   `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
   replies), input as the preflight's text tokens only, a lower bound, because the
-  preflight's image figure uses Claude's image math and overstated a 7,750-token Nova
-  request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  preflight's image figure for a model other than Claude is the legacy
+  (width x height)/750 per image, which overstated a 7,750-token Nova request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
   characters) for each of four further runs at temperature 0 without the stop; the
   seventh re-emitted its list

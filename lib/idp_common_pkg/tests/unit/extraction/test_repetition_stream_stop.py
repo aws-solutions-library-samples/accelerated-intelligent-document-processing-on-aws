@@ -270,6 +270,25 @@ class TestStreamAssembly:
         assert response["stopReason"] == "max_tokens"
         assert response["usage"]["outputTokens"] == 64000
 
+    def test_a_watch_that_raises_does_not_fail_the_reply(self):
+        class Broken:
+            fired = None
+
+            calls = 0
+
+            def feed(self, text):
+                self.calls += 1
+                raise RuntimeError("scanner bug")
+
+        broken = Broken()
+        response = assemble_converse_stream(
+            _events(_answer(UNIQUE_BEFORE_LOOP)), watch=broken
+        )
+        # Consulted once, then no more.
+        assert broken.calls == 1
+        assert response["stopReason"] == "max_tokens"
+        assert response["usage"]["outputTokens"] == 64000
+
     def test_tool_input_deltas_are_watched_too(self):
         text = json.dumps({"LineItems": UNIQUE_BEFORE_LOOP + LOOP_BLOCK * 10})
 
@@ -424,6 +443,8 @@ class TestExtraction:
         assert len(truncated) == 1, codes
         assert "repetition loop" in truncated[0].message
         assert "larger output budget would not help" in truncated[0].message
+        assert "Advanced (agentic) extraction" in truncated[0].message
+        assert "re-run" not in truncated[0].message
         found = [i for i in issues if i.code == svc.REPEATED_ROWS_CODE]
         assert len(found) == 1, codes
         assert "extraction stopped the response" in found[0].message

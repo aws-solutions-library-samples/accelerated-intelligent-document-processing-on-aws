@@ -4870,13 +4870,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 rec = (
                     " Extraction stopped the response because it had fallen into "
                     "a repetition loop (see extraction_repeated_rows_removed), so "
-                    "a larger output budget would not help; re-run the section, "
-                    "or use Advanced (agentic) extraction, which shards it across "
-                    "requests."
+                    "a larger output budget would not help. If the document's list "
+                    "really does repeat, use Advanced (agentic) extraction, which "
+                    "shards the section across requests and is not stopped this "
+                    "way."
                     if can_use_agentic
                     else " Extraction stopped the response because it had fallen "
                     "into a repetition loop (see extraction_repeated_rows_removed), "
-                    "so a larger output budget would not help; re-run the section."
+                    "so a larger output budget would not help. If the document's "
+                    "list really does repeat, split the document so that no one "
+                    "section holds four copies of the repeated rows."
                 )
             elif is_agentic:
                 rec = (
@@ -8418,9 +8421,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         - output: the characters received over
           :data:`STOPPED_OUTPUT_CHARS_PER_TOKEN`;
         - input: the text tokens of this call's preflight estimate, a lower
-          bound. Its image figure is left out because it uses Claude's image
-          math, which overstated a Nova 2 Lite request of 7,750 input tokens as
-          116,678.
+          bound. Its image figure is left out: for a model other than Claude it
+          is the legacy (width x height)/750 per image, which overstated a Nova 2
+          Lite request of 7,750 input tokens as 116,678.
         """
         from idp_common.bedrock.converse_stream import STOPPED_BY_WATCH
 

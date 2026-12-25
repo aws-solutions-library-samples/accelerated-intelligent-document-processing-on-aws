@@ -194,6 +194,19 @@ def close_stream(events: Any) -> None:
             logger.debug("Closing the Bedrock event stream failed: %s", e)
 
 
+def _watch_says_stop(watch: Any, piece: str) -> Optional[bool]:
+    """``watch.feed(piece)``, or None when the watch raised: a fault in a watch
+    must not fail a reply that would assemble fine, so the caller stops
+    consulting it and reads the reply to its end."""
+    try:
+        return bool(watch.feed(piece))
+    except Exception:  # noqa: BLE001 - a watch is advisory, the reply is not
+        logger.warning(
+            "Stream watch failed; reading the reply to its end", exc_info=True
+        )
+        return None
+
+
 #: The ``stopReason`` of a reply the caller's watch stopped (see
 #: :func:`assemble_converse_stream`). Not a value Bedrock sends.
 STOPPED_BY_WATCH = "stopped_by_watch"
@@ -239,7 +252,10 @@ def assemble_converse_stream(
                 piece = body.get("text")
                 if piece is None and "toolUse" in body:
                     piece = body["toolUse"].get("input")
-                if piece and watch.feed(piece):
+                verdict = _watch_says_stop(watch, piece) if piece else False
+                if verdict is None:
+                    watch = None
+                elif verdict:
                     response["stopReason"] = STOPPED_BY_WATCH
                     response["stoppedByWatch"] = getattr(watch, "fired", None)
                     break

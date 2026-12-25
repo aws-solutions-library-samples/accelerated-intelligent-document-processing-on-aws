@@ -3347,7 +3347,8 @@ documents (4,237 rows, the longest list 1,490 rows) would have been stopped. A w
 stop costs more than a wrong trim, because every row and field the model had not yet
 written is lost, which is why the stop asks for more evidence; a document whose list
 really repeats the same block of three or more distinct rows four times over at least
-40 rows would be cut there. The section's warning then says extraction stopped the
+40 rows would be cut there; Advanced (agentic) extraction is not stopped this way, so
+it is the remedy for such a document. The section's warning then says extraction stopped the
 response and that anything the model had not yet written is absent, and its
 `details.stopped_on_repetition` records the evidence. The section also carries
 `extraction_output_truncated`, because its result is a prefix, and that warning names
