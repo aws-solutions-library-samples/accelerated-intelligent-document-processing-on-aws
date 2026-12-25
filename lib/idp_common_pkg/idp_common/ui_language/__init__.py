@@ -21,11 +21,14 @@ the instruction is empty, so an English turn's prompt is unchanged.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
 LABELS_FILE = Path(__file__).with_name("labels.json")
+
+_LINE_BREAKS = re.compile(r"[\r\n\v\f\x85\u2028\u2029]+")
 
 
 @lru_cache(maxsize=1)
@@ -54,7 +57,10 @@ def resolve_ui_locale(value: Any) -> Optional[str]:
 
 
 def _quote(text: str) -> str:
-    return '"' + text.replace('"', "'") + '"'
+    """``text`` on one line, in double quotes: each line break becomes a space, so a
+    label cannot start a line of its own in the prompt. Other spacing, such as the
+    no-break space French puts before a colon, is kept as the UI shows it."""
+    return '"' + _LINE_BREAKS.sub(" ", text.replace('"', "'")) + '"'
 
 
 def language_instruction(locale: Any, *, ui_labels: bool = True) -> str:
