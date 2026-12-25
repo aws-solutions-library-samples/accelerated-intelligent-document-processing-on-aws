@@ -694,7 +694,9 @@ def placed_classes(
     root and a package directory under it can share a name (`lib/idp_sdk/idp_sdk`), so
     a guess of "the source is the tree root" keyed every `idp_sdk` file without its
     package prefix, matching nothing in the baseline. A file no candidate holds is
-    reported, never keyed by a guess.
+    keyed under the source's only candidate when it has exactly one, since there is
+    nothing to choose between (a file deleted here since that run is then reported by
+    the comparison like any other), and is refused otherwise, never keyed by a guess.
     """
     tree = ET.parse(report)
     roots = [Path(s.text) for s in tree.iter("source") if s.text]
@@ -725,12 +727,15 @@ def placed_classes(
     if unplaced:
         raise ReportRootError(
             f"{report}: {len(unplaced)} file(s) of this report cannot be placed under "
-            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}); no directory its "
-            f"<source> root(s) {', '.join(str(r) for r in roots)} can map to here "
-            f"holds a file of that name. It was measured in another checkout whose "
-            f"layout or files this one does not share, so it cannot be compared. "
-            f"Re-run the suite in this checkout, or rewrite the <source> element(s) to "
-            f"this checkout's path."
+            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}), so the whole report is "
+            f"refused, including the {len(out) - len(unplaced)} file(s) that did place. "
+            f"Its <source> root(s) {', '.join(str(r) for r in roots)} come from another "
+            f"checkout, and either none of them maps to a directory here, or the file "
+            f"exists under none of the directories they could map to and more than one "
+            f"is possible, so placing it would be a guess. The usual cause is a report "
+            f"measured at a different commit from this checkout's. Re-run the suite in "
+            f"this checkout, or compare the report from a checkout of the commit it was "
+            f"measured at."
         )
     return out
 
@@ -743,7 +748,10 @@ def _place(
     A source in this checkout places a file whether or not it exists, as it always has:
     the report was measured here, so its paths are this checkout's. A file that exists
     under one of them is preferred, so a report holding both kinds of source places
-    each file by the source that holds it.
+    each file by the source that holds it. A foreign source with exactly one candidate
+    places a file there whether or not it exists, because the mapping is not ambiguous;
+    that falls after the sources here, so in a report holding both kinds a file found
+    nowhere is keyed under a source here before a foreign one.
     """
     for directory in here:
         candidate = (directory / filename).resolve()
@@ -758,6 +766,11 @@ def _place(
         candidate = (directory / filename).resolve()
         if base in candidate.parents:
             return str(candidate.relative_to(base))
+    for candidates in foreign:
+        if len(candidates) == 1:
+            candidate = (candidates[0] / filename).resolve()
+            if base in candidate.parents:
+                return str(candidate.relative_to(base))
     return None
 
 

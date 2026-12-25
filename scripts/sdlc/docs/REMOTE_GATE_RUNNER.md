@@ -49,9 +49,12 @@ summaries, and `phases.tsv` with the time each setup phase took) are downloaded 
 A coverage report downloaded there names the build's checkout in its `<source>`
 element, and the coverage ratchet (`scripts/check_coverage_debt.py`) and
 `scripts/coverage_table.py` re-root it onto this worktree, so it can be copied to
-the tree's own `test-reports/` and compared without editing it. Each file is placed
-only where it exists in this worktree, and a file it holds that the worktree does
-not is refused by name rather than dropped from the comparison.
+the tree's own `test-reports/` and compared without editing it. Where the build's
+path could stand for more than one directory here, as it can for a tree whose root and
+package share a name (`lib/idp_sdk/idp_sdk`), each file is placed where it exists in
+this worktree. A file that exists under none of them makes the ratchet refuse that
+tree's whole report, naming the file, instead of guessing; the usual cause is a report
+measured at a different commit, so compare it from a worktree at that commit.
 
 The client's exit status is the remote command's exit status, read from the
 `exit_code` file the build writes after the command returns. Only that file is a

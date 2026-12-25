@@ -233,8 +233,24 @@ class TestAReportFromAnotherCheckout:
         _touch(root, "same/mod.py")
         tree = ccd.Tree("same", str(root), "same")
         report = _foreign_report(tmp_path, tree, ["same/mod.py", "same/gone.py"])
-        with pytest.raises(ccd.ReportRootError, match=r"gone\.py"):
+        with pytest.raises(ccd.ReportRootError, match=r"gone\.py") as raised:
             ccd.read_report(report, root)
+        # The refusal says what it costs: the file that did place is refused with it.
+        assert "whole report is refused, including the 1 file(s)" in str(raised.value)
+
+    def test_an_unambiguous_mapping_keys_a_file_this_checkout_lacks(self, tmp_path):
+        """Where the foreign source can stand for exactly one directory here, there is
+        nothing to guess, so a file deleted here since that run keeps its key and the
+        rest of the report is compared, as before this placement rule existed. Only
+        the ambiguous mapping (the shared-name shape) refuses."""
+        root = tmp_path / "pkgroot"
+        _touch(root, "pkg/mod.py")
+        tree = ccd.Tree("pkgroot", str(root), "pkg")
+        report = _foreign_report(tmp_path, tree, ["pkg/mod.py", "pkg/gone.py"])
+        assert ccd.read_report(report, root) == {
+            "pkg/mod.py": 50.0,
+            "pkg/gone.py": 50.0,
+        }
 
 
 @pytest.mark.unit
