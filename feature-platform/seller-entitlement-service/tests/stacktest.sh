@@ -130,7 +130,8 @@ teardown() {
     rm -f "$APIGW_STATE"
   else
     warn "the API Gateway account setting was not fully restored (see above);
-  the record is kept at $APIGW_STATE"
+  the record is kept at $APIGW_STATE. Once the cause is fixed, finish with:
+  $RESTORE_CMD"
     status=1
   fi
   info "tearing down $STACK_NAME (including retained key + table)"

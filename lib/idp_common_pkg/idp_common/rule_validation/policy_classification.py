@@ -88,8 +88,9 @@ class PolicyClassificationService:
                     logger.warning(
                         "Policy class '%s' sets its page-content pattern under "
                         "the deprecated '%s' key; it is being honored, but "
-                        "rename it to '%s' - the Policy Schema UI reads only the "
-                        "current key and will not display it.",
+                        "rename it to '%s': open the policy class in "
+                        "Configuration -> Policy Schema and save the profile, "
+                        "which stores it under the current key.",
                         policy_type,
                         LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
                         X_AWS_IDP_PAGE_CONTENT_REGEX,

@@ -323,6 +323,11 @@ class TestPolicyClassRegexCoverage:
     weight: its rules never evaluate, silently, with the job still reporting
     success. The ``rule-validation`` preset shipped with 7 classes but a regex
     on only the first, so its own bundled sample evaluated 2 of 14 rules.
+
+    Only the current key names are accepted here, deliberately: rule validation
+    still reads the legacy ``x-aws-idp-page-content-regex`` on a policy class
+    (and rule discovery counts it), but a shipped preset should use the current
+    spelling, and the failure message names it.
     """
 
     @pytest.mark.parametrize("config_file", discover_config_files())
@@ -383,6 +388,32 @@ class TestPolicyClassRegexCoverage:
             encoding="utf-8",
         )
         self.test_every_policy_class_has_a_matching_regex(preset)
+
+    def test_the_legacy_page_content_key_does_not_satisfy_the_gate(
+        self, tmp_path: Path
+    ):
+        """Shipped presets must use the current key, so the gate refuses a
+        class that carries only the legacy spelling."""
+        preset = tmp_path / "config.yaml"
+        preset.write_text(
+            yaml.safe_dump(
+                {
+                    "policy_classes": [
+                        {
+                            "x-aws-idp-policy-type": "a",
+                            "x-aws-idp-page-content-regex": "(?i)alpha",
+                        },
+                        {
+                            "x-aws-idp-policy-type": "b",
+                            "x-aws-idp-document-name-regex": "(?i)beta",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(AssertionError, match="'a'"):
+            self.test_every_policy_class_has_a_matching_regex(preset)
 
     def test_rule_validation_preset_matches_its_own_sample(self):
         """The rule-validation preset must evaluate ALL its rules on its sample.

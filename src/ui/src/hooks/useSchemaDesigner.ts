@@ -98,12 +98,6 @@ interface UseSchemaDesignerReturn {
 }
 
 /**
- * Extract a human-readable name from a JSON Schema $id field.
- * If $id is a URL (e.g., "https://schema.example.com/BankCheck"), returns the last path segment ("BankCheck").
- * If $id is already a simple name, returns it as-is.
- * Returns undefined if $id is falsy.
- */
-/**
  * A loaded class's page-content pattern under the current key, reading the
  * legacy misspelling when the current key is absent, so a save renames it
  * instead of dropping a pattern rule validation reads.
@@ -113,6 +107,12 @@ const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown>
   return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
 };
 
+/**
+ * Extract a human-readable name from a JSON Schema $id field.
+ * If $id is a URL (e.g., "https://schema.example.com/BankCheck"), returns the last path segment ("BankCheck").
+ * If $id is already a simple name, returns it as-is.
+ * Returns undefined if $id is falsy.
+ */
 const extractNameFromId = (id: string | undefined): string | undefined => {
   if (!id) return undefined;
   // If it looks like a URL, extract the last path segment
