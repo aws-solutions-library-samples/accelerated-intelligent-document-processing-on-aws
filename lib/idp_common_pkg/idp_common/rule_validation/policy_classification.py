@@ -8,7 +8,7 @@ This module classifies which policy classes apply to a document based on:
 1. Single policy class - No regex required, proceed with that policy class
 2. Multiple policy classes - Requires regex patterns to filter:
    - Document name regex (x-aws-idp-document-name-regex)
-   - Page content regex (x-aws-idp-page-content-regex)
+   - Page content regex (x-aws-idp-document-page-content-regex)
 """
 
 import logging
@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Union
 from idp_common import s3
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
+    LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_DOCUMENT_NAME_REGEX,
     X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_POLICY_TYPE,
@@ -76,12 +77,29 @@ class PolicyClassificationService:
             if not policy_type:
                 continue
 
+            page_content_regex = policy_config.get(X_AWS_IDP_PAGE_CONTENT_REGEX)
+            if not page_content_regex:
+                # This misspelling is what the "no regex configured" warning
+                # below once told users to set, so profiles may carry it.
+                page_content_regex = policy_config.get(
+                    LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX
+                )
+                if page_content_regex:
+                    logger.warning(
+                        "Policy class '%s' sets its page-content pattern under "
+                        "the deprecated '%s' key; it is being honored, but "
+                        "rename it to '%s': open the policy class in "
+                        "Configuration -> Policy Schema and save the profile, "
+                        "which stores it under the current key.",
+                        policy_type,
+                        LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
+                        X_AWS_IDP_PAGE_CONTENT_REGEX,
+                    )
+
             policy_class = PolicyClass(
                 policy_type=policy_type,
                 document_name_regex=policy_config.get(X_AWS_IDP_DOCUMENT_NAME_REGEX),
-                document_page_content_regex=policy_config.get(
-                    X_AWS_IDP_PAGE_CONTENT_REGEX
-                ),
+                document_page_content_regex=page_content_regex,
             )
             policy_classes.append(policy_class)
 
@@ -196,8 +214,10 @@ class PolicyClassificationService:
 
         if not self._has_any_regex_configured():
             logger.warning(
-                "Multiple policy classes but no regex configured. "
-                "Configure x-aws-idp-document-name-regex or x-aws-idp-page-content-regex to filter."
+                "Multiple policy classes but no regex configured. Configure "
+                "%s or %s to filter.",
+                X_AWS_IDP_DOCUMENT_NAME_REGEX,
+                X_AWS_IDP_PAGE_CONTENT_REGEX,
             )
             return PolicyClassificationResult(matched_policy_types=[])
 
