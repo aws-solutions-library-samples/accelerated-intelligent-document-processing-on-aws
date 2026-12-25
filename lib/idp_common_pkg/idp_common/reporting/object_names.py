@@ -170,6 +170,9 @@ def resolve_section_table_name(
             table_locations[name], section_type
         ):
             return name
+    # First come, first served, as in the writer: two colliding classes with
+    # no table yet both get the first free name here, and which of them owns
+    # it is settled when the writer creates it.
     for name in candidates:
         if name not in table_locations:
             return name

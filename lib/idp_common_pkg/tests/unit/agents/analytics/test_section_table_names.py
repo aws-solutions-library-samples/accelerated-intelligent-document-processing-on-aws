@@ -180,3 +180,29 @@ def test_the_resolver_agrees_with_the_writer_for_every_write_order(glue):
             assert tables[name].endswith(
                 section_table_location_path(class_name) + "/"
             ), (order, class_name, name)
+
+
+def test_a_class_whose_names_both_hold_other_classes_is_left_out(glue):
+    # Both of "a_b"'s names point at other classes' prefixes, so the writer
+    # creates no table for it and the prompt names none.
+    for name, prefix in (
+        ("document_sections_a_b", "a-b"),
+        (alternate_section_table_name("a_b"), "elsewhere"),
+    ):
+        glue.create_table(
+            DatabaseName=DATABASE,
+            TableInput={
+                "Name": name,
+                "StorageDescriptor": {
+                    "Columns": [{"Name": "document_id", "Type": "string"}],
+                    "Location": f"s3://{BUCKET}/document_sections/{prefix}/",
+                },
+            },
+        )
+    tables = _tables(glue)
+    assert resolve_section_table_name("a_b", tables) is None
+
+    overview = get_database_overview(_config(["A-B", "a_b"]))
+    assert "`document_sections_a_b` - A-B documents" in overview
+    assert alternate_section_table_name("a_b") not in overview
+    assert "a_b documents" not in overview
