@@ -1,5 +1,6 @@
 import React from 'react';
 import { Header, FormField, Input } from '@cloudscape-design/components';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -17,6 +18,7 @@ interface NumberConstraintsProps {
 }
 
 const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): React.JSX.Element | null => {
+  const readOnly = useSchemaBuilderReadOnly();
   if (attribute.type !== 'number' && attribute.type !== 'integer') return null;
 
   return (
@@ -25,6 +27,7 @@ const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): Rea
 
       <FormField label="Minimum" description="Minimum value (inclusive)">
         <Input
+          readOnly={readOnly}
           type="number"
           step="any"
           value={attribute.minimum?.toString() || ''}
@@ -41,6 +44,7 @@ const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): Rea
 
       <FormField label="Exclusive Minimum" description="Minimum value (exclusive, value must be greater than this)">
         <Input
+          readOnly={readOnly}
           type="number"
           step="any"
           value={attribute.exclusiveMinimum?.toString() || ''}
@@ -57,6 +61,7 @@ const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): Rea
 
       <FormField label="Maximum" description="Maximum value (inclusive)">
         <Input
+          readOnly={readOnly}
           type="number"
           step="any"
           value={attribute.maximum?.toString() || ''}
@@ -73,6 +78,7 @@ const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): Rea
 
       <FormField label="Exclusive Maximum" description="Maximum value (exclusive, value must be less than this)">
         <Input
+          readOnly={readOnly}
           type="number"
           step="any"
           value={attribute.exclusiveMaximum?.toString() || ''}
@@ -89,6 +95,7 @@ const NumberConstraints = ({ attribute, onUpdate }: NumberConstraintsProps): Rea
 
       <FormField label="Multiple Of" description="Value must be a multiple of this number">
         <Input
+          readOnly={readOnly}
           type="number"
           step="any"
           value={attribute.multipleOf?.toString() || ''}
