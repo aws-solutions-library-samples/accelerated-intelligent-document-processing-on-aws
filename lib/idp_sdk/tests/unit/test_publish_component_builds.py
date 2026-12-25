@@ -163,6 +163,41 @@ def test_the_working_directory_is_honoured(tmp_path):
     assert result.stdout.strip() == str(workdir.resolve())
 
 
+@pytest.mark.parametrize("realtime", [False, True])
+def test_the_tools_run_in_the_publish_region_and_this_process_is_left_alone(
+    tmp_path, monkeypatch, realtime
+):
+    """``sam`` resolves its Region from ``AWS_DEFAULT_REGION``.
+
+    The publish hands the child a copy of the environment naming its Region,
+    rather than writing it into this process, which may be publishing to another
+    Region on another thread or doing unrelated work. The child reports what it
+    received, so this asserts the real effect.
+    """
+    import os
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    before = dict(os.environ)
+    pub, buf = make_publisher()
+    pub.region = "eu-central-1"
+    out = tmp_path / "region.txt"
+
+    ok, _ = pub.run_subprocess_with_logging(
+        py_script(
+            tmp_path,
+            "probe.py",
+            "import os, sys\n"
+            f"open({str(out)!r}, 'w').write(os.environ['AWS_DEFAULT_REGION'])\n",
+        ),
+        "probe",
+        realtime=realtime,
+    )
+
+    assert ok is True
+    assert out.read_text() == "eu-central-1"
+    assert dict(os.environ) == before
+
+
 def test_a_failing_command_reports_the_return_code_stdout_stderr_and_cwd(tmp_path):
     """The error message is the only diagnostic a non-verbose run keeps.
 
