@@ -164,9 +164,15 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
         elif field_name == "validateTestSetForFinetuning":
             return validate_test_set_for_finetuning(arguments.get("testSetId"))
         elif field_name == "createFinetuningJob":
-            return start_finetuning_job(arguments.get("input", {}))
+            return start_finetuning_job(
+                arguments.get("input", {}), created_by=_caller_sub(event)
+            )
         elif field_name == "deleteFinetuningJob":
-            return delete_finetuning_job(arguments.get("jobId"))
+            return delete_finetuning_job(
+                arguments.get("jobId"),
+                caller_sub=_caller_sub(event),
+                caller_is_admin=_caller_is_admin(event),
+            )
         elif field_name == "updateFinetuningJobStatus":
             return update_finetuning_job_status(
                 arguments.get("jobId"),
@@ -184,6 +190,19 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
     except Exception as e:
         logger.error(f"Error handling {field_name}: {str(e)}", exc_info=True)
         raise
+
+
+def _caller_claims(event: Dict[str, Any]) -> Dict[str, Any]:
+    return (event.get("identity") or {}).get("claims") or {}
+
+
+def _caller_sub(event: Dict[str, Any]) -> str:
+    """The caller's verified Cognito ``sub``, or ``""``."""
+    return str(_caller_claims(event).get("sub") or "").strip()
+
+
+def _caller_is_admin(event: Dict[str, Any]) -> bool:
+    return "Admin" in groups_from_claim(_caller_claims(event).get("cognito:groups"))
 
 
 def _clamped_limit(requested: Any) -> int:
@@ -465,8 +484,14 @@ def validate_test_set_for_finetuning(test_set_id: str) -> Dict[str, Any]:
     }
 
 
-def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Start a new fine-tuning job."""
+def start_finetuning_job(
+    input_data: Dict[str, Any], created_by: str = ""
+) -> Dict[str, Any]:
+    """Start a new fine-tuning job.
+
+    ``created_by`` is the starter's verified Cognito ``sub``, recorded on the job
+    row so that only they, or an Admin, may delete the job.
+    """
     test_set_id = input_data.get("testSetId")
     base_model = input_data.get("baseModel")
     job_name = input_data.get("jobName")
@@ -524,6 +549,9 @@ def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
         "GSI1SK": f"{created_at}#{job_id}",
     }
 
+    if created_by:
+        job_item["createdBy"] = created_by
+
     table.put_item(Item=job_item)
 
     # Start Step Functions execution
@@ -554,8 +582,24 @@ def start_finetuning_job(input_data: Dict[str, Any]) -> Dict[str, Any]:
     return _format_job_for_graphql(job_item)
 
 
-def delete_finetuning_job(job_id: str) -> bool:
-    """Delete a fine-tuning job."""
+#: The refusal for deleting a job the caller did not start. Every signed-in user
+#: can list the jobs, so the refusal says why rather than reporting the job missing.
+DELETE_NOT_STARTER_REFUSAL = (
+    "Unauthorized: only an Admin or the user who started a fine-tuning job can "
+    "delete it"
+)
+
+
+def delete_finetuning_job(
+    job_id: str, caller_sub: str = "", caller_is_admin: bool = False
+) -> bool:
+    """Delete a fine-tuning job and its custom model deployment.
+
+    An Admin deletes any job. Anyone else deletes only a job whose ``createdBy``
+    is their own verified Cognito ``sub``; a job that records no starter (one
+    started before the starter was recorded) is an Admin's to delete. Another
+    caller is refused with ``DELETE_NOT_STARTER_REFUSAL`` (403).
+    """
     if not job_id:
         raise ValueError("jobId is required")
 
@@ -568,6 +612,11 @@ def delete_finetuning_job(job_id: str) -> bool:
     item = response.get("Item")
     if not item:
         raise ValueError(f"Job not found: {job_id}")
+    if not caller_is_admin and (
+        not caller_sub or item.get("createdBy") != caller_sub
+    ):
+        logger.warning("Denied deleteFinetuningJob: the caller did not start the job")
+        raise PermissionError(DELETE_NOT_STARTER_REFUSAL)
 
     status = item.get("status", "")
 
