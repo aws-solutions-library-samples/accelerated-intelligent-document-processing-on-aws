@@ -4080,12 +4080,13 @@ additions.
       would make the first directive invalid, so `script-src` would fall back to
       `default-src 'self'` and the policy in force would not be the one written),
       that `script-src` has not regained a blanket `https:`, and that neither
-      `script-src` nor `style-src` (or `default-src`, when `style-src` is absent)
+      `script-src` nor `style-src` (or `default-src`, when `style-src` is absent),
+      nor any `-elem` or `-attr` variant of either that the header sends,
       names any source other than quoted keywords and the UI's own origin, because
       the Web UI loads its scripts and styles, the editor bundle included, from its
       own origin only. Both mis-parse shapes return HTTP 200 with a header
       present, so the earlier status-code-only assertion could not see them. Run
-      against a stack deployed from 0.7.0 or earlier, which still lists a
+      against a stack deployed from 0.7.0, which still lists a
       third-party host in both directives, the probe fails and names that host;
       the probe checks the policy of the release it ships with, and such a stack
       passes once it is updated. The template-side companion

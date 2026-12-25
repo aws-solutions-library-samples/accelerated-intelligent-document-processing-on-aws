@@ -12469,12 +12469,14 @@ WEB_UI_PROXY_PROBE_ACCEPTS = ("*/*", "image/webp,*/*;q=0.8", "text/css", "")
 def _csp_directives(csp):
     """Directive name (lowercased) -> list of sources, keeping the FIRST occurrence.
 
-    Browsers read directive names case-insensitively and enforce only the first
-    occurrence of a repeated directive, so the probe judges the same list.
+    Browsers read directive names case-insensitively, end a name or a source at
+    ASCII whitespace only (so a non-breaking space joins the name to its first
+    source), and enforce only the first occurrence of a repeated directive, so the
+    probe judges the same list.
     """
     directives = {}
     for chunk in csp.split(";"):
-        words = chunk.split()
+        words = [w for w in re.split(r"[\t\n\f\r ]+", chunk) if w]
         if words:
             directives.setdefault(words[0].lower(), words[1:])
     return directives
@@ -12641,9 +12643,16 @@ def validate_apigw_global_hosting(stack_name):
     # The Web UI loads its scripts and styles from its own origin only (the
     # editor bundle is self-hosted), so script-src and style-src name no other
     # origin. A style-src that is absent falls back to default-src, which is
-    # then the list a browser applies to styles.
+    # then the list a browser applies to styles. The -elem and -attr variants
+    # override the base directive where present, so each one sent is judged too.
     own_origin = _url_origin(web_url)
-    for name in ("script-src", "style-src"):
+    overrides = [
+        f"{base}-{kind}"
+        for base in ("script-src", "style-src")
+        for kind in ("elem", "attr")
+        if f"{base}-{kind}" in directives
+    ]
+    for name in ("script-src", "style-src", *overrides):
         sources = directives.get(name)
         if sources is None and name == "style-src":
             name, sources = "default-src", directives.get("default-src")
@@ -12662,9 +12671,8 @@ def validate_apigw_global_hosting(stack_name):
                 "error": (
                     f"Content-Security-Policy {name} names {foreign}, which is not "
                     f"the Web UI's own origin {own_origin!r}; the Web UI loads its "
-                    "scripts and styles from its own origin only, so a stack "
-                    "deployed from a release that still lists another host should "
-                    f"be updated: {csp!r}"
+                    "scripts and styles from its own origin only (a stack still "
+                    f"on 0.7.0 lists a third-party host here): {csp!r}"
                 ),
             }
 

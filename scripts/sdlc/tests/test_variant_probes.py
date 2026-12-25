@@ -1493,8 +1493,9 @@ def test_apigw_global_hosting_accepts_its_own_origin_as_a_host_source(cbd, monke
     assert res["success"] is True, res
 
 
-#: The policy 0.7.0 shipped in this hosting mode, before the editor was
-#: self-hosted. A stack still on it lists a third-party host in both directives.
+#: A 0.7.0-shaped policy: the script-src and style-src 0.7.0 shipped in this
+#: hosting mode, before the editor was self-hosted, with a few of its other
+#: directives. Both directives list a third-party host.
 _V070_CSP = (
     "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
@@ -1502,6 +1503,41 @@ _V070_CSP = (
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; "
     "font-src 'self' data:"
 )
+
+
+def test_apigw_global_hosting_splits_directives_on_ascii_whitespace_only(
+    cbd, monkeypatch
+):
+    """A non-breaking space joins a directive name to its first source.
+
+    A browser then reads an unknown directive and no script-src at all, so script
+    falls back to default-src; the probe must not read a script-src either.
+    """
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        "script-src\u00a0'self'; style-src 'self'; "
+        "default-src 'self' https://static.example.com/",
+    )
+    assert res["success"] is False
+    assert "no script-src" in res["error"]
+
+
+@pytest.mark.parametrize(
+    "directive",
+    ["script-src-elem", "script-src-attr", "style-src-elem", "style-src-attr"],
+)
+def test_apigw_global_hosting_judges_the_elem_and_attr_overrides(
+    cbd, monkeypatch, directive
+):
+    """These override script-src/style-src where present, so they are judged too."""
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        f"{_GOOD_CSP} {directive} 'self' https://static.example.com/;",
+    )
+    assert res["success"] is False
+    assert f"{directive} names ['https://static.example.com/']" in res["error"]
 
 
 def test_apigw_global_hosting_rejects_the_070_policy(cbd, monkeypatch):
