@@ -440,7 +440,8 @@ coverage-all: ## Measure EVERY tree the registry names and print each one's figu
 #            (idp_common). The ratchet step below still requires it BY NAME, so
 #            dropping the wrong tree here turns the gate red rather than quietly
 #            narrowing it. In both CIs that earlier step is the unit_tests job, and
-#            the job running this target passes --measured-elsewhere idp_common.
+#            coverage_trees, which runs this target for the remaining trees, passes
+#            --measured-elsewhere idp_common to its ratchet.
 #            GitHub's coverage_trees also skips `scripts`, which its
 #            scripts_coverage job measures and ratchets instead. test_coverage_debt.py's
 #            cross-job closure test asserts every tree has exactly one ratchet.

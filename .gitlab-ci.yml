@@ -20,7 +20,7 @@ default:
 
 # Pipeline structure (see scripts/sdlc/docs/CI_TEST_COVERAGE.md for the full
 # trigger matrix):
-#   - fast_checks: the whole no-AWS gate, as EIGHT parallel jobs on every push and
+#   - fast_checks: the whole no-AWS gate, as parallel jobs on every push and
 #     every MR. Nothing in this stage depends on anything else in it, so they all
 #     carry `needs: []` and the stage costs its SLOWEST member rather than their
 #     sum. The one exception is ai_review_gate, which waits for ai_mr_review on an
@@ -42,7 +42,7 @@ default:
 # merge-request pipeline became 14 minutes.
 #
 # The cost of the split, stated plainly: the Python environment is now built in
-# four jobs instead of one, so the pipeline burns MORE runner minutes than it did
+# every job instead of once, so the pipeline burns MORE runner minutes than it did
 # to finish in less wall-clock time. Each job installs only what it needs —
 # `ui_tests` skips the Python packages entirely — which keeps that bill down, but
 # it is a real trade, not a free win.
@@ -649,6 +649,10 @@ terraform_checks:
     # developer-tests.yml and the Makefile disagree.
     TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.10.10 tofu@1.13.9"
     TERRAFORM_CHECK_CACHE: "$CI_PROJECT_DIR/.cache/idp-terraform-check"
+    # Equal to KUBERNETES_CPU_LIMIT above, for the Terraform binary tests' `-n auto`
+    # (PYTEST_XDIST): with psutil installed xdist's `auto` counts the node's
+    # physical cores, not the pod's limit (#3075). See unit_tests.
+    PYTEST_XDIST_AUTO_NUM_WORKERS: "32"
     # Full history, mirroring GitHub's fetch-depth: 0: `make
     # terraform-replay-releases` (inside terraform-check) reads the template tree
     # of each release in terraform/tools/replay_releases.json from its recorded

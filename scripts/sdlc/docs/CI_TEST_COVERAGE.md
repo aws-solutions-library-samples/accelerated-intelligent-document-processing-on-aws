@@ -1354,7 +1354,8 @@ other's report, so the split costs one more environment setup and takes the shor
 of the two off the critical path (#3077). `test_coverage_debt.py` asserts, for each
 CI, that every tree is required by exactly one job and measured by at most one.
 
-Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs the job has (#3075). With
+Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs the job has in the two
+jobs that run `-n auto`, `unit_tests` and `terraform_checks` (#3075). With
 psutil installed, xdist's `-n auto` counts physical cores: that started 2 workers on
 GitHub's 4-vCPU runners, and on GitLab the node's cores, more than the pod's CPU
 limit. Which tests dominate the `idp_common` suite moves as tests are added, so

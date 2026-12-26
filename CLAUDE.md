@@ -632,7 +632,7 @@ roughly one paid review. What makes GitHub's hourly sweep affordable on top of
 that is the per-head-SHA idempotency marker — a tick that finds no new head posts
 nothing and pays nothing.
 
-**On GitLab the no-AWS gates are eight parallel jobs, not one.** `static_checks` ran
+**On GitLab the no-AWS gates are several parallel jobs, not one.** `static_checks` ran
 lint, typecheck and every pytest suite in sequence for 45 minutes, 80% of it
 pytest, and `make test-packages-cicd` was 25 of those minutes because every one of
 its pytest invocations ran serial and single-process on a 16-vCPU runner. Both
@@ -657,7 +657,7 @@ other coverage tree beside it (on GitHub, all but `scripts`, which `scripts_cove
 measures), because neither reads the other's report (#3077). Each job ratchets the
 trees it measured, and `test_coverage_debt.py` asserts that every tree is required by
 exactly one job in each CI. Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs
-the job has, because with psutil installed xdist's `-n auto` counts physical cores:
+the job has in the two jobs that run `-n auto`, `unit_tests` and `terraform_checks`, because with psutil installed xdist's `-n auto` counts physical cores:
 2 on GitHub's 4-vCPU runners, and the node's cores, not the pod's limit, on GitLab
 (#3075). Which tests dominate the suite moves as tests are added, so measure it rather
 than quoting a figure: `make test-cicd -C lib/idp_common_pkg
