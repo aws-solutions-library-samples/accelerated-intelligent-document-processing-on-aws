@@ -693,3 +693,23 @@ def test_the_make_target_refuses_without_a_template_url():
     )
     assert proc.returncode != 0
     assert "TO_TEMPLATE_URL is not set" in proc.stderr
+
+
+def test_a_failing_cli_command_logs_its_stdout_once_and_reports_its_tail(
+    tmp_path, monkeypatch
+):
+    # The inherited wrapper appends the CLI's stdout to the log, so this driver's
+    # override must not append it again.
+    run = cut.Run(_settings(tmp_path))
+
+    def sh(cmd, log, timeout=0, check=True):
+        return subprocess.CompletedProcess(
+            cmd, 1, stdout="Stack update failed: UPDATE_ROLLBACK_COMPLETE\n"
+        )
+
+    monkeypatch.setattr(run, "sh", sh)
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.idp_cli("deploy", "--stack-name", STACK, log="update-main.log")
+    assert str(failed.value).endswith("Stack update failed: UPDATE_ROLLBACK_COMPLETE")
+    log = (tmp_path / "logs" / "update-main.log").read_text()
+    assert log.count("UPDATE_ROLLBACK_COMPLETE") == 1

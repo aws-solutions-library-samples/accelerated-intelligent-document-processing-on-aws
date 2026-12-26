@@ -621,14 +621,14 @@ class Run(tmt.Run):
     def idp_cli(
         self, *args: str, log: str, timeout: int = 3 * 3600, check: bool = True
     ) -> Tuple[int, Any]:
-        """The inherited ``idp-cli`` wrapper, with the CLI's stdout appended to its
-        log as well: ``idp-cli deploy`` reports a failed stack on stdout."""
+        """The inherited ``idp-cli`` wrapper, which appends the CLI's stdout to its
+        log (``idp-cli deploy`` reports a failed stack on stdout), with this
+        driver's shorter failure wording."""
         code, out = super().idp_cli(*args, log=log, timeout=timeout, check=False)
-        with (self.work / "logs" / log).open("a") as f:
-            f.write(out if isinstance(out, str) else json.dumps(out))
         if check and code != 0:
             raise PhaseFailed(
-                f"idp-cli {' '.join(args[:2])} exited {code}; see logs/{log}"
+                f"idp-cli {' '.join(args[:2])} exited {code}; see logs/{log}; "
+                f"last lines:\n{tmt.log_tail(self.work / 'logs' / log)}"
             )
         return code, out
 
