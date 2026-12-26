@@ -1350,9 +1350,8 @@ integration_tests:
           summary += "\nTriage: bisect the merges since the last green run."
       elif handed_off:
           summary = (
-              "The monitor stopped before the run finished: this green job is not "
-              "a pass. The result is in the S3 summary and the failure email.\n"
-              + summary
+              pathlib.Path("monitor_handoff.txt").read_text(errors="replace").strip()
+              + "\n" + summary
           )
       if len(summary) > 2000:
           summary = summary[:2000] + "\n… (truncated — full summary in the job artifacts)"

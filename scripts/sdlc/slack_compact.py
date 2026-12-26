@@ -26,7 +26,7 @@ consolidated table (``build_consolidated_summary`` in codebuild_deployment.py),
 which is read row by row. A weekly Terraform or CloudFormation run, a refused
 run or a run whose summary could not be fetched writes free text, which is
 reduced line by line: phase rows that passed are counted, URLs are dropped and
-the rest is kept up to :data:`MAX_LINES`.
+the rest is kept within :data:`MAX_LINES` and :data:`MAX_CHARS`.
 
 :func:`header_suffix` adds the stack and the job's duration to the status line.
 
@@ -123,25 +123,53 @@ class Compact:
 
     @property
     def text(self) -> str:
-        """The body within the bounds, the problem list giving way from its end.
+        """The body within the bounds, the problem list giving way first.
 
-        The cause, the count, the teardown, the notes and the evidence are never
-        trimmed: on a night with many failed rows they are what a reader needs
-        most, so the rows are cut to "… and N more" before any of them is.
+        The problem rows are cut to "… and N more" before anything after them is
+        touched, because on a night with many failed rows the cause, the count,
+        the teardown and the evidence are what a reader needs most. If even that
+        is too long, the foot is shortened from its least needed part: the notes,
+        then all but the first few teardown findings, causes and evidence lines.
+        Each kept line is at most MAX_LINE characters, so the last step always fits.
         """
         head = self.lines[: 1 if self.interim else 0]
-        foot = self.lines[len(head) + len(self.problems) :]
-        for shown in range(len(self.problems), -1, -1):
-            hidden = len(self.problems) - shown
-            more = (
-                [f"… and {hidden} more in the full summary (job artifacts)"]
-                if hidden
-                else []
-            )
-            lines = [*head, *self.problems[:shown], *more, *foot]
-            if len(lines) <= MAX_LINES + 1 and len("\n".join(lines)) <= MAX_CHARS:
-                return "\n".join(lines)
-        return fit(self.lines)
+        tally = [self.tally] if self.tally else []
+        groups = [self.causes, tally, self.teardown, self.notes, self.evidence]
+        shortened = [
+            groups,
+            [self.causes, tally, self.teardown, _capped(self.notes, 2), self.evidence],
+            [
+                _capped(self.causes, 1),
+                tally,
+                _capped(self.teardown, 1),
+                [],
+                _capped(self.evidence, 1),
+            ],
+        ]
+        for foot in ([line for group in g for line in group] for g in shortened):
+            for shown in range(len(self.problems), -1, -1):
+                hidden = len(self.problems) - shown
+                more = [f"… and {hidden} more in the full summary (job artifacts)"]
+                lines = [
+                    *head,
+                    *self.problems[:shown],
+                    *(more if hidden else []),
+                    *foot,
+                ]
+                if _fits(lines):
+                    return "\n".join(lines)
+        return "\n".join(lines)  # pragma: no cover - bounded by MAX_LINE above
+
+
+def _capped(lines: list[str], keep: int) -> list[str]:
+    """The first ``keep`` lines, and a count of the rest."""
+    if len(lines) <= keep:
+        return lines
+    return [*lines[:keep], f"• +{len(lines) - keep} more in the full summary"]
+
+
+def _fits(lines: list[str]) -> bool:
+    return len(lines) <= MAX_LINES + 1 and len("\n".join(lines)) <= MAX_CHARS
 
 
 def shorten(text: str, limit: int = MAX_LINE) -> str:
@@ -154,20 +182,6 @@ def shorten(text: str, limit: int = MAX_LINE) -> str:
     if space > limit // 2:
         cut = cut[:space]
     return cut.rstrip(" ,;:-–—") + "…"
-
-
-def fit(lines: list[str], limit: int = MAX_CHARS) -> str:
-    """The lines within :data:`MAX_LINES` and ``limit``, saying what was left out."""
-    kept: list[str] = []
-    for index, line in enumerate(lines):
-        rest = len(lines) - index
-        more = f"… {rest} more lines in the full summary (job artifacts)"
-        tail = [] if rest == 1 else [more]
-        if len(kept) >= MAX_LINES or len("\n".join([*kept, line, *tail])) > limit:
-            kept.append(more)
-            break
-        kept.append(line)
-    return "\n".join(kept)
 
 
 def _paragraphs(text: str) -> list[list[str]]:
@@ -266,6 +280,13 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int]:
                 continue
             status = _ICONS[row.group(1)]
             label = row.group(2)
+            if section.startswith("UX review stack"):
+                # A shared fixture, reported but never part of the verdict.
+                if status != "passed":
+                    problems.append(
+                        shorten(f"{row.group(1)} UX review stack (advisory): {label}")
+                    )
+                continue
             if section.startswith("Teardown"):
                 # A teardown row may carry its own "Teardown — " lead.
                 label = re.sub(r"^Teardown\s*[—-]\s*", "", label)

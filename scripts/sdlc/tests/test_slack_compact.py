@@ -304,6 +304,55 @@ def test_many_failed_rows_never_push_out_the_cause_teardown_or_evidence(cbd):
     assert lines[-1] == f"📦 Evidence: {EVIDENCE}"
 
 
+def test_a_long_foot_is_shortened_but_keeps_the_teardown_and_evidence(cbd):
+    """Many teardown findings, many kept stacks and many failed rows at once."""
+    rows = {
+        f"Step {n}: step {n}": {"status": "failed", "error": "x" * 150}
+        for n in range(10)
+    }
+    primary = {
+        "stack_name": STACK,
+        "success": False,
+        "step_results": rows,
+        "teardown": {
+            "findings": [f"policy idp-ci-0101-{n} " + "y" * 120 for n in range(6)]
+        },
+    }
+    sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
+    table = cbd.build_consolidated_summary(STACK, primary, [], True, sweeps)
+    kept = "⚠️ IDP -IAM STACKS KEPT — MAIN STACK NOT GONE\n" + "\n".join(
+        f"• idp-old-{n}-iam: main stack DELETE_FAILED, destroy by hand " + "z" * 80
+        for n in range(5)
+    )
+    body = slack_compact.compact_summary(
+        f"{table}\n\n{kept}\n\n{FAILED_NARRATIVE}\n\n📦 Evidence bundle: {EVIDENCE}"
+    ).text
+    lines = body.splitlines()
+    assert len(body) <= slack_compact.MAX_CHARS
+    assert len(lines) <= slack_compact.MAX_LINES + 1
+    assert any(line.startswith("❌ Teardown: policy idp-ci-0101-0") for line in lines)
+    assert any(line.startswith("Cause: Step 11") for line in lines)
+    assert lines[-1] == f"📦 Evidence: {EVIDENCE}"
+
+
+def test_a_ux_review_stack_row_says_it_is_advisory_and_is_not_counted(cbd):
+    primary = {
+        "stack_name": STACK,
+        "success": True,
+        "step_results": {"Step 3: Default config": {"status": "passed", "error": ""}},
+        "teardown": {"findings": []},
+    }
+    sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
+    table = cbd.build_consolidated_summary(
+        STACK, primary, [], True, sweeps, ux_nightly_update={"state": "failed"}
+    )
+    compact = slack_compact.compact_summary(table)
+    ux = [line for line in compact.lines if "UX review stack" in line]
+    assert len(ux) == 1 and "(advisory)" in ux[0], compact.lines
+    passed = 1 + len(cbd.STARTUP_SWEEPS) + 1
+    assert compact.tally == f"✅ {passed} passed"
+
+
 def test_a_summary_rebuilt_from_the_log_does_not_lead_with_its_marker(cbd):
     assert slack_compact.LOG_MARKER == cbd.DEPLOYMENT_SUMMARY_LOG_MARKER
     body = slack_compact.compact_summary(
@@ -401,7 +450,7 @@ def test_a_handoff_note_leads_the_body(cbd, tmp_path):
         tmp_path, nightly_summary(cbd, failed=False), status="success", handoff=True
     )
     assert "UNVERIFIED" in payload["status"]
-    assert payload["summary"].startswith("The monitor stopped before the run finished")
+    assert payload["summary"].startswith("handed off\n"), "the marker's own words lead"
 
 
 def test_the_post_still_goes_out_when_the_module_cannot_be_imported(cbd, tmp_path):
