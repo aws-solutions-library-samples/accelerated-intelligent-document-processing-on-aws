@@ -164,32 +164,32 @@
         {
           "id": "configuration.versionsTable.badgeActive",
           "en": "Active",
-          "label": "Active"
+          "label": "활성"
         },
         {
           "id": "configSchema.classification.sectionLabel",
           "en": "Classification",
-          "label": "Classification"
+          "label": "분류"
         },
         {
           "id": "configSchema.classification.documentShape.sectionLabel",
           "en": "Advanced - known document shape",
-          "label": "Advanced - known document shape"
+          "label": "고급 - 알려진 문서 형태"
         },
         {
           "id": "configSchema.extraction.sectionLabel",
           "en": "Extraction",
-          "label": "Extraction"
+          "label": "추출"
         },
         {
           "id": "configSchema.extraction.mode.title",
           "en": "Extraction mode",
-          "label": "Extraction mode"
+          "label": "추출 모드"
         },
         {
           "id": "configSchema.summarization.sectionLabel",
           "en": "Summarization (Optional)",
-          "label": "Summarization (Optional)"
+          "label": "요약(선택 사항)"
         },
         {
           "id": "navigation.assistants.section",
