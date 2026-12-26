@@ -19,12 +19,12 @@ it lists; this file covers every loader under ``scripts/``:
 - ``yaml.CSafeLoader`` builds values with ``SafeConstructor`` and nothing richer;
 - a ``python/object/apply`` payload is refused, or parses to inert data, under
   loaders built this way.
-
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import sys
 from pathlib import Path
@@ -88,6 +88,32 @@ def _is_loaderish(text: str) -> bool:
     return "Loader" in text or "yaml." in text
 
 
+@functools.lru_cache(maxsize=None)
+def _parsed(path: Path) -> ast.Module:
+    """One parse per file, shared by the two source checks below."""
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+def _findings(allowed_text: frozenset[str]) -> list[str]:
+    """Every loader class under ``scripts/`` whose base is outside ``allowed_text``.
+
+    An unparseable tracked file is a finding rather than an error, and a discovery that
+    finds almost nothing fails, so neither check can pass having read nothing.
+    """
+    sources = _scripts_sources()
+    assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
+    found = []
+    for path in sources:
+        try:
+            problems = _loader_bases(path, allowed_text)
+        except SyntaxError as exc:
+            found.append(f"{path.relative_to(REPO)}: cannot be parsed ({exc.msg})")
+            continue
+        for line, name, problem in problems:
+            found.append(f"{path.relative_to(REPO)}:{line} {name}: {problem}")
+    return found
+
+
 def _loader_bases(
     path: Path, allowed_text: frozenset[str] = frozenset(_SAFE_BASE_TEXT)
 ) -> list[tuple[int, str, str]]:
@@ -98,7 +124,7 @@ def _loader_bases(
     another class in the same file, or a name bound only to ``yaml.SafeLoader`` or
     to the fallback expression.
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parsed(path)
     module_bound = _bindings(tree)
     classes = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
     safe_values = allowed_text | {_SAFE_BASE_EXPR}
@@ -138,17 +164,7 @@ def _loader_bases(
 
 
 def test_every_loader_under_scripts_has_a_safe_base() -> None:
-    sources = _scripts_sources()
-    assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
-    found = []
-    for path in sources:
-        try:
-            problems = _loader_bases(path)
-        except SyntaxError as exc:
-            found.append(f"{path.relative_to(REPO)}: cannot be parsed ({exc.msg})")
-            continue
-        for line, name, problem in problems:
-            found.append(f"{path.relative_to(REPO)}:{line} {name}: {problem}")
+    found = _findings(frozenset(_SAFE_BASE_TEXT))
     assert not found, (
         "loader classes under scripts/ whose base is not yaml.SafeLoader or "
         f"{_SAFE_BASE_EXPR}:\n  " + "\n  ".join(found)
@@ -157,11 +173,7 @@ def test_every_loader_under_scripts_has_a_safe_base() -> None:
 
 def test_every_loader_under_scripts_uses_the_c_parser_where_there_is_one() -> None:
     """A safe base is not enough: ``yaml.SafeLoader`` named directly parses in Python."""
-    found = [
-        f"{path.relative_to(REPO)}:{line} {name}: {problem}"
-        for path in _scripts_sources()
-        for line, name, problem in _loader_bases(path, allowed_text=frozenset())
-    ]
+    found = _findings(frozenset())
     assert not found, (
         f"loader classes under scripts/ whose base is not {_SAFE_BASE_EXPR}:\n  "
         + "\n  ".join(found)

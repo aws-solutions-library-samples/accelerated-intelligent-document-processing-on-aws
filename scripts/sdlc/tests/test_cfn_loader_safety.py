@@ -1,10 +1,10 @@
 """The safety tripwire for the CloudFormation YAML loaders listed in `_LOADERS`.
 
 Each one derives from `yaml.CSafeLoader` where PyYAML has libyaml and from
-`yaml.SafeLoader` otherwise, which both build plain data only, and registers a multi-constructor for `!`-prefixed intrinsics. That is
-safe — `python/object`, `python/name` and `python/object/apply` are never
-registered, so a document cannot instantiate an object or import a module — but
-nothing *enforced* it.
+`yaml.SafeLoader` otherwise. Both build plain data only, and each registers a
+multi-constructor for `!`-prefixed intrinsics. That is safe — `python/object`,
+`python/name` and `python/object/apply` are never registered, so a document
+cannot instantiate an object or import a module — but nothing *enforced* it.
 
 Until recently the enforcement was accidental: the `yaml.load(..., Loader=...)`
 call shape made Bandit B506 and ACAT fire on these files, so a base-class change
@@ -145,6 +145,7 @@ Resources:
       RoleName: !Sub "${AWS::StackName}-role"
       Arn: !GetAtt Bucket.Arn
       Path: !If [IsProd, /prod/, !Ref AWS::NoValue]
+      Included: !Transform {Name: AWS::Include, Parameters: {Location: s3://b/k}}
       Policy: &policy
         Version: 2012-10-17
         Statement:
@@ -188,4 +189,7 @@ def test_loader_parses_the_same_on_either_parser(module_name, attr):
             parsed[cls] = repr(loader.get_single_data())
         finally:
             loader.dispose()
-    assert parsed[loader_cls] == parsed[twin]
+    assert parsed[loader_cls] == parsed[twin], (
+        f"{module_name}.{attr} parses differently under the C parser than under the "
+        "pure-Python one"
+    )
