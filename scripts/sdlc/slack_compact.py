@@ -79,6 +79,7 @@ _LEFTOVERS = re.compile(r"^Leftovers after teardown[^:]*:\s*(.*)$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"(])")
 #: A parenthetical citing a file or log line: noise in a one-line cause.
 _CITATION = re.compile(r"\s*\([^()]*(?:build\.log|\.py|\.ya?ml|\.json|\.md)[^()]*\)")
+_LABEL = re.compile(r"\bThis is not the [\w -]*\bresult\.$", re.IGNORECASE)
 _DROPPED_HEADINGS = (
     "EVIDENCE",
     "RECOMMENDED FIX",
@@ -100,7 +101,8 @@ def shorten(text: str, limit: int = MAX_LINE) -> str:
 
 
 def _named(names: list[str]) -> str:
-    """``a, b, c +2 more``."""
+    """``a, b, c +2 more``, each name once."""
+    names = list(dict.fromkeys(names))
     shown = ", ".join(names[:MAX_NAMED])
     return shown + (
         f" +{len(names) - MAX_NAMED} more" if len(names) > MAX_NAMED else ""
@@ -123,6 +125,13 @@ class Failure:
     name: str
     detail: str = ""
     probe: bool = False
+    #: Further rows of the same failure: a sweep reports one row per finding.
+    more: int = 0
+
+    @property
+    def line(self) -> str:
+        detail = self.detail + (f" (+{self.more} more)" if self.more else "")
+        return f"Failed: {self.name}" + (f" — {detail}" if detail else "")
 
 
 @dataclass
@@ -145,9 +154,7 @@ class Compact:
         first: list[str] = []
         more: list[str] = []
         for index, failure in enumerate(self.failures[:2]):
-            line = f"Failed: {failure.name}" + (
-                f" — {failure.detail}" if failure.detail else ""
-            )
+            line = failure.line
             if index == 1 and len(self.failures) > 2:
                 line = "Also failed: " + _named([f.name for f in self.failures[1:]])
             (first if index == 0 else more).append(shorten(line))
@@ -178,8 +185,13 @@ def _paragraphs(text: str) -> list[list[str]]:
 
 
 def _is_label(para: list[str]) -> bool:
-    """A run label paragraph: the status line already names the run."""
-    return "this is not the" in " ".join(para).casefold()
+    """A run label paragraph: the status line already names the run.
+
+    A label is one sentence ending "This is not the <kind> result.", so only a
+    paragraph of that shape is dropped; a cause that says "this is not the
+    product's fault" is kept.
+    """
+    return bool(_LABEL.search(" ".join(para)))
 
 
 def _analysis(paras: list[list[str]]) -> tuple[dict[str, str], dict[str, str], str]:
@@ -282,7 +294,11 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
             if section.startswith("Startup sweeps"):
                 sweep = name.removesuffix(" (enumerated, swept)")
                 if status == "failed":
-                    out.failures.append(Failure(sweep, detail))
+                    seen = next((f for f in out.failures if f.name == sweep), None)
+                    if seen:
+                        seen.more += 1
+                    else:
+                        out.failures.append(Failure(sweep, detail))
                 if sweeps.get(sweep) != "failed":
                     sweeps[sweep] = status
                 continue

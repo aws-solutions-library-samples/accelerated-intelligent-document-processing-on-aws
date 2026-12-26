@@ -113,6 +113,10 @@ def test_step12_passes_the_choice_to_the_harness(cbd, monkeypatch, options, valu
     assert "make api-test STACK_NAME=idp-s" in seen[0]
 
 
+FALLBACK = (
+    "API RBAC static scan or harness failed before the matrix reported "
+    "(see the build log)"
+)
 RBAC_OUTPUT = (
     "Running dynamic API RBAC tests against stack idp-s...\n"
     "  ✓ listDocuments[Viewer]: allowed\n"
@@ -139,15 +143,15 @@ RBAC_OUTPUT = (
             "Running static API RBAC scan...\n"
             "FAIL: deleteThing has no expectations entry\n"
             "make: *** [Makefile:1377: api-test-static] Error 1\n",
-            "API RBAC static scan or harness failed: "
-            "FAIL: deleteThing has no expectations entry",
+            FALLBACK,
         ),
-        ("", "API RBAC static scan or harness failed: no output"),
+        ("token eyJraWQ for pool us-east-1_AbCdEf123 rejected\n", FALLBACK),
     ],
-    ids=["matrix", "static", "silent"],
+    ids=["matrix", "static", "raw"],
 )
 def test_step12_says_what_failed(cbd, monkeypatch, output, said):
-    """The row's error is what the Slack post quotes, so it names the cells."""
+    """The row's error is what the Slack post quotes, so it names the cells,
+    and never quotes the harness's raw output (an identifier could be in it)."""
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a, **k: {})
     monkeypatch.setattr(
         cbd,

@@ -1351,9 +1351,11 @@ integration_tests:
           print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
           lines = first_lines(full)
       if handed_off:
-          # The marker's own words lead: they are what a reader most needs.
+          # The marker's own words lead: they are what a reader most needs. The
+          # body gives up its last line for them, so it stays at four.
           note = pathlib.Path("monitor_handoff.txt").read_text(errors="replace")
-          lines = first_lines(note, keep=1) + lines
+          lead = first_lines(note, keep=1)
+          lines = lead + lines[: 4 - len(lead)]
       if not lines:
           lines = ["No deployment summary was produced; see the job log."]
       summary = "\n".join(lines)
@@ -3100,7 +3102,9 @@ nightly_notification:
       # A few lines per failed job say why it failed; the rest is in its log,
       # which the job's line links to.
       MAX_CAUSE_LINES = 5
-      # The whole body is capped at 1500 characters. Each described job gets an
+      # The whole body is capped at 1500 characters, except where it carries the
+      # deploy's compact post, which is bounded where it is built (slack_compact)
+      # and is never re-cut here. Each described job gets an
       # equal share of it, trimmed from its detail lines, so every job keeps its
       # header and its totals rather than the last ones being cut off.
       MAX_BODY = 1500

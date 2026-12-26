@@ -582,6 +582,51 @@ def test_an_empty_summary_says_none_was_produced(tmp_path):
     assert payload["summary"] == "No deployment summary was produced; see the job log."
 
 
+def test_a_fatal_sweep_with_many_findings_is_one_failure_and_never_hides_a_step(cbd):
+    """A sweep renders one row per finding; four leaked stacks are one failure,
+    and the failed step after them is still named."""
+    sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
+    fatal = next(s for s in cbd.STARTUP_SWEEPS if s.fails_run)
+    sweeps[fatal.func] = [f"idp-old-{n} still standing" for n in range(4)]
+    text = nightly_summary(cbd, failed=True, sweeps=sweeps)
+    lines = slack_compact.compact_summary(text).lines
+    assert lines[0] == f"Failed: {fatal.label} — idp-old-0 still standing (+3 more)"
+    assert lines[1].startswith("Failed: Step 11 test-compare — Timeout")
+
+
+def test_also_failed_names_each_failure_once():
+    compact = slack_compact.Compact(
+        failures=[slack_compact.Failure(n) for n in ("a", "b", "b", "c", "b")]
+    )
+    assert compact.lines == ["Failed: a", "Also failed: b, c"]
+
+
+def test_a_cause_saying_this_is_not_the_is_kept(cbd):
+    report = (
+        "ROOT CAUSE\n  This is not the product's fault: Step 7 held the test "
+        "set. More follows."
+    )
+    text = nightly_summary(cbd, failed=True).replace(FAILED_NARRATIVE, report)
+    lines = slack_compact.compact_summary(text).lines
+    assert lines[0] == (
+        "Failed: Step 11 test-compare — This is not the product's fault: Step 7 "
+        "held the test set."
+    )
+
+
+def test_a_handoff_on_a_failing_run_keeps_the_body_at_four_lines(cbd, tmp_path):
+    probes = [{"probe": "waf", "success": False, "error": "no block"}]
+    payload, _ = _post(
+        tmp_path,
+        nightly_summary(cbd, failed=True, probes=probes),
+        status="success",
+        handoff=True,
+    )
+    lines = payload["summary"].splitlines()
+    assert lines[0] == "handed off"
+    assert len(lines) == slack_compact.MAX_BODY_LINES, lines
+
+
 def _govcloud(tmp_path, statuses, *, teardown_result=True):
     """Run govcloud_notification's script; return the payload it posted."""
     import http.server

@@ -3393,9 +3393,11 @@ def rbac_failure_detail(output):
     """One line naming what made `make api-test` fail.
 
     The dynamic matrix prints its failing cells after "=== RESULT ===" and ends
-    with a totals line; this names the first two cells and counts the rest. When
-    there is no RESULT block (the static scan or the harness itself failed), it
-    quotes the last line the command printed that is not make's own.
+    with a totals line; this names the first two cells and counts the rest. Only
+    the ``op[role]`` names are quoted: this text reaches the summary, the failure
+    email and Slack. With no RESULT block (the static scan or the harness itself
+    failed) it says so and points at the build log rather than quoting raw
+    output, which could carry an identifier from the stack under test.
     """
     cells, totals, in_result = [], None, False
     for line in (output or "").splitlines():
@@ -3420,15 +3422,10 @@ def rbac_failure_detail(output):
         if totals:
             named += f" ({totals[1]} hard fail of {totals[0]} checks)"
         return f"API RBAC matrix: {named}"
-    last = next(
-        (
-            x.strip()
-            for x in reversed((output or "").splitlines())
-            if x.strip() and not x.strip().startswith(("make:", "make["))
-        ),
-        "",
+    return (
+        "API RBAC static scan or harness failed before the matrix reported "
+        "(see the build log)"
     )
-    return f"API RBAC static scan or harness failed: {last or 'no output'}"
 
 
 def test_step11_test_compare(stack_name):
