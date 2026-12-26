@@ -4081,3 +4081,32 @@ def test_a_failed_shell_command_reports_its_log_tail(tmp_path):
         run.sh(cmd, "shell.log")
     assert "exited 3" in str(failed.value)
     assert str(failed.value).endswith("Error: boom")
+
+
+def test_a_failed_forget_of_deleted_table_items_prints_its_log_tail(
+    tmp_path, monkeypatch, capsys
+):
+    run = tmt.Run(_settings(tmp_path))
+    item = {
+        "type": "aws_dynamodb_table_item",
+        "address": "module.idp.aws_dynamodb_table_item.counter",
+        "attributes": {"table_name": "gone-table"},
+    }
+    monkeypatch.setattr(run, "old_state", lambda: {})
+    monkeypatch.setattr(tmt, "state_instances", lambda state: [item])
+
+    class _Ddb:
+        def describe_table(self, TableName):
+            raise RuntimeError("ResourceNotFoundException: no such table")
+
+    monkeypatch.setattr(run, "boto", lambda service: _Ddb())
+
+    def terraform(directory, *args, log, check=True, **kw):
+        (run.work / "logs" / log).write_text("Error: state lock held\n")
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(run, "terraform", terraform)
+    run._forget_items_of_deleted_tables()
+    assert "old-state-rm.log; last lines:\nError: state lock held" in (
+        capsys.readouterr().out
+    )
