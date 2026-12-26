@@ -53,6 +53,9 @@ MAX_CAUSES = 3
 MAX_NOTE_BULLETS = 3
 
 TABLE_TITLE = "CONSOLIDATED TEST SUMMARY"
+#: codebuild_deployment.DEPLOYMENT_SUMMARY_LOG_MARKER, where a summary rebuilt from
+#: the build log starts when the S3 copy could not be fetched.
+LOG_MARKER = "🤖 Generating deployment summary with Bedrock..."
 
 _ICONS = {
     "✅": "passed",
@@ -120,6 +123,24 @@ class Compact:
 
     @property
     def text(self) -> str:
+        """The body within the bounds, the problem list giving way from its end.
+
+        The cause, the count, the teardown, the notes and the evidence are never
+        trimmed: on a night with many failed rows they are what a reader needs
+        most, so the rows are cut to "… and N more" before any of them is.
+        """
+        head = self.lines[: 1 if self.interim else 0]
+        foot = self.lines[len(head) + len(self.problems) :]
+        for shown in range(len(self.problems), -1, -1):
+            hidden = len(self.problems) - shown
+            more = (
+                [f"… and {hidden} more in the full summary (job artifacts)"]
+                if hidden
+                else []
+            )
+            lines = [*head, *self.problems[:shown], *more, *foot]
+            if len(lines) <= MAX_LINES + 1 and len("\n".join(lines)) <= MAX_CHARS:
+                return "\n".join(lines)
         return fit(self.lines)
 
 
@@ -320,7 +341,9 @@ def _free_text(paras: list[list[str]]) -> Compact:
             text = line.strip()
             if text in ("✅ PASSED", "❌ FAILED", "Phases:", "Findings:", "Notes:"):
                 continue
-            if text.startswith(("📋", "📦 Evidence bundle", "⚠️ Failed to generate")):
+            if text == LOG_MARKER or text.startswith(
+                ("📋", "📦 Evidence bundle", "⚠️ Failed to generate")
+            ):
                 continue
             if _RUN_HEADER.match(text) or _URLISH.match(text):
                 continue
@@ -350,7 +373,9 @@ def _free_text(paras: list[list[str]]) -> Compact:
 
 def compact_summary(text: str) -> Compact:
     """The compact body for ``deployment_summary.txt``; see the module docstring."""
-    paras = [p for p in _paragraphs(text or "") if not _is_label(p)]
+    # A summary rebuilt from the build log starts at the marker; it says nothing.
+    kept = [x for x in (text or "").splitlines() if x.strip() != LOG_MARKER]
+    paras = [p for p in _paragraphs("\n".join(kept)) if not _is_label(p)]
     interim = any(p[0].startswith("⏳ INTERIM") for p in paras)
     paras = [p for p in paras if not p[0].startswith("⏳ INTERIM")]
     start = next(

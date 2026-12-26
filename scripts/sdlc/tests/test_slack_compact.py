@@ -271,15 +271,55 @@ def test_a_weekly_driver_summary_keeps_findings_and_leftovers(cbd):
     assert "s3://" not in text and "MIGRATION RUN" not in text
 
 
+def test_many_failed_rows_never_push_out_the_cause_teardown_or_evidence(cbd):
+    """A deadline overrun fails every in-flight step at once, each with a long
+    reason; that is the night the teardown and the evidence matter most."""
+    rows = {
+        f"Step {n}: step {n}": {
+            "status": "failed",
+            "error": f"Command timed out after 900s: exit code -9 {'x' * 120}",
+        }
+        for n in range(20)
+    }
+    primary = {
+        "stack_name": STACK,
+        "success": False,
+        "step_results": rows,
+        "teardown": {"findings": ["idp-ci-0101-iam still standing"]},
+    }
+    sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
+    table = cbd.build_consolidated_summary(STACK, primary, [], True, sweeps)
+    body = slack_compact.compact_summary(
+        f"{table}\n\n{FAILED_NARRATIVE}\n\n📦 Evidence bundle: {EVIDENCE}"
+    ).text
+    lines = body.splitlines()
+    assert len(body) <= slack_compact.MAX_CHARS
+    assert lines[0].startswith("❌ Step 0: step 0")
+    assert any(
+        re.fullmatch(r"… and \d+ more in the full summary \(job artifacts\)", x)
+        for x in lines
+    )
+    assert "Cause: Step 11 test-compare timed out after 300s" in lines
+    assert "❌ Teardown: idp-ci-0101-iam still standing" in lines
+    assert lines[-1] == f"📦 Evidence: {EVIDENCE}"
+
+
+def test_a_summary_rebuilt_from_the_log_does_not_lead_with_its_marker(cbd):
+    assert slack_compact.LOG_MARKER == cbd.DEPLOYMENT_SUMMARY_LOG_MARKER
+    body = slack_compact.compact_summary(
+        f"{cbd.DEPLOYMENT_SUMMARY_LOG_MARKER}\n{FAILED_NARRATIVE}"
+    ).text
+    assert cbd.DEPLOYMENT_SUMMARY_LOG_MARKER not in body
+    assert body.splitlines()[0] == "Cause: Step 11 test-compare timed out after 300s"
+
+
 def test_the_body_is_bounded_and_says_what_it_left_out():
     text = "\n".join(f"line {n} " + "x" * 100 for n in range(40))
     body = slack_compact.compact_summary(text).text
     assert len(body) <= slack_compact.MAX_CHARS
     assert len(body.splitlines()) <= slack_compact.MAX_LINES + 1
     assert body.splitlines()[-1].startswith("… ")
-    assert body.splitlines()[-1].endswith(
-        "more lines in the full summary (job artifacts)"
-    )
+    assert body.splitlines()[-1].endswith("more in the full summary (job artifacts)")
 
 
 @pytest.mark.parametrize(

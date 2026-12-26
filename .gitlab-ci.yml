@@ -1787,8 +1787,8 @@ govcloud_notification:
           statuses["teardown"] = "skipped"
       passed = all(statuses.get(phase) == "success" for phase in phases)
       outcome = "PASS" if passed else "FAIL"
-      # One line: the phases that did not succeed, by name, and the teardown
-      # always, because it says whether a stack may be left standing.
+      # One line: the phases that did not succeed, by name, with a warning when
+      # the teardown failed, because then a stack may be left standing.
       teardown = statuses.get("teardown", "unavailable")
       not_ok = [
           f"{phase} {statuses.get(phase, 'unavailable')}"
