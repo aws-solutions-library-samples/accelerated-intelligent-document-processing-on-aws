@@ -90,8 +90,9 @@ def handler(event, context):
     # Viewer/Author can never reach these operations.
     #
     # Annotator group membership only reaches the operation; _assert_annotator_scope
-    # then narrows it to documents in the caller's allowedTestSets, and keeps a
-    # Reviewer-only caller to production documents.
+    # then narrows it to documents in the caller's allowedTestSets. A Reviewer-only
+    # caller is kept to production documents, and refused a key no document is
+    # tracked under, by _refuse_withheld_document below.
     if not ({"Admin", "Reviewer", "Annotator"}.intersection(user_groups)):
         logger.warning(
             f"Forbidden: caller {user_email} (groups={user_groups}) "

@@ -193,7 +193,8 @@ def _refuse_withheld_document(groups, object_key, row=None, *, row_read=False):
     under, with one message, so the answer does not say whether a key names a
     document or a run's folder. With ``row_read`` the caller has read the tracking
     row already: ``row`` is it, or a projection holding the Test Studio markers, and
-    ``None`` when there is none. Otherwise the row is read here. A caller holding
+    must be ``None``, not ``{}``, when there is none, since an empty mapping is a
+    row that exists. Otherwise the row is read here. A caller holding
     one of those groups is not read.
 
     A decision about the OBJECT, so it raises `ResourceAccessDenied` (a

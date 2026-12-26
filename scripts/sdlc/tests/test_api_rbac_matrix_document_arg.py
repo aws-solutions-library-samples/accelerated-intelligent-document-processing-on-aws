@@ -242,7 +242,7 @@ def test_it_waits_until_the_restricted_role_is_served_the_document(
 
 #: The roles the matrix drives that hold no Test Studio group, so a key no document
 #: is tracked under is refused to them on every operation that names a document.
-_WITHOUT_TEST_STUDIO = ("Viewer", "Reviewer")
+_RESTRICTED_ROLES = ("Viewer", "Reviewer")
 
 
 def _admits(cfg, role):
@@ -264,7 +264,7 @@ def test_every_document_key_a_restricted_role_is_driven_with_is_one_it_may_name(
         for name in ("objectKey", "ObjectKey"):
             if name not in args:
                 continue
-            for role in _WITHOUT_TEST_STUDIO:
+            for role in _RESTRICTED_ROLES:
                 if not _admits(cfg, role):
                     continue
                 if role in (cfg.get("object_scoped_roles") or []):
