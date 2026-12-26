@@ -348,7 +348,7 @@ def test_many_failed_tests_do_not_push_out_the_tally(notifier):
 def test_describe_names_the_job_and_only_an_unusual_failure_reason(notifier):
     job = {"name": "unit_tests", "stage": "fast_checks", "web_url": "https://j/1"}
     plain = notifier["describe"]({**job, "failure_reason": "script_failure"}, ["x"])
-    assert plain == "• unit_tests (fast_checks) failed: https://j/1\n    x"
+    assert plain == "• unit_tests (fast_checks) failed: https://j/1\n  x"
     timed_out = notifier["describe"](
         {**job, "failure_reason": "job_execution_timeout"}, []
     )
@@ -652,5 +652,139 @@ def test_an_undelivered_result_says_when_the_other_jobs_were_not_read(
         notifier, monkeypatch, tmp_path, posted=False, summary="all passed", failed=None
     )
     assert "RESULT NOT DELIVERED" in payload["status"]
-    assert "could not be read" in payload["summary"]
+    assert "Other jobs not read" in payload["summary"]
     assert payload["summary"].endswith("all passed")
+
+
+def test_an_undelivered_result_resends_the_compact_body_not_the_whole_summary(
+    notifier, monkeypatch, tmp_path
+):
+    """integration_tests leaves the body it tried to post; that is what is re-sent."""
+    (tmp_path / "slack_summary.txt").write_text("❌ Step 11: test-compare — boom\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="CONSOLIDATED TEST SUMMARY\n" + "  ✅ a passing row\n" * 40,
+        failed=[],
+    )
+    assert "RESULT NOT DELIVERED" in payload["status"]
+    assert payload["summary"].endswith("❌ Step 11: test-compare — boom")
+    assert "a passing row" not in payload["summary"]
+
+
+def _without_slack_compact(monkeypatch):
+    """Make `import slack_compact` see only what the job's workspace holds.
+
+    conftest.py puts scripts/sdlc on sys.path for the whole session, which would
+    let the import succeed where nightly_notification (no checkout) could not.
+    """
+    import sys
+
+    monkeypatch.setattr(
+        sys, "path", [p for p in sys.path if not p.rstrip("/").endswith("scripts/sdlc")]
+    )
+    # Evicted now, and again afterwards so a copy this test imported from its
+    # own tmp_path does not outlive it; and a fresh finder cache, since the
+    # relative "scripts/sdlc" entry the job inserts would otherwise reuse a
+    # finder another test left behind.
+    # (setitem records the original entry, present or not, for the undo.)
+    monkeypatch.setitem(sys.modules, "slack_compact", None)
+    del sys.modules["slack_compact"]
+    monkeypatch.setattr(sys, "path_importer_cache", {})
+
+
+UNDELIVERED_TABLE = (
+    "=" * 72 + "\nCONSOLIDATED TEST SUMMARY\n" + "=" * 72 + "\n\n"
+    "🧪 Primary suite (shared stack idp-x)\n"
+    + "  ✅ Step 4: Blueprint mode\n"
+    * 30
+    + "  ❌ Step 12: API RBAC — API RBAC matrix: getDocument[Viewer]\n\n"
+    "💥 OVERALL: FAIL\n" + "=" * 72 + "\n"
+)
+
+
+def test_an_undelivered_result_with_no_compact_body_builds_one(
+    notifier, monkeypatch, tmp_path
+):
+    """integration_tests died before writing slack_summary.txt: the same short
+    body is built here from the full summary, with the module integration_tests
+    left as an artifact, never from the summary's first characters."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary=UNDELIVERED_TABLE,
+        failed=[],
+    )
+    assert payload["summary"].endswith(
+        "Failed: Step 12 API RBAC — API RBAC matrix: getDocument[Viewer]\n"
+        "Ran 31 steps (30 passed)"
+    )
+    assert "Blueprint mode" not in payload["summary"]
+    assert "truncated" not in payload["summary"]
+
+
+def test_without_the_module_an_undelivered_result_posts_the_summary(
+    notifier, monkeypatch, tmp_path
+):
+    """No artifact to import: the summary itself goes out, capped, rather than
+    nothing."""
+    _without_slack_compact(monkeypatch)
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary=UNDELIVERED_TABLE,
+        failed=[],
+    )
+    assert "CONSOLIDATED TEST SUMMARY" in payload["summary"]
+    assert len(payload["summary"]) <= notifier["MAX_BODY"] + 80
+
+
+def test_long_other_failures_give_way_to_the_compact_body(
+    notifier, monkeypatch, tmp_path
+):
+    """The compact body ends with the teardown and the evidence; those survive."""
+    compact = "\n".join(
+        [*(f"❌ Step {n}: " + "x" * 100 for n in range(5)), "📦 Evidence: s3://e/x"]
+    )
+    (tmp_path / "slack_summary.txt").write_text(compact + "\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="full summary",
+        failed=[f"job_{n}" + "y" * 300 for n in range(4)],
+    )
+    assert "y" * 300 + " failed: cause" not in payload["summary"], "causes gave way"
+    assert payload["summary"].endswith(compact)
+    assert "Also failed (" in payload["summary"]
+
+
+def test_a_compact_body_at_its_own_bound_is_never_cut(notifier, monkeypatch, tmp_path):
+    """slack_compact may emit up to its own cap; the fallback must not re-cut it."""
+    compact = "\n".join(
+        [*(f"❌ Step {n}: " + "x" * 150 for n in range(9)), "📦 Evidence: s3://e/x"]
+    )
+    assert len(compact) > notifier["MAX_BODY"] - 100
+    (tmp_path / "slack_summary.txt").write_text(compact + "\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="full summary",
+        failed=["dep_audit", "unit_tests"],
+    )
+    assert payload["summary"].endswith(compact)
+    assert "Also failed (dep_audit, unit_tests); see their logs." in payload["summary"]
+    assert "truncated" not in payload["summary"]

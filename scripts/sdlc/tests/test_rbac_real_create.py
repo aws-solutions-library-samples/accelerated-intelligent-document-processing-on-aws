@@ -113,6 +113,55 @@ def test_step12_passes_the_choice_to_the_harness(cbd, monkeypatch, options, valu
     assert "make api-test STACK_NAME=idp-s" in seen[0]
 
 
+FALLBACK = (
+    "API RBAC static scan or harness failed before the matrix reported "
+    "(see the build log)"
+)
+RBAC_OUTPUT = (
+    "Running dynamic API RBAC tests against stack idp-s...\n"
+    "  ✓ listDocuments[Viewer]: allowed\n"
+    "\n=== RESULT ===\n"
+    "  ✗ getDocument[Viewer]: DENIED but allowed (403/Unauthorized/None)\n"
+    "  ✗ getDocument[Reviewer]: DENIED but allowed (403/Unauthorized/None)\n"
+    "  🛑 deleteDiscoveryJob[Author]: could not seed the job\n"
+    "  ⚠ getFileContents[Viewer]: slow [GAP-1]\n"
+    "1597 checks: 1594 passed, 2 failed, 1 could not be run, 0 skipped, "
+    "1 known-gap warn (3 hard fail)\n"
+    "make: *** [Makefile:1415: api-test] Error 1\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "said"),
+    [
+        (
+            RBAC_OUTPUT,
+            "API RBAC matrix: getDocument[Viewer], getDocument[Reviewer] +1 more "
+            "(3 hard fail of 1597 checks)",
+        ),
+        (
+            "Running static API RBAC scan...\n"
+            "FAIL: deleteThing has no expectations entry\n"
+            "make: *** [Makefile:1377: api-test-static] Error 1\n",
+            FALLBACK,
+        ),
+        ("token eyJraWQ for pool us-east-1_AbCdEf123 rejected\n", FALLBACK),
+    ],
+    ids=["matrix", "static", "raw"],
+)
+def test_step12_says_what_failed(cbd, monkeypatch, output, said):
+    """The row's error is what the Slack post quotes, so it names the cells,
+    and never quotes the harness's raw output (an identifier could be in it)."""
+    monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a, **k: {})
+    monkeypatch.setattr(
+        cbd,
+        "run_command",
+        lambda cmd, **kw: SimpleNamespace(returncode=2, stdout=output, stderr=""),
+    )
+    result = cbd.test_step12_api_rbac("idp-s")
+    assert result == {"success": False, "error": said}
+
+
 # --------------------------------------------------------------------------- #
 # Harness side: the validation-only call, and the real create by hand
 # --------------------------------------------------------------------------- #

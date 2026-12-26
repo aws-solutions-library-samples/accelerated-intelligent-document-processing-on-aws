@@ -178,6 +178,8 @@ class TestWhatCountsAsARefusal:
         "error_type",
         [
             "PermissionError",
+            # The per-object refusal subclass; only its name crosses the boundary.
+            "ResourceAccessDenied",
             "ValueError",
             "RunPlanError",
             "UnknownStep",
