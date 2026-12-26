@@ -21,6 +21,7 @@ import re
 import secrets
 import string
 import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 import cognito_srp as srp
@@ -4052,3 +4053,31 @@ def test_a_state_records_its_functions_for_the_interface_sweep():
         ]
     }
     assert tmt.physical_names(state)["functions"] == ["recorded-fn"]
+
+
+def test_a_failed_migrate_phase_names_the_log_it_wrote_and_its_tail(
+    tmp_path, monkeypatch
+):
+    # A labelled phase (the apply dry run) logs to migrate-<label>.log; the
+    # failure used to name migrate-<phase>.log, a file that never existed.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 1, stdout="", stderr="Error: plan refused\n")
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.migrate("apply", label="apply-dry-run")
+    message = str(failed.value)
+    assert "see logs/migrate-apply-dry-run.log" in message
+    assert (tmp_path / "logs" / "migrate-apply-dry-run.log").is_file()
+    assert message.endswith("Error: plan refused")
+
+
+def test_a_failed_shell_command_reports_its_log_tail(tmp_path):
+    run = tmt.Run(_settings(tmp_path))
+    cmd = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('Error: boom\\n'); sys.exit(3)",
+    ]
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.sh(cmd, "shell.log")
+    assert "exited 3" in str(failed.value)
+    assert str(failed.value).endswith("Error: boom")

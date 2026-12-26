@@ -1634,7 +1634,9 @@ class Run(tut.Run):
             )
             if code != 0:
                 raise PhaseFailed(
-                    f"idp-cli process --dir exited {code}; see logs/cli-process.log"
+                    f"idp-cli process --dir exited {code}; see logs/cli-process.log; "
+                    "last lines:\n"
+                    + tmt.log_tail(self.work / "logs" / "cli-process.log")
                 )
             self.idp_cli(
                 "status",

@@ -1177,7 +1177,8 @@ class Run(tmt.Run):
             raise PhaseFailed(
                 f"could not switch Review Routing off in the "
                 f"{tmt.SCOPED_CONFIG_VERSION!r} profile: idp-cli config-upload "
-                f"exited {code}; see logs/{log}"
+                f"exited {code}; see logs/{log}; last lines:\n"
+                f"{tmt.log_tail(self.work / 'logs' / log)}"
             )
 
     def verify_processing(self, handles: Dict[str, Any], findings: List[str]) -> None:
