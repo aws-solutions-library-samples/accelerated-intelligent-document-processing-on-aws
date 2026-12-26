@@ -135,10 +135,15 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
         )
 
     # The object-read path's own copy, which imports its sibling modules by bare
-    # name; the modules that import adds are removed again so no other test sees
-    # them.
+    # name. A module of the same name another suite already imported (there is a
+    # `cognito_groups` under scripts/security/live_checks) must not stand in for a
+    # sibling, so those are set aside first; afterwards every module this import
+    # added is removed and the set-aside ones are put back, so no other test sees
+    # a difference.
     lambda_dir = ROOT / "nested" / "api-resolvers" / "src" / "lambda"
     lambda_dir = lambda_dir / "get_file_contents_resolver"
+    siblings = {path.stem for path in lambda_dir.glob("*.py")}
+    set_aside = {name: sys.modules.pop(name) for name in siblings & set(sys.modules)}
     before = set(sys.modules)
     sys.path.insert(0, str(lambda_dir))
     try:
@@ -148,6 +153,7 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
         for name in set(sys.modules) - before:
             if name != "_gfc_document_scope":
                 del sys.modules[name]
+        sys.modules.update(set_aside)
 
     class _Resolver:
         def owning_record(self, candidates):
