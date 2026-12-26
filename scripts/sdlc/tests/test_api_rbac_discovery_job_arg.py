@@ -9,7 +9,9 @@ ownership check instead of the group floor ("DENIED but allowed"). The harness
 now seeds a running job the matrix Author started, points the operation at it
 and removes it in teardown. The resolver half (both admitted roles reach the
 running-job refusal and the row is kept) is pinned in
-lib/idp_common_pkg/tests/unit/test_http_api_ddb_direct.py.
+lib/idp_common_pkg/tests/unit/test_http_api_ddb_direct.py. No live arm provokes
+either refusal any more; their `resource` label is pinned by
+`_DECLARED_RESOURCE_REFUSALS` in test_api_rbac_refusal_attribution.py.
 """
 
 import base64
@@ -93,6 +95,7 @@ def test_it_seeds_a_running_job_the_author_started_and_sends_its_id(harness):
     assert item["createdBy"] == {"S": AUTHOR_SUB}
     assert item["status"] == {"S": "IN_PROGRESS"}
     assert item["version"]["S"]
+    assert int(item["ExpiresAfter"]["N"]) > time.time()
     stamp = datetime.fromisoformat(item["updatedAt"]["S"].replace("Z", "+00:00"))
     assert abs(stamp.astimezone(timezone.utc).timestamp() - time.time()) < 120
     sent = ops["deleteDiscoveryJob"]["args"]["jobId"]

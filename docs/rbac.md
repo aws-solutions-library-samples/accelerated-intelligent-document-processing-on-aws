@@ -1663,6 +1663,10 @@ controls the live matrix cannot currently reach (`key_scope`'s refusals, the
 profile-scope refusals in the reprocess, upload and list paths, and the
 in-band `{success:false,error:{type:"Unauthorized"}}` 200 the configuration and sync
 resolvers return, which the dispatcher passes through and never sees).
+`deleteDiscoveryJob`'s refusals are labelled `resource` although the live matrix
+no longer provokes them: it drives that operation with a job the matrix Author
+started, so that the group floor is what its cells measure, and the label is
+pinned offline instead.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the

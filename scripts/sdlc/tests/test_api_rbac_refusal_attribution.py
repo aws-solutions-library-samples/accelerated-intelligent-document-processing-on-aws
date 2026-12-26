@@ -733,6 +733,15 @@ def test_the_three_operations_still_send_the_argument_that_reaches_the_floor(op_
 # inside the bound (#1478); its own existence is asserted further down, so this
 # list and the run that exercises it cannot drift apart.
 #
+# `ddb_direct._delete_discovery_job` was inside the bound when it was converted:
+# the matrix drove `deleteDiscoveryJob` with a job id that names no job, and the
+# Author cell read the unlabelled ownership refusal as a group-check failure. The
+# matrix now drives it with a running job the Author started
+# (`test_api_rbac.seed_discovery_job`), so that the group floor is what the cell
+# measures, and no live arm provokes either refusal. It stays declared because
+# `docs/rbac.md` states the label as part of the API contract for that refusal,
+# and this entry is what keeps a revert to a bare `PermissionError` from passing.
+#
 # ⚠️ Several refusal sites in that resolver are deliberately NOT here — no figure,
 # because `_UNATTRIBUTED_REFUSAL_SITES` and `_MIXED_REFUSAL_SITES` carry the set and a
 # number here would drift from them. The line is the same one those lists draw: `document_scope`'s throttled

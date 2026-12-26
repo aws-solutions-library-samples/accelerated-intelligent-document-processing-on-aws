@@ -2854,6 +2854,9 @@ def seed_discovery_job(ctx, owner_token):
         "version": {"S": DISCOVERY_JOB_PROFILE},
         "createdAt": {"S": now},
         "updatedAt": {"S": now},
+        # The table's TTL attribute, as real job rows carry it, so a row teardown
+        # could not remove ages out instead of staying listed as running.
+        "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
     }
     ctx["_discovery_table"] = table
     ctx.setdefault("_seeded_discovery_jobs", []).append(job_id)
