@@ -456,11 +456,12 @@ coverage-summary: ## Print the recorded per-tree figures, without measuring anyt
 # report that `make test-cicd -C lib/idp_common_pkg` writes, and the lint targets
 # never build one. Wired there it would find no report and refuse (exit 2), red-lining
 # every lint run for a condition the lint targets themselves cause.
-# Both CI configurations invoke it immediately after the test step instead. GitLab
-# passes no arguments; GitHub, which splits the coverage trees across two jobs, passes
-# --measured-elsewhere in one and reaches this bare target with --require-tree in the
-# other (see test_every_tree_is_measured_and_ratcheted_by_some_github_job). Neither
-# needs more than that: with no usable report the gate refuses rather than reporting
+# Both CI configurations invoke it after the steps that write the reports instead,
+# in each job that measures coverage: the bare target with --require-tree in a job
+# that measures one tree, and check-coverage-debt-cicd with --measured-elsewhere in
+# the job that measures the rest (see
+# test_every_tree_is_measured_and_ratcheted_by_exactly_one_job). Neither needs more
+# than that: with no usable report the gate refuses rather than reporting
 # success, for every caller (#1190). CHECK_COVERAGE_DEBT_ARGS is how a caller that knows
 # which tree it just measured adds `--require-tree=<name>` and gets a failure that names
 # the tree instead of one that says only that nothing was checked.

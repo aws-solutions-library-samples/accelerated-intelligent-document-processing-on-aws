@@ -1583,7 +1583,7 @@ def require_release_tags() -> None:
     release tags, and with none it compares nothing and passes, which reads exactly
     like a pass on the evidence. Every CI job of this repository that runs it clones
     the full history with tags (``fetch-depth: 0`` on GitHub, ``GIT_DEPTH: 0`` and
-    ``--tags`` on GitLab's ``unit_tests``, held by
+    ``--tags`` on GitLab's ``coverage_trees``, held by
     ``test_the_two_ci_jobs_running_this_suite_clone_the_release_tags``), so there a
     tagless clone is a broken checkout, not an input to accept. An extension
     repository's run (``IDP_EXTENSION_CONTRACT_TEMPLATES`` set) checks its own

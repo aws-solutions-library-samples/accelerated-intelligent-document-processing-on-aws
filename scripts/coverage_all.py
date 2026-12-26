@@ -175,8 +175,10 @@ def first_party_pythonpath() -> str:
 def cpu_count() -> int:
     """CPUs this process may actually use, which on a CI runner is not ``os.cpu_count()``.
 
-    ``sched_getaffinity`` is what xdist's own ``auto`` reads, so deriving the budget from
-    anything else would hand out shares of a machine larger than the one the trees run on.
+    ``sched_getaffinity`` counts the CPUs the process may run on, so deriving the budget
+    from anything else would hand out shares of a machine larger than the one the trees
+    run on. It is not what xdist's ``auto`` reads when psutil is installed: that counts
+    physical cores, which is why both CIs set ``PYTEST_XDIST_AUTO_NUM_WORKERS``.
     """
     try:
         return max(1, len(os.sched_getaffinity(0)))
