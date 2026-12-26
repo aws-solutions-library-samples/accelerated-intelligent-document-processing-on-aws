@@ -1,9 +1,10 @@
-"""The safety tripwire for the SDLC harness's two CloudFormation YAML loaders.
+"""The safety tripwire for the CloudFormation YAML loaders listed in `_LOADERS`.
 
-Both loaders subclass `yaml.SafeLoader` and register a multi-constructor for
-`!`-prefixed intrinsics. That is safe — `python/object`, `python/name` and
-`python/object/apply` are never registered, so a document cannot instantiate an
-object or import a module — but nothing *enforced* it.
+Each one derives from `yaml.SafeLoader` or `yaml.CSafeLoader`, which build plain
+data only, and registers a multi-constructor for `!`-prefixed intrinsics. That is
+safe — `python/object`, `python/name` and `python/object/apply` are never
+registered, so a document cannot instantiate an object or import a module — but
+nothing *enforced* it.
 
 Until recently the enforcement was accidental: the `yaml.load(..., Loader=...)`
 call shape made Bandit B506 and ACAT fire on these files, so a base-class change
@@ -20,16 +21,29 @@ primitive. These tests fail if anyone does it.
 """
 
 import importlib
+import sys
+from pathlib import Path
 
 import pytest
 import yaml
+
+# conftest.py puts scripts/sdlc and this directory on sys.path, but not scripts/tests.
+_GATES_DIR = str(Path(__file__).resolve().parents[2] / "tests")
+if _GATES_DIR not in sys.path:
+    sys.path.append(_GATES_DIR)
+
+# The base classes that build plain data only. `yaml.CSafeLoader` is not a subclass of
+# `yaml.SafeLoader`. Both derive from `SafeConstructor`, but so does the unsafe
+# `yaml.Loader`, so that class cannot tell them apart.
+_SAFE_BASES = (yaml.SafeLoader, getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 # A genuine RCE payload: under yaml.Loader/FullLoader/UnsafeLoader this imports
 # os and calls it. `true` is chosen so a regression is visible via the assertions
 # rather than by damaging the checkout.
 _PAYLOAD = "a: !!python/object/apply:os.system ['true']"
 
-# (module, loader attribute) for every CFN loader in the SDLC harness.
+# (module, loader attribute) for every CFN loader in the SDLC harness, and for the
+# shared loader of the gates in scripts/tests.
 _LOADERS = [
     ("validate_service_role_permissions", "CFNLoader"),
     # The same module's second loader, which PRESERVES intrinsic operand text so
@@ -44,19 +58,20 @@ _LOADERS = [
     # The CodeBuild Cognito grant sweep, which parses the SDLC pipeline template
     # to read the RBAC test role's `Action` lists.
     ("test_codebuild_cognito_grants", "CfnLoader"),
+    # scripts/sdlc/edge_sweep.py parses the main template with this one too.
+    ("gate_premises", "CfnLoader"),
 ]
 
 
 def _loader(module_name: str, attr: str):
-    # conftest.py puts both scripts/sdlc and this tests directory on sys.path.
     return getattr(importlib.import_module(module_name), attr)
 
 
 @pytest.mark.parametrize(("module_name", "attr"), _LOADERS)
 def test_loader_subclasses_safeloader(module_name, attr):
     loader_cls = _loader(module_name, attr)
-    assert issubclass(loader_cls, yaml.SafeLoader), (
-        f"{module_name}.{attr} is no longer a yaml.SafeLoader subclass — it can "
+    assert issubclass(loader_cls, _SAFE_BASES), (
+        f"{module_name}.{attr} no longer derives from a safe YAML loader — it can "
         "construct arbitrary Python objects from any template it parses"
     )
 

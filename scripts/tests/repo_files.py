@@ -63,6 +63,7 @@ import fnmatch
 import functools
 import os
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 #: Directories pruned by the non-git fallback. Every one of these is gitignored, so
@@ -167,3 +168,18 @@ def tracked_paths(root: Path, *patterns: str) -> tuple[Path, ...]:
     if _git_toplevel(root) == root:
         return _git_listing(root, tuple(patterns))
     return _walked(root, tuple(patterns))
+
+
+def files_by_directory(paths: Iterable[Path]) -> dict[Path, list[Path]]:
+    """Every directory above one of ``paths``, with the files below it in input order.
+
+    For a gate that needs the files of many directories: it builds this once and looks
+    each directory up, instead of comparing every path with every directory. The keys
+    are absolute or relative as ``paths`` are. A directory holding none of them is
+    absent.
+    """
+    found: dict[Path, list[Path]] = {}
+    for path in paths:
+        for directory in path.parents:
+            found.setdefault(directory, []).append(path)
+    return found
