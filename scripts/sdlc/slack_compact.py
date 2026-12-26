@@ -80,6 +80,15 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"(])")
 #: A parenthetical citing a file or log line: noise in a one-line cause.
 _CITATION = re.compile(r"\s*\([^()]*(?:build\.log|\.py|\.ya?ml|\.json|\.md)[^()]*\)")
 _LABEL = re.compile(r"\bThis is not the [\w -]*\bresult\.$", re.IGNORECASE)
+#: Which of a sweep's rows decides how it is counted: the worst one.
+_SWEEP_SEVERITY = {
+    "passed": 0,
+    "skipped": 0,
+    "cancelled": 1,
+    "unknown": 1,
+    "warning": 2,
+    "failed": 3,
+}
 _DROPPED_HEADINGS = (
     "EVIDENCE",
     "RECOMMENDED FIX",
@@ -191,6 +200,8 @@ def _is_label(para: list[str]) -> bool:
     paragraph of that shape is dropped; a cause that says "this is not the
     product's fault" is kept.
     """
+    if para[0].strip() in ("ROOT CAUSE", *_DROPPED_HEADINGS):
+        return False
     return bool(_LABEL.search(" ".join(para)))
 
 
@@ -263,6 +274,14 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
     teardown = ""
     teardown_left: list[str] = []
     section = ""
+
+    def finish() -> None:
+        out.ran = _ran(steps, probes, sweeps, not_run, no_steps)
+        said = teardown
+        if teardown_left:
+            said = f"Teardown: {len(teardown_left)} left: " + "; ".join(teardown_left)
+        out.teardown = shorten(said) if said else ""
+
     for index in range(start, len(paras)):
         for line in paras[index]:
             text = line.strip()
@@ -276,14 +295,8 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
                     out.stack = stack.group(1)
                 continue
             if text.startswith(("🎉 OVERALL", "💥 OVERALL")):
-                ok = text.startswith("🎉")
-                out.ran = _ran(steps, probes, sweeps, not_run, no_steps)
-                if teardown_left:
-                    teardown = f"Teardown: {len(teardown_left)} left: " + "; ".join(
-                        teardown_left
-                    )
-                out.teardown = shorten(teardown) if teardown else ""
-                return out, index + 1, ok
+                finish()
+                return out, index + 1, text.startswith("🎉")
             row = _ROW.match(line)
             if not row:
                 continue
@@ -299,8 +312,11 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
                         seen.more += 1
                     else:
                         out.failures.append(Failure(sweep, detail))
-                if sweeps.get(sweep) != "failed":
-                    sweeps[sweep] = status
+                worst = max(
+                    (sweeps.get(sweep, "passed"), status),
+                    key=lambda s: _SWEEP_SEVERITY.get(s, 1),
+                )
+                sweeps[sweep] = worst
                 continue
             if section.startswith("Teardown"):
                 if status == "failed":
@@ -347,8 +363,10 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
                 continue
             if status == "failed":
                 out.failures.append(Failure(name, detail))
-    out.ran = _ran(steps, probes, sweeps, not_run, no_steps)
-    return out, len(paras), not out.failures
+    # No OVERALL row: a summary cut short, as a killed job leaves it. Still
+    # say what ran and what was left behind.
+    finish()
+    return out, len(paras), not out.failures and not teardown_left
 
 
 def _ran(steps, probes, sweeps, not_run, no_steps) -> str:

@@ -1476,6 +1476,11 @@ integration_tests:
       # The compact body the post above sent (or tried to). nightly_notification
       # re-sends it when the post failed, rather than the whole summary.
       - slack_summary.txt
+      # And the module that builds it, for nightly_notification to build the
+      # same body when this job died before writing slack_summary.txt: that job
+      # has no checkout (GIT_STRATEGY: none), and an artifact lands at the same
+      # path in its workspace.
+      - scripts/sdlc/slack_compact.py
     expire_in: 1 week
 
 # The weekly load probe: a few dozen sample packets submitted at once to the
@@ -3044,7 +3049,9 @@ nightly_notification:
       allow_failure: true
     - when: never
   # No checkout needed: the script is inline and everything it reads is an
-  # artifact or the GitLab API. This also keeps the job to a few seconds.
+  # artifact or the GitLab API, including scripts/sdlc/slack_compact.py, which
+  # integration_tests carries as an artifact. This also keeps the job to a few
+  # seconds.
   variables:
     GIT_STRATEGY: none
   script:

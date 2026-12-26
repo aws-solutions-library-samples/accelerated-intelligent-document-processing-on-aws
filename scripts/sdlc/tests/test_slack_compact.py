@@ -627,6 +627,38 @@ def test_a_handoff_on_a_failing_run_keeps_the_body_at_four_lines(cbd, tmp_path):
     assert len(lines) == slack_compact.MAX_BODY_LINES, lines
 
 
+def test_a_table_cut_short_still_says_what_ran_and_what_was_left(cbd):
+    """A killed job can leave a summary with no OVERALL row."""
+    table = nightly_summary(
+        cbd, failed=True, teardown={"findings": ["idp-ci-0101-iam still standing"]}
+    )
+    cut = table[: table.index("💥 OVERALL")]
+    lines = slack_compact.compact_summary(cut).lines
+    assert lines[-1] == "Teardown: 1 left: idp-ci-0101-iam still standing"
+    assert lines[-2].startswith("Ran ")
+
+
+def test_a_sweep_keeps_its_worst_row():
+    table = (
+        "CONSOLIDATED TEST SUMMARY\n\n🧹 Startup sweeps (resources leaked by PRIOR runs)\n"
+        "  ⚠️ Stale idp- bucket sweep — could not list one bucket\n"
+        "  ✅ Stale idp- bucket sweep (enumerated, swept)\n\n🎉 OVERALL: PASS\n"
+    )
+    assert slack_compact.compact_summary(table).lines == ["Ran 1 sweep (1 warned)"]
+
+
+def test_a_cause_ending_like_a_run_label_is_still_read(cbd):
+    report = (
+        "ROOT CAUSE\n  Step 7 held the test set, so Step 11 timed out. This is "
+        "not the first night with this result."
+    )
+    text = nightly_summary(cbd, failed=True).replace(FAILED_NARRATIVE, report)
+    lines = slack_compact.compact_summary(text).lines
+    assert lines[0] == (
+        "Failed: Step 11 test-compare — Step 7 held the test set, so Step 11 timed out."
+    )
+
+
 def _govcloud(tmp_path, statuses, *, teardown_result=True):
     """Run govcloud_notification's script; return the payload it posted."""
     import http.server
@@ -704,7 +736,16 @@ def test_the_govcloud_post_is_one_line(tmp_path):
 
 def test_the_compact_body_is_an_artifact_for_the_fallback():
     config = yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text("utf-8"))
-    assert "slack_summary.txt" in config["integration_tests"]["artifacts"]["paths"]
+    paths = config["integration_tests"]["artifacts"]["paths"]
+    assert "slack_summary.txt" in paths
+    # nightly_notification has no checkout, so the module that builds the body
+    # reaches it only as an artifact, at the path it imports it from.
+    assert config["nightly_notification"]["variables"]["GIT_STRATEGY"] == "none"
+    assert "scripts/sdlc/slack_compact.py" in paths
+    assert (
+        'sys.path.insert(0, "scripts/sdlc")'
+        in config["nightly_notification"]["script"][0]
+    )
     assert (
         'pathlib.Path("slack_summary.txt")'
         in config["nightly_notification"]["script"][0]

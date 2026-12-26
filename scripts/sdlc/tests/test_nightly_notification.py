@@ -674,21 +674,54 @@ def test_an_undelivered_result_resends_the_compact_body_not_the_whole_summary(
     assert "a passing row" not in payload["summary"]
 
 
+def _without_slack_compact(monkeypatch):
+    """Make `import slack_compact` see only what the job's workspace holds.
+
+    conftest.py puts scripts/sdlc on sys.path for the whole session, which would
+    let the import succeed where nightly_notification (no checkout) could not.
+    """
+    import sys
+
+    monkeypatch.setattr(
+        sys, "path", [p for p in sys.path if not p.rstrip("/").endswith("scripts/sdlc")]
+    )
+    # Evicted now, and again afterwards so a copy this test imported from its
+    # own tmp_path does not outlive it; and a fresh finder cache, since the
+    # relative "scripts/sdlc" entry the job inserts would otherwise reuse a
+    # finder another test left behind.
+    # (setitem records the original entry, present or not, for the undo.)
+    monkeypatch.setitem(sys.modules, "slack_compact", None)
+    del sys.modules["slack_compact"]
+    monkeypatch.setattr(sys, "path_importer_cache", {})
+
+
+UNDELIVERED_TABLE = (
+    "=" * 72 + "\nCONSOLIDATED TEST SUMMARY\n" + "=" * 72 + "\n\n"
+    "🧪 Primary suite (shared stack idp-x)\n"
+    + "  ✅ Step 4: Blueprint mode\n"
+    * 30
+    + "  ❌ Step 12: API RBAC — API RBAC matrix: getDocument[Viewer]\n\n"
+    "💥 OVERALL: FAIL\n" + "=" * 72 + "\n"
+)
+
+
 def test_an_undelivered_result_with_no_compact_body_builds_one(
     notifier, monkeypatch, tmp_path
 ):
     """integration_tests died before writing slack_summary.txt: the same short
-    body is built here from the full summary, never its first characters."""
-    table = (
-        "=" * 72 + "\nCONSOLIDATED TEST SUMMARY\n" + "=" * 72 + "\n\n"
-        "🧪 Primary suite (shared stack idp-x)\n"
-        + "  ✅ Step 4: Blueprint mode\n"
-        * 30
-        + "  ❌ Step 12: API RBAC — API RBAC matrix: getDocument[Viewer]\n\n"
-        "💥 OVERALL: FAIL\n" + "=" * 72 + "\n"
-    )
+    body is built here from the full summary, with the module integration_tests
+    left as an artifact, never from the summary's first characters."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
     payload, _ = _run_main(
-        notifier, monkeypatch, tmp_path, posted=False, summary=table, failed=[]
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary=UNDELIVERED_TABLE,
+        failed=[],
     )
     assert payload["summary"].endswith(
         "Failed: Step 12 API RBAC — API RBAC matrix: getDocument[Viewer]\n"
@@ -696,6 +729,24 @@ def test_an_undelivered_result_with_no_compact_body_builds_one(
     )
     assert "Blueprint mode" not in payload["summary"]
     assert "truncated" not in payload["summary"]
+
+
+def test_without_the_module_an_undelivered_result_posts_the_summary(
+    notifier, monkeypatch, tmp_path
+):
+    """No artifact to import: the summary itself goes out, capped, rather than
+    nothing."""
+    _without_slack_compact(monkeypatch)
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary=UNDELIVERED_TABLE,
+        failed=[],
+    )
+    assert "CONSOLIDATED TEST SUMMARY" in payload["summary"]
+    assert len(payload["summary"]) <= notifier["MAX_BODY"] + 80
 
 
 def test_long_other_failures_give_way_to_the_compact_body(
