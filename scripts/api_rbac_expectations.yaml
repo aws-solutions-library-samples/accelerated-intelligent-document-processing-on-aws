@@ -319,8 +319,9 @@ operations:
       scoped callers and bounded by the group floor for everyone else (UI.T06,
       #1033).
       ⚠️ The matrix cannot assert that third control and must not be made to try.
-      Every principal it drives is unscoped, so `assert_document_in_scope` is a
-      no-op for all of them and the substituted key never reaches it;
+      Every principal it drives is unscoped, or on a Strict stack scoped to
+      every profile, so `assert_document_in_scope` admits all of them for the
+      substituted key;
       `object_scoped_roles:` declares a ROLE a per-object control refuses, and this
       axis is allowedConfigVersions rather than a group, so declaring it here
       would score a cell that was correctly NOT refused as a failure. The live

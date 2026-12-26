@@ -1004,11 +1004,12 @@ def test_the_document_bytes_fields_declare_no_object_scoped_roles(field):
     """The axis is ``allowedConfigVersions``, so the matrix key cannot express it.
 
     ``object_scoped_roles:`` names a ROLE the field's policy admits and a per-object
-    control refuses for the declared ``args``. Every principal the matrix drives is
-    unscoped, and ``document_scope.assert_document_in_scope`` is a documented no-op
-    for an unscoped caller, so the declared nonexistent-key argument never reaches
-    the control: the call returns a 400 ``File not found`` and
-    ``classify_object_scoped`` scores a cell that was not refused as a FAIL.
+    control refuses for the declared ``args``. The matrix drives these fields with
+    the document the harness seeds for the run, which is in scope for every
+    principal it drives (unscoped, or scoped to every profile), so the per-document
+    control admits them: the call returns a 400 ``File not found`` (the seeded
+    document has no object) and ``classify_object_scoped`` would score a cell that
+    was correctly not refused as a FAIL.
 
     Declaring it here is therefore not the second half of the attribution fix — it
     would red-line three fields on a correct deployment. The live assertion lives in
@@ -1017,9 +1018,10 @@ def test_the_document_bytes_fields_declare_no_object_scoped_roles(field):
     entry = _expectations()[field]
 
     assert not entry.get("object_scoped_roles"), (
-        f"{field} declares object_scoped_roles, but the matrix drives only unscoped "
-        "principals and the per-document control is a no-op for them — the cell "
-        "would fail as NOT REFUSED. Assert this in run_document_bytes_scope_suite."
+        f"{field} declares object_scoped_roles, but the matrix drives it with a "
+        "document in scope for every principal, so the per-document control admits "
+        "them — the cell would fail as NOT REFUSED. Assert this in "
+        "run_document_bytes_scope_suite."
     )
 
 

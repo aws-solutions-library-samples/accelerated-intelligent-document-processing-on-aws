@@ -3700,16 +3700,17 @@ def run_document_bytes_scope_suite(ctx, tokens, results):
     the stack, so it SKIPs where the other three still reach a verdict. Folding it
     in would make one suite answer two availability questions.
 
-    The group matrix cannot assert this either. Where isolation is off every
-    principal it drives is unscoped, and ``document_scope.assert_document_in_scope``
-    is a documented no-op for an unscoped caller, so the matrix's nonexistent-key
-    argument never reaches the control at all. Where the harness scopes its users
-    (``seed_matrix_scopes``) the control does refuse that argument, but a refusal of
-    a key no document has says nothing about a real document's bytes, so those
-    cells are skipped (``strict_refusal: unrecorded_object``) — which is also why
-    ``object_scoped_roles:`` is the wrong
-    vehicle for these fields: that key declares a ROLE the per-object control
-    refuses, and the axis here is ``allowedConfigVersions``, not a group.
+    The group matrix cannot assert this either. It drives these fields with the
+    key of the document the harness seeds for the run (``seed_matrix_document``),
+    which is in scope for every principal it drives: where isolation is off they
+    are unscoped and ``document_scope.assert_document_in_scope`` is a documented
+    no-op for them, and where the harness scopes its users (``seed_matrix_scopes``)
+    the scope covers every profile, so the control admits them. Its cells are
+    therefore judged on the group floor, and say nothing about a scoped caller's
+    access to a document outside their scope, which is the assertion only this
+    suite makes. That is also why ``object_scoped_roles:`` is the wrong vehicle for
+    these fields: that key declares a ROLE the per-object control refuses, and the
+    axis here is ``allowedConfigVersions``, not a group.
 
     Two arms, and both have to hold:
 
