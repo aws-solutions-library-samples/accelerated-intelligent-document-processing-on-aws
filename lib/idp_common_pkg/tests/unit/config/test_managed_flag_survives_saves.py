@@ -326,11 +326,13 @@ REFUSING_PATHS: Dict[str, Callable[[ConfigurationManager, str], None]] = {
 def _each_path_and_each_preset(paths: Dict[str, Any], one_path: str) -> List[Any]:
     """Every path on the first preset, and every preset through ``one_path``.
 
-    Not every path on every preset: what a path does is the same on each preset,
-    and what a preset adds runs in the save every path ends in. ``one_path`` is
-    the path whose save reaches the most of that: a class write, which also
-    checks the patterns the preset's classes carry and the hooks its mode can
-    reach. Measured with per-test coverage, no line any other pair ran is missed.
+    The two axes vary independently: a path decides how the profile is read and
+    edited, the same on every preset, and a preset decides what the save every
+    path ends in validates and stores. So each path is run once, and each preset
+    is run once through the path whose save validates the most: ``one_path``, a
+    class write, which also checks the patterns the preset's classes carry and
+    the hooks its mode can reach. Per-test coverage of the full product agreed:
+    no line inside a function that a dropped pair ran is missed by the kept ones.
     """
     assert one_path in paths
     first = MANAGED_PRESETS[0]

@@ -720,9 +720,11 @@ DELETE_ROW = next(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
-def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, adopted):
-    """The deployer's test set outlives the resource: no row of the contract's table
-    deletes its row or its files, and every Delete is answered SUCCESS."""
+def test_a_delete_keeps_the_set(deployer, monkeypatch, adopted):
+    """The deployer's test set outlives the resource: a Delete removes neither its
+    row nor its files, and is answered SUCCESS. One row of the contract's table is
+    enough because ``custom_resource.run`` answers a Delete with no ``destroy`` and
+    no ``remove_created`` before it classifies it (see ``DELETE_ROW``)."""
     status, stack_id, _kind = DELETE_ROW
     d = deployer
     d.module.create_testset_record("2.0", "from the stack", 1, *d.extra)

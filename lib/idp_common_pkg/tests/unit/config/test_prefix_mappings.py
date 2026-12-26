@@ -1209,11 +1209,20 @@ def test_put_refuses_an_unusable_prefix_and_an_unknown_conflict_mode():
     assert store.list() == []
 
 
+#: The entry field each keyword argument of ``PrefixMappingStore.put`` sets.
+_PUT_ARGUMENT_FIELDS = {
+    "config_revision": "configRevision",
+    "metadata_precedence": "metadataPrecedence",
+    "enabled": "enabled",
+    "description": "description",
+}
+
+
 def _fill_to_one_below_the_cap(store, put_args):
     """Store ``MAX_MAPPINGS - 1`` mappings, the first through ``store.put``.
 
-    The rest are copies of the entry that put stored, each with the fields
-    ``put_args(n)`` gives it, written into the aggregate in one update. Putting
+    The rest are copies of the entry that put stored, each with the prefix,
+    profile and keyword arguments ``put_args(n)`` gives it, written into the aggregate in one update. Putting
     them one by one cost a transaction each over a growing item and change log,
     and the entry the store writes is the same either way, because each copy is
     the store's own.
@@ -1223,13 +1232,17 @@ def _fill_to_one_below_the_cap(store, put_args):
     entries = [first]
     for n in range(1, MAX_MAPPINGS - 1):
         prefix, profile, kwargs = put_args(n)
+        unknown = set(kwargs) - set(_PUT_ARGUMENT_FIELDS)
+        assert not unknown, f"no entry field is known for put argument(s) {unknown}"
         entries.append(
-            {
-                **first,
-                "prefix": prefix,
-                "configProfile": profile,
-                "configRevision": kwargs.get("config_revision"),
-            }
+            normalize_entry(
+                {
+                    **first,
+                    "prefix": prefix,
+                    "configProfile": profile,
+                    **{_PUT_ARGUMENT_FIELDS[k]: v for k, v in kwargs.items()},
+                }
+            )
         )
     store.table.update_item(
         Key=PrefixMappingStore.index_key(),

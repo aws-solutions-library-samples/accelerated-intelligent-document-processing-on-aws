@@ -184,6 +184,22 @@ def _assert_every_page_kept(item, count=PAGES):
     assert all(p["Class"] for p in pages)
 
 
+def test_an_all_new_response_is_the_item_a_read_returns(service, table):
+    """The premise of ``_SizeLimitedTable`` sizing an ALL_NEW update from its
+    response: moto returns the whole item, keys included, as a read does. Without
+    the keys the size would be under-counted by more than the margins here."""
+    document, _extracted = _classified(service)
+    response = table.update_item(
+        Key=ITEM_KEY,
+        UpdateExpression="SET ObjectStatus = :s",
+        ExpressionAttributeValues={":s": "RUNNING"},
+        ReturnValues="ALL_NEW",
+    )
+    read = table.get_item(Key=ITEM_KEY, ConsistentRead=True)["Item"]
+    assert response["Attributes"] == read
+    assert _item_size(response["Attributes"]) == _item_size(read)
+
+
 class TestTheLastSectionWrite:
     def test_lands_on_an_item_the_earlier_sections_filled(self, service, table):
         document, extracted = _classified(service)
