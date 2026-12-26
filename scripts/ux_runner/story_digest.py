@@ -1687,10 +1687,14 @@ def slack_payload(
         )
     failing = _failure_lines(flows, regressed, unconfirmed, shown, titles, unproven)
     passed = sum(1 for flow in flows if flow.verdict in story_verdict.GOOD_VERDICTS)
+    # The pass count, unless the status line already gives it ("✅ 5 of 5
+    # passed"): a "⚠️ harness problem" status carries no tally, and a night whose
+    # flows all passed under an unclean audit would otherwise say nothing of them.
+    counted = " passed" in payload["status"]
     payload["summary"] = _fit(
         [head],
         failing,
-        [f"✅ {passed} passed"] if failing and passed else [],
+        [f"✅ {passed} passed"] if passed and (failing or not counted) else [],
         foot,
         SLACK_SUMMARY_CHARS,
     )

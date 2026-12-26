@@ -1809,6 +1809,29 @@ def test_a_harness_error_or_an_unclean_audit_is_a_harness_problem_below_a_regres
 
 
 @pytest.mark.unit
+def test_an_unclean_audit_night_still_counts_its_passes() -> None:
+    """A "⚠️ harness problem" status carries no tally, so the body gives it."""
+    digest, facts = _slack_night(
+        _result(KEY, audit="unavailable"),
+        _result(OTHER_KEY),
+        history=_good_history(KEY, OTHER_KEY),
+    )
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert payload["status"] == _status("⚠️ harness problem")
+    assert "✅ 2 passed" in _summary_lines(payload)
+
+
+@pytest.mark.unit
+def test_an_all_pass_night_does_not_repeat_its_count() -> None:
+    digest, facts = _slack_night(
+        _result(KEY), _result(OTHER_KEY), history=_good_history(KEY, OTHER_KEY)
+    )
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert " passed" in payload["status"]
+    assert not any(line.startswith("✅ ") for line in _summary_lines(payload))
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("overrides", "status"),
     [
