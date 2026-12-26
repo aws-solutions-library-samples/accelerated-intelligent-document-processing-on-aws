@@ -742,6 +742,18 @@ def test_the_three_operations_still_send_the_argument_that_reaches_the_floor(op_
 # `docs/rbac.md` states the label as part of the API contract for that refusal,
 # and this entry is what keeps a revert to a bare `PermissionError` from passing.
 #
+# The shared one-document rules in `idp_common.document_scope` and
+# `ddb_direct._get_document` were inside the bound the same way (the MCP test-run
+# check is declared with them because it sits beside the same scope rule in one MCP
+# read): the matrix drove the document reads with a key no document has, which a
+# Viewer or Reviewer is refused.
+# It now drives them with a document every role may read
+# (`test_api_rbac.seed_matrix_document`), so the group matrix no longer provokes
+# those refusals; the document-bytes arm and the scope suite still reach the scope
+# branch for a scoped caller. They stay declared for the reason above: the label is
+# part of the API contract `docs/rbac.md` states, and a site declared on only some of
+# its branches would say which rule refused.
+#
 # ⚠️ Several refusal sites in that resolver are deliberately NOT here — no figure,
 # because `_UNATTRIBUTED_REFUSAL_SITES` and `_MIXED_REFUSAL_SITES` carry the set and a
 # number here would drift from them. The line is the same one those lists draw: `document_scope`'s throttled
@@ -866,6 +878,7 @@ def _raised_names(path: Path, function: str) -> set:
 def test_the_declared_resource_refusal_list_is_not_empty():
     assert len(_DECLARED_RESOURCE_REFUSALS) >= 4
     assert len(_UNIFORMLY_PER_OBJECT_SITES) >= 1
+    assert set(_UNIFORMLY_PER_OBJECT_SITES) <= set(_DECLARED_RESOURCE_REFUSALS)
     assert len(_UNATTRIBUTED_LIBRARY_SITES) >= 1
 
 
