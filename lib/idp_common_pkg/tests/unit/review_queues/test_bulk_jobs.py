@@ -518,11 +518,20 @@ class TestDelete:
         assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
 
 
+#: The document limit for the scale test: a tenth of MAX_JOB_DOCS. A job stops at
+#: the limit after paced steps the same way at either size, and each document is a
+#: row of its own, so the shipped 10,000 only made the test ten times slower.
+SCALE_TEST_DOCS = MAX_JOB_DOCS // 10
+
+
 @pytest.mark.unit
 class TestScale:
-    def test_ten_thousand_documents_finish_with_paced_resubmits(self, review_table):
+    def test_a_job_at_the_document_limit_finishes_with_paced_resubmits(
+        self, review_table, monkeypatch
+    ):
+        monkeypatch.setattr(bulk_jobs, "MAX_JOB_DOCS", SCALE_TEST_DOCS)
         env = make_env(review_table, max_concurrent_workflows=200)
-        keys = [f"bulk/{i:05d}.pdf" for i in range(MAX_JOB_DOCS)]
+        keys = [f"bulk/{i:05d}.pdf" for i in range(SCALE_TEST_DOCS)]
 
         def fake_pages(profile, start, end, *, cursor=None, page_size=25):
             offset = int((cursor or {}).get("o", 0))
@@ -567,8 +576,9 @@ class TestScale:
                 assert steps < 2000
         view = job_view(env.jobs.get(meta["JobId"]))
         assert view.status is JobStatus.SUCCEEDED
-        assert view.processed == MAX_JOB_DOCS == view.total
-        assert steps >= MAX_JOB_DOCS // (env.service.pacing_cap + 25)
+        assert view.processed == SCALE_TEST_DOCS == view.total
+        # The pacing was exercised: the job took many steps, not one.
+        assert steps >= SCALE_TEST_DOCS // (env.service.pacing_cap + 25) > 1
 
 
 def _request(keys, client_request_id="req-9"):

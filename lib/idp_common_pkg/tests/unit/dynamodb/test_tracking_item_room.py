@@ -74,7 +74,13 @@ class _SizeLimitedTable:
         self.updates.append(kwargs["UpdateExpression"])
         before = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)
         response = self._table.update_item(**kwargs)
-        after = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)["Item"]
+        # The item an update leaves is in its own response when it asked for
+        # ALL_NEW, as the service's writes do; reading it again cost a copy of an
+        # item near the ceiling on every write.
+        if kwargs.get("ReturnValues") == "ALL_NEW":
+            after = response["Attributes"]
+        else:
+            after = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)["Item"]
         if _item_size(after) > self.limit:
             self._table.put_item(Item=before["Item"])
             raise ClientError(

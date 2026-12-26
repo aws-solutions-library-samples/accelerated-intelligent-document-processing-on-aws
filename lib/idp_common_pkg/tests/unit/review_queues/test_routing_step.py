@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 
@@ -279,10 +280,38 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
         for size in sizes:
             yield from itertools.product(states, repeat=size)
 
+    @staticmethod
+    def _rows(table):
+        keys, start = set(), {}
+        while True:
+            page = table.scan(ProjectionExpression="PK, SK", **start)
+            keys.update((item["PK"], item["SK"]) for item in page["Items"])
+            if "LastEvaluatedKey" not in page:
+                return keys
+            start = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
+
+    def _delete_rows_since(self, table, kept):
+        """Delete every row written since ``kept`` was read.
+
+        moto copies every table it holds on each transactional write, so rows left
+        behind by earlier combinations made each placement slower than the one
+        before it. Each combination is an independent document, so it starts from
+        the queues alone instead.
+        """
+        for pk, sk in self._rows(table) - kept:
+            table.delete_item(Key={"PK": pk, "SK": sk})
+
     @pytest.mark.parametrize("mode", ["pipeline", "bda"])
     @pytest.mark.parametrize("route_missing", [True, False])
-    def test_builtin_table_equals_build_reasons(self, store, s3, mode, route_missing):
+    def test_builtin_table_equals_build_reasons(
+        self, store, s3, review_table, mode, route_missing
+    ):
+        """Every combination is compared on purpose: this is the proof that the
+        built-in routing table and ``build_reasons`` agree, so the case list is
+        not reduced to pairs."""
         config = _config(route_missing=route_missing)
+        table = boto3.resource("dynamodb", region_name=REGION).Table(review_table)
+        queues_only = self._rows(table)
         held = passed = 0
         for number, states in enumerate(self._cases(mode)):
             key = f"gen/{mode}-{route_missing}-{number}.pdf"
@@ -299,6 +328,7 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
             else:
                 assert store.get_item(key) is None
                 passed += 1
+            self._delete_rows_since(table, queues_only)
         # Both sides of the comparison were exercised.
         assert held and passed
 
