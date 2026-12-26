@@ -67,6 +67,7 @@ from idp_common.review_queues.api_models import (
     summarize_validation_error,
 )
 from idp_common.review_queues.caller_scope import review_identity_from_claims
+from idp_common.review_queues.keys import is_case_key
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -218,9 +219,14 @@ def _refuse_withheld_document(caller: CallerContext, object_key: Any) -> None:
     Send to review leave out any run's document, by the same module's rule). A
     caller holding Admin, Author or Annotator is answered with no read. The listing
     operations, and Claim next, name no document; the service leaves a run's items
-    out of them item by item (``ReviewQueueService._test_run_item_filter``).
+    out of them item by item (``ReviewQueueService._test_run_item_filter``). A
+    workflow case's item (``keys.is_case_key``) names no document and is not read.
     """
     if not isinstance(object_key, str) or not object_key:
+        return
+    if is_case_key(object_key):
+        # A workflow case's item names a case step, not a document, so no tracking
+        # row exists for it; the service decides who may work it.
         return
     from idp_common import document_scope
 

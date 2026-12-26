@@ -1676,10 +1676,14 @@ pinned offline instead. The same holds for `getDocument`, `listDocumentHistory`,
 `getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls`: a Viewer or
 Reviewer is refused a key no document is tracked under, so the matrix drives them
 with a document it seeds for the run, one every role may read, and removes it in
-teardown. The review operations that name a document refuse a Reviewer the same key
-and cannot be driven with that document without performing a review on it, so their
-Reviewer cells are declared object-scoped (`object_scoped_roles`): each asserts that
-the call was refused and that the group floor did not refuse it.
+teardown. The review operations that name a document refuse a Reviewer the same key,
+so the matrix drives the review-queue item operations, `claimReview`,
+`releaseReview`, `completeSectionReview` and `updateDocumentSections` with that
+document too. It is in no review queue and its legacy review is finished, so each
+answers not found or refuses the finished review without acting on it.
+`skipAllSectionsReview`, `saveSectionReviewEdits`, `processChanges` and
+`getProcessChangesPlan`, which could act on it for an Admin, are driven with an empty
+key, which they refuse as a bad argument before reading anything.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the

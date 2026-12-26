@@ -301,6 +301,20 @@ class TestTestStudioRunDocuments:
         assert str(refused.value) == document_scope.REFUSAL
         assert module._SERVICE.mock_calls == []
 
+    def test_a_workflow_case_item_is_not_read_as_a_document(self, module):
+        """A case item's key names a case step, which has no tracking row; it is
+        the service's to decide, not refused as a key that names no document."""
+        tracking = _Tracking({})
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "x"})
+        key = "CASE#c-" + "0" * 32 + "#review"
+        with patch.object(module, "_caller_context", return_value=_reviewer()):
+            module.handler(
+                _event("getReviewItem", {"objectKey": key}, groups=("Reviewer",)), None
+            )
+        module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
     @pytest.mark.parametrize("groups", [("Annotator",), ("Reviewer", "Annotator")])
     def test_a_test_studio_role_is_answered_for_a_key_naming_no_document(
         self, module, groups

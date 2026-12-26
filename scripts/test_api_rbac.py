@@ -2896,17 +2896,36 @@ def cleanup_seeded_discovery_jobs(ctx):
             print(f"  WARNING: could not remove the seeded discovery job {job_id}")
 
 
-#: The operations that read one document by key, and the argument naming it. Each
-#: refuses a caller without Test Studio (a Viewer or Reviewer) a key no document is
-#: tracked under, with the refusal a withheld document gets, so a bogus key makes
-#: those allowed-role cells measure that per-document rule instead of the group
-#: floor. They are driven with :func:`seed_matrix_document`'s document instead.
+#: The operations that act on one document by key, and the argument naming it.
+#: Each refuses a caller without Test Studio (a Viewer or Reviewer) a key no
+#: document is tracked under, with the refusal a withheld document gets, so a bogus
+#: key makes those allowed-role cells measure that per-document rule instead of the
+#: group floor. They are driven with :func:`seed_matrix_document`'s document
+#: instead. The review operations among them answer it without acting on it: no
+#: review queue holds it, and its legacy review is finished.
 MATRIX_DOCUMENT_ARGS = {
     "getDocument": "ObjectKey",
     "listDocumentHistory": "objectKey",
     "listDocumentVersions": "objectKey",
     "getDocumentVersion": "objectKey",
     "compareDocumentVersions": "objectKey",
+    # The review-queue item operations: no queue item exists for it (404).
+    "getReviewItem": "objectKey",
+    "getReviewCompletionPlan": "objectKey",
+    "claimReviewItem": "objectKey",
+    "releaseReviewItem": "objectKey",
+    "saveReviewDraft": "objectKey",
+    "saveReviewAnswers": "objectKey",
+    "completeReviewItem": "objectKey",
+    "rejectReviewItem": "objectKey",
+    "sendBackReviewItem": "objectKey",
+    # The legacy review operations an Annotator is refused for the object (no
+    # TestSetId); an Admin or a Reviewer is refused the finished review (400).
+    "claimReview": "objectKey",
+    "releaseReview": "objectKey",
+    "completeSectionReview": "objectKey",
+    # Its `sections: []` is refused in-band before the document is read.
+    "updateDocumentSections": "objectKey",
 }
 
 #: The object-read operations, whose argument is an S3 URI in the input bucket
@@ -2921,6 +2940,10 @@ MATRIX_DOCUMENT_URI_PLACEHOLDER = f"s3://{RESOLVED_AT_RUNTIME}/{RESOLVED_AT_RUNT
 #: scope covers (unscoped users are not scope-checked, and under Strict isolation
 #: they are scoped to ``MATRIX_SCOPE``, every profile).
 MATRIX_DOCUMENT_PROFILE = "default"
+
+#: The seeded document's legacy review status: finished, so no review operation the
+#: matrix drives with it acts on it.
+MATRIX_DOCUMENT_HITL_STATUS = "Review Completed"
 
 #: How long to wait for the seeded row to be readable by the dispatcher's
 #: eventually-consistent ``GetItem`` before the matrix starts.
@@ -2938,7 +2961,8 @@ def seed_matrix_document(ctx):
     each cell measures. Only the row is written: there are no versions, history or
     S3 object behind it, so an allowed role gets the answer an Admin got for a
     missing key (an empty or not-found answer), and the object reads answer "File not
-    found". The row is not in the list index (it carries no index keys), so it does
+    found". Its legacy review is finished and no review queue holds it, so the review
+    operations driven with it refuse it as a state (400) or answer not found (404). The row is not in the list index (it carries no index keys), so it does
     not appear in ``listDocuments``. Returns None when the tracking table cannot be
     found or written (-> SKIP). :func:`cleanup_seeded_matrix_document` removes it.
     """
@@ -2952,6 +2976,9 @@ def seed_matrix_document(ctx):
         "ObjectKey": {"S": object_key},
         "ObjectStatus": {"S": "COMPLETED"},
         "ConfigVersion": {"S": MATRIX_DOCUMENT_PROFILE},
+        # A finished legacy review, which claimReview, releaseReview and
+        # completeSectionReview refuse to every role before acting on it.
+        "HITLStatus": {"S": MATRIX_DOCUMENT_HITL_STATUS},
         # The table's TTL attribute, so a row teardown could not remove ages out.
         "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
     }
