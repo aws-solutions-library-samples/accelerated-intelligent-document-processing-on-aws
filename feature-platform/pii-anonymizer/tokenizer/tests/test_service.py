@@ -13,7 +13,6 @@ from typing import Any, Dict, Optional
 
 import boto3
 import pytest
-from conftest import FakeComprehend, make_page
 from moto import mock_aws
 from pii_tokenize.service import (
     Buckets,
@@ -28,6 +27,8 @@ from pii_tokenize.service import (
 from pii_tokenize.settings import SettingsError, parse_settings
 from pii_tokenize.vault import TOKEN_RE
 from PIL import Image
+
+from conftest import FakeComprehend, make_page
 
 pytestmark = pytest.mark.unit
 
