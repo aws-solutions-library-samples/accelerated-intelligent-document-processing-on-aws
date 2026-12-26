@@ -1645,8 +1645,10 @@ catches it.
     already reaches every job): the decisive lines of each failed job's log,
     meaning the dep-audit `GATING` block, pytest's `FAILED` lines and tally,
     `make: ***`, or else the end of the script output, at most five lines per
-    job, each cut at a word (`slack_compact.shorten`), with the job's own link for
-    the rest. Without the token, or if
+    job, each cut at a word (`slack_compact.shorten`, from the artifact
+    `integration_tests` leaves; only where that job left none, as on the
+    no-summary post, is a line cut where the limit falls), with the job's own
+    link for the rest. Without the token, or if
     the API cannot be read, the no-summary post falls back to the pipeline link
     and says why. The job declares **no `needs`** on purpose (GitLab skips a job
     whose needed job was skipped, which would bring the silence back) and posts
