@@ -795,12 +795,18 @@ def test_a_premature_update_the_check_passed_reports_its_output(tmp_path, monkey
         run, "wait_stack", lambda name, timeout=None: "UPDATE_ROLLBACK_COMPLETE"
     )
     monkeypatch.setattr(run, "stack_events", lambda name, since: [])
-    monkeypatch.setattr(cut, "premature_update_problems", lambda *a: [])
+    monkeypatch.setattr(
+        cut, "premature_update_problems", lambda *a: ["the preflight did not refuse"]
+    )
     monkeypatch.setattr(cut, "template_version", lambda stack: "0.7.0")
     monkeypatch.setattr(run, "extension_problems", lambda *a, **kw: ([], None))
     with pytest.raises(cut.PhaseFailed) as failed:
         run.phase_premature_update()
-    assert str(failed.value).endswith("Upgrade check passed: nothing to wait for")
+    # A compound failure: the tail comes after every one-line problem.
+    problems, _, tail = str(failed.value).partition("\nlast lines of ")
+    assert "must wait for the extension" in problems
+    assert problems.endswith("the preflight did not refuse")
+    assert tail.endswith("Upgrade check passed: nothing to wait for")
 
 
 def test_an_upgrade_check_still_refusing_reports_its_output(tmp_path, monkeypatch):
@@ -812,3 +818,21 @@ def test_an_upgrade_check_still_refusing_reports_its_output(tmp_path, monkeypatc
     with pytest.raises(cut.PhaseFailed) as failed:
         run.phase_update_main()
     assert str(failed.value).endswith("Refused: an extension imports ExportA")
+
+
+def test_an_upgrade_check_after_with_no_refusal_lines_reports_its_output(
+    tmp_path, monkeypatch
+):
+    run = cut.Run(_settings(tmp_path))
+    _fake_upgrade_check(run, monkeypatch, 1, "Upgrade blocked: reworded reason")
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_upgrade_check_after()
+    assert str(failed.value).endswith("Upgrade blocked: reworded reason")
+
+
+def test_an_upgrade_check_after_names_its_refusal_lines(tmp_path, monkeypatch):
+    run = cut.Run(_settings(tmp_path))
+    _fake_upgrade_check(run, monkeypatch, 1, "header\n  \u2717 ExportA is imported\n")
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_upgrade_check_after()
+    assert str(failed.value).endswith("\u2717 ExportA is imported")

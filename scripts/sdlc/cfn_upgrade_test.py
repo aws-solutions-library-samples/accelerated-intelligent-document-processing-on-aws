@@ -1174,6 +1174,7 @@ class Run(tmt.Run):
         verdict = upgrade_check_verdict(text, code, stack_name, ext, expected)
         self.ctx["prematureCheck"] = verdict
         problems = []
+        check_tail = ""
         if verdict["unlisted"]:
             self.note(
                 "idp-cli upgrade check could not list the importers of the changing "
@@ -1184,8 +1185,13 @@ class Run(tmt.Run):
         elif not verdict["refused"]:
             problems.append(
                 "idp-cli upgrade check passed an update that must wait for the "
-                "extension; see logs/upgrade-check-before.log.stdout; last lines:\n"
-                + tmt.log_tail(self.work / "logs" / "upgrade-check-before.log.stdout")
+                "extension; see logs/upgrade-check-before.log.stdout (last lines "
+                "at the end)"
+            )
+            # The tail goes after every problem rather than inside this one, so a
+            # compound failure still reads as a list of one-line problems.
+            check_tail = tmt.log_tail(
+                self.work / "logs" / "upgrade-check-before.log.stdout"
             )
         elif verdict["missing"]:
             problems.append(
@@ -1253,7 +1259,15 @@ class Run(tmt.Run):
             + plain((failed or {}).get("ResourceStatusReason") or "no reason")[:500]
         )
         if problems:
-            raise PhaseFailed("; ".join(problems))
+            raise PhaseFailed(
+                "; ".join(problems)
+                + (
+                    "\nlast lines of logs/upgrade-check-before.log.stdout:\n"
+                    + check_tail
+                    if check_tail
+                    else ""
+                )
+            )
         named = "named" if not verdict["unlisted"] else "not named (importers unlisted)"
         return (
             f"upgrade check refused ({named}); ImageBootstrapPreflight refused the "
@@ -1362,14 +1376,24 @@ class Run(tmt.Run):
     def phase_upgrade_check_after(self) -> str:
         code, text = self.upgrade_check("upgrade-check-after.log")
         if code != 0:
+            refusals = "; ".join(
+                line.strip()
+                for line in text.splitlines()
+                if line.strip().startswith("✗")
+            )[:800]
+            # With no "✗" line (the CLI's wording changed) the refusals are empty,
+            # so the log's tail is what says why.
             raise PhaseFailed(
                 "idp-cli upgrade check refuses the upgraded stack; see "
-                "logs/upgrade-check-after.log.stdout: "
-                + "; ".join(
-                    line.strip()
-                    for line in text.splitlines()
-                    if line.strip().startswith("✗")
-                )[:800]
+                f"logs/upgrade-check-after.log.stdout: {refusals}"
+                + (
+                    ""
+                    if refusals
+                    else "last lines:\n"
+                    + tmt.log_tail(
+                        self.work / "logs" / "upgrade-check-after.log.stdout"
+                    )
+                )
             )
         return "idp-cli upgrade check passes"
 
