@@ -1342,8 +1342,11 @@ integration_tests:
           print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
           summary = full[:1500]
           stack = took = ""
+      # A summary the compactor keeps nothing of (a passing run's summary
+      # rebuilt from the job log is the narrative alone, without the table) is
+      # posted as it is; only a missing or empty file says none was produced.
       if not summary:
-          summary = "(no deployment summary was produced — see the job log)"
+          summary = full[:1500] or "(no deployment summary was produced — see the job log)"
       # Notes attached AFTER compaction, so nothing can push the handoff warning
       # (the part a reader most needs) off the end.
       if not ok:

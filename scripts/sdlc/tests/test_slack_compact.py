@@ -460,6 +460,27 @@ def test_the_post_still_goes_out_when_the_module_cannot_be_imported(cbd, tmp_pat
     assert payload["summary"].startswith(summary[:1500])
 
 
+def test_a_summary_with_nothing_to_compact_is_posted_as_it_is(cbd, tmp_path):
+    # When the S3 summary cannot be fetched, the after_script rebuilds
+    # deployment_summary.txt from the job log, starting at the Bedrock marker.
+    # The consolidated table is printed before that marker, so a passing run's
+    # rebuilt file is the narrative alone, from which the compactor keeps
+    # nothing. A summary did exist, so the post must not say none was produced.
+    rebuilt = f"{cbd.DEPLOYMENT_SUMMARY_LOG_MARKER}\n{PASS_NARRATIVE}"
+    assert slack_compact.compact_summary(rebuilt).text == ""
+    payload, left = _post(tmp_path, rebuilt, status="success")
+    assert "no deployment summary was produced" not in payload["summary"]
+    assert payload["summary"] == rebuilt.strip()[:1500]
+    assert left.strip() == payload["summary"]
+
+
+def test_an_empty_summary_says_none_was_produced(tmp_path):
+    payload, _ = _post(tmp_path, "", status="success")
+    assert payload["summary"] == (
+        "(no deployment summary was produced — see the job log)"
+    )
+
+
 def _govcloud(tmp_path, statuses, *, teardown_result=True):
     """Run govcloud_notification's script; return the payload it posted."""
     import http.server
