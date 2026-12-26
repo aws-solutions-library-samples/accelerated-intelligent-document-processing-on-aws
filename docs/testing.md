@@ -113,6 +113,30 @@ the stripping wrapper itself by measurement: it builds an environment that suppl
 a region and credentials through every source, puts it through the wrapper, and
 requires that neither survives.
 
+**AWS sessions in one test process share the data botocore has parsed.** On its own,
+each new session lists every service's data directory and parses its JSON files again,
+which is most of the cost of creating a client in a test
+(`scripts/tests/shared_botocore_cache.py` has the measurement). The `conftest.py` at the
+repository root makes each session reuse what earlier ones parsed. Every session still
+has its own loader, credentials and region. Two things follow:
+
+- **A package with its own `pytest.ini` has to turn it on itself**, because pytest does
+  not load the root `conftest.py` for it. Copy `_share_botocore_cache`, and the line that
+  calls it, from the root file into that package's `conftest.py`.
+  `scripts/tests/test_shared_botocore_cache.py` fails and names the package until you do.
+- **Copy a parsed service model before you change it.** The object that
+  `Session.get_service_data` returns is the one every later session in the process uses.
+  When a test process ends, the same `conftest.py` compares the shared data with the
+  files it came from, and fails the run if a test changed it.
+
+botocore changes some of that data in place itself, and the check accepts those changes.
+The first time a client calls an S3 operation, botocore takes the bucket out of that
+operation's URL in the parsed model (`remove_bucket_from_url_paths_from_model` in
+`botocore/handlers.py`). It takes the account ID out of an S3 Control operation's host
+name in the same way, and it fills in an endpoint's defaults when it looks the endpoint
+up. Making any of these changes a second time has no effect, so a later session behaves
+as it would with fresh data.
+
 There is **no standing failure set** — **Expected standing failures: 0** on a
 correctly installed tree, and the enumerated list of accepted failures in
 [`full-test-battery`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/full-test-battery/SKILL.md)
