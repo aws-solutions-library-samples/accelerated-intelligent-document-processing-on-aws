@@ -87,6 +87,8 @@ This release tightens access controls across the solution: who can change config
 
 - **The upgrade neutraliser's role is denied every API resolver, with no exception.** The exception it kept for the MCP credential manager served only some December 2026 development builds, and no release needs it ([AWS services and IAM roles](docs/aws-services-and-roles.md), #2783).
 
+- **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
+
 ### Fixed
 
 - **Policy rule validation reports a missing page as the reason a section failed.** When none of a section's pages was in the document, rule validation failed with "not enough values to unpack" beside the real "Page N not found in document" error. The section now fails with "Section N has no page text to validate" naming the missing pages, and is not reported as validated ([Rule validation](docs/rule-validation.md)).

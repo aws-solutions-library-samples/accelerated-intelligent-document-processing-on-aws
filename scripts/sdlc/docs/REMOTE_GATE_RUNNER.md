@@ -202,7 +202,8 @@ pytest run 3 minutes on `LARGE` ($0.06).
 The local `make premerge` of the same commit ran in a separate worktree on the shared
 host, restricted to four CPUs (`taskset -c 0-3`) with pytest capped at four workers
 (`PYTEST_XDIST=-n 4`, `PYTEST_PARALLEL=-n 4`) so as not to add to an already loaded
-host. That is a constrained local run, not a typical one, and the time is not a fair
+host. To repeat it, pass `TEST_CPUS=4` as well, which is what caps `make
+test-packages-cicd`. That is a constrained local run, not a typical one, and the time is not a fair
 measure of the host at rest.
 
 | | Local (4 CPUs, loaded host) | Remote (`XLARGE`) |

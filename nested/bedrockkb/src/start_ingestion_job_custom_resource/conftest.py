@@ -9,8 +9,8 @@ a Lambda — the runtime always sets ``AWS_REGION``. The suite's ``mock_client``
 fixture imports that module, so it inherits the requirement: with no region
 resolvable botocore raises ``NoRegionError`` and all nine tests error at setup.
 
-The region is supplied here rather than on the ``make test-packages-cicd`` recipe
-line so that no caller has to know. ``$(PYTEST_HERMETIC)`` strips the machine's
+The region is supplied here rather than by whatever starts pytest, so that no caller
+has to know. ``make test`` and both CIs strip the machine's
 AWS environment precisely so a suite that depends on an ambient one fails locally
 instead of only on a CI runner; a pin in the caller would defeat that. See #988.
 

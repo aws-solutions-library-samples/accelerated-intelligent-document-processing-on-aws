@@ -636,14 +636,14 @@ nothing and pays nothing.
 lint, typecheck and every pytest suite in sequence for 45 minutes, 80% of it
 pytest, and `make test-packages-cicd` was 25 of those minutes because every one of
 its pytest invocations ran serial and single-process on a 16-vCPU runner. Both
-halves are fixed independently: the invocations measured above 20s in CI now pass
-`-n auto` (`PYTEST_XDIST` in the `Makefile` carries the selection rule, and says to
-re-derive it by **timing in CI rather than counting tests** — the count is a poor
-proxy, and to count the invocations at all you must count `$(PYTEST_HERMETIC)`
-lines, not the `@echo` headers, which understate them by more than half), and the
+halves are fixed independently: `scripts/run_all_tests.py` now runs several suites
+at once within `TEST_CPUS` CPUs, for `make test` as well (`LARGE_ROOTS` there names
+the suites that get xdist workers, and says to re-derive the list by **timing rather
+than counting tests** — the count is a poor proxy), and the
 job is split into `static_checks`, `unit_tests`, `package_tests` and `ui_tests` so
-the lint half stops waiting on the test half. A merge-request pipeline went from
-111 minutes to 14.
+the lint half stops waiting on the test half. The job split, with `-n auto` on the
+largest suites and the suites still one after another, took a merge-request pipeline
+from 111 minutes to 14.
 
 The stage now costs its slowest member instead of the sum, at the price of building
 the Python environment four times — more runner minutes for less wall-clock. ⚠️
