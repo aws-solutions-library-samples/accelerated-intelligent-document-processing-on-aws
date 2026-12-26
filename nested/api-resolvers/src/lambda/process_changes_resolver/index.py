@@ -564,8 +564,10 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
             _tracking_table_resource()
             .get_item(
                 Key={"PK": f"doc#{object_key}", "SK": "none"},
+                # PK, so a tracked row carrying none of the others still reads as
+                # a row rather than as no document.
                 ProjectionExpression=(
-                    "HITLStatus, HITLReviewOwner, TestSetId, SubmissionSource"
+                    "PK, HITLStatus, HITLReviewOwner, TestSetId, SubmissionSource"
                 ),
             )
             .get("Item")

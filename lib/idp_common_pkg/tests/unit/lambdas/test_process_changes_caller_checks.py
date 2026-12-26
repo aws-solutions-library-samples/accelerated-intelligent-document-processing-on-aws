@@ -559,6 +559,34 @@ class TestReviewerOnATestSetDocument:
             "Unauthorized: you are not permitted to act on that document."
         )
 
+    def test_a_tracked_row_with_no_projected_review_fields_is_still_a_row(self, env):
+        """DynamoDB answers a projection with no ``Item`` when the row carries none
+        of the projected attributes, so the owner check projects ``PK`` too: a
+        tracked document never routed for review gets the ownership refusal, not
+        the refusal of a key that names no document."""
+        stored = {"PK": "doc#inbox/a.pdf", "SK": "none", "ObjectKey": "inbox/a.pdf"}
+
+        class _Projecting:
+            def get_item(self, Key, ProjectionExpression="", **_):
+                if Key["PK"] != stored["PK"]:
+                    return {}
+                names = [n.strip() for n in ProjectionExpression.split(",")]
+                item = {k: v for k, v in stored.items() if k in names}
+                return {"Item": item} if item else {}
+
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
+        with patch.object(
+            env.mod, "_tracking_table_resource", return_value=_Projecting()
+        ):
+            with pytest.raises(PermissionError, match="review owner"):
+                env.mod._assert_caller_may_process(event, "inbox/a.pdf", document)
+
     @pytest.mark.parametrize("extra", ["Author", "Annotator"])
     def test_a_reviewer_who_also_works_test_sets_is_not_refused_by_this_rule(
         self, env, extra
