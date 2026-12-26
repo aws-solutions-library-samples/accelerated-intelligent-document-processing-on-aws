@@ -67,6 +67,7 @@ import json
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pytest
 import yaml
@@ -85,8 +86,14 @@ GITHUB_ACTIONS_DIR = REPO_ROOT / ".github/actions"
 MAKEFILE = REPO_ROOT / "Makefile"
 
 
-class _CiYamlLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` that refuses a mapping key written twice.
+_YamlLoaderBase: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _CiYamlLoader(_YamlLoaderBase):
+    """A safe loader that refuses a mapping key written twice.
+
+    libyaml's parser is used where PyYAML has it, as every loader under
+    ``scripts/`` does (``test_c_yaml_loader_safety.py``).
 
     ``yaml.safe_load`` keeps the last of two equal keys, and GitHub refuses a
     workflow holding one, so a second ``env:`` on a job read as a valid file here
@@ -116,7 +123,7 @@ class _CiYamlLoader(yaml.SafeLoader):
 
 def _load_ci_yaml(text: str):
     """Parse CI configuration text, refusing a mapping key written twice."""
-    return yaml.load(text, Loader=_CiYamlLoader)  # nosec B506 - SafeLoader subclass
+    return yaml.load(text, Loader=_CiYamlLoader)  # nosec B506 - safe loader subclass
 
 
 # Gates that MUST run in both CIs. Each is a static, no-AWS check.
