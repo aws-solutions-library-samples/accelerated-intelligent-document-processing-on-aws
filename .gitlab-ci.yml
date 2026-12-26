@@ -164,7 +164,7 @@ stages:
 # the lockfiles with one npm. Do not upgrade npm separately. Only the jobs that need it install it — the four
 # `fast_checks` gate jobs, and the five AWS-facing ones below do not. Only
 # `ui_tests` needs it for a reason its own `script:` block shows. The two that
-# run `scripts/tests` — `unit_tests` and `package_tests` — need it for three
+# run `scripts/tests` — `coverage_trees` and `package_tests` — need it for three
 # modules in there: test_pyright_config.py runs
 # basedpyright, an npm package; test_ux_recorder.py runs the recorder's
 # cursor-overlay JavaScript under node; and test_ui_test_discovery.py consults the
@@ -331,18 +331,75 @@ static_checks:
     # nightly path and so would have taken this check off every MR with it.
     - python3 scripts/sdlc/validate_service_role_permissions.py
 
-# The idp_common_pkg suite — the largest single suite in the repo (~10,500 tests)
-# and now the critical path of the whole pipeline at ~11 min.
+# The idp_common_pkg suite, the largest single suite in the repo. It runs `-n auto`
+# (PYTEST_PARALLEL in lib/idp_common_pkg/Makefile), and PYTEST_XDIST_AUTO_NUM_WORKERS
+# below sets that to the pod's CPU limit: with psutil installed xdist's `auto` counts
+# the physical cores of the NODE, which started 48 workers in a 32-CPU pod (#3075). To
+# see where the suite's time goes, read the slowest tests from a run rather than
+# trusting a figure here: `make test-cicd -C lib/idp_common_pkg
+# PYTEST_ARGS=--durations=50`, or the `time` attribute of each case in the
+# test-results.xml artifact.
 #
-# ⚠️ Its runtime is NOT a parallelism problem, so do not reach for more workers.
-# Profiled over the whole suite, the slowest single test is 2.2s and the top 20
-# together are ~35s of a 10-min run: the cost is ~10,000 × per-test fixture setup
-# (moto, boto3 client construction), spread flat. It already runs `-n auto`
-# (PYTEST_PARALLEL in lib/idp_common_pkg/Makefile) and measures 62% CPU on 14
-# cores, so the remaining time is not CPU-bound either. Cutting it further means
-# sharding it across several JOBS, which needs a splitter plugin and a
-# `coverage combine` step before the ratchet below can read a complete report.
+# The other coverage trees run in `coverage_trees` below, beside this job rather than
+# after it, because neither reads the other's report (#3077). Each job ratchets the
+# trees it measured: this one passes `--require-tree idp_common`, and coverage_trees
+# requires every other tree by name. scripts/tests/test_coverage_debt.py asserts that
+# every tree is required by exactly one job.
 unit_tests:
+  <<: *fast_check_job
+  variables:
+    # code.aws.dev max pod size (32 CPU / 64Gi) for test speed
+    KUBERNETES_CPU_REQUEST: "32"
+    KUBERNETES_CPU_LIMIT: "32"
+    KUBERNETES_MEMORY_REQUEST: "64Gi"
+    KUBERNETES_MEMORY_LIMIT: "64Gi"
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
+    # Equal to KUBERNETES_CPU_LIMIT above. See the comment above this job.
+    PYTEST_XDIST_AUTO_NUM_WORKERS: "32"
+  tags:
+    - arch:arm64
+
+  # No Node, cfn-lint or UI dependencies: no idp_common test needs them. They moved
+  # with the trees that do to coverage_trees below. Compare the skipped-test count in
+  # the summary line with an earlier run before adding or removing a toolchain here.
+  before_script:
+    - *python_setup
+
+  script:
+    # SKIP_INSTALL=1: idp_common[test] already installed via uv above (avoids a
+    # redundant plain-pip resolve that recompiled numpy from source).
+    #
+    # `-n auto` is not passed here: it is the Makefile's own default
+    # (PYTEST_PARALLEL), so GitHub gets it too. Passing it again would put `-n auto`
+    # on the command line twice, which pytest answers by collecting NOTHING and
+    # exiting 5 -- loud rather than silent, but a broken job either way.
+    - make test-cicd -C lib/idp_common_pkg SKIP_INSTALL=1
+    # The ratchet for the one tree this job measured. `--require-tree` fails when
+    # its report is missing; coverage_trees ratchets every other tree.
+    - make check-coverage-debt CHECK_COVERAGE_DEBT_ARGS="--require-tree idp_common"
+
+  # COVERAGE IS REPORTED, NOT ENFORCED. There is deliberately no `coverage:`
+  # minimum here, for the same reason GitHub's report sets fail_below_min: false:
+  # the only coverage.xml published is lib/idp_common_pkg's, one of the many test
+  # roots scripts/run_all_tests.py discovers, so a repo-wide minimum from it would
+  # be a number about one package presented as a number about the repository. See
+  # the "Coverage is reported, not enforced" section in CONTRIBUTING.md.
+  artifacts:
+    when: always
+    paths:
+      - lib/idp_common_pkg/test-reports/coverage.xml
+      - lib/idp_common_pkg/test-reports/test-results.xml
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: lib/idp_common_pkg/test-reports/coverage.xml
+      junit: lib/idp_common_pkg/test-reports/test-results.xml
+    expire_in: 1 week
+
+# Every coverage tree but `idp_common` (unit_tests), the `scripts` gate suites among
+# them, measured concurrently and then ratcheted. It ran after the idp_common suite
+# inside unit_tests until #3077.
+coverage_trees:
   <<: *fast_check_job
   variables:
     # code.aws.dev max pod size (32 CPU / 64Gi) for test speed
@@ -377,9 +434,9 @@ unit_tests:
   before_script:
     - *python_setup
     # ⚠️ Node and the pinned cfn-lint are load-bearing here, and neither is visible
-    # from any line in the `script:` block. This job needed neither until the coverage
-    # producer below started re-running the `scripts` and `idp_sdk` suites in order to
-    # measure them, which drags their toolchain requirements into this job wholesale:
+    # from any line in the `script:` block. The coverage producer below runs the
+    # `scripts` and `idp_sdk` suites in order to measure them, which drags their
+    # toolchain requirements into this job wholesale:
     # `scripts/tests/test_ux_recorder.py` runs the recorder's cursor-overlay
     # JavaScript under node and FAILS rather than skipping without it, and
     # `scripts/tests/test_pyright_config.py` runs basedpyright live. `package_tests`
@@ -399,7 +456,7 @@ unit_tests:
     # that open range resolves to. Keep in step with CFN_LINT_VERSION.
     - pip install 'cfn-lint==1.51.0'
     # The UI's npm dependencies, needed here for the same reason as the two above
-    # and discoverable the same way: `make coverage-all-cicd` below re-runs the
+    # and discoverable the same way: `make coverage-all-cicd` below runs the
     # `scripts` suite in order to measure it, and
     # `scripts/tests/test_ui_test_discovery.py` calibrates its hand-written copies
     # of Vitest's naming convention against the installed Vitest. Those three
@@ -409,52 +466,23 @@ unit_tests:
     - (cd src/ui && npm ci --prefer-offline --no-audit)
 
   script:
-    # SKIP_INSTALL=1: idp_common[test] already installed via uv above (avoids a
-    # redundant plain-pip resolve that recompiled numpy from source).
-    #
-    # `-n auto` is not passed here: it is the Makefile's own default
-    # (PYTEST_PARALLEL), so GitHub gets it too. Passing it again would put `-n auto`
-    # on the command line twice, which pytest answers by collecting NOTHING and
-    # exiting 5 -- loud rather than silent, but a broken job either way.
-    - make test-cicd -C lib/idp_common_pkg SKIP_INSTALL=1
-    # The line above writes ONE of the ratchet's trees. Without the next step the
-    # others resolve to no report at all, so the ratchet named them as
-    # "not checked" and exited 0 — advisory-but-passing over exactly the trees where
-    # coverage had actually been lost, including this repository's own hook guards
-    # (issue #1256). Trees are measured concurrently and `idp_common` is skipped
-    # because the line above already produced its report; the ratchet below still
-    # requires it by name.
+    # Without this line the ratchet below has no report for these trees, and a tree
+    # with no report is "not checked" and passes (issue #1256). `idp_common` is
+    # skipped by the target's default COVERAGE_CICD_SKIP, because unit_tests measures
+    # it.
     - make coverage-all-cicd
     # Ratchet per-file coverage against scripts/coverage_debt.json. Must follow the
-    # two lines above: it reads the coverage reports those steps write, which is also
-    # why none of the three could be split into separate JOBS without passing the
-    # reports between them as artifacts. `--require-all-trees` (inside the -cicd
-    # target) is what makes a tree with no report red BY NAME instead of named and
-    # passed.
-    - make check-coverage-debt-cicd
-
-  # COVERAGE IS REPORTED, NOT ENFORCED. There is deliberately no `coverage:`
-  # minimum here, for the same reason GitHub's report sets fail_below_min: false:
-  # the only coverage.xml produced is lib/idp_common_pkg's, one of the ~64 test
-  # roots scripts/run_all_tests.py discovers, so a repo-wide minimum from it would
-  # be a number about one package presented as a number about the repository. See
-  # the "Coverage is reported, not enforced" section in CONTRIBUTING.md.
-  artifacts:
-    when: always
-    paths:
-      - lib/idp_common_pkg/test-reports/coverage.xml
-      - lib/idp_common_pkg/test-reports/test-results.xml
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: lib/idp_common_pkg/test-reports/coverage.xml
-      junit: lib/idp_common_pkg/test-reports/test-results.xml
-    expire_in: 1 week
+    # line above, because it reads the reports that line writes. `--require-all-trees`
+    # (inside the -cicd target) is what makes a tree with no report red BY NAME
+    # instead of named and passed; `--measured-elsewhere idp_common` leaves out only
+    # the tree unit_tests requires.
+    - make check-coverage-debt-cicd CHECK_COVERAGE_DEBT_ARGS="--measured-elsewhere idp_common"
 
 # The suites that no coverage tree measures and idp_common_pkg's test-cicd does not
 # run, such as the Terraform translator, benchmarks and config_library. Every suite a
 # coverage tree measures (the lib/ packages, most Lambda and resolver handlers, the
-# gate suites under scripts/) runs once, under coverage, in unit_tests.
+# gate suites under scripts/) runs once, under coverage, in unit_tests or
+# coverage_trees.
 #
 # scripts/run_all_tests.py runs one pytest process per suite, several at once, and
 # calculates the list, so a new suite needs no edit here.
@@ -494,7 +522,7 @@ package_tests:
     # ⚠️ The three toolchains below (Node with basedpyright, pinned cfn-lint, the UI's
     # npm dependencies) were added for `scripts/tests` and `lib/idp_sdk`. Those suites
     # no longer run in this job: `test-packages-cicd` leaves out every suite a coverage
-    # tree measures, and `unit_tests` runs them under `coverage-all-cicd` with the same
+    # tree measures, and `coverage_trees` runs them under `coverage-all-cicd` with the same
     # three toolchains. They are kept here until it is measured that no remaining suite
     # in this job needs them; the reasons below describe the suites they were added for.
     # ⚠️ Node and basedpyright ARE needed here, which is not obvious from the
@@ -2605,7 +2633,7 @@ edge_sweep:
 # GITLAB_REVIEW_TOKEN is shared with ai_mr_review, a job with no environment, and
 # so keeps the default scope. Without them the jobs print SKIPPED: and exit 0. A
 # variable left at the default scope, All (`*`), reaches every job of every
-# pipeline: static_checks, unit_tests, package_tests and ui_tests each run
+# pipeline: static_checks, coverage_trees, package_tests and ui_tests each run
 # `npm ci` in src/ui, and so every lifecycle script of every UI dependency, with
 # it in the environment. A job's own `variables:` cannot take a project variable
 # away, because project variables outrank this file, so the scope is the only

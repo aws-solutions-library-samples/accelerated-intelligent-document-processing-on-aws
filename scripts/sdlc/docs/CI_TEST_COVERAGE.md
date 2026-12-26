@@ -154,7 +154,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (the `idp_common_pkg` suite and its coverage ratchet), `coverage_trees` (`coverage-all-cicd` for every other coverage tree, and the ratchet for those trees), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
@@ -1345,21 +1345,27 @@ things were wrong and both are fixed, because neither fix subsumes the other:
 - **The lint half waited on the test half** for no reason — they share no inputs.
   Splitting the job means the stage costs its slowest member rather than the sum.
 
-`unit_tests` is now the critical path at ~11 min, and ⚠️ **more workers will not
-shorten it.** Profiled over the whole suite the slowest single test is 2.2s and
-the top 20 together are ~35s of a 10-minute run: the cost is ~10,000 × per-test
-fixture setup, spread flat, at 62% CPU on 14 cores. It is neither CPU-bound nor
-hostage to a few slow tests. Cutting it further means sharding it across several
-*jobs*, which needs a splitter plugin and a `coverage combine` before
-`make check-coverage-debt-cicd` can read a complete report — deliberately not done
-here, since the measured gain over the current shape is ~5 minutes.
+`unit_tests` runs the `idp_common` suite and ratchets that one tree
+(`--require-tree idp_common`); `coverage_trees` measures every other tree beside it
+and ratchets them (`--require-all-trees --measured-elsewhere idp_common`, plus
+`--measured-elsewhere scripts` on GitHub, where `scripts_coverage` measures that
+tree). They used to run one after the other in `unit_tests`, and neither reads the
+other's report, so the split costs one more environment setup and takes the shorter
+of the two off the critical path (#3077). `test_coverage_debt.py` asserts, for each
+CI, that every tree is required by exactly one job and measured by at most one.
 
-⚠️ **The coverage producer costs this job a second block of time, and that is the
-price of the gate reading more than one tree.** `make coverage-all-cicd` runs before
-the ratchet in the same job, because the reports pass between the two steps through
-the workspace — splitting them would need artifacts, which is the same obstacle as
-sharding above. The trees are measured concurrently and the wall clock is **not**
-their sum: it is the slowest tree plus scheduling, so the figure to know is which
+Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs the job has (#3075). With
+psutil installed, xdist's `-n auto` counts physical cores: that started 2 workers on
+GitHub's 4-vCPU runners, and on GitLab the node's cores, more than the pod's CPU
+limit. Which tests dominate the `idp_common` suite moves as tests are added, so
+measure it rather than quoting a figure here: `make test-cicd -C lib/idp_common_pkg
+PYTEST_ARGS=--durations=50`, or the `time` attribute of each case in the
+`test-results.xml` the job keeps as an artifact.
+
+⚠️ **The coverage producer is the price of the gate reading more than one tree.**
+`make coverage-all-cicd` runs before the ratchet in the same job, because the
+reports pass between the two steps through the workspace. The trees are measured
+concurrently and the wall clock is **not** their sum: it is the slowest tree plus scheduling, so the figure to know is which
 tree that is, and it moves — re-measure rather than quoting one here. No tree
 declares `Tree.serial` any more; `scripts` did, on a belief about xdist and
 subprocesses that was measured down, and the Lambda handler fan-outs were tried with
@@ -1373,8 +1379,8 @@ replaces compared **one** of nine trees and exited 0 over the other eight, so th
 ~11 minutes it used to cost bought a gate that could not see a loss anywhere outside
 `lib/idp_common_pkg`.
 
-The split's cost, stated plainly: the Python environment is built in four jobs
-instead of one, so the pipeline **burns more runner minutes to finish in less
+The split's cost, stated plainly: the Python environment is built in every job
+instead of once, so the pipeline **burns more runner minutes to finish in less
 wall-clock time**. Each job installs only what it needs — only `unit_tests` gets
 away without Node, and `ui_tests` skips the Python packages — which keeps that bill
 down, but it is a real trade.
@@ -1431,10 +1437,10 @@ gate).
 
 GitHub can only require job-level contexts — never individual steps — so the
 mapping from gates to contexts is decided by how the jobs are arranged.
-Thirteen of the fifteen shared gates live in `developer-tests.yml` (eight jobs), the
+Thirteen of the fifteen shared gates live in `developer-tests.yml` (nine jobs), the
 SRT scan in `security-checks.yml` (one job), and the dependency audit in the
 path-filtered `dep-audit.yml`, whose context can never be required. That is how
-fifteen gates produce nine
+fifteen gates produce ten
 requireable contexts.
 
 Splitting `developer-tests.yml` into parallel jobs **improved** this. It used
@@ -1445,14 +1451,15 @@ mark names the part of the work that broke.
 
 ⚠️ **One consequence to act on if branch protection is ever enabled:** requiring
 only the lint context is now strictly weaker than requiring the old single job was,
-because the test suites are no longer inside it. All nine contexts below have to be
+because the test suites are no longer inside it. All ten contexts below have to be
 required. `scripts/tests/test_check_branch_protection.py`'s `MUST_BE_REQUIRED`
-names all nine for that reason.
+names all ten for that reason.
 
 | Check context | Workflow / job | Covers |
 |---|---|---|
 | `Lint, Type Check, and Static Scans` | `developer-tests.yml` / `developer_tests` | `lint-cicd`, `typecheck`, `api-test-static`, first-party dep check, service-role permissions |
-| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, `coverage-all-cicd` for every tree but `scripts`, `check-coverage-debt-cicd` with `--measured-elsewhere scripts` |
+| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, then `check-coverage-debt --require-tree idp_common` |
+| `Coverage (package and Lambda trees)` | `developer-tests.yml` / `coverage_trees` | `coverage-all-cicd` for every tree but `idp_common` and `scripts`, then `check-coverage-debt-cicd` with `--measured-elsewhere idp_common --measured-elsewhere scripts` |
 | `Package and Lambda Test Suites` | `developer-tests.yml` / `package_tests` | `test-packages-cicd` |
 | `Scripts Coverage (gate suites)` | `developer-tests.yml` / `scripts_coverage` | `coverage-all-cicd --only scripts`, then `check-coverage-debt --require-tree scripts` |
 | `UI Unit Tests` | `developer-tests.yml` / `ui_tests` | `npx vitest run` |
@@ -1744,7 +1751,7 @@ imported. A change to the reviewer takes effect once merged.
 configuration.** The argv carries `--restricted` and `--safe-mode`;
 `scripts/tests/test_ai_mr_review_session_scope.py` measures both properties on the
 pinned CLI against a scripted model on loopback (no Bedrock call), and skips where
-no CLI at the pinned version is installed. In CI it runs in GitLab `unit_tests` and
+no CLI at the pinned version is installed. In CI it runs in GitLab `coverage_trees` and
 GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
 probe below; it is not required there, so it skips rather than fails if the CLI is
 missing. The measured
@@ -1767,7 +1774,7 @@ It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
 measures what the argv admits and refuses against a scripted model. GitLab
-`unit_tests` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
+`coverage_trees` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
 suites, install the pinned CLI and set `FAILURE_AGENT_REQUIRE_CLI=1`, which makes the
 test fail instead of skip when the CLI is missing or is not the pinned version; so a
 flag the pinned CLI rejects, or a rule that stops refusing, is a red build. Elsewhere
@@ -2145,7 +2152,7 @@ the first time a pipeline holds such a job, and creates no deployment for a
 ⚠️ **What an unscoped variable exposes.** A variable at the default scope, All (`*`),
 reaches every job of every pipeline in the project, and an MR pipeline holds other
 jobs that run `npm ci` in `src/ui` with their whole environment: `static_checks`,
-`unit_tests`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
+`coverage_trees`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
 therefore puts the persona's password in front of every lifecycle script of every UI
 dependency in each of them, on every MR, which no wrapper in the two UX jobs can do
 anything about. A job's own `variables:` cannot take it away either, because project

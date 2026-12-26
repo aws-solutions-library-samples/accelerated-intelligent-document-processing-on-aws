@@ -2925,52 +2925,32 @@ class TestRequireAllTreesIsDerivedFromTheRegistry:
     @pytest.mark.parametrize(
         "config", [".gitlab-ci.yml", ".github/workflows/developer-tests.yml"]
     )
-    def test_each_config_runs_the_producer_then_the_cicd_ratchet_in_ONE_job(
-        self, config
-    ):
-        """Same job and in order, parsed rather than grepped for position.
+    def test_each_ratchet_follows_the_producers_in_its_own_job(self, config):
+        """In every job, a ratchet runs after each step that writes a report.
 
-        Two GitLab jobs in one stage run in **parallel**, so file position proves no
-        ordering; and the reports pass between these steps through the workspace, so
-        splitting them across jobs would need artifacts. Both facts make "one job, in
-        this order" the property to assert.
+        Two GitLab jobs in one stage run in **parallel**, so file position across
+        jobs proves no ordering, and the reports pass between steps through the
+        workspace. So the property is per job: a job that runs the ratchet also runs
+        a producer, and every producer in it comes first. Which trees each job's
+        ratchet requires is the closure test's business, below.
         """
-        data = yaml.safe_load((REPO_ROOT / config).read_text(encoding="utf-8"))
-        wanted = [
-            "make test-cicd -C lib/idp_common_pkg",
-            "make coverage-all-cicd",
-            "make check-coverage-debt-cicd",
-        ]
-
-        def command_lists(node):
-            if isinstance(node, dict):
-                steps = node.get("steps")
-                if isinstance(steps, list):  # a GitHub job
-                    yield [str(s.get("run", "")) for s in steps if isinstance(s, dict)]
-                script = node.get("script")
-                if isinstance(script, list):  # a GitLab job
-                    yield [str(line) for line in script]
-                for value in node.values():
-                    yield from command_lists(value)
-
-        holding_all = [
-            commands
-            for commands in command_lists(data)
-            if all(any(w in c for c in commands) for w in wanted)
-        ]
-        assert holding_all, (
-            f"{config} has no single job running all of {wanted}. Either a step is "
-            f"gone, or they are now in separate jobs — where nothing orders the "
-            f"ratchet after the runs that write the reports it reads, and the reports "
-            f"would have to be passed between them as artifacts."
-        )
-        for commands in holding_all:
-            positions = [
-                next(i for i, c in enumerate(commands) if w in c) for w in wanted
-            ]
-            assert positions == sorted(positions), (
-                f"{config} runs them at {positions} for {wanted}; the ratchet must "
-                f"follow both producers or it reads whatever the workspace had."
+        jobs = _ci_job_commands(config)
+        producers = ("make test-cicd -C lib/idp_common_pkg", "make coverage-all-cicd")
+        ratcheting = {
+            job: commands
+            for job, commands in jobs.items()
+            if any("make check-coverage-debt" in c for c in commands)
+        }
+        assert ratcheting, f"{config} runs the coverage ratchet in no job"
+        for job, commands in ratcheting.items():
+            made = [i for i, c in enumerate(commands) if any(p in c for p in producers)]
+            ratchet = min(
+                i for i, c in enumerate(commands) if "make check-coverage-debt" in c
+            )
+            assert made, f"{config}: {job} runs the ratchet but produces no report"
+            assert max(made) < ratchet, (
+                f"{config}: {job} runs the ratchet at step {ratchet} before a producer "
+                f"at {max(made)}; it would read whatever the workspace had."
             )
 
 
@@ -3556,20 +3536,24 @@ class TestMeasuredElsewhere:
         assert "only narrows --require-all-trees" in capsys.readouterr().out
 
 
-def _github_job_commands() -> dict[str, list[str]]:
-    workflow = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/developer-tests.yml").read_text(
-            encoding="utf-8"
-        )
-    )
+def _ci_job_commands(config: str) -> dict[str, list[str]]:
+    """Each job's shell lines, in order, for a GitHub workflow or the GitLab config."""
+    data = yaml.safe_load((REPO_ROOT / config).read_text(encoding="utf-8"))
     jobs: dict[str, list[str]] = {}
-    for name, job in workflow["jobs"].items():
-        lines: list[str] = []
-        for step in job.get("steps") or []:
-            lines.extend(
-                line.strip() for line in str(step.get("run", "")).splitlines() if line
-            )
-        jobs[name] = lines
+    if config.startswith(".github/"):
+        for name, job in data["jobs"].items():
+            lines: list[str] = []
+            for step in job.get("steps") or []:
+                lines.extend(
+                    line.strip()
+                    for line in str(step.get("run", "")).splitlines()
+                    if line.strip()
+                )
+            jobs[name] = lines
+        return jobs
+    for name, job in data.items():
+        if isinstance(job, dict) and isinstance(job.get("script"), list):
+            jobs[name] = [str(line).strip() for line in job["script"]]
     return jobs
 
 
@@ -3590,11 +3574,11 @@ def _assigned(command: str, variable: str) -> str | None:
     return match.group(2) if match.group(2) is not None else match.group(3)
 
 
-def _coverage_by_job() -> dict[str, tuple[set[str], set[str], set[str]]]:
+def _coverage_by_job(config: str) -> dict[str, tuple[set[str], set[str], set[str]]]:
     """``{job: (trees produced, trees required, trees declared elsewhere)}``."""
     every = {t.name for t in ccd.TREES}
     out: dict[str, tuple[set[str], set[str], set[str]]] = {}
-    for job, commands in _github_job_commands().items():
+    for job, commands in _ci_job_commands(config).items():
         produced: set[str] = set()
         required: set[str] = set()
         elsewhere: set[str] = set()
@@ -3624,46 +3608,66 @@ def _coverage_by_job() -> dict[str, tuple[set[str], set[str], set[str]]]:
 
 
 @pytest.mark.unit
-def test_every_tree_is_measured_and_ratcheted_by_some_github_job() -> None:
-    """GitHub splits the coverage trees across jobs; the split must still be whole.
+@pytest.mark.parametrize(
+    "config", [".gitlab-ci.yml", ".github/workflows/developer-tests.yml"]
+)
+def test_every_tree_is_measured_and_ratcheted_by_exactly_one_job(config) -> None:
+    """Both CIs split the coverage trees across jobs; the split must still be whole.
 
-    Three properties, each closing one way a tree drops out of CI unmeasured: every
-    registry tree is required by some job's ratchet; a job's ratchet requires only
-    trees that job produced (a report from another job is not on this runner); and a
-    tree one job declares measured elsewhere is required by another job.
+    Four properties, each closing one way a tree drops out of CI unmeasured or is
+    counted twice: every registry tree is required by exactly one job's ratchet; a
+    job's ratchet requires only trees that job produced (a report from another job is
+    not on this runner); a tree one job declares measured elsewhere is required by
+    another job; and no tree is produced by two jobs, which would measure it twice.
     """
-    by_job = _coverage_by_job()
+    by_job = _coverage_by_job(config)
     assert len(by_job) >= 2, f"expected the coverage split across jobs, got {by_job}"
     every = {t.name for t in ccd.TREES}
-    required_anywhere = set().union(*(req for _, req, _ in by_job.values()))
-    assert required_anywhere == every, (
-        f"trees no GitHub job's ratchet requires: {sorted(every - required_anywhere)}"
+    owners = {
+        tree: sorted(job for job, (_, req, _) in by_job.items() if tree in req)
+        for tree in every
+    }
+    assert not [t for t, jobs in owners.items() if not jobs], (
+        f"{config}: trees no job's ratchet requires: "
+        f"{sorted(t for t, jobs in owners.items() if not jobs)}"
     )
+    shared = {t: jobs for t, jobs in owners.items() if len(jobs) > 1}
+    assert not shared, f"{config}: trees more than one job requires: {shared}"
+    producers = {
+        tree: sorted(job for job, (made, _, _) in by_job.items() if tree in made)
+        for tree in every
+    }
+    twice = {t: jobs for t, jobs in producers.items() if len(jobs) > 1}
+    assert not twice, f"{config}: trees more than one job measures: {twice}"
     for job, (produced, required, elsewhere) in by_job.items():
         assert required <= produced, (
-            f"{job} requires {sorted(required - produced)} but does not produce them"
+            f"{config}: {job} requires {sorted(required - produced)} but does not "
+            "produce them"
         )
         others = set().union(*(r for j, (_, r, _) in by_job.items() if j != job))
         assert elsewhere <= others, (
-            f"{job} says {sorted(elsewhere - others)} is measured elsewhere, but no "
-            "other job requires it"
+            f"{config}: {job} says {sorted(elsewhere - others)} is measured "
+            "elsewhere, but no other job requires it"
         )
 
 
 @pytest.mark.unit
-def test_gitlab_never_declares_a_tree_measured_elsewhere() -> None:
-    """GitLab ratchets every tree in one job, so it has no "elsewhere" to point at.
+def test_the_closure_check_sees_a_tree_two_jobs_require(monkeypatch) -> None:
+    """The exactly-one property above must be able to fail."""
+    real = _ci_job_commands
+    every = sorted(t.name for t in ccd.TREES)
 
-    The cross-job closure test reads GitHub's workflow only. Without this, a
-    `--measured-elsewhere` added to `.gitlab-ci.yml` would pass every refusal in the
-    script and remove that tree from GitLab's ratchet with nothing to catch it. If
-    GitLab ever splits its coverage across jobs, extend the closure test to it instead.
-    """
-    text = (REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8")
-    assert "--measured-elsewhere" not in text, (
-        ".gitlab-ci.yml passes --measured-elsewhere, but GitLab has no second "
-        "coverage job, so that tree is now ratcheted nowhere on GitLab"
-    )
+    def doubled(config: str) -> dict[str, list[str]]:
+        jobs = dict(real(config))
+        jobs["extra"] = [
+            "make coverage-all-cicd COVERAGE_CICD_SKIP= ",
+            f'make check-coverage-debt CHECK_COVERAGE_DEBT_ARGS="--require-tree {every[0]}"',
+        ]
+        return jobs
+
+    monkeypatch.setattr(sys.modules[__name__], "_ci_job_commands", doubled)
+    with pytest.raises(AssertionError, match="more than one job"):
+        test_every_tree_is_measured_and_ratcheted_by_exactly_one_job(".gitlab-ci.yml")
 
 
 class TestTreeTestDirs:

@@ -1668,14 +1668,14 @@ def _gitlab_job(name: str) -> Dict[str, Any]:
 def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
     """The jobs that run the ``scripts`` suite clone with full history and tags.
 
-    GitLab's ``unit_tests`` runs it under ``make coverage-all-cicd`` and GitHub's
+    GitLab's ``coverage_trees`` runs it under ``make coverage-all-cicd`` and GitHub's
     ``scripts_coverage`` does on GitHub. A shallow GitLab clone fetches no release
     tag, and the name check then compared nothing (#2820); ``require_release_tags``
     now fails there instead, so these two settings are what keep it green.
     """
     import yaml  # noqa: PLC0415
 
-    variables = _gitlab_job("unit_tests").get("variables") or {}
+    variables = _gitlab_job("coverage_trees").get("variables") or {}
     assert str(variables.get("GIT_DEPTH")) == "0", variables
     flags = str(variables.get("GIT_FETCH_EXTRA_FLAGS", "")).split()
     assert "--tags" in flags, variables

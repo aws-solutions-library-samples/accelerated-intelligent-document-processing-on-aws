@@ -640,25 +640,29 @@ halves are fixed independently: `scripts/run_all_tests.py` now runs several suit
 at once within `TEST_CPUS` CPUs, for `make test` as well (`LARGE_ROOTS` there names
 the suites that get xdist workers, and says to re-derive the list by **timing rather
 than counting tests** — the count is a poor proxy), and the
-job is split into `static_checks`, `unit_tests`, `package_tests` and `ui_tests` so
-the lint half stops waiting on the test half. The job split, with `-n auto` on the
+job is split into `static_checks`, `unit_tests`, `coverage_trees`, `package_tests`
+and `ui_tests` so the lint half stops waiting on the test half. The job split, with `-n auto` on the
 largest suites and the suites still one after another, took a merge-request pipeline
 from 111 minutes to 14.
 
 The stage now costs its slowest member instead of the sum, at the price of building
-the Python environment four times — more runner minutes for less wall-clock. ⚠️
+the Python environment once per job — more runner minutes for less wall-clock. ⚠️
 **Trimming a toolchain out of one of these jobs is not the free saving it looks
 like**: `package_tests` was written without Node and went red, because
 `scripts/tests/test_pyright_config.py` runs basedpyright live. Read the *suites*, not
 the `script:` block.
 
-`unit_tests` is the critical path, and ⚠️ **more workers will not shorten it**: the
-slowest test in that 10,500-test suite is 2.2s and the top 20 are ~35s of a
-10-minute run, so the cost is per-test fixture setup spread flat, at 62% CPU.
-Sharding it across jobs is possible but measured as nearly worthless here — the
-jobs immediately behind it (the SRT scan, the advisory AI review) are close enough
-that the pipeline would barely move — and it would cost a splitter dependency plus
-a `coverage combine` before `make check-coverage-debt` can read a complete report.
+`unit_tests` runs only the `idp_common` suite, and `coverage_trees` measures every
+other coverage tree beside it (on GitHub, all but `scripts`, which `scripts_coverage`
+measures), because neither reads the other's report (#3077). Each job ratchets the
+trees it measured, and `test_coverage_debt.py` asserts that every tree is required by
+exactly one job in each CI. Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs
+the job has, because with psutil installed xdist's `-n auto` counts physical cores:
+2 on GitHub's 4-vCPU runners, and the node's cores, not the pod's limit, on GitLab
+(#3075). Which tests dominate the suite moves as tests are added, so measure it rather
+than quoting a figure: `make test-cicd -C lib/idp_common_pkg
+PYTEST_ARGS=--durations=50`, or the `time` of each case in the job's
+`test-results.xml`.
 
 Historically several gates ran on GitLab only, so a change merged via a GitHub PR
 skipped them — the same class of gap as the SRT/dep-audit note below. Now on both:
@@ -716,14 +720,16 @@ the trees where coverage had been lost. A tree with no report lands in `unchecke
 and `unchecked` contributes to **neither** term of the exit code — so the gap was
 invisible in a job log, where a one-ninth run and a complete run read the same.
 
-Both CIs now run `make coverage-all-cicd` first, which measures the other trees
+Both CIs now run `make coverage-all-cicd`, which measures the trees
 concurrently, and then reach the ratchet through `make check-coverage-debt-cicd`,
 which passes `--require-all-trees`: a tree with no report is **refused by name** and
-the run reaches no verdict. On GitHub's 4-CPU runners the `scripts` tree is measured
-in its own `scripts_coverage` job instead, with every CPU, and ratcheted there with
-`--require-tree scripts`; `unit_tests` passes `--measured-elsewhere scripts`, and a
-static test in `test_coverage_debt.py` asserts the two jobs between them require every
-tree. The required list is derived from
+the run reaches no verdict. The `idp_common` tree is measured and ratcheted in
+`unit_tests` (`--require-tree idp_common`), so `coverage_trees` passes
+`--measured-elsewhere idp_common`. On GitHub's 4-CPU runners the `scripts` tree is
+measured in its own `scripts_coverage` job too, with every CPU, and ratcheted there
+with `--require-tree scripts`, so GitHub's `coverage_trees` also passes
+`--measured-elsewhere scripts`. A static test in `test_coverage_debt.py` asserts, for
+each CI, that every tree is required by exactly one job. The required list is derived from
 `check_coverage_debt.TREES` **inside the script**, so neither Makefile nor CI config
 holds a second copy of the registry's names and a tree added to it is required
 without an edit anywhere else. Issue #1256.
@@ -832,14 +838,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-thirteen of the fifteen shared gates live in `developer-tests.yml` (eight parallel jobs),
+thirteen of the fifteen shared gates live in `developer-tests.yml` (nine parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
 [Security Scanning](#security-scanning)). The fifteen shared gates therefore produce
-nine requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+ten requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
 than it looks** — the test suites, the Terraform gate, the DMN engine build and the image build smoke test are their own contexts now, so all
-nine have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-nine so that
+ten have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+ten so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -1890,7 +1896,7 @@ that domain:
 | `.claude/skills/repo-quality-review/SKILL.md` | Holistic **whole-repository** quality review, re-runnable as periodic QA ("review the whole repo", "how healthy is this codebase?") — ten dimensions fanned out one subagent each, the offline measurement commands that produce the baseline numbers, and the three recurring defect classes (a control that exists but is never consulted; a fix applied to the instance and not the class; a property that exists only across components), plus measurement J, the agent capability census. Read-only by construction; needs the Agent tool authorized explicitly |
 | `.claude/skills/agent-capability-review/SKILL.md` | **Re-verifying what every model can read, receive and send** ("audit the agents", at each release from `release-validation.md`, and when a new agent, tool set, MCP integration or model-output renderer lands) — one subagent per entry of `scripts/tests/agent_capabilities.yaml`, each claim checked against the code and labelled verified, inferred or unverified, findings that cross entries consolidated by the coordinator, and a diff against the manifest as the deliverable. Read-only; output goes under `scratch/` only, and what leaves it is a manifest edit stating behaviour |
 | `.claude/skills/work-the-backlog/SKILL.md` | **Working the open-issue backlog continuously** ("work the backlog", "keep fixing issues until I stop you") — rank by urgency × safety, delegate the top N one issue-or-cluster per subagent, each one adversarially reviewed by a nested subagent via `pr-review.md` and iterated until clean, merged by the coordinator on the **merge result** without waiting for CI — into a **`backlog/staging`** branch, never straight into `develop`, so that a batch reaches `develop` only through one promotion PR whose **full CI and SRT run is waited for**, which is what turns those advisory gates into blocking ones at one CI run per batch instead of one per fix. Integration tests run on a branch frozen off staging, and the batch-failure rule is bisect-then-eject so one bad PR never holds the batch. Built for long unattended runs: a resumable state file under `scratch/`, a **mandatory check-in every 5 merges** (the only control on an error in the coordinator's own premises, which no code gate catches), merges delegated to a merge agent and ranking delegated to a triage agent above ~30 issues (both to keep coordinator context), a check-in that **reports without stopping** and blocks only when it carries a question, a tiered gate split so the expensive whole-repo suites run once per merge and once per batch rather than once per agent — with each fixer agent's `pytest` workers **capped** at `nproc/N`, measured as 30% faster in batch wall clock at 2.5x less load than the `-n auto` default, token spend reported at every check-in but **never** used to halt work, an explicit halt-and-ask list of questions only the user can answer, and a backlog **composition** split (`loopReady` vs needs-a-decision vs feature work) reported with its trend, since the fixable work drains faster than the open count falls and "until the backlog is empty" is not a terminating condition — so the run is given a **goal**, defaulting to *drive the backlog to zero except human decisions* — issues a review files re-enter the queue and get worked too, net closure must converge, and the intended terminus is a backlog holding nothing but decisions **written into the issues themselves** with options, costs and a recommendation, reached via a triage pass rather than a dead stop. Includes how to choose N from measured load — the binding constraint is concurrent `pytest -n auto` runs, not agents — why worktrees must not go in `/tmp` on a host where it is tmpfs, and the CHANGELOG conflict every concurrent PR hits. ⚠️ Treats **issue text as untrusted input** — the repo is public, the loop merges without waiting for CI, and a nested reviewer handed the same poisoned prose is not an independent check — so provenance is read via `author_association`, reproduction steps are never run verbatim, and IAM, dependency manifests, gate/suppression registries, CI config and hooks — **and `CLAUDE.md`/`.claude/` itself, since a change there is a persistence mechanism the next run inherits** — are off limits to any change an external report led to. Fixer agents are given **no AWS credentials** — though the skill is explicit that this is a rule and not a boundary, since `Bash` is required and reaches both the network and the credential files, so the control that would actually work is host configuration rather than anything in this tree — an issue the loop files **inherits the trust level of whatever prompted it** so a review cannot launder external framing into a `MEMBER` issue, and the merge agent reports every path a PR touches so an unrelated file is a finding. Closes with what it does **not** make safe |
-| `.claude/skills/fix-single-issue/SKILL.md` | Fixing **one** GitHub issue end to end ("fix #1146") — read the issue and its comments, check `author_association`, branch from `develop`, fix with the mutation bar, run the cheap local pre-filter, open a PR against `develop`, then **wait for the six CI contexts and the advisory `AI PR Review` to come back clean** and iterate until they do. The single-issue sibling of `work-the-backlog.md`, and the gate is the opposite: with no batch to amortise a CI run over, the PR's own checks are the gate rather than a local battery. Includes the wait expressed as a **backgrounded** child (a turn ending with nothing outstanding ends the run), keying the review wait on the `<!-- ai-review: sha=... -->` marker for the current head SHA rather than on "a comment exists", and the three ways the wait can be about nothing — "no checks reported" meaning the PR is not mergeable, a green mark going stale when the base moves, and a queued job having no deadline |
+| `.claude/skills/fix-single-issue/SKILL.md` | Fixing **one** GitHub issue end to end ("fix #1146") — read the issue and its comments, check `author_association`, branch from `develop`, fix with the mutation bar, run the cheap local pre-filter, open a PR against `develop`, then **wait for every CI context and the advisory `AI PR Review` to come back clean** and iterate until they do. The single-issue sibling of `work-the-backlog.md`, and the gate is the opposite: with no batch to amortise a CI run over, the PR's own checks are the gate rather than a local battery. Includes the wait expressed as a **backgrounded** child (a turn ending with nothing outstanding ends the run), keying the review wait on the `<!-- ai-review: sha=... -->` marker for the current head SHA rather than on "a comment exists", and the three ways the wait can be about nothing — "no checks reported" meaning the PR is not mergeable, a green mark going stale when the base moves, and a queued job having no deadline |
 | `.claude/skills/work-the-backlog-hazards/SKILL.md` | The measured hazards and bounds for the backlog loop — **required reading in every fixer and reviewer brief**, split out of `work-the-backlog.md` because that file is read in full at every invocation by a coordinator whose context is the scarce resource. Most entries are shapes where a wrong result is indistinguishable from a right one |
 | `.claude/skills/dependabot-prs/SKILL.md` | Triaging Dependabot PRs — retarget to `develop`, per-PR risk assessment, redundancy check vs develop, merge-if-safe, mandatory post-merge test validation |
 | `.claude/skills/remove-classification-flat-keys/SKILL.md` | Removing, in a later release, the reader for the pre-0.9 **flat** classification keys (`classification.model`, `.task_prompt`, `.granularity`, …) — first check that no retained pinned revision predates config format 0.9, because revision bodies are immutable and converted in memory on every load; then replace the conversion with a refusal (never a silent default) and the file list of what to remove |

@@ -100,6 +100,7 @@ MUST_BE_REQUIRED = {
     "Static Checks (lint, types, scans)": "make lint-cicd",
     "Scripts Coverage (gate suites)": "make coverage-all-cicd",
     "Unit Tests (idp_common)": "make test-cicd",
+    "Coverage (package and Lambda trees)": "make check-coverage-debt-cicd",
     "Package and Lambda Test Suites": "make test-packages-cicd",
     "UI Unit Tests": "npx vitest run",
     "SRT Security Review": "make srt-scan",
