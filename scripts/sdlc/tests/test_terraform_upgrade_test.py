@@ -1791,3 +1791,16 @@ def test_static_file_names_are_only_expected_in_the_web_ui_bucket():
     assert tut.compare_bucket("configuration_bucket", before, after)["changed"] == [
         static
     ]
+
+
+def test_a_failed_review_routing_switch_off_reports_its_log_tail(tmp_path, monkeypatch):
+    run = tut.Run(_settings(tmp_path))
+
+    def idp_cli(*args, log, check=True, **kw):
+        (run.work / "logs" / log).write_text("Error: configuration refused\n")
+        return 1, ""
+
+    monkeypatch.setattr(run, "idp_cli", idp_cli)
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.switch_off_review_routing("review-routing-off.log")
+    assert str(failed.value).endswith("Error: configuration refused")

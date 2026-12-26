@@ -1626,7 +1626,8 @@ class Run:
             )
         if check and proc.returncode != 0:
             raise PhaseFailed(
-                f"`{' '.join(cmd[:6])} ...` exited {proc.returncode}; see {log_path}"
+                f"`{' '.join(cmd[:6])} ...` exited {proc.returncode}; see {log_path}; "
+                f"last lines:\n{log_tail(log_path)}"
             )
         return proc
 
@@ -1722,6 +1723,7 @@ class Run:
     ) -> Dict[str, Any]:
         """One phase of the migrate command, as the guide spells it, with --json."""
         common = ["--stack-name", self.s.new_name, "--region", self.s.region]
+        log = log or f"migrate-{label or phase}.log"
         code, out = self.idp_cli(
             "terraform",
             "migrate-from-genai-idp-terraform",
@@ -1729,7 +1731,7 @@ class Run:
             *common,
             *args,
             "--json",
-            log=log or f"migrate-{label or phase}.log",
+            log=log,
             timeout=timeout,
             check=False,
         )
@@ -1745,7 +1747,8 @@ class Run:
                 + (
                     ": " + "; ".join(findings)[:2000]
                     if findings
-                    else f"; see logs/{log or f'migrate-{phase}.log'}"
+                    else f"; see logs/{log}; last lines:\n"
+                    f"{log_tail(self.work / 'logs' / log)}"
                 )
             )
         return out if isinstance(out, dict) else {"raw": out}
