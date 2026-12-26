@@ -1610,7 +1610,7 @@ two controls that answer opposite questions produce it:
 | Question | Control | Label |
 |---|---|---|
 | "do this caller's **groups** admit this operation?" | the field-level floor in `authz.py` — including an undeclared field and an `IAM_ONLY` operation | `api-group-floor` |
-| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
+| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
 | neither is established | a resolver refusal that did not declare which control it was. A resolver's own group check is here, and so is every fail-closed refusal about the **deployment** or the **principal** — a scope that could not be evaluated, a tracking-table read that stayed throttled, a table name the template did not wire | `resolver` |
 | an invocation asserted its own `identity` | `normalize_event`, reachable only with `lambda:InvokeFunction` on the dispatcher | `unverified-identity` |
 
@@ -1663,6 +1663,10 @@ controls the live matrix cannot currently reach (`key_scope`'s refusals, the
 profile-scope refusals in the reprocess, upload and list paths, and the
 in-band `{success:false,error:{type:"Unauthorized"}}` 200 the configuration and sync
 resolvers return, which the dispatcher passes through and never sees).
+`deleteDiscoveryJob`'s refusals are labelled `resource` although the live matrix
+no longer provokes them: it drives that operation with a job the matrix Author
+started, so that the group floor is what its cells measure, and the label is
+pinned offline instead.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the

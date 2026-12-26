@@ -21,6 +21,7 @@ import re
 import secrets
 import string
 import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 import cognito_srp as srp
@@ -977,6 +978,51 @@ def test_a_failing_terraform_command_reports_its_log_tail(tmp_path):
         and "line 71" in tail
         and "line 70" not in tail
     )
+
+
+def _fake_cli(run, monkeypatch, returncode, stdout, stderr=""):
+    """Stand in for Run.sh as idp_cli calls it: stderr goes to the log, stdout is
+    returned, which is what the real sh does."""
+
+    def sh(cmd, log, timeout=0, check=True):
+        with (run.work / "logs" / log).open("a") as err:
+            err.write(stderr)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout)
+
+    monkeypatch.setattr(run, "sh", sh)
+
+
+def test_a_failing_idp_cli_command_reports_what_it_printed(tmp_path, monkeypatch):
+    # The weekly no-CloudFormation run's destroy failed with only "exited 1; see
+    # logs/delete.log" and the log was never uploaded, so nothing said why. The
+    # CLI prints its errors on stdout, which the wrapper used to keep out of the
+    # log; the failure now carries the log's tail, stdout included.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(
+        run,
+        monkeypatch,
+        1,
+        stdout="Destroying...\nError: deleting security group: DependencyViolation\n",
+        stderr="a warning on stderr\n",
+    )
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.idp_cli("delete", "--terraform", "--stack-name", "x", log="delete.log")
+    message = str(failed.value)
+    assert "exited 1" in message and "see logs/delete.log" in message
+    assert message.endswith("Error: deleting security group: DependencyViolation")
+    assert "a warning on stderr" in message
+    log = (tmp_path / "logs" / "delete.log").read_text()
+    assert "DependencyViolation" in log and "a warning on stderr" in log
+
+
+def test_a_succeeding_idp_cli_command_still_returns_its_parsed_json(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 0, stdout='note\n{"ok": true}')
+    code, parsed = run.idp_cli("status", "--json", log="status.log")
+    assert (code, parsed) == (0, {"ok": True})
+    assert (tmp_path / "logs" / "status.log").read_text() == 'note\n{"ok": true}\n'
 
 
 def test_private_files_are_owner_only_even_when_they_existed(tmp_path):
@@ -4007,3 +4053,60 @@ def test_a_state_records_its_functions_for_the_interface_sweep():
         ]
     }
     assert tmt.physical_names(state)["functions"] == ["recorded-fn"]
+
+
+def test_a_failed_migrate_phase_names_the_log_it_wrote_and_its_tail(
+    tmp_path, monkeypatch
+):
+    # A labelled phase (the apply dry run) logs to migrate-<label>.log; the
+    # failure used to name migrate-<phase>.log, a file that never existed.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 1, stdout="", stderr="Error: plan refused\n")
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.migrate("apply", label="apply-dry-run")
+    message = str(failed.value)
+    assert "see logs/migrate-apply-dry-run.log" in message
+    assert (tmp_path / "logs" / "migrate-apply-dry-run.log").is_file()
+    assert message.endswith("Error: plan refused")
+
+
+def test_a_failed_shell_command_reports_its_log_tail(tmp_path):
+    run = tmt.Run(_settings(tmp_path))
+    cmd = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('Error: boom\\n'); sys.exit(3)",
+    ]
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.sh(cmd, "shell.log")
+    assert "exited 3" in str(failed.value)
+    assert str(failed.value).endswith("Error: boom")
+
+
+def test_a_failed_forget_of_deleted_table_items_prints_its_log_tail(
+    tmp_path, monkeypatch, capsys
+):
+    run = tmt.Run(_settings(tmp_path))
+    item = {
+        "type": "aws_dynamodb_table_item",
+        "address": "module.idp.aws_dynamodb_table_item.counter",
+        "attributes": {"table_name": "gone-table"},
+    }
+    monkeypatch.setattr(run, "old_state", lambda: {})
+    monkeypatch.setattr(tmt, "state_instances", lambda state: [item])
+
+    class _Ddb:
+        def describe_table(self, TableName):
+            raise RuntimeError("ResourceNotFoundException: no such table")
+
+    monkeypatch.setattr(run, "boto", lambda service: _Ddb())
+
+    def terraform(directory, *args, log, check=True, **kw):
+        (run.work / "logs" / log).write_text("Error: state lock held\n")
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(run, "terraform", terraform)
+    run._forget_items_of_deleted_tables()
+    assert "old-state-rm.log; last lines:\nError: state lock held" in (
+        capsys.readouterr().out
+    )
