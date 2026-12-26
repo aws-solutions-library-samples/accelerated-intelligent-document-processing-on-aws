@@ -672,7 +672,7 @@ class TestThePlanRead:
                 {**_owned(), "TestSetId": "ts-1"},
                 {},
                 "ResourceAccessDenied",
-                "test-set documents are worked by Annotators",
+                "Unauthorized: you are not permitted to act on that document",
                 id="a-reviewer-on-a-test-set-document",
             ),
             pytest.param(

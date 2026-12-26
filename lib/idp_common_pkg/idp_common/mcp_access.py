@@ -652,29 +652,29 @@ def require_document_keys_not_withheld(
     tracking_table: Any,
     item_of: Optional[Callable[[str], Any]] = None,
 ) -> None:
-    """Refuse unless no key names a Test Studio run document withheld from
-    ``caller``.
+    """Refuse unless every key names a document ``caller`` is shown.
 
-    The refusal is ``document_scope``'s, the one an out-of-scope document gets, and
-    a missing key under a test run's folder is refused like a present one.
-    ``item_of`` is :func:`document_keys_not_withheld`'s.
+    ``document_scope.refuse_withheld_document`` for each key, the rule
+    ``getDocument`` applies: a caller without Test Studio is refused a Test Studio
+    run's document and a key no document is tracked under, with the one refusal an
+    out-of-scope document gets, so the answer does not say whether a key names a
+    document or a run's folder. A caller who may read run documents is not looked
+    up. ``item_of`` is :func:`document_keys_not_withheld`'s.
     """
-    from idp_common import document_scope
-    from idp_common.api_adapter import ResourceAccessDenied
+    from idp_common import document_scope, testrun_documents
 
     keys = list(keys)
-    if keys and len(
-        document_keys_not_withheld(
-            caller, keys, tracking_table=tracking_table, item_of=item_of
+    if not keys or not withholds_test_run_documents(caller):
+        return
+    runs = testrun_documents.RunRecordLookup(tracking_table)
+    for key in keys:
+        document_scope.refuse_withheld_document(
+            caller.roles,
+            key,
+            tracking_table=tracking_table,
+            item=item_of(key) if item_of is not None else document_scope.ABSENT,
+            run_exists=runs,
         )
-    ) < len(keys):
-        logger.warning(
-            "Denied an MCP document read: the document was submitted by a Test "
-            "Studio run, and the caller has no Test Studio role."
-        )
-        # The class document_scope raises for the scope rule beside it, so the two
-        # refusals of one MCP read cannot be told apart by their type.
-        raise ResourceAccessDenied(document_scope.REFUSAL)
 
 
 def require_profile_in_scope(caller: Caller, profile: Optional[str]) -> None:

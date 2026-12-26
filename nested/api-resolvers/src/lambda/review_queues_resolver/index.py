@@ -67,6 +67,7 @@ from idp_common.review_queues.api_models import (
     summarize_validation_error,
 )
 from idp_common.review_queues.caller_scope import review_identity_from_claims
+from idp_common.review_queues.keys import is_case_key
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -202,33 +203,36 @@ def _system_caller() -> CallerContext:
 
 
 def _tracking_table() -> Any:
-    """The tracking table, for :func:`_refuse_hidden_test_run_document`'s reads."""
+    """The tracking table, for :func:`_refuse_withheld_document`'s reads."""
     return _DYNAMODB.Table(os.environ["TRACKING_TABLE"])
 
 
-def _refuse_hidden_test_run_document(caller: CallerContext, object_key: Any) -> None:
-    """Refuse a caller without Test Studio an operation on a Test Studio run's document.
+def _refuse_withheld_document(caller: CallerContext, object_key: Any) -> None:
+    """Refuse a caller without Test Studio an operation on a document they are not
+    shown, before the item is looked up.
 
-    Review queues are meant for production documents (routing and Send to review
-    leave out any run's document, by the rule of ``document_scope``), so this
-    answers an operation that names a run's document as every other read of a
-    document does: with its refusal, before the item is looked up. A caller holding
-    Admin, Author or Annotator is answered with no read. The listing operations,
-    and Claim next, name no document; the service leaves such items out of them
-    item by item (``ReviewQueueService._test_run_item_filter``).
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (a Reviewer) is
+    refused a Test Studio run's document and a key no document is tracked under,
+    with one message, so the answer does not say whether a key names a document or
+    a run's folder. Review queues are meant for production documents (routing and
+    Send to review leave out any run's document, by the same module's rule). A
+    caller holding Admin, Author or Annotator is answered with no read. The listing
+    operations, and Claim next, name no document; the service leaves a run's items
+    out of them item by item (``ReviewQueueService._test_run_item_filter``). A
+    workflow case's item (``keys.is_case_key``) names no document and is not read.
     """
     if not isinstance(object_key, str) or not object_key:
         return
+    if is_case_key(object_key):
+        # A workflow case's item names a case step, not a document, so no tracking
+        # row exists for it; the service decides who may work it.
+        return
     from idp_common import document_scope
 
-    if document_scope.hides_test_run_document(
+    document_scope.refuse_withheld_document(
         caller.groups, object_key, tracking_table=_tracking_table
-    ):
-        logger.warning(
-            "Denied a review-queue operation: the document was submitted by a Test "
-            "Studio run, and the caller has no Test Studio role."
-        )
-        raise PermissionError(document_scope.REFUSAL)
+    )
 
 
 def _ref(profile, name):
@@ -657,7 +661,7 @@ def handler(event, context):
     if _SERVICE is None:
         raise RuntimeError("Review queues are not configured")
     caller = _system_caller() if direct else _caller_context(event)
-    _refuse_hidden_test_run_document(caller, args.get("objectKey"))
+    _refuse_withheld_document(caller, args.get("objectKey"))
     try:
         return fn(caller, args)
     except ValidationError as e:

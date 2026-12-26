@@ -19,6 +19,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common import document_scope
 from idp_common import mcp_access as ma
 from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.config_scope import (
@@ -624,13 +625,17 @@ def test_a_test_run_document_is_withheld_from_a_viewer_or_reviewer(roles):
     assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == [
         "up/b.pdf"
     ]
-    # A missing key under a run's folder is refused like a present one, as the
-    # per-object refusal the scope rule beside it raises.
-    with pytest.raises(ResourceAccessDenied, match="^Unauthorized"):
-        ma.require_document_keys_not_withheld(
-            who, ["run-1/missing.pdf"], tracking_table=table
-        )
-    ma.require_document_keys_not_withheld(who, ["up/b.pdf"], tracking_table=table)
+    # A key naming no document is refused like a run's document, under a run's
+    # folder or anywhere else, as the per-object refusal the scope rule beside it
+    # raises, so the answer does not say which runs exist.
+    for key in ("run-1/missing.pdf", "up/b.pdf"):
+        with pytest.raises(ResourceAccessDenied) as refused:
+            ma.require_document_keys_not_withheld(who, [key], tracking_table=table)
+        assert str(refused.value) == document_scope.REFUSAL
+    # A tracked production document is not refused.
+    ma.require_document_keys_not_withheld(
+        who, ["up/b.pdf"], tracking_table=table, item_of=lambda _key: {"PK": "doc#x"}
+    )
 
 
 @pytest.mark.parametrize("roles", [("Admin",), ("Author",), ("Viewer", "Author")])

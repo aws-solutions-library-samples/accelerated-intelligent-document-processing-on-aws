@@ -295,6 +295,36 @@ def test_an_untracked_key_is_refused_without_test_studio_unless_the_caller_opts_
 
 
 @pytest.mark.unit
+def test_the_groups_form_answers_a_missing_key_as_a_withheld_document(tables):
+    """``refuse_withheld_document`` is the rule for a caller who holds groups
+    rather than claims (the review resolvers, MCP): one refusal for a run's
+    document and for a missing key, under a run's folder or elsewhere."""
+    _, tracking = tables
+    tracking.put_item(Item={"PK": "testrun#run-1", "SK": "metadata"})
+    tracking.put_item(Item={"PK": "doc#run-1/x.pdf", "SK": "none"})
+    tracking.put_item(Item={"PK": "doc#up/x.pdf", "SK": "none"})
+    for key in ("run-1/x.pdf", "run-1/missing.pdf", "up/missing.pdf"):
+        with pytest.raises(ResourceAccessDenied) as exc:
+            ds.refuse_withheld_document(["Reviewer"], key, tracking_table=tracking)
+        assert str(exc.value) == ds.REFUSAL
+    ds.refuse_withheld_document(["Reviewer"], "up/x.pdf", tracking_table=tracking)
+    # A row the caller has read already, and a shared run lookup, are used rather
+    # than read again.
+    ds.refuse_withheld_document(
+        ["Viewer"],
+        "up/x.pdf",
+        tracking_table=lambda: pytest.fail("read with a row in hand"),
+        item={"PK": "doc#up/x.pdf"},
+        run_exists=lambda _run: False,
+    )
+    ds.refuse_withheld_document(
+        ["Annotator"],
+        "up/missing.pdf",
+        tracking_table=lambda: pytest.fail("read for a caller with Test Studio"),
+    )
+
+
+@pytest.mark.unit
 def test_every_per_object_refusal_carries_the_resource_class(tables):
     """A refusal that decides about the object named is ``ResourceAccessDenied``
     (labelled ``authzControl: "resource"`` by the dispatcher), on every branch, so

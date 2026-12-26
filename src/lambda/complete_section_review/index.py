@@ -90,8 +90,9 @@ def handler(event, context):
     # Viewer/Author can never reach these operations.
     #
     # Annotator group membership only reaches the operation; _assert_annotator_scope
-    # then narrows it to documents in the caller's allowedTestSets, and keeps a
-    # Reviewer-only caller to production documents.
+    # then narrows it to documents in the caller's allowedTestSets. A Reviewer-only
+    # caller is kept to production documents, and refused a key no document is
+    # tracked under, by _refuse_withheld_document below.
     if not ({"Admin", "Reviewer", "Annotator"}.intersection(user_groups)):
         logger.warning(
             f"Forbidden: caller {user_email} (groups={user_groups}) "
@@ -106,6 +107,12 @@ def handler(event, context):
     # the document is consulted, so an out-of-scope key learns nothing further.
     if object_key:
         _assert_configuration_scope(event, object_key, user_groups)
+
+    # A Reviewer works production review only, and is not shown a Test Studio
+    # run's document or told whether a key names a document; refused before the
+    # queue guard, whose distinct refusal would otherwise say the document exists.
+    if object_key:
+        _refuse_withheld_document(user_groups, object_key)
 
     # Documents in a review queue are worked only through the review-queue
     # operations (leases, dispositions), for every caller (D30).
@@ -282,6 +289,24 @@ def _assert_configuration_scope(event, object_key, user_groups):
     )
 
 
+def _refuse_withheld_document(groups, object_key):
+    """Refuse a caller without Test Studio a document they are not shown.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a
+    Reviewer) is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message and as ``ResourceAccessDenied``, so the answer does not
+    say whether a key names a document or a run's folder. Test-set documents are
+    worked by Annotators. A caller holding one of those groups is not read.
+    """
+    document_scope.refuse_withheld_document(
+        groups,
+        object_key,
+        tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
+    )
+
+
 def _assert_annotator_scope(event, groups, object_key, email):
     """Verify the caller may work this document, given its test set (if any).
 
@@ -290,11 +315,9 @@ def _assert_annotator_scope(event, groups, object_key, email):
     * A scoped Annotator: a review document carries its originating ``TestSetId``,
       which is checked against the caller's allowedTestSets. A document with no test
       set is production HITL work and is refused.
-    * A Reviewer who is not also Admin, Author or Annotator works production review
-      only: a document a Test Studio run submitted is refused, recognised as
-      ``document_scope.hides_test_run_document`` recognises it (``TestSetId``,
-      ``SubmissionSource`` or the run's folder). Test-set documents are worked by
-      Annotators.
+    * A Reviewer who is not also Admin, Author or Annotator is not read here: the
+      handler has already refused such a caller a Test Studio run's document, and a
+      key no document is tracked under (:func:`_refuse_withheld_document`).
 
     Only Admin and Author are exempt — the same set ``testset_scope`` treats as
     unscoped. Exempting Reviewer as well turned object scope *off* for anyone holding
@@ -305,28 +328,10 @@ def _assert_annotator_scope(event, groups, object_key, email):
     """
     if {"Admin", "Author"}.intersection(groups):
         return
-    is_annotator = "Annotator" in groups
-    if not is_annotator and "Reviewer" not in groups:
+    if "Annotator" not in groups:
         return
 
-    test_set_id, _filename, doc = _test_set_of(object_key)
-
-    if not is_annotator:
-        if document_scope.hides_test_run_document(
-            groups,
-            object_key,
-            tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
-            item=doc or None,
-        ):
-            logger.warning(
-                "Forbidden: reviewer %s may not work test-set document %s",
-                email,
-                object_key,
-            )
-            raise PermissionError(
-                "Unauthorized: test-set documents are worked by Annotators"
-            )
-        return
+    test_set_id, _filename, _doc = _test_set_of(object_key)
 
     from idp_common.testset_scope import (
         TestSetAccessDenied,

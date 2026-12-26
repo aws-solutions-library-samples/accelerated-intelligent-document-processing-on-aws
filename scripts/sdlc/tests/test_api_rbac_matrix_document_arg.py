@@ -123,6 +123,7 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
     row = {k: next(iter(v.values())) for k, v in item.items()}
 
     assert not testrun_documents.has_test_run_marker(row)
+    assert row["HITLStatus"] == h.MATRIX_DOCUMENT_HITL_STATUS
     assert testrun_documents.candidate_run_id(key) is None
     assert scope_allows(list(h.MATRIX_SCOPE), row["ConfigVersion"])
     assert int(row["ExpiresAfter"]) > time.time()
@@ -137,9 +138,11 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
     # The object-read path's own copy, which imports its sibling modules by bare
     # name. A module of the same name another suite already imported (there is a
     # `cognito_groups` under scripts/security/live_checks) must not stand in for a
-    # sibling, so those are set aside first; afterwards every module this import
-    # added is removed and the set-aside ones are put back, so no other test sees
-    # a difference.
+    # sibling, so those are set aside first; afterwards the sibling modules this
+    # import added are removed and the set-aside ones are put back, so no other
+    # test sees a difference. Only siblings: a library module first imported here
+    # (boto3, botocore) stays, because the loaded copy keeps references to it, and
+    # evicting it would leave a later import with a second copy of its classes.
     lambda_dir = ROOT / "nested" / "api-resolvers" / "src" / "lambda"
     lambda_dir = lambda_dir / "get_file_contents_resolver"
     siblings = {path.stem for path in lambda_dir.glob("*.py")}
@@ -150,9 +153,8 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
         reader = _load("_gfc_document_scope", lambda_dir / "document_scope.py")
     finally:
         sys.path.remove(str(lambda_dir))
-        for name in set(sys.modules) - before:
-            if name != "_gfc_document_scope":
-                del sys.modules[name]
+        for name in (set(sys.modules) - before) & siblings:
+            del sys.modules[name]
         sys.modules.update(set_aside)
 
     class _Resolver:
@@ -192,6 +194,33 @@ def test_a_fixed_key_in_the_expectations_file_is_refused(harness):
         h.apply_dynamic_args(ops, {"region": "us-west-2", "stack": "s"}, {})
 
 
+@pytest.mark.parametrize(
+    "field,args",
+    [
+        ("getFileContents", {"s3Uri": "s3://some-bucket/a.pdf"}),
+        ("getFilePresignedUrl", {"s3Uri": "s3://some-bucket/a.pdf"}),
+        ("getFilePresignedUrls", {"files": [{"s3Uri": "s3://some-bucket/a.pdf"}]}),
+    ],
+)
+def test_a_fixed_uri_in_the_expectations_file_is_refused(harness, field, args):
+    """The URI arguments are rebuilt from the stack, so a real one written into the
+    expectations file would be discarded without a word."""
+    ops = _ops()
+    ops[field]["args"] = args
+    with pytest.raises(ValueError, match=f"^{field}: its s3Uri must be"):
+        h.apply_dynamic_args(ops, {"region": "us-west-2", "stack": "s"}, {})
+
+
+def test_the_expectations_file_leaves_every_document_uri_to_the_harness():
+    ops = _ops()
+    for field in h.MATRIX_DOCUMENT_URI_FIELDS:
+        assert ops[field]["args"] == {"s3Uri": h.MATRIX_DOCUMENT_URI_PLACEHOLDER}
+    for field in h.MATRIX_DOCUMENT_URI_LIST_FIELDS:
+        assert ops[field]["args"] == {
+            "files": [{"s3Uri": h.MATRIX_DOCUMENT_URI_PLACEHOLDER}]
+        }
+
+
 def test_it_waits_until_the_restricted_role_is_served_the_document(
     harness, monkeypatch
 ):
@@ -209,3 +238,54 @@ def test_it_waits_until_the_restricted_role_is_served_the_document(
     ctx = {"region": "us-west-2", "stack": "s", "api_base": "https://api"}
     h.apply_dynamic_args(_ops(), ctx, {"Viewer": "viewer-token"})
     assert seen == [("getDocument", "viewer-token")] * 3
+
+
+#: The roles the matrix drives that hold no Test Studio group, so a key no document
+#: is tracked under is refused to them on every operation that names a document.
+_RESTRICTED_ROLES = ("Viewer", "Reviewer")
+
+
+def _admits(cfg, role):
+    groups = cfg.get("groups")
+    return groups in ("ANY_GROUP", "ANY") or (
+        isinstance(groups, list) and role in groups
+    )
+
+
+def test_every_document_key_a_restricted_role_is_driven_with_is_one_it_may_name():
+    """Universe closure over the operations a Viewer or Reviewer is admitted to that
+    name one document by key: each is driven with the seeded document, or with an
+    empty key its resolver refuses as a bad argument before reading anything, or
+    declares that role object-scoped. A bogus key anywhere else makes that cell
+    measure the untracked-key rule instead of the group floor."""
+    unmeasured = []
+    for field, cfg in h.load_expectations()[0].items():
+        args = cfg.get("args") or {}
+        for name in ("objectKey", "ObjectKey"):
+            if name not in args:
+                continue
+            for role in _RESTRICTED_ROLES:
+                if not _admits(cfg, role):
+                    continue
+                if role in (cfg.get("object_scoped_roles") or []):
+                    continue
+                if args[name] == "":
+                    continue
+                if h.MATRIX_DOCUMENT_ARGS.get(field) == name:
+                    assert args[name] == h.RESOLVED_AT_RUNTIME, field
+                    continue
+                unmeasured.append(f"{field} ({role}): {name}={args[name]!r}")
+    assert unmeasured == []
+
+
+def test_the_seeded_documents_review_is_finished():
+    """The legacy review operations the matrix drives with the seeded document
+    refuse a finished review to every role before acting on it, which is what keeps
+    an Admin's call from claiming or completing it."""
+    from idp_common.review_queues.statuses import (
+        is_review_finished,
+        normalize_hitl_status,
+    )
+
+    assert is_review_finished(h.MATRIX_DOCUMENT_HITL_STATUS)
+    assert not normalize_hitl_status(h.MATRIX_DOCUMENT_HITL_STATUS).queue_managed
