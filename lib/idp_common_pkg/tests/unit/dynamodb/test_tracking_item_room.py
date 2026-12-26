@@ -82,7 +82,12 @@ class _SizeLimitedTable:
         else:
             after = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)["Item"]
         if _item_size(after) > self.limit:
-            self._table.put_item(Item=before["Item"])
+            # A refused update leaves the item as it was, and an update that would
+            # have created the item leaves no item at all.
+            if "Item" in before:
+                self._table.put_item(Item=before["Item"])
+            else:
+                self._table.delete_item(Key=kwargs["Key"])
             raise ClientError(
                 {"Error": {"Code": "ValidationException", "Message": SIZE_REFUSAL}},
                 "UpdateItem",
@@ -198,6 +203,22 @@ def test_an_all_new_response_is_the_item_a_read_returns(service, table):
     read = table.get_item(Key=ITEM_KEY, ConsistentRead=True)["Item"]
     assert response["Attributes"] == read
     assert _item_size(response["Attributes"]) == _item_size(read)
+
+
+@pytest.mark.parametrize("return_values", ["ALL_NEW", "NONE"])
+def test_a_refused_first_write_leaves_no_item(limited, table, return_values):
+    """An update that would create the item over the ceiling is refused the way
+    DynamoDB refuses it, and leaves no item, as there was none to restore."""
+    with pytest.raises(ClientError) as refused:
+        limited.update_item(
+            Key=ITEM_KEY,
+            UpdateExpression="SET Payload = :p",
+            ExpressionAttributeValues={":p": "x" * (ITEM_LIMIT + 1)},
+            ReturnValues=return_values,
+        )
+    assert refused.value.response["Error"]["Code"] == "ValidationException"
+    assert refused.value.response["Error"]["Message"] == SIZE_REFUSAL
+    assert "Item" not in table.get_item(Key=ITEM_KEY, ConsistentRead=True)
 
 
 class TestTheLastSectionWrite:
