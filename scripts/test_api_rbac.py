@@ -2961,8 +2961,9 @@ def seed_matrix_document(ctx):
     each cell measures. Only the row is written: there are no versions, history or
     S3 object behind it, so an allowed role gets the answer an Admin got for a
     missing key (an empty or not-found answer), and the object reads answer "File not
-    found". Its legacy review is finished and no review queue holds it, so the review
-    operations driven with it refuse it as a state (400) or answer not found (404). The row is not in the list index (it carries no index keys), so it does
+    found". Its legacy review is finished and no review queue holds it, so the
+    review operations driven with it refuse it as a state (400) or answer not found
+    (404). The row is not in the list index (it carries no index keys), so it does
     not appear in ``listDocuments``. Returns None when the tracking table cannot be
     found or written (-> SKIP). :func:`cleanup_seeded_matrix_document` removes it.
     """

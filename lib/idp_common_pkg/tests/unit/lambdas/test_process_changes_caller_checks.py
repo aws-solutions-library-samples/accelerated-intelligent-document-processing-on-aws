@@ -542,6 +542,23 @@ class TestReviewerOnATestSetDocument:
         )
         assert env.queued() == 0
 
+    def test_the_owner_check_refuses_a_key_naming_no_tracked_document(self, env):
+        """The check that reads the review owner refuses an untracked key on its own,
+        not only through the handler's earlier guard."""
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
+        with pytest.raises(PermissionError) as raised:
+            env.mod._assert_caller_may_process(event, "inbox/missing.pdf", document)
+        assert type(raised.value).__name__ == "ResourceAccessDenied"
+        assert str(raised.value) == (
+            "Unauthorized: you are not permitted to act on that document."
+        )
+
     @pytest.mark.parametrize("extra", ["Author", "Annotator"])
     def test_a_reviewer_who_also_works_test_sets_is_not_refused_by_this_rule(
         self, env, extra

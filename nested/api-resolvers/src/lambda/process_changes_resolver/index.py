@@ -560,7 +560,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     # The review state is read from the tracking row, as the sibling reads it: the
     # owner is not on the Document model.
     try:
-        row = (
+        item = (
             _tracking_table_resource()
             .get_item(
                 Key={"PK": f"doc#{object_key}", "SK": "none"},
@@ -569,7 +569,6 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
                 ),
             )
             .get("Item")
-            or {}
         )
     except Exception as e:  # noqa: BLE001 — an unanswerable owner check refuses
         logger.error(
@@ -579,8 +578,10 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
             "Unauthorized: your ownership of this review could not be verified"
         ) from e
 
-    # A Reviewer processes production documents only, read off the same row.
-    _refuse_withheld_document(groups, object_key, row, row_read=True)
+    # A Reviewer processes production documents only, read off the same row, which
+    # is None when no document is tracked under the key.
+    _refuse_withheld_document(groups, object_key, item, row_read=True)
+    row = item or {}
 
     hitl_status = row.get("HITLStatus")
     view = normalize_hitl_status(hitl_status)
