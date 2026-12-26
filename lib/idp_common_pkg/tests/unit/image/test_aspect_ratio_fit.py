@@ -45,13 +45,39 @@ def _encode(img: Image.Image, fmt: str = "PNG") -> bytes:
     return buf.getvalue()
 
 
+def _noise(rng: random.Random, count: int) -> bytes:
+    """``bytes(rng.getrandbits(8) for _ in range(count))``, computed faster.
+
+    Each ``getrandbits(8)`` draws one 32-bit word and keeps its top byte, and
+    ``randbytes`` writes the same words least-significant byte first, so every
+    fourth byte of it is the same sequence. The pixels must be the same: a
+    strip's encoded size decides how far a byte-bound fit scales it, which is
+    what several cases here are placed against. The strips run to tens of
+    millions of bytes, and drawing them one byte at a time was most of this
+    file's cost. Drawn in slices so the four-times copy stays small.
+    """
+    chunk = 1 << 20
+    parts = []
+    for start in range(0, count, chunk):
+        parts.append(rng.randbytes(4 * min(chunk, count - start))[3::4])
+    return b"".join(parts)
+
+
 def _strip(width: int, height: int, mode: str = "RGB", fmt: str = "PNG") -> bytes:
     """A page with content: deterministic noise, so a pixel that moved is visible."""
     rng = random.Random(width * 31 + height)
     bands = len(Image.new(mode, (1, 1)).getbands())
-    raw = bytes(rng.getrandbits(8) for _ in range(width * height * bands))
+    raw = _noise(rng, width * height * bands)
     img = Image.frombytes(mode, (width, height), raw)
     return _encode(img, fmt)
+
+
+def test_the_noise_is_the_sequence_drawn_a_byte_at_a_time() -> None:
+    """The premise of ``_noise``, across a slice boundary and on a ragged end."""
+    count = (1 << 20) + 7
+    rng = random.Random(3)
+    expected = bytes(rng.getrandbits(8) for _ in range(count))
+    assert _noise(random.Random(3), count) == expected
 
 
 def _size(data: bytes) -> tuple[int, int]:

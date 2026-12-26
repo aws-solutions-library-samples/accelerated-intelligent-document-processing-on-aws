@@ -27,6 +27,7 @@ same seeded profiles and must leave them as they were.
 from __future__ import annotations
 
 import copy
+import functools
 import importlib
 import json
 import sys
@@ -78,7 +79,17 @@ MANAGED_PRESETS = _managed_presets()
 
 
 def _stack_shaped(preset: Path) -> Dict[str, Any]:
-    """What `update_configuration`'s handler saves for a preset."""
+    """What `update_configuration`'s handler saves for a preset.
+
+    A copy of one merge per preset and process: the merge reads the system
+    defaults from disk, and repeating it for every save was most of this file's
+    cost. Each caller gets its own copy because the saves under test edit it.
+    """
+    return copy.deepcopy(_merged_preset(preset))
+
+
+@functools.lru_cache(maxsize=None)
+def _merged_preset(preset: Path) -> Dict[str, Any]:
     body = yaml.safe_load(preset.read_text())
     body.pop("description", None)
     body.pop("pricing", None)
@@ -312,9 +323,33 @@ REFUSING_PATHS: Dict[str, Callable[[ConfigurationManager, str], None]] = {
 }
 
 
+def _each_path_and_each_preset(paths: Dict[str, Any], one_path: str) -> List[Any]:
+    """Every path on the first preset, and every preset through ``one_path``.
+
+    The two axes vary independently: a path decides how the profile is read and
+    edited, the same on every preset, and a preset decides what the save every
+    path ends in validates and stores. So each path is run once, and each preset
+    is run once through ``one_path``, the caller's path that reaches the most of
+    what a preset changes. Per-test coverage of the full product agreed: no line
+    inside a function that a dropped pair ran is missed by the kept ones.
+    """
+    assert one_path in paths
+    first = MANAGED_PRESETS[0]
+    return [
+        pytest.param(path, first, id=f"{path}-{first}") for path in sorted(paths)
+    ] + [
+        pytest.param(one_path, name, id=f"{one_path}-{name}")
+        for name in MANAGED_PRESETS[1:]
+    ]
+
+
+# The Quick Start tool reads and migrates the profile before it refuses, which
+# reaches migration lines that the other refusing paths do not.
 @pytest.mark.unit
-@pytest.mark.parametrize("name", MANAGED_PRESETS)
-@pytest.mark.parametrize("path", sorted(REFUSING_PATHS))
+@pytest.mark.parametrize(
+    ("path", "name"),
+    _each_path_and_each_preset(REFUSING_PATHS, "quick_start_bootstrap_tool"),
+)
 def test_bootstrap_leaves_a_managed_profile_as_it_was(manager, path, name):
     _seed_managed(manager, name)
     head_before = _head(manager, name)
@@ -332,17 +367,24 @@ def test_bootstrap_leaves_a_managed_profile_as_it_was(manager, path, name):
     )
 
 
+# A class write: its save also checks the patterns the preset's classes carry and
+# the hooks the preset's mode can reach, which an editor update does not.
 @pytest.mark.unit
-@pytest.mark.parametrize("name", MANAGED_PRESETS)
-@pytest.mark.parametrize("path", sorted(SAVE_PATHS))
+@pytest.mark.parametrize(
+    ("path", "name"),
+    _each_path_and_each_preset(SAVE_PATHS, "bda_blueprint_service_class_write"),
+)
 def test_a_save_keeps_a_managed_profile_managed(manager, path, name):
     _seed_managed(manager, name)
-    latest_before = _head(manager, name)["LatestRevision"]
+    head_before = _head(manager, name)
+    latest_before = head_before["LatestRevision"]
 
     SAVE_PATHS[path](manager, name)
 
     head = _head(manager, name)
-    assert head["UpdatedAt"], "the save under test must have written the head"
+    assert head["UpdatedAt"] != head_before["UpdatedAt"], (
+        "the save under test must have written the head"
+    )
     assert head["Managed"] is True
     assert _listed_managed(manager, name) is True
     assert manager.get_configuration(CONFIG_TYPE_CONFIG, name).managed is True
@@ -355,9 +397,10 @@ def test_a_save_keeps_a_managed_profile_managed(manager, path, name):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("name", MANAGED_PRESETS)
+@pytest.mark.parametrize("name", MANAGED_PRESETS[:1])
 def test_every_save_path_writes_the_profile(manager, name):
-    """Guard against a vacuous pass above: each path really reaches a write."""
+    """Guard against a vacuous pass above: each path really reaches a write, one
+    after another on the same profile. Each case above also checks its own write."""
     _seed_managed(manager, name)
     for path, save in sorted(SAVE_PATHS.items()):
         before = _head(manager, name)["UpdatedAt"]

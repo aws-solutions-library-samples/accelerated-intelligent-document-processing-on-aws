@@ -26,6 +26,8 @@ method added later — is counted.
 
 from __future__ import annotations
 
+import copy
+import functools
 import gzip
 import json
 import logging
@@ -77,7 +79,17 @@ MANAGED_PRESETS = _managed_presets()
 
 
 def _stack_shaped(preset: Path) -> Dict[str, Any]:
-    """What `update_configuration`'s handler saves for a preset."""
+    """What `update_configuration`'s handler saves for a preset.
+
+    A copy of one merge per preset and process: the merge reads the system
+    defaults from disk, and repeating it for every case was most of this file's
+    cost. Each caller gets its own copy so a save cannot change the next one's.
+    """
+    return copy.deepcopy(_merged_preset(preset))
+
+
+@functools.lru_cache(maxsize=None)
+def _merged_preset(preset: Path) -> Dict[str, Any]:
     body = yaml.safe_load(preset.read_text())
     body.pop("description", None)
     body.pop("pricing", None)

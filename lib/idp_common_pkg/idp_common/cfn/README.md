@@ -237,6 +237,10 @@ def test_delete_follows_the_table(monkeypatch, row, adopted):
     ...  # assert the dashboard exists, or not, as action says
 ```
 
+A handler that passes neither `destroy` nor `remove_created` is answered before the
+stack status is read, so every row runs the same lines; its suite may run one row and
+assert that the status was never read, as `tests/unit/test_testset_deployers.py` does.
+
 `DELETE_ROWS` includes both rollback statuses, the Terraform bridge and an unreachable
 status. `expected_action` is written out from the design's table rather than calling
 `delete_action`, so a test comparing the two does not compare the function with itself.

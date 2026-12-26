@@ -11,6 +11,8 @@ folder. The deployer's own row is told apart by its ``source``; it must still be
 refreshed on an update.
 """
 
+import copy
+import functools
 import importlib.util
 import os
 import re
@@ -89,7 +91,17 @@ def _load(directory):
 
 
 def _tracking_table_definition():
-    """The parent template's TrackingTable keys and indexes, as create_table takes them."""
+    """The parent template's TrackingTable keys and indexes, as create_table takes them.
+
+    A copy of one parse per process: parsing ``template.yaml`` was most of the
+    cost of every test here, and create_table must not share nested lists between
+    tests.
+    """
+    return copy.deepcopy(_parsed_tracking_table_definition())
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_tracking_table_definition():
     props = load_cfn_yaml(REPO_ROOT / "template.yaml")["Resources"]["TrackingTable"][
         "Properties"
     ]
@@ -694,13 +706,26 @@ def _status_is(monkeypatch, status):
     return reads
 
 
+#: One row of the contract's table, the stack delete, stands for all of them. Each
+#: deployer passes neither ``destroy`` nor ``remove_created``, so ``run`` answers its
+#: Delete before it reads the stack status, and every row runs the same lines.
+#: ``reads == []`` below is what holds that for every row at once: a deployer that
+#: gained a Delete callback would read the status in each of them, including this
+#: one, where a callback that removes only on a rollback Delete would not otherwise
+#: be seen.
+DELETE_ROW = next(
+    row for row in cr_testing.DELETE_ROWS if row[2] is cr.DeleteKind.STACK_DELETE
+)
+
+
 @pytest.mark.unit
-@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
 @pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
-def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, row, adopted):
-    """The deployer's test set outlives the resource: no row of the contract's table
-    deletes its row or its files, and every Delete is answered SUCCESS."""
-    status, stack_id, _kind = row
+def test_a_delete_keeps_the_set(deployer, monkeypatch, adopted):
+    """The deployer's test set outlives the resource: a Delete removes neither its
+    row nor its files, and is answered SUCCESS. One row of the contract's table is
+    enough because ``custom_resource.run`` answers a Delete with no ``destroy`` and
+    no ``remove_created`` before it classifies it (see ``DELETE_ROW``)."""
+    status, stack_id, _kind = DELETE_ROW
     d = deployer
     d.module.create_testset_record("2.0", "from the stack", 1, *d.extra)
     d.s3.put_object(
@@ -719,19 +744,21 @@ def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, row, adopted
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
-def test_a_multi_set_delete_keeps_every_set(multi_set_deployer, monkeypatch, row):
-    status, stack_id, _kind = row
+def test_a_multi_set_delete_keeps_every_set(multi_set_deployer, monkeypatch):
+    status, stack_id, _kind = DELETE_ROW
     d = multi_set_deployer
     for test_set_id in d.ids:
         d.module.create_testset_record(test_set_id, "2.0", "from the stack", 1)
     before = [_multi_row(d, test_set_id) for test_set_id in d.ids]
-    _status_is(monkeypatch, status)
+    reads = _status_is(monkeypatch, status)
     d.module.handler(
         cr_testing.event("Delete", physical_id="p", stack_id=stack_id), None
     )
     assert d.responses == [(cr.SUCCESS, {})]
     assert [_multi_row(d, test_set_id) for test_set_id in d.ids] == before
+    # As for the single-set deployers: the status is not read, so no row of the
+    # contract's table can make it remove anything.
+    assert reads == []
 
 
 @pytest.mark.unit

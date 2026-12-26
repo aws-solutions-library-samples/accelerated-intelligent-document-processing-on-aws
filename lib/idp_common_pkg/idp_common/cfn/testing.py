@@ -7,6 +7,12 @@ Create's adoption. :class:`Harness` gives those tests a stack status of their ch
 without a CloudFormation call, and records the one response the handler sends.
 :data:`DELETE_ROWS` is the table's rows, so a suite parametrizes over it rather than
 restating the statuses.
+
+A handler that passes neither ``destroy`` nor ``remove_created`` is the exception:
+:func:`~idp_common.cfn.custom_resource.run` answers its Delete before reading the
+stack status, so every row runs the same lines. Its suite may run one row and assert
+that the status was never read, which holds for every row at once
+(``DELETE_ROW`` in ``tests/unit/test_testset_deployers.py``).
 """
 
 from __future__ import annotations

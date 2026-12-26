@@ -160,8 +160,24 @@ def test_a_string_false_flag_with_no_mode_is_not_agentic(flag):
     assert _agentic_errors(_config(UNSET, flag, OPENAI_RESPONSES)) == []
 
 
-ESCALATION_CELLS = list(
-    itertools.product(MODES, FLAGS, VALIDATION_ENABLED, FAIL_ACTIONS)
+#: The two cells where the raw flag and the resolved mode disagree: the shape of the
+#: bug this file is about, one agentic and one not.
+DISAGREEING_CELLS = [("advanced", False), ("simple", True)]
+
+#: Every (mode, flag) cell with escalation set to run, and every validation setting
+#: on both disagreeing cells. The full product of the four axes, 108 cells per
+#: test, ran the same decision many times over: escalation depends on the mode and
+#: flag only through the resolved path, which the first group pins for every cell,
+#: and on the validation settings only once that path is decided, which the second
+#: group pins on both sides of it.
+ESCALATION_CELLS = sorted(
+    {(mode, flag, UNSET, "escalate") for mode, flag in CELLS}
+    | {
+        (mode, flag, enabled, fail_action)
+        for mode, flag in DISAGREEING_CELLS
+        for enabled, fail_action in itertools.product(VALIDATION_ENABLED, FAIL_ACTIONS)
+    },
+    key=repr,
 )
 
 
