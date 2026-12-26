@@ -10,7 +10,6 @@ import re
 from functools import partial
 
 import pytest
-from conftest import FakeComprehend, make_page
 from pii_tokenize.detect import Span, detect_comprehend, detect_regex, merge_spans
 from pii_tokenize.detokenize import detokenize_extraction_result
 from pii_tokenize.normalize import normalize_value
@@ -30,6 +29,8 @@ from pii_tokenize.patterns import (
     validate_custom_pattern,
 )
 from pii_tokenize.vault import TOKEN_RE, TOKEN_REMNANT_RE, TokenVault
+
+from conftest import FakeComprehend, make_page
 
 pytestmark = pytest.mark.unit
 
