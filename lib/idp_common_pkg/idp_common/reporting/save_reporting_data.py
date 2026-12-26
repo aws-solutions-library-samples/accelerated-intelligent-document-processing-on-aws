@@ -23,6 +23,7 @@ from idp_common.config.models import IDPConfig
 from idp_common.metrics import emit_document_cost_metrics
 from idp_common.models import Document
 from idp_common.reporting.object_names import (
+    OWNER_METADATA_KEY,
     alternate_section_table_name,
     encode_name_component,
     legacy_document_name,
@@ -53,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 # S3 user metadata naming the document whose rows an object holds, as a
 # SHA-256 hex digest of the document id (metadata values must be ASCII).
-_OWNER_METADATA_KEY = "idp-document-id-sha256"
+_OWNER_METADATA_KEY = OWNER_METADATA_KEY
 # Returned by ``_stored_document_digest`` for a missing object, for one
 # holding rows of more than one document, and for one that exists but cannot
 # be read. None is a hex digest.

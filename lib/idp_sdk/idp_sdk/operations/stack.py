@@ -265,6 +265,11 @@ class StackOperation:
                     cleanup_result = deployer.cleanup_retained_resources(
                         stack_identifier
                     )
+                    # What this second cleanup run had to say (a retained role
+                    # it settled, #3135); the first run's are in the result.
+                    result.setdefault("warnings", []).extend(
+                        deployer.take_delete_notes()
+                    )
             finally:
                 # Last, because it can wait up to 25 minutes for Lambda to release
                 # the functions' network interfaces (#3071), and the cleanup above
@@ -284,7 +289,8 @@ class StackOperation:
                 stack_id=result.get("stack_id"),
                 error=result.get("error"),
                 cleanup_result=cleanup_result,
-                warnings=list(result.get("warnings") or []),
+                # Each once, in the order the cleanups reported them.
+                warnings=list(dict.fromkeys(result.get("warnings") or [])),
             )
 
         except Exception as e:
@@ -877,7 +883,11 @@ class StackOperation:
         ``force_destroy`` (the custom-resource bridge buckets), which destroy
         empties only after the custom resources that read them; removes every address in
         the module's ``retainedAddresses`` (as ``module.idp.<address>``) from
-        the state, skipping any not in it; then runs ``destroy -auto-approve``.
+        the state, skipping any not in it, with the policies of every retained
+        role; then runs ``destroy -auto-approve``. Last, the deployment's retained
+        API Gateway logging role is kept while the Region's account setting names
+        it and deleted once nothing does (``apigw_logging_role.settle``); what the
+        user must know about it is in the result's ``warnings``.
 
         With ``assume_role_arn``, the provider blocks of the idp-cli ``main.tf``
         in the directory are rewritten to assume that role first; without it
@@ -944,6 +954,9 @@ class StackOperation:
         earlier = tf.read_previous_manifest(directory).get("retainedAddresses") or []
         wanted = tf.retained_with_adopted_sources([*retained, *earlier], manifest)
         remove, _ = tf.retained_state_addresses(wanted, listed)
+        # A retained role keeps its policies, as on CloudFormation, whatever the
+        # module's manifest lists.
+        remove += tf.retained_role_policies(state, remove)
         kept = {tf.strip_instance_keys(a) for a in remove}
         _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
@@ -988,14 +1001,75 @@ class StackOperation:
         if buckets:
             StackDeployer(region=region)._empty_buckets(buckets)
         retained = tf.retained_report(state, remove)
+        logging_roles = tf.retained_logging_roles(state, remove)
         runner.state_rm(remove)
         runner.destroy()
+        warnings = self._settle_terraform_logging_roles(logging_roles, retained, region)
         return StackDeletionResult(
             success=True,
             status="DESTROY_COMPLETE",
             stack_name=name,
             retained_resources=retained,
+            warnings=warnings,
         )
+
+    @staticmethod
+    def _settle_terraform_logging_roles(
+        roles: List[str], retained: Dict[str, Any], region: Optional[str]
+    ) -> List[str]:
+        """Keep, delete or repair with each retained API Gateway logging role
+        (``apigw_logging_role.settle``) once the deployment is destroyed. A
+        deleted role leaves ``retained``; a kept one says why there. Returns what
+        the user must know. Never raises: the deployment is destroyed either way.
+        """
+        if not roles:
+            return []
+        import boto3
+
+        from idp_sdk._core import apigw_logging_role
+        from idp_sdk._core import terraform_deploy as tf
+
+        warnings: List[str] = []
+        try:
+            apigateway = boto3.client("apigateway", region_name=region)
+            iam = boto3.client("iam", region_name=region)
+        except Exception as e:  # noqa: BLE001 - the deployment is destroyed
+            return [f"The API Gateway logging role was not checked: {e}"]
+        for role in roles:
+            settled = apigw_logging_role.settle(
+                apigateway, iam, role, str(region or apigateway.meta.region_name)
+            )
+            others = retained.get("other") or []
+            if settled.action in (
+                apigw_logging_role.DELETED,
+                apigw_logging_role.ABSENT,
+            ):
+                retained["other"] = [r for r in others if r.get("physical_id") != role]
+                # The retained account setting no longer names this role, if it
+                # ever did after the deploy: say what it names now.
+                if settled.setting is not None:
+                    for entry in retained["other"]:
+                        if entry.get("type") in tf.API_GATEWAY_ACCOUNT_TYPES and (
+                            f"/{role})" in str(entry.get("display_name") or "")
+                        ):
+                            entry["display_name"] = tf.api_gateway_account_display(
+                                settled.setting,
+                                role_missing=settled.setting.endswith(f"/{role}"),
+                            )
+            elif settled.action in (
+                apigw_logging_role.IN_USE,
+                apigw_logging_role.REPAIRED,
+            ):
+                for entry in others:
+                    if entry.get("physical_id") == role:
+                        entry["display_name"] = (
+                            f"{role} (IAM role; the Region's API Gateway CloudWatch "
+                            "Logs role: keep it while `aws apigateway get-account` "
+                            "names it)"
+                        )
+            if settled.note:
+                warnings.append(settled.note)
+        return warnings
 
     @staticmethod
     def _describe_stack(deployer, name: str) -> Optional[dict]:
@@ -1221,8 +1295,10 @@ class StackOperation:
         stack_id: Optional[str] = None
 
         def deleted() -> StackMonitorResult:
+            warnings: List[str] = []
             if clean_up_after_delete and stack_id:
                 deployer._cleanup_additional_resources(stack_id)
+                warnings = list(dict.fromkeys(deployer.take_delete_notes()))
             elif clean_up_after_delete:
                 logger.info(
                     "Stack %s was already gone; its retained resources were not "
@@ -1234,6 +1310,7 @@ class StackOperation:
                 operation=operation,
                 status="DELETE_COMPLETE",
                 stack_name=name,
+                warnings=warnings,
             )
 
         while True:
@@ -1470,8 +1547,10 @@ class StackOperation:
         Args:
             dry_run: Preview changes without making them (default: False)
             auto_approve: Auto-approve all deletions, skipping confirmations (default: False)
-            regions: AWS regions to check for deleted IDP stacks
-                     (default: ``cleanup_orphaned.IDP_REGIONS``)
+            regions: AWS regions to check for deleted IDP stacks (default:
+                     every Region enabled for the account). A list limits the
+                     scan; the Regions it leaves out are reported as not checked
+                     in ``results["stack_discovery"]["warnings"]``
             profile: AWS profile name to use (default: None, uses default credential chain)
 
         Returns:

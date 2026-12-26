@@ -448,6 +448,22 @@ which is what stops the UI auto-dismissing the message), and the SDK returns it 
 `ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
 `config-activate` print.
 
+### A profile that does not exist is refused, not read as empty
+
+`get_configuration` answers `None` for a profile that does not exist, and the blueprint
+operations used to read that as a profile with no classes. For
+`cleanup_orphaned_blueprints` an empty class list means "keep nothing", so a mistyped
+profile name deleted every blueprint the stack owns and reported success; a sync created
+a project for the name, and `bda_to_idp` in replace mode wrote a profile record under
+it. Both methods now read the profile first and refuse a missing one, or a falsy
+`version` (which reads the bare `Config` key): the cleanup with a `success: False`
+answer that deletes nothing, the sync by raising. `missing_profile_refusal(manager,
+version, direction)` is the same check for a caller that has not built a service yet, and
+returns the message; the `syncBdaIdp` resolver and `ConfigOperation.sync_bda` call it
+before they resolve or create a project, so all three give the same message for a named
+profile (the SDK words the no-profile case itself, since it means none is active). A profile
+that exists and declares no classes is not refused.
+
 ### The orphaned-blueprint cleanup deletes only what the stack owns
 
 `cleanup_orphaned_blueprints(version)` deletes a blueprint only when all of these hold:
@@ -480,11 +496,10 @@ own branch to the same method. `idp-cli config-sync-blueprints --direction clean
 not a third caller: it goes through the SDK. So a change to this method's return shape
 has to be read against both.
 
-⚠️ **The two callers do not validate the profile the same way.** The SDK refuses a
-`version` that names no configuration profile before calling this method, because this
-method reduces a `get_configuration` answering `None` to an empty expected-prefix set
-and then deletes every blueprint the stack owns while returning `success=True`. The resolver has no such check. Do not read the SDK's refusal as a
-property of this method. The keys the callers subscript are `success`, `message`,
+**Both callers validate the profile, and so does this method.** `ConfigOperation.sync_bda`
+and the `syncBdaIdp` resolver call `missing_profile_refusal` before they resolve or create
+a project, and this method repeats the check for a caller that does neither; the SDK
+alone appends the `idp-cli config-list` hint. The keys the callers subscript are `success`, `message`,
 `deleted_count` and `failed_count`; the SDK reports the last two on
 `ConfigSyncBdaResult.cleanup_deleted_count` / `cleanup_failed_count` and deliberately
 not on `classes_synced` / `classes_failed`, since the cleanup processes no classes and a

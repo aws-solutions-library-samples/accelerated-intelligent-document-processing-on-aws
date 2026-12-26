@@ -12,6 +12,7 @@ import { streamChat, type StreamCredentials, type StreamEvent } from '../api/str
 import { pollForAssistantReply, fetchAssistantKeys } from '../api/chat-poll';
 import { streamUrl } from '../aws-exports';
 import useCurrentSessionCreds from './use-current-session-creds';
+import { findAgentResponseJson, textAroundAgentResponse } from '../utils/agent-response-json';
 import {
   SESSION_DATA_RESULTS_EVENT,
   SESSION_REPLACED_EVENT,
@@ -424,91 +425,56 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     });
   };
 
-  // Parse JSON from message content and extract responseType
-  const parseResponseData = (content: string): { responseType: string; data: unknown; textContent: string } | null => {
-    try {
-      // Look for JSON objects containing responseType with proper bracket matching
-      const findJsonWithResponseType = (text: string): string | null => {
-        const startIndex = text.indexOf('"responseType"');
-        if (startIndex === -1) return null;
+  // Find the result object (text, table or chart) in a reply, the way the server does:
+  // the last JSON object anywhere in the reply that has the fields of its type, with a
+  // brace inside a string value read as part of the string (see utils/agent-response-json).
+  // The server searches only a reply from an agent told to reply in the result format, and
+  // the final reply is the orchestrator's, so the server says on it whether such an agent
+  // returned a result in this turn (`resultFormat`). When it says not, the reply is text: a
+  // Code Intelligence answer quoting the format's example table is not shown as that table.
+  // A reply stored before the server recorded it (`resultFormat` absent) is searched.
+  const parseResponseData = (
+    content: string,
+    resultFormat: boolean | null | undefined,
+  ): { responseType: string; data: unknown; textContent: string } | null => {
+    if (resultFormat === false) return null;
+    const found = findAgentResponseJson(content);
+    if (!found) return null;
 
-        // Find the opening brace before responseType
-        let openBraceIndex = -1;
-        for (let i = startIndex; i >= 0; i -= 1) {
-          if (text[i] === '{') {
-            openBraceIndex = i;
-            break;
-          }
-        }
+    const parsed = found.value;
+    const responseType = parsed.responseType as string;
+    const surrounding = textAroundAgentResponse(content, found);
 
-        if (openBraceIndex === -1) return null;
-
-        // Find the matching closing brace
-        let braceCount = 0;
-        let closeBraceIndex = -1;
-
-        for (let j = openBraceIndex; j < text.length; j += 1) {
-          if (text[j] === '{') {
-            braceCount += 1;
-          } else if (text[j] === '}') {
-            braceCount -= 1;
-            if (braceCount === 0) {
-              closeBraceIndex = j;
-              break;
-            }
-          }
-        }
-
-        if (closeBraceIndex === -1) return null;
-
-        return text.substring(openBraceIndex, closeBraceIndex + 1);
-      };
-
-      const jsonStr = findJsonWithResponseType(content);
-
-      if (jsonStr) {
-        const parsed = JSON.parse(jsonStr);
-
-        if (parsed.responseType) {
-          // Remove the JSON from the original content to get text content
-          const textContent = content.replace(jsonStr, '').trim();
-
-          let processedData;
-
-          if (parsed.responseType === 'plotData') {
-            // Format plotData to match PlotDisplay component expectations
-            processedData = {
-              data: parsed.data || parsed,
-              options: parsed.options || {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                  title: {
-                    display: true,
-                    text: parsed.title || intl.formatMessage(uiMessages.chartTitle),
-                  },
-                },
+    if (responseType === 'plotData') {
+      // Chart.js data, options and type, as the result format describes a chart
+      return {
+        responseType,
+        data: {
+          data: parsed.data,
+          options: parsed.options || {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              title: {
+                display: true,
+                text: (parsed.title as string) || intl.formatMessage(uiMessages.chartTitle),
               },
-              type: parsed.type || 'line',
-            };
-          } else {
-            // For other types (table, etc.), use data as-is
-            processedData = parsed.data || parsed.tableData || parsed.plotData || parsed;
-          }
-
-          return {
-            responseType: parsed.responseType,
-            data: processedData,
-            textContent,
-          };
-        }
-      }
-
-      return null;
-    } catch (parseError) {
-      console.warn('Failed to parse response data:', parseError);
-      return null;
+            },
+          },
+          type: parsed.type || 'line',
+        },
+        textContent: surrounding,
+      };
     }
+    if (responseType === 'table') {
+      // headers and rows at the top level, or inside tableData
+      const { tableData } = parsed;
+      const data = tableData && typeof tableData === 'object' && !Array.isArray(tableData) ? tableData : parsed;
+      return { responseType, data, textContent: surrounding };
+    }
+    // text: its content is the answer, after any prose written around the object
+    const textContent = [surrounding, parsed.content as string].filter((part) => part.trim().length > 0).join('\n\n');
+    return { responseType, data: parsed, textContent };
   };
 
   // Add a ref to track when we're in structured data mode (suppressing intermediate messages)
@@ -580,7 +546,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         const bedrockErrorInfo = parseBedrockerrorInfo(newMessage.content);
 
         // Parse the final message content for responseType (tables, charts, etc.)
-        const parsedData = parseResponseData(newMessage.content);
+        const parsedData = parseResponseData(newMessage.content, newMessage.resultFormat);
 
         // Create the final message
         const finalMessage: ChatMessage = {
@@ -1078,6 +1044,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
               isProcessing: false,
               sessionId: replySessionId,
               timestamp: reply.timestamp,
+              resultFormat: reply.resultFormat,
               id: `assistant-${reply.timestamp}`,
             } as unknown as ChatMessage);
           } else {
@@ -1187,7 +1154,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
 
         // For assistant messages, parse content to extract structured data (charts, tables, etc.)
         if (msg.role === 'assistant' && msg.content) {
-          const parsedData = parseResponseData(msg.content);
+          const parsedData = parseResponseData(msg.content, msg.resultFormat);
 
           if (parsedData) {
             // If we found structured data, add it to the message

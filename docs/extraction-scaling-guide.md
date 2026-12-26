@@ -1,5 +1,6 @@
 ---
 title: "Extraction Scaling Guide"
+description: "Simple vs advanced (agentic) mode limits by document/list size; where each hits limits and how to choose"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

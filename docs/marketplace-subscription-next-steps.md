@@ -1,5 +1,6 @@
 ---
 title: "After Subscribing on AWS Marketplace"
+description: "What to do next in your own AWS account after a Marketplace subscription"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

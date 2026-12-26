@@ -17,8 +17,9 @@ import {
   CollectionPreferences,
   Modal,
 } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { configurationProfileHref } from '../../routes/constants';
 
@@ -468,11 +469,11 @@ const ConfigurationVersionsTable = ({
           )}
         </SpaceBetween>
       ),
-      sortingComparator: (a: ConfigVersion, b: ConfigVersion) => {
-        const aType = isVersionManaged(a) ? 'managed' : 'custom';
-        const bType = isVersionManaged(b) ? 'managed' : 'custom';
-        return aType.localeCompare(bType);
-      },
+      // By the badge as it reads (Managed or Custom), in the UI's language.
+      sortingComparator: compareByShownText(
+        (item: ConfigVersion) => intl.formatMessage(isVersionManaged(item) ? messages.badgeManaged : messages.badgeCustom),
+        intl.locale,
+      ),
       width: 150,
     },
     {
@@ -526,7 +527,7 @@ const ConfigurationVersionsTable = ({
     [filteredByType, selectedVersionsForCompare],
   );
 
-  const { items, collectionProps, paginationProps, filteredItemsCount, filterProps } = useCollection(filteredByType, {
+  const { items, collectionProps, paginationProps, filteredItemsCount, filterProps } = useLocaleCollection(filteredByType, {
     pagination: { pageSize: preferences.pageSize },
     sorting: {
       defaultState: {

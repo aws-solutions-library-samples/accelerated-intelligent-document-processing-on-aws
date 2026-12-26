@@ -1,5 +1,6 @@
 ---
 title: "Human-in-the-Loop (HITL) Review"
+description: "Human review workflows with built-in review system"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

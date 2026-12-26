@@ -1,5 +1,6 @@
 ---
 title: "GenAIIDP Web User Interface"
+description: "Web interface features and usage"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -1298,6 +1299,15 @@ account.
 `1 234,50 US$`; in Korean a date reads `2026년 10월 30일`, a time `오후 5:40`, a number `1,234.56`
 and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
 
+**Sorting follows the language too.** A table column that shows a translated status, type,
+mode, source or role, such as a document's or a test run's **Status**, sorts by the text it
+shows, in that language's alphabetical order, not by the English value stored behind it. A
+column of names, e-mail addresses or file names is in that language's alphabetical order as
+well, rather than the browser's (French (Canada) puts `côte` before `coté`, for one). Numbers
+and dates keep their numeric and chronological order. Switching the language while a table is
+sorted can return the table to its default order; click the column header again to sort it
+once more.
+
 **What stays English.** These are not translated:
 
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
@@ -1313,8 +1323,15 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
 - the prompt a suggested chat prompt sends (its label is translated);
-- the answers on the **Document Analytics** page and in the **Troubleshoot** dialog, which come
-  from the model; the chats answer in the chosen language, as described after this list;
+- in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
+  external MCP agents, which send their queries to services outside the deployment; the reply
+  itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
+  language, as described after this list;
+- the answer on the **Document Analytics** page when the only agent selected is the Code
+  Intelligence agent or an external MCP agent. Those agents are not given the UI's language,
+  because their queries go to services outside the deployment, so the answer is in English
+  unless the question asks for another language. With any other agent selected as well, the
+  answer is written in the chosen language;
 - CSV column headers and generated report headings, so that tools reading the exports keep
   working;
 - error messages from the backend that carry no code the UI can translate, and the short
@@ -1348,11 +1365,16 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - document data, always: extracted values, document class names, configuration content and file
   names appear as they were written.
 
-**Chat answers follow the language.** Quick Start, Agent Chat and the document chat answer in
+**Agent answers follow the language.** Quick Start, Agent Chat and the document chat answer in
 the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as
 that language shows them (see
 [Quick Start in French (Canada) or Korean](quick-start.md#in-french-canada-or-korean)). A
-document chat profile's own system prompt can still ask for another language.
+document chat profile's own system prompt can still ask for another language. The answers on
+the **Document Analytics** page and in the **Troubleshoot** dialog are in the chosen language
+too: a text answer, the titles, axis labels and column headings of a chart or table, and the
+Troubleshoot analysis with its section headings. The queries the agents run, and the values
+they return (document IDs, class names, dates, log lines and error messages), are as they are
+in English (see [Agent Analysis in French (Canada) or Korean](agent-analysis.md#in-french-canada-or-korean)).
 
 A message without a translation in the chosen language is shown in English;
 `make ui-i18n-coverage` lists those messages by id, per language.

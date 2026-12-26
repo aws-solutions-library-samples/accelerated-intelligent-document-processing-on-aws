@@ -1,5 +1,6 @@
 ---
 title: "Extraction & Confidence"
+description: "Extraction configuration, per-field confidence scoring, and bounding-box geometry (consolidates the former Extraction, Assessment, and Assessment Bounding Boxes guides)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -610,9 +611,9 @@ extraction:
 > this value's spelling first. The environment variable `EXTRACTION_RUNTIME` is
 > read the same way when the config key is unset.
 
-- **Model-aware auto-sizing (default).** `shard_token_budget: 0` means the per-shard OCR-token budget is derived from the extraction model's context window minus `context_buffer`, minus an output reserve and an image reserve, **minus the estimated prompt overhead** for the class (system prompt, the task prompt with the schema rendered in, few-shot text, the tool schema and the Advanced-path restatement; the other agent tool specs are not counted; #775) — a 1M-context model (`:1m`) shards much larger than a 200K one, automatically, and a prompt-heavy class shards smaller instead of failing at the window. The confidence list-batch size is also derived, but from the **confidence** model's *output* cap, the row's width in confidence leaves, the geometry mode and the other fields every batch repeats — **not** from `context_buffer`, which governs only the input-window budgets. The derived sizes, including `prompt_overhead_tokens`, are logged and shown in the **Processing Report**. Non-zero values pin an explicit override.
+- **Model-aware auto-sizing (default).** `shard_token_budget: 0` means the per-shard OCR-token budget is derived from the extraction model's context window minus `context_buffer`, minus an output reserve and a flat image reserve of 1,600 tokens per page image one agent may attach, **minus the estimated prompt overhead** for the class (system prompt, the task prompt with the schema rendered in, few-shot text, the tool schema and the Advanced-path restatement; the other agent tool specs are not counted; #775) — a 1M-context model (`:1m`) shards much larger than a 200K one, automatically, and a prompt-heavy class shards smaller instead of failing at the window. The confidence list-batch size is also derived, but from the **confidence** model's *output* cap, the row's width in confidence leaves, the geometry mode and the other fields every batch repeats — **not** from `context_buffer`, which governs only the input-window budgets. The budget is also held under the model's whole input window less the prompt overhead and the page images priced by the model family's own rule (the table under the Simple-mode pre-flight estimate below), logged as `image_window_tokens` (it is in the section's `sizing_plan` metadata, not in the Processing Report panel). At the default `context_buffer` that cap changes nothing for a model the solution lists, whose larger output reserve already leaves the room: a Claude Sonnet 5 section read by one agent with 20 attached pages measured at most 110,296 prompt tokens, 55% of its window. It lowers the budget for a model the solution does not list, such as an application inference profile ARN, which is sized with small fallback limits. The derived sizes, including `prompt_overhead_tokens`, are logged and shown in the **Processing Report**. Non-zero values pin an explicit override.
 - **`max_pages_per_shard` is the timeout lever.** It stays a small fixed default (5) rather than model-derived: the 900s Lambda limit is about *sequential agent turns per shard* (wall-clock), not context tokens, so a roomy token budget must not collapse a large doc back into one giant shard. Fewer pages/shard ⇒ fewer turns ⇒ each shard Lambda finishes well under 900s.
-- **`single_agent_token_limit` keeps a short section whole (default `12000`).** Sharding gives each agent its own pages only, so a value that depends on two parts of a section, such as a total governed by a rule stated on another page, has no agent that can work it out. With a limit set, a section whose whole OCR text is estimated at no more than that many tokens goes to one agent, within the two page rules below; a longer section is sharded as before. The limit is lowered to the room the extraction model's context window leaves for page text after the output and image reserves (the derivation the shard budget uses), so on a 200K-context model such as Claude Sonnet 5 it is a few tens of thousands of tokens at most, while a 1M-context model such as Claude Sonnet 5.5 can take the 150,000 used in the ExtractBench Pro prototype. `0` shards every section as before.
+- **`single_agent_token_limit` keeps a short section whole (default `12000`).** Sharding gives each agent its own pages only, so a value that depends on two parts of a section, such as a total governed by a rule stated on another page, has no agent that can work it out. With a limit set, a section whose whole OCR text is estimated at no more than that many tokens goes to one agent, within the two page rules below; a longer section is sharded as before. The limit is lowered to the room the extraction model's context window leaves for page text after the output and image reserves, and never above the window less the prompt and the page images at their real cost (the derivation the shard budget uses), so on a 200K-context model such as Claude Sonnet 5 it is a few tens of thousands of tokens at most, while a 1M-context model such as Claude Sonnet 5.5 can take the 150,000 used in the ExtractBench Pro prototype. `0` shards every section as before.
 
   **What the default rests on.** Measured on the 26-document ExtractBench Pro stratified sample with confidence on, two runs per arm (#2873). Cell accuracy is the share of the evaluator's compared values that match.
 
@@ -634,7 +635,7 @@ extraction:
 - **Bounding boxes stop at the time limit, the section does not.** On a section one agent extracts, nothing is grounded in advance, so the grounding after the confidence pass matches every value against every page of the section; on thousands of rows over a long section that took minutes (about 170 seconds for 3,000 rows over 100 pages, measured with half the values having no verbatim OCR line), after a confidence pass that may have stopped at its own deadline. Grounding now stops 60 seconds before the invocation's deadline, wherever it runs, so the rest of the section can still be saved. The values it did not reach have no bounding box, and the section carries an `assessment_geometry_deadline_reached` warning saying how many; the stop changes no extracted value or confidence score, so any confidence issue the section also carries (for example `assessment_incomplete` when the confidence pass had stopped first) still applies ([#2957](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2957)).
 - **The correction pass (opt-in, off by default).** Sharding leaves no agent that sees the whole section, so a value that depends on two parts of it can come back empty or wrong from every shard. With `correction_pass.enabled: true` (**Correction pass** under **Advanced extraction settings**), a sharded section gets one more agent call after its shards are merged. The agent receives the whole section's OCR text, the class schema, the merged result, the paths the result leaves empty and the conflicts the merge recorded; it may open up to six page images; and it returns corrections only: values inside the existing rows, or the rows of a list the merge left empty. Each correction is checked before it is applied: one whose path is not in the result, one that would replace a non-empty object or list (that is, rewrite or add to a list that has rows), and one that would empty a populated value are rejected, and so is any correction to the multi-instance detection probe, and if the corrected result does not validate against the section's shard transport model every correction is discarded; the full class-schema validation that follows applies to the corrected result as to any other. The values it changed are scored for confidence again by the missing-row and missing-field retry, in either confidence mode; that retry also scores any other row or field the section still has unscored. A changed value the retry cannot score is left without a score, and the section reports it (`assessment_fields_unscored` for a field, `assessment_incomplete` for rows), rather than keeping the score of the value it replaced. `correction_pass.model_id` chooses the model; empty uses the extraction model. A section that one agent extracted is not affected.
 
-  The pass is bounded by the invocation's deadline: it does not start with less than 240 seconds left, and the agent is stopped 150 seconds before the deadline, so validation, grounding and the save still have time. It is skipped, and the merge kept, when its prompt does not fit the model's context window. What it did is in the section's `metadata.correction_pass`: `status` (`applied`; `no_corrections`; `rejected`, when the agent proposed corrections and every one broke a rule; `discarded`, when the corrected result failed schema validation; `skipped`, when the pass did not finish for lack of time or room; or `failed`), the counts, the reason, and each applied correction with the value it replaced. On the default Step Functions runtime the merge, and so the pass, runs in an invocation of its own.
+  The pass is bounded by the invocation's deadline: it does not start with less than 240 seconds left, and the agent is stopped 150 seconds before the deadline, so validation, grounding and the save still have time. It is skipped, and the merge kept, when its prompt does not fit the model's context window. That is decided for what the pass sends: its prompt, counted at 2.2 times the characters-divided-by-four estimate (correction prompts measured 1.1 to 1.6 times it on Claude Sonnet 5, and dense numeric text 2.1 times), six page images at the model's own image rate, the answer it is expected to give (a base plus an allowance for each empty field and conflict it lists, never more than the model's output cap) and the agent's own instructions, inside the whole window and also inside the share `context_buffer` leaves. Bedrock does not take the requested output from the input window, so the model's full output cap is not booked against it. On Claude Sonnet 5 (200,000 tokens) that leaves room for a prompt of about 56,000 to 61,000 estimated tokens, roughly 220,000 to 240,000 characters of section text, schema and merged result, and on Sonnet 4.6, whose page images cost less, about 65,000 to 69,000; a model with no row in the limits file is sized with the same fallback limits the shard plan uses. A skipped pass logs a warning, and `metadata.correction_pass.reason` gives the prompt's size, the room and what took the rest of the window; a model with a larger window in `correction_pass.model_id` (Sonnet 5's `:1m` variant, for example) holds a section that does not fit. What it did is in the section's `metadata.correction_pass`: `status` (`applied`; `no_corrections`; `rejected`, when the agent proposed corrections and every one broke a rule; `discarded`, when the corrected result failed schema validation; `skipped`, when the pass did not finish for lack of time or room; or `failed`), the counts, the reason, and each applied correction with the value it replaced. On the default Step Functions runtime the merge, and so the pass, runs in an invocation of its own.
 
   **What it was measured to do.** A prototype of the pass was run outside the stack on the sharded results of two runs of the 26-document ExtractBench Pro stratified sample, Advanced extraction with Claude Sonnet 5.5 and Nova Lite confidence ([#2876](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2876)). Over the 24 multi-shard documents:
 
@@ -646,6 +647,8 @@ extraction:
   | Correction time per document, median (longest) | 72 s (244 s) | 77 s (241 s) |
 
   The two sharded runs differed by 0.7 points, and no document fell. The pass added about $0.35 to $0.44 a document, 42 to 53% of the sharded run's Bedrock cost. The largest gains were on documents whose values need several parts of the document; the three largest documents moved by 6 points at most, and a document whose shards returned wrong values in rows they did extract did not improve, since the pass fills empty values and settles conflicts rather than re-extracting rows. Two caveats: on three documents the filled values changed how the evaluator aligned list rows, so the corrected result was scored over 0.1 to 3.5% more or fewer values than the sharded one (without those three documents the gains are +14.2 and +21.6); and it is one model on 26 documents. The prototype did not re-score the values it changed, which the built-in pass does. Turn it on where accuracy on long sharded sections is worth that cost, and measure it on your own documents.
+
+  **The built-in pass on Claude Sonnet 5, the default extraction model.** Run in-process on eight sections of the same sample that the default plan shards (14 to 51 pages), with Sonnet 5 extracting and correcting (us-west-2, December 2026), the pass ran on six and skipped two, of 34 and 51 pages, whose prompts came to about 65,000 and 79,000 estimated tokens, with the reason recorded. On the six, the Stickler weighted score of the merged result went from a mean of 0.12 to 0.23 with the corrections applied (four sections improved, two were unchanged, none fell); the pass cost $0.17 to $0.73 a section at the prices in `pricing.yaml`, which was 36% to 280% on top of the section's other Bedrock cost, and took 84 to 362 seconds. Its largest request was 85,262 tokens, 43% of the window. Six sections is a small sample: read these figures as showing that the pass runs on the default model, not as its expected gain.
 
 See [Large-Document Guidance](#8-large-document-guidance) for choosing between
 Simple + separate confidence and Advanced sharding.
@@ -1698,7 +1701,18 @@ other list. When those fields alone would leave no room for even one row under
 the confidence model's output cap, no batch size can fit, because each batch would
 carry them and truncate. The section is then scored in separate scopes instead:
 the other fields in groups that each fit the cap, then the list on its own, in
-batches. Every field and every row is still scored once. The processing report
+batches. The same happens when another list is longer than one confidence call
+would carry on its own: sent unbatched with every batch, it would get no row
+limit, and Amazon Nova Lite can repeat rows past the end of a long list until its
+output limit, so it is scored in batches of its own instead. Every field and every
+row is still scored once. A row field the model answers with its extracted value
+instead of a confidence is treated as unscored and asked about again, and so is a
+row field the answer leaves out while scoring the row's other fields. Which fields
+a row must score comes from the class schema and the row's extracted values, not
+from the answer: a field with no extracted value needs no score, and a field the
+schema does not declare for the list's items is not required. A field no model
+scores after the retries is reported as an unscored row, where it used to count
+as scored. The processing report
 shows the number of scopes when it shows the batch-splitting block, and the
 section's `split_stats` records it as `separate_scopes`.
 
@@ -1772,6 +1786,21 @@ extraction:
 >    guard halves the primary model calls (28 → 14); on the single-outer-row shape
 >    that [#894](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/894)
 >    reports, the call count is unchanged and what improves is the diagnosis.
+>
+>    Once one row has failed this way, the rest of the first pass stops halving
+>    too: every other batch that truncates is tried once at its size, and the rows
+>    its reply did not score go to the escalation model (or are left unscored,
+>    saying why, when none is configured). When one row cannot fit, the cause is
+>    usually shared by every batch, and halving each batch to single rows
+>    multiplied calls that all failed the same way. Where it is not shared (one
+>    unusually large row among ordinary ones, with a batch size that is merely too
+>    large), the other rows are scored by the escalation model rather than by
+>    smaller batches on the confidence model, and without an escalation model they
+>    stay unscored. The processing report counts these calls as "Truncated calls
+>    not halved". On a 51-page
+>    settlement whose second long list was sent with every batch again (the
+>    cause every batch shared before the separate scope above), the pass made
+>    85 calls in 9 minutes instead of 251 calls in 30, and scored the same fields.
 >
 >    The known trigger is a **multi-instance class**
 >    (`x-aws-idp-multi-instance: true`): the wrapper makes the *instance* array the
@@ -2843,7 +2872,27 @@ requested model*); the
 failure is raised as `ExtractionInputTooLarge` with an explanation and the remedy (the
 estimated request size, the window, and "use Advanced extraction or split the document")
 in the Step Functions cause and the extraction log, and it is deliberately not retried.
-The pre-flight estimate is logged before the call.
+The pre-flight estimate is logged before the call. It counts text at four characters
+per token and prices each page image by the model family's documented rule. The
+"reported" figures are the usage Bedrock reported for the same images; the rows
+marked not measured use the provider's rule unchecked:
+
+| Model family | One 2550 x 3300 page (300 dpi) | Rule |
+|---|---|---|
+| Claude Sonnet 5 and other Claude 4.7+ models | 4,784 (reported 4,761) | 28 px patches, capped at 4,784 |
+| Claude Haiku 4.5 and other earlier Claude models | 1,568 (reported 1,500) | 28 px patches, capped at 1,568 |
+| Amazon Nova 2 Lite | 232 (reported 232) | a flat figure per image |
+| Amazon Nova Lite and Pro (Nova 1) | 2,610 (reported 1,611) | the largest figure measured for any image size |
+| OpenAI GPT-5.5, GPT-5.6 and GPT-6 Astra | 9,984 (reported 9,984 on GPT-6 Astra; GPT-5.5 and GPT-5.6 not measured) | 32 px patches times 1.2, at the size sent |
+| OpenAI GPT-5.4 | 2,890 (not measured) | 32 px patches times 1.2, after resizing to 2,048 px and 2,500 patches |
+| any other OpenAI model | 9,984 (an estimate, never metered) | the largest OpenAI rule above |
+| any other model, such as xAI Grok | 11,220 | width x height / 750 |
+
+Three of those figures are deliberately high. The Nova 1 figure is an upper bound,
+because those models resize each image to one of a fixed set of shapes and the count
+does not follow from its size; the OpenAI figure for a model no rule names is the
+largest OpenAI rule; and the last row is a conservative fallback for a model that
+documents no rule.
 
 Bedrock also refuses a request whose total **size** is too large, with the same
 *Input is too long* wording and whatever its token count. The accelerator therefore
@@ -3360,8 +3409,12 @@ a stopped stream: its `AWS/Bedrock` CloudWatch token metrics counted nothing for
 call, and its invocation log recorded 0 input and 0 output tokens; the solution's own
 token metrics receive nothing for it either. The solution therefore meters the call
 with estimates: the characters received at 3 per token (Nova 2 Lite's measured ratio on
-these replies), and the prompt's text tokens, a lower bound that leaves out the page
-images. Whether Bedrock bills the tokens generated before the stop could not be
+these replies), and the prompt's text tokens plus its page images priced as described
+under the pre-flight estimate above. For Amazon Nova 1 models, for an OpenAI model other than GPT-5.4,
+GPT-5.5, GPT-5.6 and GPT-6 Astra (whose images are estimated by the largest OpenAI rule,
+9,984 for the page above, because no rule names it), and for a model whose image token
+rule is not documented, the images are left out, so the input figure is a
+lower bound. Whether Bedrock bills the tokens generated before the stop could not be
 measured from the account.
 
 #### Advanced mode: an empty list is retried when the OCR proves there were rows

@@ -1,5 +1,6 @@
 ---
 title: "xAI Grok Models"
+description: "Grok 4.6 via the Converse API (CRIS-only `us.`/`global.` IDs): support matrix, agentic extraction, reasoning effort, tier and caching caveats"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

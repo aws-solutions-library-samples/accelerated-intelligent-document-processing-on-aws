@@ -1,5 +1,6 @@
 ---
 title: "v0.6.16 → v0.6.17 Migration"
+description: "The renamed review operations, fields and actions, and the conditional action items of the release"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

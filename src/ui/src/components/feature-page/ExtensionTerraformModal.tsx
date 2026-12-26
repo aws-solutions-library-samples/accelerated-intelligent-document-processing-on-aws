@@ -43,6 +43,7 @@ import { useFormatters } from '../../i18n/format';
 import type { ExtensionTerraformAction, ExtensionTerraformFile, ExtensionTerraformRun } from '../../types/feature-platform';
 import { exportToTextFile } from '../common/download-func';
 import { TerraformUnavailableReason } from './FeatureStateMessages';
+import { terraformRunStatusIs } from '../../types/feature-platform';
 import { colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 
 const logger = new ConsoleLogger('ExtensionTerraformModal');
@@ -585,7 +586,7 @@ const ExtensionTerraformModal = ({
 
   // Refresh the installed extensions once per successful run.
   useEffect(() => {
-    if (run?.status === 'SUCCEEDED' && reportedSuccessFor.current !== run.runId) {
+    if (run && terraformRunStatusIs(run.status, 'SUCCEEDED') && reportedSuccessFor.current !== run.runId) {
       reportedSuccessFor.current = run.runId;
       onSucceeded();
     }
@@ -831,12 +832,12 @@ const ExtensionTerraformModal = ({
           <FormattedMessage {...messages.runningNote} />
         </Box>
       )}
-      {runFinished && current?.status === 'SUCCEEDED' && (
+      {runFinished && terraformRunStatusIs(current?.status, 'SUCCEEDED') && (
         <Alert type="success">
           <FormattedMessage {...messages.succeeded} values={{ action: runAction, name }} />
         </Alert>
       )}
-      {runFinished && current?.status === 'FAILED' && (
+      {runFinished && terraformRunStatusIs(current?.status, 'FAILED') && (
         <Alert type="error" header={intl.formatMessage(messages.failedHeader)}>
           <FormattedMessage {...messages.failedBody} />
         </Alert>

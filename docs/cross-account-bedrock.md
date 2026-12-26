@@ -1,5 +1,6 @@
 ---
 title: "Cross-Account Bedrock (Hub Account)"
+description: "Route all Bedrock invocations through a centralized hub account via STS AssumeRole"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

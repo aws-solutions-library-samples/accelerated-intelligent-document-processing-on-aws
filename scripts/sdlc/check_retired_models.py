@@ -115,7 +115,11 @@ def _offered_model_ids() -> set[str]:
     """Every model id a template offers, from an enum, AllowedValues or Default."""
     import yaml
 
-    class _CfnLoader(yaml.SafeLoader):
+    # libyaml's parser when PyYAML was built with it, else the pure-Python
+    # one. Both build values with the same SafeConstructor code.
+    base = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class _CfnLoader(base):
         pass
 
     def _tag(loader, suffix, node):  # tolerate !Ref / !Sub / !GetAtt

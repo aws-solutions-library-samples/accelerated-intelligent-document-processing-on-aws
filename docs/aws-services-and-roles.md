@@ -1,5 +1,6 @@
 ---
 title: "AWS Services and IAM Role Requirements for GenAI IDP Accelerator"
+description: "AWS services used and IAM role requirements"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -311,7 +312,7 @@ Key role scopes include:
 
 * **API Gateway CloudWatch Logging Role** (created when `LogLevel` is `INFO` or `DEBUG` and `ManageApiGatewayAccountSettings` is `true`, the default):
   * Managed policy `AmazonAPIGatewayPushToCloudWatchLogs` (assumed by `apigateway.amazonaws.com`)
-  * Registered as the account-level API Gateway CloudWatch role (`AWS::ApiGateway::Account`) to enable REST API stage access logging. This setting is per account per region and is retained on stack deletion so other stacks' logging keeps working. With `ManageApiGatewayAccountSettings=false` neither the role nor the setting is created and the deployment uses the role the Region already has — see [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
+  * Registered as the account-level API Gateway CloudWatch role (`AWS::ApiGateway::Account`) to enable REST API stage access logging. This setting is per account per region and is retained on stack deletion so other stacks' logging keeps working. `idp-cli delete` (and `delete --terraform`, which also keeps the role's policy attachment) keeps the role while the setting names it and deletes it once the setting names another role or none. With `ManageApiGatewayAccountSettings=false` neither the role nor the setting is created and the deployment uses the role the Region already has — see [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
 
 * **Configuration Resolver Role** (API resolver Lambda for configuration CRUD + Z3 RuleJSON generation):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:Query`
@@ -422,6 +423,7 @@ Key role scopes include:
   * KMS use of the main stack's customer-managed key
 
 * **API Dispatcher, Document Versions, Delete Document, Abort Workflow, Copy-to-Baseline, Test Results, Abort Test Runs and Delete Tests resolver roles**, scope additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to resolve the caller's configuration scope before acting on one document or test run.
+* **Delete Tests Resolver Role**, reporting additions: `s3:ListBucket` on the Reporting bucket, and `s3:GetObject` and `s3:DeleteObject` on its objects (with `kms:Decrypt` through S3 on a supplied bucket's own key), to delete a deleted test run's rows from the reporting database, and `lambda:InvokeFunction` on itself (by the stack's name pattern, as Copy-to-Baseline does), because it deletes those rows in an asynchronous invocation of its own. It deletes only the objects the reporting writer named for the run's documents, and reads an object stored under an earlier release's name to confirm whose rows it holds before deleting it.
 * **Document Versions and Copy-to-Baseline resolver roles**: `s3:ListBucket` on the Input bucket (list only, no object access), to find the documents stored beneath a document's key, whose outputs share its output prefix and which a version delete or a baseline copy must leave alone.
 * **Document Versions Resolver Role**, attribute-lookup additions (`lookupDocumentsByAttribute`, `listIndexedAttributeKeys`; see [Document Attributes](./document-attributes.md#looking-documents-up-by-attribute)): `dynamodb:GetItem` on the Configuration table, conditioned on `dynamodb:LeadingKeys` so it reads only the one item holding the indexed attribute keys; the lookup index itself is reached through the role's existing SAM `DynamoDBCrudPolicy` on the Tracking table, and its page tokens are sealed under the customer-managed key it already holds.
 * **Document Versions Resolver Role**, document history additions (`listDocumentHistory`): `dynamodb:GetItem` and `dynamodb:Query` on `HITLTable` (the table only, and only on a stack that has one), read only, for the review history written before the document history existed; the history entries themselves are read through the role's SAM `DynamoDBCrudPolicy` on the Tracking table, and its page tokens are sealed under the customer-managed key it already holds.

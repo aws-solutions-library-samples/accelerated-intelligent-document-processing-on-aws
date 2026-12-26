@@ -11,12 +11,12 @@ as a thin orchestration layer.
 """
 
 import logging
-import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from strands import tool
 
+from idp_common import deployment_env
 from idp_common.config import get_config
 from idp_common.monitoring.cloudwatch_logs_service import (
     get_stack_log_groups,
@@ -326,7 +326,7 @@ def _get_stack_name(document_record: Optional[Dict[str, Any]] = None) -> str:
         except Exception as exc:
             logger.warning("Failed to extract stack name from document ARN: %s", exc)
 
-    env_stack_name = os.environ.get("AWS_STACK_NAME", "")
+    env_stack_name = deployment_env.getenv("AWS_STACK_NAME", "")
     if env_stack_name:
         return env_stack_name
 

@@ -1,5 +1,6 @@
 ---
 title: "JSON Schema Migration Guide"
+description: "JSON Schema format guide and legacy migration details"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

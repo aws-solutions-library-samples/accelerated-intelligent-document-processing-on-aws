@@ -1,5 +1,6 @@
 ---
 title: "Evaluation Framework"
+description: "Accuracy assessment system powered by Stickler"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

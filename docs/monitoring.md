@@ -1,5 +1,6 @@
 ---
 title: "Monitoring and Logging"
+description: "Monitoring and logging capabilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -898,8 +899,33 @@ has. Nothing else in the stack uses that role.
 - **Deleting the managing deployment leaves the setting working.** Both the role
   and the setting are retained on stack deletion (`DeletionPolicy: Retain`), and
   so on switching a stack from `true` to `false`, so the setting keeps naming the
-  retained role and the remaining deployments keep logging. What breaks logging
-  for everyone in the Region is deleting that retained role afterwards.
+  retained role and the remaining deployments keep logging. On Terraform the
+  role's `AmazonAPIGatewayPushToCloudWatchLogs` attachment is retained with it,
+  as CloudFormation keeps a retained role's policies. What breaks logging for
+  everyone in the Region is deleting that retained role, or detaching its policy,
+  while the setting still names it.
+- **`idp-cli delete` and `idp-cli delete --terraform` decide what the retained
+  role becomes.** Once the deployment is gone they read the Region's setting and
+  act on this deployment's role only:
+
+  | The setting names | What the delete does |
+  |---|---|
+  | this deployment's role | Keeps the role and says so: it is the Region's logging role. Hand the setting to another role before deleting it (below) |
+  | another role that exists | Deletes this deployment's role, which nothing uses |
+  | no role | Deletes this deployment's role, which nothing uses |
+  | a role that no longer exists | Points the setting at this deployment's retained role, which repairs logging in the Region, and keeps it |
+  | something it cannot read | Keeps the role and says what to check |
+
+  A role someone has already deleted is not reported as retained. If the setting
+  still names it, the delete says that logging in the Region is not working and
+  how to point the setting at a working role; it does not change the setting.
+
+  No case clears the setting or moves it off a role that exists, so a delete
+  cannot stop logging for another deployment. The Seller Entitlement Service's
+  test teardown, `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh`,
+  makes the same decision for that stack's own retained role. A delete from the
+  CloudFormation console runs none of this: the role and the setting are retained, and the role
+  stays until you delete it once `aws apigateway get-account` names another.
 - **To hand ownership to another deployment**, update that deployment to
   `ManageApiGatewayAccountSettings=true` (it creates its own role and points the
   setting at it), then update or delete the old owner. Only after the setting

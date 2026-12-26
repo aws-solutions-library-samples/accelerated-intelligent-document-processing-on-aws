@@ -1,5 +1,6 @@
 ---
 title: "Decision Models"
+description: "Classify sections with a decision model that returns a probability for every class"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -14,11 +14,12 @@
  */
 
 import React from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { Alert, Badge, Box, Container, Header, Link, Table } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ClassificationError, ClassificationErrors, PredictedSectionSummary } from '../../graphql/awsjson-types';
+import { compareByShownText } from '../../i18n/collate';
 import { testSetAnnotateHref } from '../../routes/constants';
 import { formatPageRanges } from '../common/classification-comparison-utils';
 
@@ -258,7 +259,7 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
   // offered a sort nothing carried out.
   //
   // Called before the empty return below, as hooks must be.
-  const { items, collectionProps } = useCollection(errors, { sorting: {} });
+  const { items, collectionProps } = useLocaleCollection(errors, { sorting: {} });
 
   // Nothing to say when a run classified everything correctly. Rendering an
   // empty table would read as "no data" rather than "no problems".
@@ -269,6 +270,12 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
   // list is truncated this is a floor, and the footer has to say so rather than
   // state it as the count.
   const classErrorCount = errors.filter((e) => e.kind === 'class').length;
+
+  // The Issue column's text, which it also sorts by.
+  const kindLabel = (item: ClassificationError): string => {
+    const label = KIND_LABEL[item.kind ?? ''];
+    return label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown));
+  };
 
   return (
     <Container
@@ -297,15 +304,9 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           {
             id: 'kind',
             header: intl.formatMessage(messages.columnIssue),
-            cell: (item: ClassificationError) => {
-              const label = KIND_LABEL[item.kind ?? ''];
-              return (
-                <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>
-                  {label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown))}
-                </Badge>
-              );
-            },
+            cell: (item: ClassificationError) => <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>{kindLabel(item)}</Badge>,
             sortingField: 'kind',
+            sortingComparator: compareByShownText(kindLabel, intl.locale, (item) => item.kind ?? ''),
           },
           {
             id: 'document',

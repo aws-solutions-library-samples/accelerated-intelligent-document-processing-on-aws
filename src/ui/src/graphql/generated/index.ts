@@ -983,6 +983,7 @@ export const getChatMessages = /* GraphQL */ `
       isProcessing
       sessionId
       messageType
+      resultFormat
       toolMetadata {
         toolName
         toolUseId
@@ -3963,8 +3964,8 @@ export const startTestRun = /* GraphQL */ `
 ` as GeneratedMutation<StartTestRunMutationVariables, StartTestRunMutation>;
 
 export const submitAgentQuery = /* GraphQL */ `
-  query SubmitAgentQuery($query: String!, $agentIds: [String!]!) {
-    submitAgentQuery(query: $query, agentIds: $agentIds) {
+  query SubmitAgentQuery($query: String!, $agentIds: [String!]!, $locale: String) {
+    submitAgentQuery(query: $query, agentIds: $agentIds, locale: $locale) {
       jobId
       status
       query

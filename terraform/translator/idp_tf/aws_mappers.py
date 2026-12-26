@@ -623,6 +623,18 @@ class IamRoleMapper:
             out.append(f"aws_iam_role_policy_attachment.{plan.name}")
         return out
 
+    def retained_with(self, plan: Plan) -> list[str]:
+        """The addresses a retained role keeps with it (``retainedAddresses``).
+
+        CloudFormation's ``DeletionPolicy: Retain`` on a role keeps its inline
+        and managed policies, which are properties of the role. Here each is its
+        own resource, so a delete that kept only the role would destroy them and
+        leave a role that can do nothing: for ``ApiGatewayCloudWatchRole``, the
+        role the Region's API Gateway account setting still names, which then
+        stops execution and access logging for every REST API in the Region.
+        """
+        return self._policy_addresses(plan)
+
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = {
             k: v

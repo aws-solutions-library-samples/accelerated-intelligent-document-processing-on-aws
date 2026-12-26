@@ -28,7 +28,7 @@ CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE")
 CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
 # Who each session id belongs to, keyed by sessionId. See chat_session_owner.py.
 CHAT_SESSION_OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 # Mirrors the switch in get_agent_chat_messages_resolver, so the read and the
 # delete side of a session answer the same question the same way. Default on.

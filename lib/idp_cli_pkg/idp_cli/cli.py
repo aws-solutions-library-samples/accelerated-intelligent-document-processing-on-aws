@@ -64,6 +64,10 @@ try:
     from rich.table import Table
 
     from idp_common.models import DOCUMENT_STATUS_VALUES
+
+    # Needs only rich, imported above. Every printed `idp-cli` command is built
+    # by hints.command, which names the --region and --profile the user ran with.
+    from . import hints
 except ImportError as exc:
     print(_SETUP_HELP, file=sys.stderr)
     print(f"Underlying import error: {exc}", file=sys.stderr)
@@ -328,17 +332,22 @@ def _build_from_local_code(
                     "CloudFront resources do not exist in a GovCloud partition."
                 )
                 console.print("  To produce the GovCloud template, run:")
-                console.print(
-                    f"    [cyan]idp-cli publish --source-dir {escape(str(from_code_dir))} "
-                    f"--region {escape(str(region))} --govcloud[/cyan]"
+                publish_command = hints.command(
+                    "publish",
+                    "--source-dir",
+                    from_code_dir,
+                    "--govcloud",
+                    region=region,
                 )
+                console.print(f"    [cyan]{publish_command}[/cyan]", soft_wrap=True)
                 console.print(
                     "  which reports why the transform produced nothing. To deploy "
                     "a transformed template you already have, pass it explicitly:"
                 )
-                console.print(
-                    f"    [cyan]idp-cli deploy --template-file {escape(str(expected))} ...[/cyan]"
+                deploy_command = hints.command(
+                    "deploy", "--template-file", expected, "...", region=region
                 )
+                console.print(f"    [cyan]{deploy_command}[/cyan]", soft_wrap=True)
                 sys.exit(1)
             console.print(
                 f"[green]✓ Build complete (GovCloud). Template: {escape(str(result.govcloud_template_path))}[/green]"
@@ -614,7 +623,7 @@ def _deploy_terraform(
                 "[bold]Re-applying extensions whose host values changed[/bold]"
             )
             if not print_reapply_results(
-                result.extension_reapply, stack_name, console.print
+                result.extension_reapply, stack_name, console.print, region=region
             ):
                 sys.exit(1)
         if result.extension_reapply_error:
@@ -814,6 +823,8 @@ def _delete_terraform(
         console.print(f"Deployment: {escape(str(stack_name))}")
         console.print()
         _print_retained(result.retained_resources)
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
     except Exception as e:
         logger.error(f"Error deleting with Terraform: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
@@ -898,7 +909,12 @@ def _print_unsent_classes(classes) -> None:
         console.print(f"    • {escape(str(cls_name))}")
 
 
-def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
+def _print_orphaned_blueprints(
+    arns: Optional[List[str]],
+    stack_name: Optional[str] = None,
+    region: Optional[str] = None,
+    config_profile: Optional[str] = None,
+) -> None:
     """Report blueprints a BDA sync disassociated but could not delete.
 
     A replace-mode sync rewrites the project's blueprint list before deleting, because
@@ -916,10 +932,18 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     )
     for arn in arns:
         console.print(f"    • {escape(str(arn))}")
+    cleanup = hints.command(
+        "config-sync-blueprints",
+        "--direction",
+        "cleanup-orphaned",
+        *(("--config-profile", config_profile) if config_profile else ()),
+        stack_name=stack_name or "<stack>",
+        region=region,
+    )
     console.print(
         "  [yellow]When this stack created the profile's project, they are removed "
         "by the orphaned-blueprint cleanup (otherwise delete them yourself): run "
-        "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
+        f"`{cleanup}` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
         "cleanup deletes every blueprint this stack owns that the profile does "
         "not account for, so pass the same --config-profile.[/yellow]"
@@ -927,7 +951,7 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
 
 
 @click.group()
-@click.version_option(version="0.7.1.dev1")
+@click.version_option(version="0.7.1")
 def cli():
     """
     IDP CLI - Batch document processing for IDP Accelerator
@@ -940,7 +964,9 @@ def cli():
 
     Global Options:
       --profile PROFILE    AWS profile name to use for credentials.
-                          Can be placed anywhere in the command.
+                          Can be placed anywhere in the command, as
+                          --profile NAME or --profile=NAME. Two different
+                          names on one command line are refused.
                           Example: idp-cli --profile my-profile run-inference ...
                           Example: idp-cli run-inference --profile my-profile ...
     """
@@ -1337,9 +1363,15 @@ def deploy(
         )
         return
     if terraform_plan_only:
+        upgrade_check = hints.command(
+            "upgrade check",
+            "--template-url <url>",
+            stack_name=stack_name,
+            region=region,
+        )
         console.print(
             "[red]✗ Error: --terraform-plan-only is used with --terraform; for a "
-            "CloudFormation stack, `idp-cli upgrade check --template-url` creates a "
+            f"CloudFormation stack, `{upgrade_check}` creates a "
             "change set without executing it.[/red]"
         )
         sys.exit(1)
@@ -1589,6 +1621,9 @@ def deploy(
             ):
                 result = client.stack.monitor(operation=operation)
 
+            # After a DELETE: what its cleanup has to say (#3135).
+            for warning in result.warnings or []:
+                console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
             # Show results
             if result.success:
                 console.print(
@@ -1615,8 +1650,15 @@ def deploy(
                 console.print("1. Check your email for temporary admin password")
                 console.print("2. Enable Bedrock model access (see README)")
                 console.print("3. Process documents:")
+                run_inference_command = hints.command(
+                    "run-inference",
+                    "--manifest",
+                    "docs.csv",
+                    stack_name=stack_name,
+                    region=region,
+                )
                 console.print(
-                    f"   [cyan]idp-cli run-inference --stack-name {escape(str(stack_name))} --manifest docs.csv[/cyan]"
+                    f"   [cyan]{run_inference_command}[/cyan]", soft_wrap=True
                 )
                 console.print()
             else:
@@ -1679,6 +1721,7 @@ def deploy(
                 parameters=submitted,
                 allow_stale=allow_stale_extensions,
                 will_reapply=wait,
+                region=region,
             )
             if not proceed:
                 console.print(
@@ -1780,7 +1823,7 @@ def deploy(
         ):
             from .upgrade import after_update as _upgrade_after_update
 
-            _upgrade_after_update(client, stack_name, console.print)
+            _upgrade_after_update(client, stack_name, console.print, region=region)
 
         # Apply again every extension that reads a host value the update changed,
         # with the template it runs now, so that it stops holding the old value.
@@ -1789,7 +1832,7 @@ def deploy(
             from .upgrade import reapply_after_update as _reapply_after_update
 
             reapplied_ok = _reapply_after_update(
-                client, stack_name, host_value_plan, console.print
+                client, stack_name, host_value_plan, console.print, region=region
             )
             for line in host_value_plan.stale_lines():
                 console.print(f"[yellow]⚠ Still stale: {escape(line)}[/yellow]")
@@ -1824,8 +1867,15 @@ def deploy(
                 console.print("1. Check your email for temporary admin password")
                 console.print("2. Enable Bedrock model access (see README)")
                 console.print("3. Process documents:")
+                run_inference_command = hints.command(
+                    "run-inference",
+                    "--manifest",
+                    "docs.csv",
+                    stack_name=stack_name,
+                    region=region,
+                )
                 console.print(
-                    f"   [cyan]idp-cli run-inference --stack-name {escape(str(stack_name))} --manifest docs.csv[/cyan]"
+                    f"   [cyan]{run_inference_command}[/cyan]", soft_wrap=True
                 )
                 console.print()
             else:
@@ -1839,9 +1889,10 @@ def deploy(
                 )
                 console.print()
                 console.print("[bold]Or use --wait flag to monitor in CLI:[/bold]")
-                console.print(
-                    f"  [cyan]idp-cli deploy --stack-name {escape(str(stack_name))} --wait[/cyan]"
+                deploy_wait = hints.command(
+                    "deploy", "--wait", stack_name=stack_name, region=region
                 )
+                console.print(f"  [cyan]{deploy_wait}[/cyan]", soft_wrap=True)
                 console.print()
             if not reapplied_ok:
                 sys.exit(1)
@@ -1992,6 +2043,11 @@ def delete(
                 with console.status("[bold cyan]Monitoring DELETE...[/bold cyan]"):
                     result = client.stack.monitor(operation="DELETE")
 
+                # What the cleanup after the delete has to say, such as a
+                # retained role it kept (#3135), as a delete this command started
+                # prints it.
+                for warning in result.warnings or []:
+                    console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
                 if result.success:
                     console.print("\n[green]✓ Stack deleted successfully![/green]")
                     console.print(f"Stack: {escape(str(stack_name))}")
@@ -2250,9 +2306,10 @@ def delete(
             console.print(f"  CloudFormation → Stacks → {escape(str(stack_name))}")
             console.print()
             console.print("[bold]Or wait for it with:[/bold]")
-            console.print(
-                f"  [cyan]idp-cli delete --stack-name {escape(str(stack_name))} --force --wait[/cyan]"
+            delete_wait = hints.command(
+                "delete", "--force", "--wait", stack_name=stack_name, region=region
             )
+            console.print(f"  [cyan]{delete_wait}[/cyan]", soft_wrap=True)
         else:
             console.print("\n[red]✗ Stack deletion failed![/red]")
             console.print(f"Status: {escape(str(result.status))}")
@@ -2795,16 +2852,23 @@ def _process_impl(
                 "[yellow]Upload the file as a configuration profile, then process "
                 "under that profile:[/yellow]"
             )
-            where = escape(f" --region {region}" if region else "")
-            console.print(
-                f"   [cyan]idp-cli config-upload --stack-name {escape(stack_name)}"
-                f"{where} --config-file {escape(str(config))}"
-                " --config-profile <name>[/cyan]"
+            upload = hints.command(
+                "config-upload",
+                "--config-file",
+                config,
+                "--config-profile <name>",
+                stack_name=stack_name,
+                region=region,
             )
-            console.print(
-                f"   [cyan]idp-cli process --stack-name {escape(stack_name)}{where}"
-                " ... --config-profile <name>[/cyan]"
+            process_again = hints.command(
+                "process",
+                "...",
+                "--config-profile <name>",
+                stack_name=stack_name,
+                region=region,
             )
+            console.print(f"   [cyan]{upload}[/cyan]", soft_wrap=True)
+            console.print(f"   [cyan]{process_again}[/cyan]", soft_wrap=True)
             sys.exit(1)
 
         from idp_sdk import IDPClient
@@ -4904,18 +4968,24 @@ def generate_manifest(
             )
             console.print()
             console.print("[bold]Next Steps: Run inference[/bold]")
-            console.print(
-                f"  - Using test set: [cyan]idp-cli process --test-set {escape(str(test_set))} --stack-name {escape(str(stack_name))} --monitor[/cyan]"
-            )
-            console.print(
-                f"  - With limited files: [cyan]idp-cli process --test-set {escape(str(test_set))} --stack-name {escape(str(stack_name))} --number-of-files {{N}} --monitor[/cyan]"
-            )
+
+            limit = ("--number-of-files", "{N}", "--monitor")
+            choices = [
+                ("Using test set", ("--test-set", test_set, "--monitor")),
+                ("With limited files", ("--test-set", test_set, *limit)),
+            ]
             if output:
-                console.print(
-                    f"  - Using manifest: [cyan]idp-cli process --stack-name {escape(str(stack_name))} --manifest {escape(str(output))} --monitor[/cyan]"
+                choices += [
+                    ("Using manifest", ("--manifest", output, "--monitor")),
+                    ("With limited files", ("--manifest", output, *limit)),
+                ]
+            for label, args in choices:
+                process_command = hints.command(
+                    "process", *args, stack_name=stack_name, region=region
                 )
                 console.print(
-                    f"  - With limited files: [cyan]idp-cli process --stack-name {escape(str(stack_name))} --manifest {escape(str(output))} --number-of-files {{N}} --monitor[/cyan]"
+                    f"  - {escape(label)}: [cyan]{process_command}[/cyan]",
+                    soft_wrap=True,
                 )
         elif baseline_map:
             console.print("[bold]Baseline matching complete[/bold]")
@@ -4926,8 +4996,15 @@ def generate_manifest(
                 "  1. Edit manifest to add baseline_source or customize document_id"
             )
             if output:
+                process_manifest = hints.command(
+                    "process",
+                    "--manifest",
+                    output,
+                    stack_name=stack_name or "<stack>",
+                    region=region,
+                )
                 console.print(
-                    f"  2. Process: [cyan]idp-cli process --stack-name <stack> --manifest {escape(str(output))}[/cyan]"
+                    f"  2. Process: [cyan]{process_manifest}[/cyan]", soft_wrap=True
                 )
         console.print()
 
@@ -5965,15 +6042,15 @@ def load_test(
 )
 @click.option(
     "--check-stack-regions",
-    default="us-east-1,us-west-2,eu-central-1",
-    help="Comma-separated list of regions to check for IDP stacks (default: us-east-1,us-west-2,eu-central-1)",
+    default=None,
+    help="Comma-separated list of regions to check for IDP stacks (default: every region enabled for the account). Limiting it leaves the other regions unchecked, which the summary reports",
 )
 def remove_residual_resources_from_deleted_stacks(
     region: str,
     profile: Optional[str],
     dry_run: bool,
     auto_approve: bool,
-    check_stack_regions: str,
+    check_stack_regions: Optional[str],
 ):
     """
     Remove residual AWS resources left behind from deleted IDP stacks
@@ -5987,19 +6064,26 @@ def remove_residual_resources_from_deleted_stacks(
     safely identifies and removes ONLY those residual resources.
 
     HOW IT IDENTIFIES IDP RESOURCES:
-    1. Scans CloudFormation in multiple regions for IDP stacks
+    1. Scans CloudFormation for IDP stacks in every region enabled for the
+       account, or in the --check-stack-regions you name
     2. Identifies IDP stacks only by a Description beginning with
        "AWS GenAI IDP Accelerator", never by the stack's name
     3. Tracks both ACTIVE stacks (protected) and DELETED stacks (cleanup targets)
     4. Only targets resources that belong to stacks in DELETE_COMPLETE state
     5. Resources from active stacks are NEVER touched
-    6. Before deleting a global resource (CloudFront distribution, response
-       headers policy, IAM policy, S3 bucket), confirms in EVERY enabled
-       region that no stack of that name still exists. A region that cannot
-       be read leaves the resource in place and is reported as an error
-       (exit 1).
+    6. Deletes a global resource (CloudFront distribution, response headers
+       policy, IAM policy, S3 bucket) only when every enabled region's stacks
+       were listed in full, or when you limited the regions with
+       --check-stack-regions, and then confirms in EVERY enabled region that
+       no stack of that name still exists. A region that cannot be read leaves
+       the resource in place and is reported as an error (exit 1). With
+       --check-stack-regions, the regions left out are reported under STACK
+       DISCOVERY as not checked: a live stack there whose name differs only in
+       letter case does not protect its global resources.
 
     PERMISSIONS:
+    Discovery needs ec2:DescribeRegions and cloudformation:ListStacks in
+    every region it checks.
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
     enabled region. The network interface cleanup needs
@@ -6008,10 +6092,13 @@ def remove_residual_resources_from_deleted_stacks(
     cloudformation:DescribeStackEvents.
 
     SAFETY FEATURES:
-    - Multi-region stack discovery (customizable with --check-stack-regions)
+    - Stack discovery in every enabled region (limit with --check-stack-regions)
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
     - A live stack of any solution protects the resources named after it
+    - If a region's stack listing fails part-way, nothing whose owner
+      depends on that region is deleted; it is reported as an error (exit 1),
+      even when no deleted IDP stack was found
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
@@ -6050,13 +6137,17 @@ def remove_residual_resources_from_deleted_stacks(
       # Auto-approve all deletions (USE WITH CAUTION)
       idp-cli remove-deleted-stack-resources --yes
 
-      # Check additional regions for stacks
-      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2,eu-central-1,eu-west-1
+      # Check only some regions for stacks (the others are reported as not checked)
+      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2
     """
     try:
-        # Parse regions list
-        regions_list = _comma_separated_values(check_stack_regions)
-        if not regions_list:
+        # Parse regions list; None scans every region enabled for the account
+        regions_list = (
+            None
+            if check_stack_regions is None
+            else _comma_separated_values(check_stack_regions)
+        )
+        if regions_list is not None and not regions_list:
             console.print(
                 "[red]✗ Error: --check-stack-regions contains no regions. Give one or "
                 "more region names, comma-separated.[/red]"
@@ -6068,7 +6159,10 @@ def remove_residual_resources_from_deleted_stacks(
             dry_run=dry_run,
             auto_approve=auto_approve,
             regions=regions_list,
-            profile=profile,
+            # main() takes every --profile out of the arguments as the global
+            # option, so this command's own --profile is never set by Click;
+            # the profile main() recorded is the one it was given.
+            profile=profile or hints.invocation_profile(),
         )
         results = cleanup_result.results
 
@@ -6151,9 +6245,8 @@ def remove_residual_resources_from_deleted_stacks(
             console.print("  • Retry failed policy deletions")
             console.print()
             console.print("Re-run command:")
-            console.print(
-                f"  [cyan]idp-cli remove-deleted-stack-resources --region {escape(str(region))}[/cyan]"
-            )
+            rerun = hints.command("remove-deleted-stack-resources", region=region)
+            console.print(f"  [cyan]{rerun}[/cyan]", soft_wrap=True)
             console.print("=" * 60)
 
         if has_errors:
@@ -6254,12 +6347,14 @@ def config_create(
             console.print(
                 f"  1. Edit {escape(str(output))} to add your document classes"
             )
-            console.print(
-                f"  2. Validate: [cyan]idp-cli config-validate --config-file {escape(str(output))}[/cyan]"
+            validate_command = hints.command("config-validate", "--config-file", output)
+            deploy_with = hints.command(
+                "deploy", "--custom-config", output, stack_name="<name>"
             )
             console.print(
-                f"  3. Deploy: [cyan]idp-cli deploy --stack-name <name> --custom-config {escape(str(output))}[/cyan]"
+                f"  2. Validate: [cyan]{validate_command}[/cyan]", soft_wrap=True
             )
+            console.print(f"  3. Deploy: [cyan]{deploy_with}[/cyan]", soft_wrap=True)
         else:
             # Write to stdout — raw, since this is normally redirected to a file
             emit_raw(yaml_content)
@@ -6674,9 +6769,12 @@ def config_upload(
         # reported as "Configuration is now active!" with exit 0 (#1230). Refuse here,
         # before anything is written.
         if config_version is not None and not config_version.strip():
+            config_list_command = hints.command(
+                "config-list", stack_name=stack_name, region=region
+            )
             console.print(
                 "[red]✗ Error: --config-profile is empty. Name the profile to "
-                "update or create; `idp-cli config-list` shows the existing "
+                f"update or create; `{config_list_command}` shows the existing "
                 "ones.[/red]"
             )
             sys.exit(1)
@@ -6909,8 +7007,12 @@ def config_activate(
                 f"[red]✗ Failed to activate configuration profile '{escape(str(config_version))}': {escape(str(result.error))}[/red]"
             )
             if result.error and "does not exist" in result.error:
+                config_list_command = hints.command(
+                    "config-list", stack_name=stack_name, region=region
+                )
                 console.print(
-                    f"Use 'idp-cli config-list --stack-name {escape(str(stack_name))}' to see available versions"
+                    f"Use '{config_list_command}' to see available versions",
+                    soft_wrap=True,
                 )
             # Before the exit, and not inside the `bda_synced` branch below. A failed
             # activation is the outcome most likely to have left a blueprint behind —
@@ -6918,7 +7020,12 @@ def config_activate(
             # where nothing else printed says so. `bda_synced` is False on every
             # failing path, so gating on it would have hidden exactly those.
             _print_unsent_classes(result.bda_unsent_classes)
-            _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.bda_orphaned_blueprint_arns,
+                stack_name,
+                region,
+                config_version,
+            )
             sys.exit(1)
 
         # Show BDA sync results if performed
@@ -6933,7 +7040,9 @@ def config_activate(
                     f"[green]✓ Successfully synced {escape(str(result.bda_classes_synced))} classes to the blueprint project[/green]"
                 )
             _print_unsent_classes(result.bda_unsent_classes)
-        _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
+        _print_orphaned_blueprints(
+            result.bda_orphaned_blueprint_arns, stack_name, region, config_version
+        )
 
         console.print(
             f"[green]✓ Successfully activated configuration profile: {escape(str(config_version))}[/green]"
@@ -7020,10 +7129,16 @@ def config_list(stack_name: str, region: str = None):
             )
 
         console.print(table)
+        revisions = hints.command(
+            "config-revisions",
+            "--config-profile <name>",
+            stack_name=stack_name,
+            region=region,
+        )
         console.print(
             "\n[dim]Rev = the revision each profile's current configuration "
-            "reflects. See revision history with: idp-cli config-revisions "
-            "--config-profile <name>[/dim]"
+            f"reflects. See revision history with: {revisions}[/dim]",
+            soft_wrap=True,
         )
 
     except Exception as e:
@@ -7141,10 +7256,15 @@ def config_revisions(
             )
 
         console.print(table)
-        console.print(
-            f"\n[dim]Download one: idp-cli config-download --stack-name {escape(str(stack_name))} "
-            f"--config-profile {escape(str(result.profile))} --config-revision <n>[/dim]"
+        download = hints.command(
+            "config-download",
+            "--config-profile",
+            result.profile,
+            "--config-revision <n>",
+            stack_name=stack_name,
+            region=region,
         )
+        console.print(f"\n[dim]Download one: {download}[/dim]", soft_wrap=True)
 
     except Exception as e:
         logger.error(f"Error listing config revisions: {e}", exc_info=True)
@@ -7443,6 +7563,14 @@ def config_sync_blueprints(
             )
 
         if is_cleanup:
+            if result.refused:
+                # Refused before it read anything: no count means "none found".
+                console.print(
+                    "[red]✗ Orphaned blueprint cleanup did not run; nothing was "
+                    "deleted[/red]"
+                )
+                console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+                sys.exit(1)
             deleted = result.cleanup_deleted_count or 0
             failed = result.cleanup_failed_count or 0
             if result.success:
@@ -7458,7 +7586,12 @@ def config_sync_blueprints(
                 console.print(f"  Blueprints failed:  {escape(str(failed))}")
                 if result.error:
                     console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
-                _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+                _print_orphaned_blueprints(
+                    result.orphaned_blueprint_arns,
+                    stack_name,
+                    region,
+                    config_version,
+                )
                 sys.exit(1)
             return
 
@@ -7470,7 +7603,20 @@ def config_sync_blueprints(
                     if cls_name not in result.unsent_classes:
                         console.print(f"    • {escape(str(cls_name))}")
             _print_unsent_classes(result.unsent_classes)
-            _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.orphaned_blueprint_arns, stack_name, region, config_version
+            )
+        elif result.refused:
+            # Refused before anything was read or written (a profile that does not
+            # exist, or none): nothing ran, so there are no counts to report, and
+            # "completed with issues" over two zeros read as a sync that had run. A
+            # sync that failed after it started keeps the branch below: it may have
+            # deleted blueprints by then, so "nothing was changed" would be wrong.
+            console.print(
+                "[red]✗ Blueprint sync did not run; nothing was changed[/red]"
+            )
+            console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+            sys.exit(1)
         else:
             console.print("[yellow]⚠ Blueprint sync completed with issues[/yellow]")
             console.print(f"  Classes synced: {escape(str(result.classes_synced))}")
@@ -7478,7 +7624,9 @@ def config_sync_blueprints(
             if result.error:
                 console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
             _print_unsent_classes(result.unsent_classes)
-            _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.orphaned_blueprint_arns, stack_name, region, config_version
+            )
             sys.exit(1)
 
     except Exception as e:
@@ -7697,14 +7845,19 @@ def discover(
             # non-auto-detect form the hint suggests accepts all of them, and a hint
             # that quietly narrows the user's work to one file is its own small
             # version of this issue.
-            _rerun = "idp-cli discover"
+            _rerun_args: List[str] = []
+            if config_version:
+                _rerun_args += ["--config-profile", config_version]
             for _doc_path in document:
-                _rerun += f" -d {_doc_path}"
+                _rerun_args += ["-d", _doc_path]
             for _gt_path in ground_truth:
-                _rerun += f" -g {_gt_path}"
+                _rerun_args += ["-g", _gt_path]
             if class_hint is not None:
-                _rerun += f' --class-hint "{class_hint}"'
-            console.print(f"   [cyan]{escape(_rerun)}[/cyan]")
+                _rerun_args.append(f'--class-hint "{class_hint}"')
+            _rerun = hints.command(
+                "discover", *_rerun_args, stack_name=stack_name, region=region
+            )
+            console.print(f"   [cyan]{_rerun}[/cyan]", soft_wrap=True)
             console.print(
                 "[yellow]Or name each section yourself with --page-range and "
                 "--page-label, whose labels are the per-section class names.[/yellow]"
@@ -7724,10 +7877,17 @@ def discover(
             "which costs more than the boundary detection you asked for."
         )
         console.print("[yellow]Detect boundaries only:[/yellow]")
-        console.print(
-            f"   [cyan]idp-cli discover -d {escape(document[0])}"
-            " --auto-detect --detect-only[/cyan]"
+        detect_only_command = hints.command(
+            "discover",
+            *(("--config-profile", config_version) if config_version else ()),
+            "-d",
+            document[0],
+            "--auto-detect",
+            "--detect-only",
+            stack_name=stack_name,
+            region=region,
         )
+        console.print(f"   [cyan]{detect_only_command}[/cyan]", soft_wrap=True)
         sys.exit(1)
 
     # `--auto-detect` and `--page-range` are two alternative answers to one question —
@@ -9484,6 +9644,145 @@ def abort_test_run(
         sys.exit(1)
 
 
+def _date_option(value: Optional[str], name: str):
+    """A ``YYYY-MM-DD`` option as a date, or None; exits on a malformed one."""
+    if not value:
+        return None
+    import datetime as _datetime
+
+    try:
+        return _datetime.date.fromisoformat(value)
+    except ValueError:
+        console.print(f"[red]✗ {escape(name)} must be a date in YYYY-MM-DD form[/red]")
+        sys.exit(1)
+
+
+def _print_run_folders(runs) -> None:
+    """List the folders clean-test-run-reporting treats as deleted test runs."""
+    if not runs:
+        return
+    console.print(
+        f"Folders treated as deleted test runs ({len(runs)}), matched by the "
+        "run-id name shape and the absence of a run record:"
+    )
+    for run_id in runs[:50]:
+        console.print(f"  • {escape(str(run_id))}")
+    if len(runs) > 50:
+        console.print(f"  … and {len(runs) - 50} more")
+
+
+@cli.command(name="clean-test-run-reporting")
+@click.option("--stack-name", required=True, help="CloudFormation stack name")
+@click.option("--region", default=None, help="AWS region")
+@click.option(
+    "--since",
+    default=None,
+    help="Only look at reporting partitions on or after this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--until",
+    default=None,
+    help="Only look at reporting partitions on or before this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    help="Delete the objects found. Without it, only report them",
+)
+@click.option(
+    "--force",
+    "-y",
+    is_flag=True,
+    help="Skip confirmation prompt (with --apply)",
+)
+def clean_test_run_reporting(
+    stack_name: str,
+    region: Optional[str],
+    since: Optional[str],
+    until: Optional[str],
+    apply: bool,
+    force: bool,
+):
+    """Remove the reporting rows of Test Studio runs deleted earlier.
+
+    Deleting a test run deletes its rows from the reporting database. A run
+    deleted before that left its rows in place. This finds the reporting objects
+    whose documents all belong to runs that no longer exist, and with --apply
+    deletes them. Other runs' rows and every other document's are left alone.
+    It runs with your own AWS credentials.
+
+    \b
+    Examples:
+      # Report what would be removed
+      idp-cli clean-test-run-reporting --stack-name my-stack
+
+      # Remove them
+      idp-cli clean-test-run-reporting --stack-name my-stack --apply
+    """
+    region = _region_or_exit(region)
+    since_date = _date_option(since, "--since")
+    until_date = _date_option(until, "--until")
+
+    def run_cleanup(dry_run: bool):
+        with console.status("Listing the reporting bucket..."):
+            return client.testing.delete_deleted_runs_reporting_rows(
+                since=since_date, until=until_date, dry_run=dry_run
+            )
+
+    try:
+        from idp_sdk import IDPClient
+
+        client = IDPClient(stack_name=stack_name, region=region)
+        if apply and not force:
+            # Show what would go, and how it was chosen, before asking.
+            preview = run_cleanup(True)
+            _print_run_folders(preview.get("runs") or [])
+            if not preview["deletedCount"]:
+                console.print("Nothing to delete.")
+                sys.exit(0)
+            console.print(
+                f"[yellow]This deletes {escape(str(preview['deletedCount']))} "
+                "reporting object(s). Folders are recognised as test runs by their "
+                "name shape alone, so check that none of those listed is your own "
+                "upload folder.[/yellow]"
+            )
+            if not click.confirm("Do you want to proceed?"):
+                console.print("[yellow]Aborted by user[/yellow]")
+                sys.exit(0)
+        result = run_cleanup(not apply)
+    except Exception as e:
+        logger.error(f"Error cleaning test-run reporting rows: {e}", exc_info=True)
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
+        sys.exit(1)
+
+    verb = "Deleted" if apply else "Would delete"
+    console.print(
+        f"[green]✓ {verb} {escape(str(result['deletedCount']))} reporting object(s) "
+        f"of deleted test runs[/green] (listed {escape(str(result['listedCount']))} in "
+        f"{escape(str(result['reportingBucket']))})"
+    )
+    if result["unverifiedCount"]:
+        console.print(
+            f"[yellow]  {escape(str(result['unverifiedCount']))} object(s) matched a deleted "
+            "run's name but their rows could not be read to confirm it; they were "
+            "left in place.[/yellow]"
+        )
+        if result.get("readerMissing"):
+            install = escape("pip install -e 'lib/idp_common_pkg[reporting]'")
+            console.print(
+                "[yellow]  pyarrow is not installed, so no object's rows could be "
+                f"read. Install it from this checkout with {install} and run the "
+                "command again.[/yellow]"
+            )
+    if not (apply and not force):
+        _print_run_folders(result.get("runs") or [])
+    if not apply and result["deletedCount"]:
+        console.print(
+            "Check that none of those folders is your own upload folder, then run "
+            "again with --apply to delete them."
+        )
+
+
 @cli.command(name="bootstrap")
 @click.option(
     "--prompt",
@@ -9725,6 +10024,58 @@ _configure_terraform(TEMPLATE_URLS, _resolve_region)
 cli.add_command(_terraform_group)
 
 
+def _take_global_profile(args: List[str]) -> Tuple[Optional[str], List[str]]:
+    """Take the global ``--profile`` out of the command-line arguments.
+
+    Returns the profile (``None`` when none was given) and the arguments with
+    every ``--profile`` occurrence removed. Both spellings are accepted,
+    ``--profile NAME`` and ``--profile=NAME``, anywhere before a ``--``, which
+    ends option parsing as it does for Click, so a ``--profile`` after it is left
+    for the command as an argument.
+
+    Giving ``--profile`` more than once with the same name is accepted. Two
+    different names are refused rather than resolved by position: the profile
+    chooses the AWS account every call goes to, and a command line that names
+    two accounts is a mistake to report, not one to guess about. A ``--profile``
+    with no name, or followed by another option, is refused for the same reason,
+    since running under the default credentials instead would reach the wrong
+    account without saying so.
+    """
+    profiles: List[str] = []
+    remaining: List[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            remaining.extend(args[i:])
+            break
+        if arg == "--profile":
+            value = args[i + 1] if i + 1 < len(args) else ""
+            if not value or value.startswith("-"):
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 2
+            continue
+        if arg.startswith("--profile="):
+            value = arg[len("--profile=") :]
+            if not value:
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 1
+            continue
+        remaining.append(arg)
+        i += 1
+
+    distinct = list(dict.fromkeys(profiles))
+    if len(distinct) > 1:
+        raise click.UsageError(
+            "--profile is given more than once with different names ("
+            + ", ".join(distinct)
+            + "). Give it once, with the AWS profile to use."
+        )
+    return (distinct[0] if distinct else None), remaining
+
+
 def main():
     """Main entry point for the CLI"""
     # Pre-flight check: report the underlying ImportError rather than only
@@ -9739,23 +10090,25 @@ def main():
         print(f"Underlying import error: {_IMPORT_ERROR}", file=sys.stderr)
         sys.exit(1)
 
-    # Parse --profile from anywhere in sys.argv before Click processes arguments
-    args = sys.argv[1:]  # Skip script name
-    profile = None
+    # --profile may appear anywhere on the command line, so it is taken out of
+    # sys.argv here, before Click parses the arguments, rather than being a
+    # Click option of the group.
+    try:
+        profile, sys.argv[1:] = _take_global_profile(sys.argv[1:])
+    except click.UsageError as error:
+        console.print(f"[red]✗ Error: {escape(error.message)}[/red]")
+        sys.exit(2)
 
-    # Look for --profile in arguments
-    i = 0
-    while i < len(args):
-        if args[i] == "--profile" and i + 1 < len(args):
-            profile = args[i + 1]
-            # Remove --profile and its value from sys.argv
-            sys.argv.pop(i + 1)  # Remove profile value
-            sys.argv.pop(i + 1)  # Remove --profile (index shifts after first pop)
-            break
-        i += 1
-
+    # Recorded so the commands the CLI prints name the same profile: --profile is
+    # gone from the arguments by the time a command runs.
+    hints.set_invocation_profile(profile)
     if profile:
+        # Both variables: botocore reads AWS_DEFAULT_PROFILE first, while the AWS
+        # CLI, SAM and Terraform processes some commands start read AWS_PROFILE,
+        # so setting only one would leave an ambient value of the other in force
+        # for part of the run.
         os.environ["AWS_DEFAULT_PROFILE"] = profile
+        os.environ["AWS_PROFILE"] = profile
         console.print(f"[green]Using AWS profile: {escape(str(profile))}[/green]")
 
     cli()

@@ -7,7 +7,7 @@
 // queue's page and a Test Studio queue's page alike.
 import React, { useMemo } from 'react';
 import { Box, Header, Pagination, Table, TextFilter } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { usePaginationLabels } from '../common/labels';
@@ -103,7 +103,7 @@ const QueueAnnotatorsTable = ({ rows, loading }: QueueAnnotatorsTableProps): Rea
   const intl = useIntl();
   const paginationLabels = usePaginationLabels();
   const sorted = useMemo(() => rows, [rows]);
-  const { items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps } = useCollection(sorted, {
+  const { items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps } = useLocaleCollection(sorted, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit" padding="s">

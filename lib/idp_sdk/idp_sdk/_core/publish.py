@@ -164,13 +164,20 @@ def read_makefile_pin(variable: str, makefile: str = "Makefile"):
     return m.group(1) if m else None
 
 
-def _tool_version(command):
-    """The version ``<command> --version`` prints, or None if it cannot run."""
+def _tool_version(command, env=None):
+    """The version ``<command> --version`` prints, or None if it cannot run.
+
+    ``env`` is the tool's environment (default: this process's).
+    """
     import re
 
     try:
         result = subprocess.run(
-            [*command, "--version"], capture_output=True, text=True, timeout=600
+            [*command, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -180,12 +187,16 @@ def _tool_version(command):
     return m.group(1) if m else None
 
 
-def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefile"):
+def resolve_pinned_tool(
+    tool: str, package: str, pin, pin_source: str = "Makefile", env=None
+):
     """The command prefix that runs ``tool`` at version ``pin``, and how.
 
     Returns ``(command, description)``. Raises `PinnedToolUnavailable`, naming
     the version found and the version pinned, when the pinned version cannot be
     run. With no pin (``pin is None``) the tool on PATH is used as it is.
+    ``env`` is the environment the version probes run in (default: this
+    process's), so ``uv tool run`` resolves through the publish's index mirror.
     """
     on_path = shutil.which(tool)
     if pin is None:
@@ -193,13 +204,13 @@ def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefil
             return [tool], f"{tool} on PATH (no pinned version found in Makefile)"
         raise PinnedToolUnavailable(f"{tool} is not installed")
 
-    found = _tool_version([tool]) if on_path else None
+    found = _tool_version([tool], env=env) if on_path else None
     if found == pin:
         return [tool], f"{tool} {pin}"
 
     if shutil.which("uv"):
         command = ["uv", "tool", "run", "--from", f"{package}=={pin}", tool]
-        if _tool_version(command) == pin:
+        if _tool_version(command, env=env) == pin:
             have = f"PATH has {found}" if found else f"{tool} is not on PATH"
             return command, f"{tool} {pin} through `uv tool run` ({have})"
 
@@ -310,6 +321,10 @@ class IDPPublisher:
         # their environment variables by apply_mirror_settings().
         self.mirror_flags = {}
         self.mirror_settings = None
+        # What the publish hands every tool it runs on top of this process's
+        # environment (the mirror settings, BUILDKIT_IMAGE, PYTHON), through
+        # tool_environment(); this process's own environment is never changed.
+        self.tool_variables = {}
         self.image_build_report = None
         # --remote-arm64-builder (auto, always or never); None reads
         # IDP_REMOTE_ARM64_BUILDER, then auto. See idp_sdk/_core/images/remote.py.
@@ -518,10 +533,28 @@ class IDPPublisher:
                 f"[red]❌ {component} build failed (use --verbose for details)[/red]"
             )
 
+    def tool_environment(self) -> dict:
+        """The environment of a tool the publish runs, in the publish's Region.
+
+        A copy of this process's environment with the publish's own settings on
+        top: the package-index, npm-registry, Node and Maven mirror variables and
+        ``BUILDKIT_IMAGE`` (:meth:`apply_mirror_settings`), ``PYTHON``
+        (:meth:`_export_build_python`), and ``AWS_DEFAULT_REGION`` set to the
+        publish's Region, which ``sam`` and ``aws`` resolve theirs from. The
+        process's own environment is left as it is, so one process can run
+        several publishes, or publish and do other work, without one publish's
+        settings reaching anything else.
+        """
+        env = dict(os.environ)
+        env.update(getattr(self, "tool_variables", None) or {})
+        if self.region:
+            env["AWS_DEFAULT_REGION"] = self.region
+        return env
+
     def run_subprocess_with_logging(
         self, cmd, component_name, cwd=None, realtime=False
     ):
-        """Run subprocess with standardized logging"""
+        """Run subprocess with standardized logging, in :meth:`tool_environment`"""
         if realtime:
             # Real-time output for long-running processes like npm install
             self.console.print(f"[cyan]Running: {' '.join(cmd)}[/cyan]")
@@ -535,6 +568,7 @@ class IDPPublisher:
                     cwd=cwd,
                     bufsize=1,
                     universal_newlines=True,
+                    env=self.tool_environment(),
                 )
 
                 output_lines = []
@@ -586,7 +620,13 @@ OUTPUT:
                 return False, error_msg
         else:
             # Original behavior - capture all output
-            result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=cwd,
+                env=self.tool_environment(),
+            )
             if result.returncode != 0:
                 error_msg = f"""Command failed: {" ".join(cmd)}
 Working directory: {cwd or os.getcwd()}
@@ -812,14 +852,16 @@ STDERR:
             )
 
     def apply_mirror_settings(self):
-        """Resolve the mirror flags against their environment variables, and export them.
+        """Resolve the mirror flags against their environment variables.
 
-        The resolved package-index, npm-registry, Node and Maven settings go into this
-        process's environment, so every tool the publish starts (npm for the UI,
-        pip and uv for the layer and SAM builds, the image build) uses the same
-        mirrors. The BuildKit image the ``idp-publish`` builder is created from is
-        the pinned one in ``images/base-images.lock.json`` unless a flag or
-        ``BUILDKIT_IMAGE`` says otherwise, after any registry mirror.
+        The resolved package-index, npm-registry, Node and Maven settings are
+        handed to every tool the publish starts (npm for the UI, pip and uv for the
+        SAM builds, ``uv tool run`` for the linters, the image build) through
+        :meth:`tool_environment`, so they all use the same mirrors; this process's
+        environment is not changed. The BuildKit image the ``idp-publish`` builder
+        is created from is the pinned one in ``images/base-images.lock.json``
+        unless a flag or ``BUILDKIT_IMAGE`` says otherwise, after any registry
+        mirror, and is handed on the same way, as ``BUILDKIT_IMAGE``.
         """
         try:
             self.mirror_settings = image_settings.MirrorSettings.from_sources(
@@ -829,8 +871,8 @@ STDERR:
         except image_settings.SettingsError as e:
             self.console.print(f"[red]Error: {e}[/red]")
             sys.exit(1)
-        os.environ.update(self.mirror_settings.tool_environment())
-        os.environ["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
+        self.tool_variables.update(self.mirror_settings.tool_environment())
+        self.tool_variables["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
             self.mirror_settings, lock
         )
 
@@ -1187,9 +1229,14 @@ STDERR:
             )
 
     def setup_environment(self):
-        """Set up environment variables and derived values"""
-        os.environ["AWS_DEFAULT_REGION"] = self.region
+        """Set up the publish's clients and derived values.
 
+        The Region reaches every client here as ``region_name`` and every tool
+        the publish runs through :meth:`tool_environment`; this process's own
+        environment is not changed, so one process can publish to several
+        Regions, or publish and do other work, without one Region leaking into
+        the other.
+        """
         # Initialize AWS clients
         self.s3_client = boto3.client("s3", region_name=self.region)
         self.cf_client = boto3.client("cloudformation", region_name=self.region)
@@ -1222,7 +1269,11 @@ STDERR:
         # Check SAM version
         try:
             result = subprocess.run(
-                ["sam", "--version"], capture_output=True, text=True, check=True
+                ["sam", "--version"],
+                capture_output=True,
+                text=True,
+                check=True,
+                env=self.tool_environment(),
             )
             sam_version = result.stdout.split()[3]  # Extract version from output
             min_sam_version = "1.129.0"
@@ -1264,7 +1315,11 @@ STDERR:
         """Run ``command``; ``None`` when it cannot be run at all or times out."""
         try:
             return subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=self.tool_environment(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -1305,8 +1360,9 @@ STDERR:
                 "--driver",
                 "docker-container",
             ]
-            if os.environ.get("BUILDKIT_IMAGE"):
-                create += ["--driver-opt", f"image={os.environ['BUILDKIT_IMAGE']}"]
+            buildkit_image = self.tool_environment().get("BUILDKIT_IMAGE")
+            if buildkit_image:
+                create += ["--driver-opt", f"image={buildkit_image}"]
             self.console.print(
                 f"[dim]Creating the docker-container builder {PUBLISH_BUILDER}[/dim]"
             )
@@ -1379,8 +1435,9 @@ STDERR:
         ``python3``. What those resolve to on PATH is not something publishing
         has checked: on a stock host ``python3`` can be an older interpreter with
         no pip, and ``python`` may not exist at all. This interpreter has passed
-        the version check above, so when it also has pip it is exported for
-        ``sam build`` (which passes its environment to ``make``) to use. A
+        the version check above, so when it also has pip it is handed to
+        ``sam build`` (which passes its environment to ``make``) through
+        :meth:`tool_environment`, without changing this process's environment. A
         ``PYTHON`` already in the environment is respected.
         """
         if os.environ.get("PYTHON"):
@@ -1402,7 +1459,7 @@ STDERR:
         except (OSError, subprocess.SubprocessError):
             has_pip = False
         if has_pip:
-            os.environ["PYTHON"] = sys.executable
+            self.tool_variables["PYTHON"] = sys.executable
             self.console.print(
                 f"[dim]Makefile builds use PYTHON={sys.executable}[/dim]"
             )
@@ -1952,7 +2009,9 @@ STDERR:
             progress.add_task("[cyan]Syncing config library to S3...", total=None)
             start = time.time()
 
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, env=self.tool_environment()
+            )
             elapsed = time.time() - start
 
         if result.returncode != 0:
@@ -2011,7 +2070,7 @@ STDERR:
             Path(".aws-sam") / "webui-bundle",
             webui_bundle.source_checksum(Path(UI_DIR)),
             lint=self.lint_enabled,
-            env=os.environ,
+            env=self.tool_environment(),
             runner=self._run_ui_step,
         )
         verb = "Built" if built else "Reusing"
@@ -4088,7 +4147,11 @@ STDERR:
         pin = read_makefile_pin(variable)
         try:
             command, how = resolve_pinned_tool(
-                tool, package, pin, pin_source=f"{variable} in the Makefile"
+                tool,
+                package,
+                pin,
+                pin_source=f"{variable} in the Makefile",
+                env=self.tool_environment(),
             )
         except PinnedToolUnavailable as e:
             self.console.print(f"[red]❌ Cannot run {tool}:[/red]")
@@ -4109,7 +4172,12 @@ STDERR:
             return False
 
         # Run ruff check (same as GitLab CI lint-cicd)
-        result = subprocess.run([*ruff, "check"], capture_output=True, text=True)
+        result = subprocess.run(
+            [*ruff, "check"],
+            capture_output=True,
+            text=True,
+            env=self.tool_environment(),
+        )
         if result.returncode != 0:
             self.console.print("[red]❌ Ruff linting failed![/red]")
             self.console.print(result.stdout, style="red", markup=False)
@@ -4117,7 +4185,10 @@ STDERR:
 
         # Run ruff format check (same as GitLab CI lint-cicd)
         result = subprocess.run(
-            [*ruff, "format", "--check"], capture_output=True, text=True
+            [*ruff, "format", "--check"],
+            capture_output=True,
+            text=True,
+            env=self.tool_environment(),
         )
         if result.returncode != 0:
             self.console.print("[red]❌ Code formatting check failed![/red]")
@@ -4211,7 +4282,10 @@ STDERR:
             self.log_verbose(f"Linting {template_name}: {template_path}")
 
             result = subprocess.run(
-                [*cfn_lint, template_path], capture_output=True, text=True
+                [*cfn_lint, template_path],
+                capture_output=True,
+                text=True,
+                env=self.tool_environment(),
             )
 
             if result.returncode != 0:

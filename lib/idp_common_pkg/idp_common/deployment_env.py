@@ -21,7 +21,16 @@ environment holds for another stack. Outside a scope ``getenv`` is
 A thread started inside a scope does not inherit it (Python starts a thread with an
 empty context), so a library pool that reads these values must capture them before
 it fans out, as ``ConfigurationManager`` does by holding its table, bucket and Region
-on the instance.
+on the instance. A task, ``asyncio.to_thread`` and ``contextvars.copy_context().run``
+do carry it, which is how the agents' tools see the SDK chat's binding: Strands
+runs a tool with a copy of the context that invoked it.
+
+The agents of Agent Companion Chat read more than the configuration values: the
+stack name, tracking and memory tables, lookup function, settings parameter,
+Athena database and data retention period among them
+(:data:`AGENT_VARIABLES`). The SDK's chat binds all of
+them with :func:`agent_scope`, so two stacks chatting in one process each read
+their own, and a client their tools build passes ``region_name=bound_region()``.
 """
 
 from __future__ import annotations
@@ -29,7 +38,7 @@ from __future__ import annotations
 import contextvars
 import os
 from contextlib import contextmanager
-from typing import Iterator, Mapping, Optional
+from typing import Iterator, Mapping, Optional, overload
 
 #: The variables a scope can bind. The two Region variables are bound together so
 #: that ``getenv`` answers the same for either spelling
@@ -44,9 +53,43 @@ SCOPED_VARIABLES = (
     "AWS_DEFAULT_REGION",
 )
 
+#: The further variables a scope can bind for the agents of Agent Companion Chat,
+#: which the SDK's chat (``idp_sdk/_core/chat_processor.py``) binds with
+#: :func:`agent_scope` for each step of a turn. A Lambda that runs the agents sets
+#: them in its environment, and outside a scope :func:`getenv` reads them there.
+AGENT_VARIABLES = (
+    "AWS_STACK_NAME",
+    "BEDROCK_REGION",
+    "TRACKING_TABLE_NAME",
+    "LOOKUP_FUNCTION_NAME",
+    "SETTINGS_PARAMETER_NAME",
+    "ATHENA_DATABASE",
+    "ATHENA_OUTPUT_LOCATION",
+    "ID_HELPER_CHAT_MEMORY_TABLE",
+    "CLOUDWATCH_LOG_GROUP_PREFIX",
+    "ENABLE_AGENT_MONITORING",
+    "STRANDS_LOG_LEVEL",
+    "DATA_RETENTION_DAYS",
+)
+
+#: Every variable :func:`bind_values` accepts.
+BINDABLE_VARIABLES = SCOPED_VARIABLES + AGENT_VARIABLES
+
 _BOUND: contextvars.ContextVar[Optional[Mapping[str, str]]] = contextvars.ContextVar(
     "idp_common_deployment_env", default=None
 )
+
+
+@overload
+def getenv(name: str) -> Optional[str]: ...
+
+
+@overload
+def getenv(name: str, default: str) -> str: ...
+
+
+@overload
+def getenv(name: str, default: Optional[str]) -> Optional[str]: ...
 
 
 def getenv(name: str, default: Optional[str] = None) -> Optional[str]:
@@ -93,6 +136,37 @@ def bind(
         values["AWS_REGION"] = region
         values["AWS_DEFAULT_REGION"] = region
     return _BOUND.set(values)
+
+
+def bind_values(values: Mapping[str, Optional[str]]) -> contextvars.Token:
+    """Bind ``values`` (names from :data:`BINDABLE_VARIABLES`) as the whole binding.
+
+    For a caller that binds more than the configuration values :func:`bind`
+    takes, the SDK's chat binding a stack's agent values. A name bound to ``""``
+    means "this stack has none" and does not fall through to the environment; a
+    name left out (or given as ``None``) is read from the environment. ``AWS_REGION`` and
+    ``AWS_DEFAULT_REGION`` are bound together: either one given binds both.
+    Returns the token for :func:`reset`.
+    """
+    unknown = sorted(set(values) - set(BINDABLE_VARIABLES))
+    if unknown:
+        raise ValueError(f"not a deployment variable: {', '.join(unknown)}")
+    bound = {name: str(value) for name, value in values.items() if value is not None}
+    region = bound.get("AWS_REGION") or bound.get("AWS_DEFAULT_REGION")
+    if region:
+        bound["AWS_REGION"] = region
+        bound["AWS_DEFAULT_REGION"] = region
+    return _BOUND.set(bound)
+
+
+@contextmanager
+def agent_scope(values: Mapping[str, Optional[str]]) -> Iterator[None]:
+    """Bind ``values`` (see :func:`bind_values`) for the duration of the block."""
+    token = bind_values(values)
+    try:
+        yield
+    finally:
+        reset(token)
 
 
 def reset(token: contextvars.Token) -> None:

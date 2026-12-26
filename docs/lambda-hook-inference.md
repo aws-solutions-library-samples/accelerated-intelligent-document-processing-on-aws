@@ -1,5 +1,6 @@
 ---
 title: "Lambda Hook Inference (Custom LLM Integration)"
+description: "Custom LLM integration via Lambda hooks"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "MCP Server"
+description: "Model Context Protocol integration for external applications"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

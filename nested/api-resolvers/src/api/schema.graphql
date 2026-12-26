@@ -2132,6 +2132,11 @@ type AgentChatMessage @aws_cognito_user_pools @aws_iam {
   sessionId: String
   messageType: String
   toolMetadata: ToolMetadata
+  # On an assistant reply: whether an agent told to reply in the result format
+  # (the Analytics agent) returned a result object in that turn. The chat looks
+  # for a table or chart in the reply only when it is true. Null on a reply
+  # stored before it was recorded.
+  resultFormat: Boolean
 }
 
 # Chat-with-Document async messages.
@@ -3913,7 +3918,10 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 
   # Agent query system - Admin, Author, Viewer (not Reviewer)
-  submitAgentQuery(query: String!, agentIds: [String!]!): AgentJob
+  # locale: the language the web UI is in (fr-CA, ko). Optional; the agents answer
+  # in it only when it is exactly one of the translated UI languages, and any
+  # other value, or none, reads as English.
+  submitAgentQuery(query: String!, agentIds: [String!]!, locale: String): AgentJob
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
   getAgentJobStatus(jobId: ID!): AgentJob
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])

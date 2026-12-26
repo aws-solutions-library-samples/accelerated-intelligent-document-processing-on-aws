@@ -10,7 +10,7 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Pagination, SpaceBetween, Table, Tabs } from '@cloudscape-design/components';
 import type { TableProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
 import { describeApiError } from '../../hooks/utils/graphql-error';
@@ -145,7 +145,7 @@ const usePagedRows = <T,>(
 ): { items: readonly T[]; tableState: TableState } => {
   const intl = useIntl();
   const paginationLabels = usePaginationLabels();
-  const { items, paginationProps } = useCollection([...rows], { pagination: { pageSize: PAGE_SIZE } });
+  const { items, paginationProps } = useLocaleCollection([...rows], { pagination: { pageSize: PAGE_SIZE } });
   let footer: React.ReactNode;
   if (list.hasMore) {
     footer = (

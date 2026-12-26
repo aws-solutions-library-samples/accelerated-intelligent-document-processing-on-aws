@@ -37,6 +37,8 @@ import {
 } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
@@ -708,6 +710,9 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [emailError, setEmailError] = useState('');
+  // Sorted in the browser by the column the admin clicks; no column is sorted until then, so
+  // the list keeps the order listUsers returns.
+  const { items: sortedUsers, collectionProps } = useLocaleCollection(users, { sorting: {} });
 
   const allowedDomains = useMemo(() => {
     const domains = ((settings as Record<string, unknown>)?.AllowedSignUpEmailDomains as string) || '';
@@ -1056,6 +1061,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     );
   };
 
+  // The role and the status as their columns show them, so each sorts by its label in the UI's
+  // language rather than by the stored Cognito group name or status code.
+  const roleLabel = (item: User): string => {
+    const roleName = ROLE_NAMES[item.persona];
+    return roleName ? intl.formatMessage(roleName) : item.persona;
+  };
+  const statusLabel = (item: User): string =>
+    !item.status || item.status === 'active' ? intl.formatMessage(messages.statusActive) : item.status;
+
   const columnDefinitions = [
     {
       id: 'email',
@@ -1074,14 +1088,10 @@ const UserManagementLayout = (): React.JSX.Element => {
           Annotator: 'text-status-warning',
           Viewer: 'text-body-secondary',
         };
-        const roleName = ROLE_NAMES[item.persona];
-        return (
-          <Box {...({ color: colorMap[item.persona] || 'text-body-default' } as Record<string, unknown>)}>
-            {roleName ? intl.formatMessage(roleName) : item.persona}
-          </Box>
-        );
+        return <Box {...({ color: colorMap[item.persona] || 'text-body-default' } as Record<string, unknown>)}>{roleLabel(item)}</Box>;
       },
       sortingField: 'persona',
+      sortingComparator: compareByShownText(roleLabel, intl.locale, (item) => item.persona),
     },
     {
       id: 'allowedConfigVersions',
@@ -1122,12 +1132,9 @@ const UserManagementLayout = (): React.JSX.Element => {
       id: 'status',
       header: intl.formatMessage(messages.statusColumn),
       // Only 'active' is a known status; any other value is shown as stored.
-      cell: (item: User) => (
-        <StatusIndicator type={item.status === 'active' ? 'success' : 'stopped'}>
-          {!item.status || item.status === 'active' ? intl.formatMessage(messages.statusActive) : item.status}
-        </StatusIndicator>
-      ),
+      cell: (item: User) => <StatusIndicator type={item.status === 'active' ? 'success' : 'stopped'}>{statusLabel(item)}</StatusIndicator>,
       sortingField: 'status',
+      sortingComparator: compareByShownText(statusLabel, intl.locale, (item) => item.status ?? ''),
     },
     {
       id: 'createdAt',
@@ -1195,8 +1202,9 @@ const UserManagementLayout = (): React.JSX.Element => {
         )}
 
         <Table
+          {...collectionProps}
           columnDefinitions={columnDefinitions}
-          items={users}
+          items={sortedUsers}
           loading={loading}
           loadingText={intl.formatMessage(messages.tableLoading)}
           sortingDisabled={loading || refreshing}

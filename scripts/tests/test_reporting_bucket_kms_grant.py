@@ -34,6 +34,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "template.yaml"
 API_RESOLVERS = REPO_ROOT / "nested" / "api-resolvers" / "template.yaml"
@@ -59,8 +63,12 @@ READ_WRITE = (
     (API_RESOLVERS, "TestResultsResolverFunction"),
 )
 
-# Principals that only read the bucket: kms:Decrypt and nothing else.
-READ_ONLY = ((TEMPLATE, "DocumentSectionsCrawlerRole"),)
+# Principals that only read the bucket: kms:Decrypt and nothing else. Delete
+# Tests reads an object's rows before deleting it, and a delete needs no key.
+READ_ONLY = (
+    (TEMPLATE, "DocumentSectionsCrawlerRole"),
+    (API_RESOLVERS, "DeleteTestsResolverFunction"),
+)
 
 # The grants added for #3091 and #3093 carry exactly these actions and this
 # condition. The data-mart rollup and the MeteringHour migration name the key in
@@ -73,6 +81,7 @@ LEAST_PRIVILEGE = (
     (TEMPLATE, "AgentCoreMCPHandlerFunction"),
     (API_RESOLVERS, "TestResultsResolverFunction"),
     (TEMPLATE, "DocumentSectionsCrawlerRole"),
+    (API_RESOLVERS, "DeleteTestsResolverFunction"),
 )
 
 VIA_S3 = {
@@ -91,8 +100,8 @@ PRINCIPAL_TYPES = {
 }
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag(loader, suffix, node):

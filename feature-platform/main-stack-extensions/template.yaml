@@ -7,9 +7,9 @@ Description: >
   lets feature stacks write their UI bundles under features/<id>/* in the main
   WebUIBucket.
 
-  The 6 UI-facing fields are served by the main stack's HTTP API dispatcher
+  The UI-facing fields are served by the main stack's HTTP API dispatcher
   (their function ARNs flow up to the dispatcher's FIELD_FUNCTION_MAP via stack
-  Outputs). The 6 install-hook fields are invoked directly (Lambda Invoke) by
+  Outputs). The install-hook fields are invoked directly (Lambda Invoke) by
   feature stacks at install time, using the function ARN Exports below.
 
   Nothing here is destructive: the template is purely additive. It references
@@ -2514,7 +2514,8 @@ Resources:
   # publishes (nested/api-resolvers/template.yaml); revision 4 adds the host
   # value LoggingBucketName (below), revision 5 the simulator control
   # endpoint below, and revision 6 the host values ReportingBucketKmsKeyArn and
-  # TrackingIndexBackfillStateMachineArn (below). Revisions add names within
+  # TrackingIndexBackfillStateMachineArn (below), and revision 7 the client
+  # value DataRetentionInDays the API resolver stack publishes. Revisions add names within
   # contract version 1 and never remove one, so ContractVersion stays '1': an idp-feature-cli of 0.7.0 refuses
   # any other version.
   HostContractRevisionParameter:
@@ -2523,7 +2524,7 @@ Resources:
       Name: !Sub '/idp/${MainStackName}/ContractRevision'
       Type: String
       Description: Revision of host-value contract version 1 this host publishes under /idp/<host>/.
-      Value: '6'
+      Value: '7'
 
   # The marketplace simulator's IAM-authorized control endpoint
   # (idp_feature_sdk.host_values.SIMULATOR_CONTROL_ENDPOINT_NAME), which
@@ -2927,7 +2928,7 @@ Outputs:
   # ----------------------------------------------------------------------- #
   # UI-facing resolver function ARNs - consumed by the MAIN template (read via
   # !GetAtt FeaturePlatformStack.Outputs.X) and forwarded to the HTTP API
-  # dispatcher's FIELD_FUNCTION_MAP so the 6 UI fields route through the host
+  # dispatcher's FIELD_FUNCTION_MAP so the UI-facing feature fields route through the host
   # HTTP API. Plain stack Outputs (no Export) - the parent reads them directly.
   # ----------------------------------------------------------------------- #
   ListCatalogFeaturesFunctionArn:

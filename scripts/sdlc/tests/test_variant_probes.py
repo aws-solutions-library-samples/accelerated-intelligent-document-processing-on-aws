@@ -21,6 +21,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 
@@ -1557,7 +1561,7 @@ def _shipped_api_gateway_csp():
     root = Path(__file__).resolve().parents[3]
     template = (root / "nested/api-resolvers/template.yaml").read_text()
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)

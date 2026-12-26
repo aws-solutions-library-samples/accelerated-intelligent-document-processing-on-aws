@@ -1,5 +1,6 @@
 ---
 title: "IDP SDK Documentation"
+description: "Python SDK for programmatic access"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -218,6 +219,7 @@ client.testing.load_test(...)
 client.testing.get_test_result(...)
 client.testing.compare_test_runs(...)
 client.testing.abort_test_run(...)
+client.testing.delete_deleted_runs_reporting_rows(...)
 ```
 
 ## Client Initialization
@@ -1746,7 +1748,7 @@ Delete an IDP CloudFormation stack.
 - `force_delete_all` (bool, optional): Force delete all retained resources after deletion (default: False)
 - `wait` (bool, optional): Wait for deletion to complete (default: True)
 
-**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`
+**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`. `warnings` holds what every cleanup run of the delete has to tell the user, each once: with `force_delete_all` the cleanup runs a second time, and what only that run reports is there too
 
 Before the delete, any running Glue crawler in the stack or its nested stacks is
 stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
@@ -1805,7 +1807,7 @@ Deploy or destroy the accelerator with Terraform or OpenTofu, from a module publ
 - `terraform_state` (`deploy_terraform`) is `"s3"`, `"local"` or `None`. `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`; on a directory holding a local `terraform.tfstate` it first moves that state into the bucket (`terraform init -migrate-state -force-copy`, checked against `terraform state list`), moving the local files to `~/.idp-cli/terraform-backups/`. `"local"`: the state is `terraform.tfstate` in `terraform_dir`. `None` (the default) is `"s3"` for a new directory and for one whose `backend.tf` the SDK wrote, and keeps the backend of any other directory (`idp_sdk._core.terraform_deploy.default_terraform_state`). Neither the bucket nor the table is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory with a local state when the bucket already holds a state for the name, when it has no `main.tf`, or when `terraform init` recorded a backend configured outside `backend.tf`, for `"local"` on a directory whose `backend.tf` the SDK wrote, for `"s3"` on a directory with a `backend.tf` the SDK did not write, and for a first deploy (no state found) of a name whose label stack exists. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
 - `cfn_stack_label` (`deploy_terraform`) set to `False` creates no CloudFormation label stack (the module's `enable_cfn_stack_label = false`), so the deployment makes no CloudFormation call; `True` creates it, and `None` (the default) keeps the choice the directory's `main.tf` records, creating the label for a new directory. Without the label, the SDK addresses the deployment by stack name through its Parameter Store contract only: `stack.get_resources()` and the calls built on it work, and so, on a host of contract revision 3, do the configuration, Test Studio, chat, attributes and tenancy calls (see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)). When the label is already off (the directory's `main.tf` records it off and `cfn_stack_label` is not `True`) or a new directory is deployed with `False`, `deploy_terraform` itself makes no CloudFormation call: it does not check for a CloudFormation stack of the same name, keeps parameters from the directory's `idp-cli-parameters.json` rather than from a label, and returns no outputs. Turning off an existing label reads it once more before the apply, for the parameters it records.
 - `assume_role_arn` (both) is an IAM role the providers in `main.tf` assume (`aws`, and `awscc` for a module that still uses it): `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
-- `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
+- `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. A retained role keeps its policies. The deployment's API Gateway logging role is kept while the Region's account setting names it (its entry's `display_name` says so, and `warnings` explains), and deleted, so it leaves the list, once the setting names another role or none. The API Gateway account setting's entry then names the role the setting names after the delete, not the one the state recorded; see [The API Gateway logging role](./idp-cli.md#the-api-gateway-logging-role). Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
 
 Both raise `IDPConfigurationError` when the binary is missing or the inputs are invalid, and `IDPStackError` when a Terraform command fails.
 
@@ -1910,9 +1912,9 @@ Monitor a CloudFormation stack operation until it reaches a terminal state. Bloc
 - `poll_interval_seconds` (int, optional): Seconds between CloudFormation API polls (default: 10)
 - `clean_up_after_delete` (bool, optional): After a `"DELETE"` completes, clean up after the stack as a waited `stack.delete()` does (default: `True`); `False` only observes
 
-**Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, and `error`
+**Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, `error` and `warnings`
 
-A `"DELETE"` that completes is followed, unless `clean_up_after_delete=False`, by the cleanup a waited `stack.delete()` runs for the stack the call saw being deleted: the stack's own log groups and resource policies that CloudFormation does not track, its permissions-boundary policy, its CloudFront response headers policy, and the two retained Knowledge Base roles (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)). It reads the deleted stack's resource list to find what it owned. `idp-cli delete --wait` on a delete already in progress uses this.
+A `"DELETE"` that completes is followed, unless `clean_up_after_delete=False`, by the cleanup a waited `stack.delete()` runs for the stack the call saw being deleted: the stack's own log groups and resource policies that CloudFormation does not track, its permissions-boundary policy, its CloudFront response headers policy, the two retained Knowledge Base roles (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)), and the retained API Gateway logging role (see [The API Gateway logging role](./idp-cli.md#the-api-gateway-logging-role)). It reads the deleted stack's resource list to find what it owned. What that cleanup has to tell the user, such as why it kept the logging role, is in `warnings`, as in a waited `stack.delete()`'s result. `idp-cli delete` on a delete already in progress uses this, and prints those warnings.
 
 ```python
 result = client.stack.monitor(operation="UPDATE")
@@ -1972,12 +1974,12 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources).
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources). When a Region's stack listing fails part-way, nothing whose ownership depends on that Region is removed: each such resource is reported in its type's `errors`, and the Region itself in the `errors` of a `stack_discovery` key, so `has_errors` is set even when no deleted stack was found. Global resources (CloudFront, IAM policies, S3 buckets) are removed only when every enabled Region was listed in full, or when `regions` limits the scan; then the enabled Regions it left out are named in `stack_discovery`'s `warnings` as not checked. The `AWSLogDeliveryWrite20150319` logs resource policy loses only the entries attributed to deleted IDP stacks.
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)
 - `auto_approve` (bool, optional): Auto-approve all deletions (default: False)
-- `regions` (list[str], optional): AWS regions to check (default: the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`)
+- `regions` (list[str], optional): AWS regions to check for stacks (default: every Region enabled for the account, from `ec2:DescribeRegions`; if that call fails, the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`, and no global resource is removed)
 - `profile` (str, optional): AWS profile name (default: None)
 
 **Returns:** `OrphanedResourceCleanupResult` with `results` (dict), `has_errors`, and `has_disabled`
@@ -2009,6 +2011,8 @@ for bucket in buckets:
 
 Operations for building and publishing IDP CloudFormation artifacts to S3. This namespace consolidates what was historically done by the standalone `publish.py` and `scripts/generate_govcloud_template.py` scripts.
 
+A publish uses its Region for every AWS client it builds and passes it to the tools it runs (`sam`, `aws`) as `AWS_DEFAULT_REGION` in a copy of the environment, so it does not set `AWS_DEFAULT_REGION` in your process. The package mirror settings, `BUILDKIT_IMAGE` and the `PYTHON` interpreter the makefile builds use reach the tools the same way, in that copy, so a publish leaves your process environment as it found it and one process can run several publishes, or publish and do other work, without one publish's settings reaching anything else.
+
 Accessed via `client.publish.*`.
 
 ### publish.build()
@@ -2031,7 +2035,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
 - `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. Every image the publish builds is pushed there (the copy [`publish.push_images()`](#publishpush_images) makes) right after the build and before any template is uploaded, and only `images.json` and the image manifests are uploaded to the artifacts bucket instead of the whole image layout, so a stack from this publish must be deployed with `ecr_repository` set to the same repository (see `stack.deploy`). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
-- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is exported to every tool the publish runs, the container image build included. Default: `None` (the variable, else the tool's own default).
+- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is passed to every tool the publish runs, the container image build included, in that tool's environment. Default: `None` (the variable, else the tool's own default).
 - `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
 - `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
 - `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
@@ -2681,7 +2685,12 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to sync (default: active profile)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, and `error`
+**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, `refused`, and `error`
+
+`refused` is `True` when the call was refused before it read or wrote anything: the
+named configuration profile does not exist, or none was named and none is active. Nothing
+changed then. A failure after the sync started has `refused` `False`, because by then it
+may already have deleted blueprints.
 
 `processed_classes` names every document class the sync processed — the ones that
 succeeded and the ones that failed alike, so its length is `classes_synced +
@@ -2739,8 +2748,12 @@ profile **exists** — a name that is not a profile is refused, and so is having
 all (you passed none and none is active) — because either yields an empty set of classes
 to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
 the stack owns. A profile that exists with no classes *is* honoured, and does delete them
-all. The `syncBdaIdp` API operation with
-`direction: "cleanup_orphaned"` is the same operation through the resolver, and
+all. The three sync directions refuse the same inputs, with `success=False` and nothing
+created or written: before 0.7.1 they created a blueprint project for the name, and
+`bda_to_idp` in `replace` mode wrote a profile record under it. The `syncBdaIdp` API
+operation refuses them too, in every direction and for an Admin as well, with the same
+message for a named profile, and with `direction: "cleanup_orphaned"` it is the same cleanup through the
+resolver, and
 `idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 
@@ -3200,6 +3213,8 @@ A session always includes the Analytics and Error Analyzer agents and never the 
 
 The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
 
+The agents' tools reach the stack you chat with, in its Region, without the chat setting anything in your process environment. Each chat client looks up its stack's tables, lookup function, settings parameter, reporting database and Region once, and binds them with `idp_common.deployment_env` around each piece of agent work (building a session and each step of a turn's stream), so one process can chat with several stacks or Regions, in turn or from several threads at once, and each turn reads its own stack's values. A stack that has no reporting database or other value is given none, rather than whatever your environment or another stack names. The conversation memory a chat writes expires on the stack's own retention period, the `DataRetentionInDays` parameter the web UI's chat uses. It is read from the deployment's Parameter Store contract when the deployment publishes `ContractRevision` `7` or later, otherwise from the stack's parameters (`cloudformation:DescribeStacks`). When neither answers, the chat logs a warning saying why and uses the template's default of 365 days, so the memory still expires. The External MCP agents are read the same way, per stack: a session includes the agents named in the External MCP Agents secret of the stack it chats with, and only those, each with that stack's server configuration. A stack's secret is read once per process, the first time a chat with that stack lists its agents, so a secret created or changed later is seen by a new process.
+
 ### Sessions with the Code Intelligence Agent or External MCP agents
 
 An opt-in agent must never see the results of Analytics or Error Analyzer turns that ran before it was added to a conversation (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The web UI keeps a record of that per session for each signed-in user. The SDK runs with no signed-in user and keeps no such record, so it enforces the rule by refusing any request it cannot prove safe.
@@ -3449,6 +3464,24 @@ Abort one or more Test Studio runs: stops their running document workflows and s
 ```python
 result = client.testing.abort_test_run(["Fake-W2-Tax-Forms-20260410-173735"])
 print(result["message"])
+```
+
+### testing.delete_deleted_runs_reporting_rows()
+
+Delete the reporting rows that Test Studio runs deleted by an earlier release left in the reporting database. Deleting a run now deletes its rows; this removes those of runs that no longer exist, and no other run's or document's. The operation behind `idp-cli clean-test-run-reporting`. Runs with your own AWS credentials.
+
+**Parameters:**
+- `stack_name` (str, optional): Stack name override
+- `since` (`datetime.date`, optional): Only list reporting partitions on or after this date
+- `until` (`datetime.date`, optional): Only list reporting partitions on or before this date
+- `dry_run` (bool, default `True`): Report what would be deleted without deleting
+
+**Returns:** `dict` with `deletedCount`, `unverifiedCount` (objects whose name matched a deleted run but whose rows could not be read, which are left), `listedCount`, the `deleted` and `unverified` object keys, `runs` (the folders treated as deleted runs: named like a run, with no run record), `readerMissing` (true when pyarrow is not installed, so no object's rows could be read), `dryRun` and `reportingBucket`. Raises `IDPProcessingError` if the cleanup fails.
+
+```python
+report = client.testing.delete_deleted_runs_reporting_rows()
+print(report["deletedCount"], "objects would be deleted")
+client.testing.delete_deleted_runs_reporting_rows(dry_run=False)
 ```
 
 ---

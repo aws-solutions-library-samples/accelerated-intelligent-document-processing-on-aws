@@ -1,5 +1,6 @@
 ---
 title: "Pipeline Mode: Bedrock Classification and Extraction"
+description: "Textract + Bedrock classification and extraction"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

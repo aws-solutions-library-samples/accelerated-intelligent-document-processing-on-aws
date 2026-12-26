@@ -1,5 +1,6 @@
 ---
 title: "Agent Companion Chat"
+description: "Conversational agent for document analysis"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -291,11 +292,16 @@ The Agent Companion Chat implements a security-first design:
 - Provides clear stopping criteria to avoid unnecessary tool usage
 - Answers in the language the web UI is in. In French (Canada) or Korean it writes its
   replies in that language and names screens and settings as that language shows them
-  (for example **Configuration › Afficher/modifier la configuration** in French); tables
-  and charts are returned as the specialized agent built them. The chat sends the UI's
-  language with each message, and only an exact match for one of the UI's translated
-  languages changes the reply language; any other value is treated as English, and
-  English replies are unchanged
+  (for example **Configuration › Afficher/modifier la configuration** in French). The
+  Analytics and Error Analyzer agents are given the language too, so the titles and
+  headings of their tables and charts, and the working text they stream into the
+  tool-activity block, are in it; the queries and searches they run are as they are in
+  English. The Code Intelligence agent and external MCP agents are not given it, because
+  their queries go to services outside the deployment, so their working text in the
+  tool-activity block stays English while the reply that uses it is in the chosen
+  language. The chat sends the UI's language with each message, and only an exact match
+  for one of the UI's translated languages changes the reply language; any other value
+  is treated as English, and English replies are unchanged
 
 ### Analytics Agent
 
@@ -554,7 +560,11 @@ The chat interface provides sample prompts to help you get started:
 **Message Types**:
 
 1. **Text Responses**: Standard conversational answers with Markdown formatting
-2. **Structured Data**: Automatically rendered charts, tables, or formatted code
+2. **Structured Data**: Automatically rendered charts, tables, or formatted code.
+   A reply is shown as a table or chart only when the Analytics agent returned one
+   in that turn. A JSON table that another agent quotes in its answer, such as the
+   Code Intelligence agent explaining how the chat formats a table, stays part of
+   that answer's text
 3. **Tool Usage**: Expandable sections showing agent tool executions
 4. **Error Messages**: Clear error notifications if something goes wrong
 

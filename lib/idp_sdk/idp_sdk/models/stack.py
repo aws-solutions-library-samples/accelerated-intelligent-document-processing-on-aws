@@ -129,6 +129,14 @@ class StackMonitorResult(BaseModel):
         default=None,
         description="Failure reason string (only populated on failure)",
     )
+    warnings: List[str] = Field(
+        default_factory=list,
+        description=(
+            "After a DELETE: what the cleanup that follows it has to tell the user, "
+            "such as a retained role it kept (the same notes a waited delete puts "
+            "in StackDeletionResult.warnings)"
+        ),
+    )
 
 
 class StackStableStateResult(BaseModel):
@@ -218,7 +226,11 @@ class OrphanedResourceCleanupResult(BaseModel):
 
     results: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Per-resource-type cleanup results (deleted, disabled, updated, skipped, errors lists)",
+        description=(
+            "Per-resource-type cleanup results (deleted, disabled, updated, "
+            "skipped, errors and warnings lists), plus a stack_discovery entry "
+            "naming each Region whose stack listing failed part-way"
+        ),
     )
     has_errors: bool = Field(
         default=False,

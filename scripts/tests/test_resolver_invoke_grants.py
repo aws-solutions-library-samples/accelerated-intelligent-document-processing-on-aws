@@ -87,9 +87,13 @@ RESOLVER_INVOKERS: Dict[Resolver, Dict[str, Any]] = {
         "review queue service has authorised the reviewer",
     },
     (NESTED, "DeleteTestsResolverFunction"): {
-        "reaches": {(NESTED, "DeleteDocumentResolverFunction")},
+        "reaches": {
+            (NESTED, "DeleteDocumentResolverFunction"),
+            (NESTED, "DeleteTestsResolverFunction"),
+        },
         "reason": "Deleting a test run deletes its documents, forwarding the identity "
-        "the dispatcher invoked it with",
+        "the dispatcher invoked it with, and invokes itself asynchronously to delete "
+        "the run's reporting rows in the background",
     },
     (NESTED, "AbortTestRunsResolverFunction"): {
         "reaches": {(NESTED, "AbortWorkflowResolverFunction")},

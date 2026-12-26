@@ -115,8 +115,13 @@ def hermetic_aws_environment(monkeypatch):
     assert what `--profile` does to the session boto3 builds; leaving an ambient one
     in place would let such a test pass for the wrong reason.
     """
+    # Set, then deleted: `delenv` on a variable that is absent records nothing to
+    # restore, so a profile `main()` sets during the test would outlive it. Setting
+    # it first registers the variable, and teardown then removes whatever the test
+    # left in it.
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
@@ -125,6 +130,12 @@ def hermetic_aws_environment(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # `main()` records the --profile it was given for the commands the CLI prints
+    # (`idp_cli.hints`); a test that runs `main()` with one would otherwise put
+    # `--profile` into the printed commands of every later test on the worker.
+    from idp_cli import hints
+
+    monkeypatch.setattr(hints, "_invocation_profile", None)
 
 
 @pytest.fixture(autouse=True)

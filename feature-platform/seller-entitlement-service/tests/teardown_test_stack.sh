@@ -49,6 +49,9 @@ die()  { echo -e "${RED}✗ $*${NC}" >&2; exit 1; }
 
 [[ -n "$STACK_NAME" ]] || die "--stack-name is required"
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON="${PYTHON:-python3}"
+
 # Refuse to run against anything that doesn't look like a test stack. The whole
 # point of Retain is that production keys are not casually destroyed, so this
 # script must not be the thing that destroys one.
@@ -76,6 +79,11 @@ TABLE_NAME="$(aws cloudformation describe-stack-resource \
   --stack-name "$STACK_NAME" --logical-resource-id ActivationsTable \
   --region "$REGION" --query 'StackResourceDetail.PhysicalResourceId' \
   --output text 2>/dev/null)" || TABLE_NAME=""
+# The stack's id: once deleted, the stack answers only by id, and its resource
+# list is what says which API Gateway CloudWatch role it retained.
+STACK_ID="$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+  --region "$REGION" --query 'Stacks[0].StackId' --output text 2>/dev/null)" \
+  || STACK_ID=""
 # The REST API id names the execution-log group; capture it while the stack
 # still knows it.
 API_ID="$(aws cloudformation describe-stack-resource \
@@ -98,6 +106,19 @@ echo "Waiting for stack deletion..."
 aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME" \
   --region "$REGION" || warn "wait returned non-zero; check the stack state"
 ok "stack deleted"
+
+# The retained ApiGatewayCloudWatchRole, settled the way `idp-cli delete`
+# settles a deployment's: kept, with a note, while the Region's API Gateway
+# account setting names it; deleted once nothing does. The setting is never
+# cleared or moved off a role that exists.
+if [[ -n "$STACK_ID" && "$STACK_ID" != "None" ]]; then
+  if "$PYTHON" "$HERE/apigw_account_role.py" settle --region "$REGION" \
+      --stack-id "$STACK_ID"; then
+    ok "settled the retained API Gateway CloudWatch role, if any"
+  else
+    warn "the retained API Gateway CloudWatch role was not settled (see above)"
+  fi
+fi
 
 if [[ -n "$TABLE_NAME" && "$TABLE_NAME" != "None" ]]; then
   if aws dynamodb delete-table --table-name "$TABLE_NAME" --region "$REGION" \

@@ -50,7 +50,11 @@ def _template_resources():
     """
     import yaml
 
-    class _Loader(yaml.SafeLoader):
+    # libyaml's parser when PyYAML was built with it, else the pure-Python
+    # one. Both build values with the same SafeConstructor code.
+    base = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class _Loader(base):
         pass
 
     def _passthrough(loader, tag_suffix, node):
@@ -61,7 +65,7 @@ def _template_resources():
         return {f"!{tag_suffix}": loader.construct_mapping(node, deep=True)}
 
     _Loader.add_multi_constructor("", _passthrough)
-    doc = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # nosec B506 - SafeLoader subclass
+    doc = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # nosec B506 - safe-loader subclass
     return doc["Resources"]
 
 

@@ -317,6 +317,21 @@ class TestGetSubsegmentDetails:
         # bedrock-call starts at 1001.0, bedrock-invoke at 1001.5
         assert result[0]["start_time"] <= result[1]["start_time"]
 
+    def test_duration_is_the_end_less_the_start_in_milliseconds(self):
+        seg = self._make_seg_with_subsegments()
+        mock_xray = MagicMock()
+        mock_xray.batch_get_traces.return_value = {
+            "Traces": [{"Segments": [{"Document": json.dumps(seg)}]}]
+        }
+
+        with patch("idp_common.monitoring.xray_service.boto3") as mock_boto3:
+            mock_boto3.client.return_value = mock_xray
+            result = get_subsegment_details(_TRACE_ID)
+
+        durations = {s["name"]: s["duration_ms"] for s in result}
+        # 1001.0 -> 1003.0 and 1001.5 -> 1002.5, in seconds.
+        assert durations == {"bedrock-call": 2000.0, "bedrock-invoke": 1000.0}
+
     def test_returns_empty_list_when_no_trace(self):
         mock_xray = MagicMock()
         mock_xray.batch_get_traces.return_value = {"Traces": []}
