@@ -3280,11 +3280,17 @@ nightly_notification:
           while len(lines) > 2 and len("\n".join([header] + lines)) > budget:
               del lines[len(lines) // 2]
           # Still too long: cut the first line, at a word, to the room the header
-          # and the totals leave it. The final slice only guards a header that
-          # does not fit on its own.
+          # and the totals leave it; when that room is too small, cut every line
+          # to an equal share, so the totals stay listed. The final slice only
+          # guards a header too long to leave any line room.
           room = budget - len("\n".join([header] + lines[1:])) - 1
-          if lines and len("\n".join([header] + lines)) > budget and room > 12:
-              lines[0] = "  " + cut_line(lines[0][2:], room - 2)
+          if lines and len("\n".join([header] + lines)) > budget:
+              if room > 12:
+                  lines[0] = "  " + cut_line(lines[0][2:], room - 2)
+              else:
+                  share = (budget - len(header)) // len(lines) - 1
+                  if share > 12:
+                      lines = ["  " + cut_line(x[2:], share - 2) for x in lines]
           return "\n".join([header] + lines)[:budget]
 
 

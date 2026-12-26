@@ -1150,8 +1150,7 @@ def compose_digest_md(
             confirmation.verdict == "refused_as_expected"
             and confirmation.state != "mixed"
         ):
-            story = key.partition("@")[0]
-            held.append(f"- `{_key(key)}` — {_held(shown, rows.get(story))}")
+            held.append(f"- `{_key(key)}` — {_held(shown, rows.get(shown.story))}")
             continue
         line = (
             f"- `{_key(key)}` — {_label(confirmation, shown)} ({_ids(shown.findings)})"
@@ -1361,8 +1360,10 @@ def _held(result: story_verdict.FlowResult, permission: object) -> str:
     A ``not_offered`` story passes only when the app never showed the control, so it
     reads "not offered to". A ``refused`` story also passes when the persona reported
     no way to do the task at all, so it claims only that the task was kept from the
-    role. Without the role the flow's group is not known, and without the row the
-    docs are cited in general.
+    role. The row is reworded for prose ("/" reads "or"), so it is not a verbatim
+    quote of docs/rbac.md. The group is a validated closed value, so the fallback
+    for an empty one only guards a caller that skipped that validation; without the
+    row the docs are cited in general.
     """
     group = _slack_text(result.group, _NAME_CHARS)
     if group:

@@ -2391,8 +2391,9 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   saying why, then the offered (unproven) ones, marked ❔. The passes are one count,
   `✅ 11 passed`, given only beside a failure, since on a night with none the status
   already counts them. `digest.md` lists the flows that did not pass and every flow's
-  steps, and, under **Permission checks that held**, each permission check that passed,
-  with whom the task was kept from and the `docs/rbac.md` row it was held to. A night that could
+  steps, and, under **Permission checks that held**, each permission check that passed
+  (one whose re-run disagreed is listed under Unstable instead), with whom the task was
+  kept from and the `docs/rbac.md` row it was held to; Slack carries only their count. A night that could
   not be compared says why in words on a line of its own, and keeps its ✅ when every
   story passed and the run of uncompared nights is shorter than four. It closes with
   what tonight was compared with, how many offered (unproven) results it left out of the

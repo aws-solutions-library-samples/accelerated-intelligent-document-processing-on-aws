@@ -799,6 +799,35 @@ def test_a_job_over_its_share_is_cut_at_a_word(notifier, monkeypatch, tmp_path):
     assert LONG_FAILED[len(kept)] == " ", f"cut mid-word: {first!r}"
 
 
+def test_a_long_tally_beside_a_long_header_stays_listed(
+    notifier, monkeypatch, tmp_path
+):
+    """When the header and the totals alone fill a job's share, every line is cut
+    at a word to an equal share rather than the totals being sliced off."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
+    monkeypatch.chdir(tmp_path)
+    job = {
+        "name": "package_tests",
+        "stage": "fast_checks",
+        "web_url": "https://gitlab.example/group/project/-/jobs/" + "9" * 60,
+    }
+    tally = "make: *** [Makefile:1234: " + "test-target " * 15 + "] Error 1"
+    cause = notifier["failure_cause"](_trace(LONG_FAILED, tally))
+    budget = 275
+    text = notifier["describe"](job, cause, budget)
+    assert len(text) <= budget
+    header, first, last = text.split("\n")
+    assert header.startswith("• package_tests (fast_checks) failed")
+    assert last.startswith("  make: *** [Makefile:1234:")
+    for line, whole in ((first, LONG_FAILED), (last, cause[-1])):
+        kept = line[2:].removesuffix("…")
+        assert whole.startswith(kept)
+        assert len(kept) == len(whole) or whole[len(kept)] == " ", line
+
+
 def test_without_the_module_a_long_cause_line_still_fits(
     notifier, monkeypatch, tmp_path
 ):

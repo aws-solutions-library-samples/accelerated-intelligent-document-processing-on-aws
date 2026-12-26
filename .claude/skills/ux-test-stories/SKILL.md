@@ -550,8 +550,9 @@ that did not pass, each saying why in a few words, then the offered (unproven) o
 passes, permission checks included, are one count, `✅ 11 passed`, given only beside a
 failure, because on a night with none the status already counts them. `digest.md`
 lists the flows that did not pass, every flow's steps, and, under "Permission checks
-that held", each permission check that passed, with whom the task was kept from and
-the `docs/rbac.md` row it was held to. A night that could not be compared, in a shorter run, keeps its ✅ when every
+that held", each permission check that passed (one whose re-run disagreed is listed
+under Unstable instead), with whom the task was kept from and the `docs/rbac.md` row
+it was held to; Slack carries only their count. A night that could not be compared, in a shorter run, keeps its ✅ when every
 story passed and says why on its own line, such as "Not compared with earlier nights:
 the review stack's update could not be confirmed." It closes with what the night was
 compared with, how many offered (unproven) results it left out of the regressions, its
