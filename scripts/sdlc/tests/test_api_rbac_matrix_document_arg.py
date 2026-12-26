@@ -137,9 +137,11 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
     # The object-read path's own copy, which imports its sibling modules by bare
     # name. A module of the same name another suite already imported (there is a
     # `cognito_groups` under scripts/security/live_checks) must not stand in for a
-    # sibling, so those are set aside first; afterwards every module this import
-    # added is removed and the set-aside ones are put back, so no other test sees
-    # a difference.
+    # sibling, so those are set aside first; afterwards the sibling modules this
+    # import added are removed and the set-aside ones are put back, so no other
+    # test sees a difference. Only siblings: a library module first imported here
+    # (boto3, botocore) stays, because the loaded copy keeps references to it, and
+    # evicting it would leave a later import with a second copy of its classes.
     lambda_dir = ROOT / "nested" / "api-resolvers" / "src" / "lambda"
     lambda_dir = lambda_dir / "get_file_contents_resolver"
     siblings = {path.stem for path in lambda_dir.glob("*.py")}
@@ -150,9 +152,8 @@ def test_the_seeded_row_is_one_every_matrix_role_may_read(harness):
         reader = _load("_gfc_document_scope", lambda_dir / "document_scope.py")
     finally:
         sys.path.remove(str(lambda_dir))
-        for name in set(sys.modules) - before:
-            if name != "_gfc_document_scope":
-                del sys.modules[name]
+        for name in (set(sys.modules) - before) & siblings:
+            del sys.modules[name]
         sys.modules.update(set_aside)
 
     class _Resolver:
@@ -190,6 +191,33 @@ def test_a_fixed_key_in_the_expectations_file_is_refused(harness):
     ops["getDocument"]["args"] = {"ObjectKey": "__nonexistent__.pdf"}
     with pytest.raises(ValueError, match="__resolved-at-runtime__"):
         h.apply_dynamic_args(ops, {"region": "us-west-2", "stack": "s"}, {})
+
+
+@pytest.mark.parametrize(
+    "field,args",
+    [
+        ("getFileContents", {"s3Uri": "s3://some-bucket/a.pdf"}),
+        ("getFilePresignedUrl", {"s3Uri": "s3://some-bucket/a.pdf"}),
+        ("getFilePresignedUrls", {"files": [{"s3Uri": "s3://some-bucket/a.pdf"}]}),
+    ],
+)
+def test_a_fixed_uri_in_the_expectations_file_is_refused(harness, field, args):
+    """The URI arguments are rebuilt from the stack, so a real one written into the
+    expectations file would be discarded without a word."""
+    ops = _ops()
+    ops[field]["args"] = args
+    with pytest.raises(ValueError, match=f"^{field}: its s3Uri must be"):
+        h.apply_dynamic_args(ops, {"region": "us-west-2", "stack": "s"}, {})
+
+
+def test_the_expectations_file_leaves_every_document_uri_to_the_harness():
+    ops = _ops()
+    for field in h.MATRIX_DOCUMENT_URI_FIELDS:
+        assert ops[field]["args"] == {"s3Uri": h.MATRIX_DOCUMENT_URI_PLACEHOLDER}
+    for field in h.MATRIX_DOCUMENT_URI_LIST_FIELDS:
+        assert ops[field]["args"] == {
+            "files": [{"s3Uri": h.MATRIX_DOCUMENT_URI_PLACEHOLDER}]
+        }
 
 
 def test_it_waits_until_the_restricted_role_is_served_the_document(

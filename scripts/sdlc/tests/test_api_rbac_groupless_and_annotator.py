@@ -834,8 +834,8 @@ REVIEW_OPERATIONS = ("completeSectionReview", "claimReview", "releaseReview")
 
 def test_the_three_review_mutations_declare_the_annotator_object_scoped(expectations):
     for field in REVIEW_OPERATIONS:
-        declared = expectations[field].get("object_scoped_roles")
-        assert declared == [h.ANNOTATOR_ROLE], (
+        declared = expectations[field].get("object_scoped_roles") or []
+        assert h.ANNOTATOR_ROLE in declared, (
             f"{field} no longer declares the Annotator as object-scoped, so its "
             "cell now asserts that the group floor refuses a role the policy "
             f"admits: {declared!r}"

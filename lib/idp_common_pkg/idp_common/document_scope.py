@@ -35,9 +35,11 @@ caller or the deployment instead (no verified identity, a scope that cannot be
 resolved, an operation a scoped caller cannot use at all) stays a bare
 ``PermissionError``, labelled ``resolver``.
 
-:func:`assert_not_hidden_test_run_document` is the second, independent rule: a
-caller holding no group that has Test Studio (``testrun_documents``) is refused a
-document a Test Studio run submitted, with the same refusal. Its decision is
+:func:`refuse_withheld_document` (:func:`assert_not_hidden_test_run_document`
+for a caller's claims) is the second, independent rule: a caller holding no group
+that has Test Studio (``testrun_documents``) is refused a document a Test Studio run
+submitted, and a key no document is tracked under, with the same refusal. Its
+decision about a tracked document is
 :func:`hides_test_run_document`, for a caller that answers in its own way (a
 listing that leaves the document out, a chat that answers as for a missing one),
 and :func:`is_test_run_document_key` is the document half alone, for the writers
@@ -406,10 +408,34 @@ def assert_not_hidden_test_run_document(
 ) -> None:
     """Refuse a document a Test Studio run submitted to a caller without Test Studio.
 
+    :func:`refuse_withheld_document` for the caller whose verified ``claims`` these
+    are; the rest of the arguments are its.
+    """
+    refuse_withheld_document(
+        caller_groups(claims),
+        object_key,
+        tracking_table=tracking_table,
+        item=item,
+        refuse_untracked=refuse_untracked,
+    )
+
+
+def refuse_withheld_document(
+    groups: Iterable[str],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+    refuse_untracked: bool = True,
+    run_exists: Optional[Callable[[str], bool]] = None,
+) -> None:
+    """Refuse a caller in ``groups`` a document they are not shown.
+
     A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
-    a Reviewer) is not shown test-run documents, so every read of one is refused
-    with :data:`REFUSAL`, the message an out-of-scope document gets. The decision is
-    :func:`hides_test_run_document`, whose arguments the rest are.
+    a Reviewer) is not shown test-run documents, so every operation on one is
+    refused with :data:`REFUSAL`, the message an out-of-scope document gets. The
+    decision is :func:`hides_test_run_document`, whose arguments the rest are. A
+    caller holding one of those groups is answered at once, with no read.
 
     **Such a caller is refused a key no document is tracked under too**, with the
     same message, so the answer to a key does not depend on whether it names a
@@ -417,11 +443,14 @@ def assert_not_hidden_test_run_document(
     a run's folder (refused, because the folder is a run's) and a missing key
     anywhere else (answered as missing) would tell the caller which runs exist —
     the rule :func:`assert_document_in_scope` already applies to a scoped caller.
-    ``refuse_untracked=False`` is for a caller that passes a key which need not be
-    a tracked document (the knowledge-base answer's citation check), and keeps
-    only the test-run rule.
+    ``item`` is the key's tracking row when the caller has already read it, and
+    ``None`` means there is none. ``refuse_untracked=False`` is for a caller that
+    passes a key which need not be a tracked document (the knowledge-base answer's
+    citation check), and keeps only the test-run rule.
+
+    Each refusal is ``ResourceAccessDenied``: both decide about the key named.
     """
-    groups = caller_groups(claims)
+    groups = list(groups)
     if testrun_documents.may_read_test_run_documents(groups):
         return
     table = _table_from(tracking_table)
@@ -434,7 +463,9 @@ def assert_not_hidden_test_run_document(
             "the key exists."
         )
         raise ResourceAccessDenied(REFUSAL)
-    if hides_test_run_document(groups, object_key, tracking_table=table, item=item):
+    if hides_test_run_document(
+        groups, object_key, tracking_table=table, item=item, run_exists=run_exists
+    ):
         logger.warning(
             "Denied a document operation: the document was submitted by a Test "
             "Studio run, and the caller has no Test Studio role."

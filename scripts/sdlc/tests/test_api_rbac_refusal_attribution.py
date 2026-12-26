@@ -743,10 +743,12 @@ def test_the_three_operations_still_send_the_argument_that_reaches_the_floor(op_
 # and this entry is what keeps a revert to a bare `PermissionError` from passing.
 #
 # The shared one-document rules in `idp_common.document_scope` and
-# `ddb_direct._get_document` were inside the bound the same way (the MCP test-run
-# check is declared with them because it sits beside the same scope rule in one MCP
-# read): the matrix drove the document reads with a key no document has, which a
-# Viewer or Reviewer is refused.
+# `ddb_direct._get_document` were inside the bound the same way: the matrix drove the
+# document reads with a key no document has, which a Viewer or Reviewer is refused.
+# The review resolvers' and the MCP read's Test Studio checks apply the same rule,
+# `refuse_withheld_document`, rather than raising their own refusal
+# (`_WITHHELD_DOCUMENT_DELEGATES`); process_changes's is declared too, for the
+# refusal it raises when the tracking row cannot be read.
 # It now drives them with a document every role may read
 # (`test_api_rbac.seed_matrix_document`), so the group matrix no longer provokes
 # those refusals; the document-bytes arm and the scope suite still reach the scope
@@ -784,10 +786,10 @@ _DECLARED_RESOURCE_REFUSALS = (
     # the version and history operations among them), and getDocument's own two.
     ("idp_common/document_scope.py", "assert_profile_in_scope"),
     ("idp_common/document_scope.py", "assert_document_in_scope"),
-    ("idp_common/document_scope.py", "assert_not_hidden_test_run_document"),
+    ("idp_common/document_scope.py", "refuse_withheld_document"),
     ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
     ("http_api_dispatcher/ddb_direct.py", "_get_document"),
-    ("idp_common/mcp_access.py", "require_document_keys_not_withheld"),
+    ("process_changes_resolver/index.py", "_refuse_withheld_document"),
 )
 
 
@@ -799,11 +801,33 @@ _DECLARED_RESOURCE_REFUSALS = (
 _UNIFORMLY_PER_OBJECT_SITES = (
     ("idp_common/document_scope.py", "assert_profile_in_scope"),
     ("idp_common/document_scope.py", "assert_document_in_scope"),
-    ("idp_common/document_scope.py", "assert_not_hidden_test_run_document"),
+    ("idp_common/document_scope.py", "refuse_withheld_document"),
     ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
     ("http_api_dispatcher/ddb_direct.py", "_get_document"),
     ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
-    ("idp_common/mcp_access.py", "require_document_keys_not_withheld"),
+    ("process_changes_resolver/index.py", "_refuse_withheld_document"),
+)
+
+#: The callers that apply the Test Studio and untracked-key rule by delegating to
+#: ``document_scope.refuse_withheld_document`` rather than raising a refusal of
+#: their own, so the label and the message are the shared rule's. A bare
+#: ``PermissionError`` added to one of them would label a withheld document
+#: ``resolver`` there and ``resource`` everywhere else.
+_WITHHELD_DOCUMENT_DELEGATES = (
+    (_RESOLVERS / "review_queues_resolver/index.py", "_refuse_withheld_document"),
+    (_RESOLVERS / "process_changes_resolver/index.py", "_refuse_withheld_document"),
+    (
+        _REPO / "src/lambda/complete_section_review/index.py",
+        "_refuse_withheld_document",
+    ),
+    (
+        _REPO / "lib/idp_common_pkg/idp_common/mcp_access.py",
+        "require_document_keys_not_withheld",
+    ),
+    (
+        _REPO / "lib/idp_common_pkg/idp_common/document_scope.py",
+        "assert_not_hidden_test_run_document",
+    ),
 )
 
 #: The shared document-scope helpers whose refusal is about the caller or the
@@ -898,6 +922,28 @@ def test_a_per_object_site_has_no_unattributed_branch_left(relative, function):
         f"{relative}:{function} refuses one branch with a bare PermissionError, so "
         "the dispatcher labels that rule `resolver` and the others `resource`, and "
         f"the label says which rule refused; raised {sorted(raised)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "path,function",
+    _WITHHELD_DOCUMENT_DELEGATES,
+    ids=[f"{p.parent.name}:{f}" for p, f in _WITHHELD_DOCUMENT_DELEGATES],
+)
+def test_a_withheld_document_is_refused_by_the_shared_rule(path, function):
+    node = _top_level(path, function, _FUNCTION_KINDS)
+    called = {
+        getattr(sub.func, "attr", None) or getattr(sub.func, "id", None)
+        for sub in ast.walk(node)
+        if isinstance(sub, ast.Call)
+    }
+    assert "refuse_withheld_document" in called, (
+        f"{path.name}:{function} no longer applies "
+        "document_scope.refuse_withheld_document"
+    )
+    assert "PermissionError" not in _raise_class_names(node), (
+        f"{path.name}:{function} refuses with a bare PermissionError beside the "
+        "shared rule, so the label would say which rule refused"
     )
 
 

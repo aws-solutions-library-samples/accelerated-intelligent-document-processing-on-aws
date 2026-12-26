@@ -116,7 +116,8 @@ Admin, Author or Annotator: `claimReview`, `releaseReview`, `skipAllSectionsRevi
 `saveSectionReviewEdits`, `completeSectionReview`, `processChanges`,
 `getProcessChangesPlan` and `updateDocumentSections` refuse them a document a Test
 Studio run submitted, recognised by any of the three markers described in
-[Test Studio run documents](#test-studio-run-documents), not by `TestSetId` alone.
+[Test Studio run documents](#test-studio-run-documents), not by `TestSetId` alone,
+and a key no document is tracked under, with the same refusal.
 
 **Where membership and scope come from.** The `Annotator` group itself can be
 assigned in User Management or from an external IdP group claim, by setting
@@ -343,14 +344,18 @@ For a caller without Test Studio:
   Test Studio. The MCP `status` tool and `get_results` for a batch leave them out of
   their counts and pages, and a batch holding nothing else reads as one that does
   not exist; `status` for documents named by id, like `get_results` for one
-  document, refuses the request when one of them is a run's document.
+  document, refuses the request when one of them is a run's document or names no
+  tracked document.
 - **Review operations refuse them.** A Reviewer who holds none of Admin, Author
   and Annotator is refused one by the legacy review operations, `processChanges`,
   `getProcessChangesPlan` and `updateDocumentSections` (see
   [The Annotator Role](#the-annotator-role)). Every review-queue operation that
   names a document refuses one, before the item is looked up, to a caller without
   Test Studio, with the refusal an out-of-scope document gets, and so do
-  `revealProtectedValues` and `protectReviewEdits`. Bulk Skip All Reviews and
+  `revealProtectedValues` and `protectReviewEdits`. Each of these operations
+  refuses such a caller a key no document is tracked under too, with the same 403,
+  so the answer to a key that names no document is the same whether or not it sits
+  under a test run's folder. Bulk Skip All Reviews and
   `sendToReview` leave one out for every role, and review routing never places one
   in a queue: it recognises one by `TestSetId`, by `SubmissionSource` or by its
   run's folder, as above. The review-queue listings
@@ -1610,7 +1615,7 @@ two controls that answer opposite questions produce it:
 | Question | Control | Label |
 |---|---|---|
 | "do this caller's **groups** admit this operation?" | the field-level floor in `authz.py` — including an undeclared field and an `IAM_ONLY` operation | `api-group-floor` |
-| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to, and a document or test run the caller may not act on under `idp_common.document_scope`'s rules (out of their configuration scope, no profile recorded, a Test Studio run's document for a role without Test Studio, or a key or run id nothing is tracked under, all refused alike), on every operation that lets that refusal through: `getDocument`, the document version and history operations, the test-run operations (`getTestRun`, `getTestRunStatus`, `compareTestRuns`, `deleteTests`, `abortTestRuns`) and the other one-document operations. An operation that catches such a refusal and raises its own, as `getStepFunctionExecution` does, carries its own refusal's label, and the review-queue item operations' refusal of a Test Studio run's document, which those operations raise in their own code, stays `resolver` | `resource` |
+| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to, and a document or test run the caller may not act on under `idp_common.document_scope`'s rules (out of their configuration scope, no profile recorded, a Test Studio run's document for a role without Test Studio, or a key or run id nothing is tracked under, all refused alike), on every operation that lets that refusal through: `getDocument`, the document version and history operations, the test-run operations (`getTestRun`, `getTestRunStatus`, `compareTestRuns`, `deleteTests`, `abortTestRuns`) and the other one-document operations. The review operations (the review-queue item operations, the legacy section-review operations, `processChanges`, `getProcessChangesPlan` and `updateDocumentSections`) apply the same rule. An operation that catches such a refusal and raises its own, as `getStepFunctionExecution` does, carries its own refusal's label | `resource` |
 | neither is established | a resolver refusal that did not declare which control it was. A resolver's own group check is here, and so is every fail-closed refusal about the **deployment** or the **principal** — a scope that could not be evaluated, a tracking-table read that stayed throttled, a table name the template did not wire | `resolver` |
 | an invocation asserted its own `identity` | `normalize_event`, reachable only with `lambda:InvokeFunction` on the dispatcher | `unverified-identity` |
 
@@ -1671,7 +1676,10 @@ pinned offline instead. The same holds for `getDocument`, `listDocumentHistory`,
 `getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls`: a Viewer or
 Reviewer is refused a key no document is tracked under, so the matrix drives them
 with a document it seeds for the run, one every role may read, and removes it in
-teardown.
+teardown. The review operations that name a document refuse a Reviewer the same key
+and cannot be driven with that document without performing a review on it, so their
+Reviewer cells are declared object-scoped (`object_scoped_roles`): each asserts that
+the call was refused and that the group floor did not refuse it.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the

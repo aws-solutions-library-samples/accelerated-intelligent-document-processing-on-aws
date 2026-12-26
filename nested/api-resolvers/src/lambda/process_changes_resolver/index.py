@@ -172,11 +172,10 @@ _SCOPED_GROUP = "Annotator"
 
 # A Reviewer works production review only: test-set documents are worked by
 # Annotators. A caller holding Reviewer and none of these is refused a document a
-# Test Studio run submitted, recognised by `document_scope.hides_test_run_document`
-# (`_refuse_reviewer_on_test_set`).
+# Test Studio run submitted, and a key no document is tracked under, by the rule
+# every read of a document applies (`_refuse_withheld_document`).
 _REVIEWER_GROUP = "Reviewer"
 _TEST_SET_WORK_GROUPS = {"Admin", "Author", "Annotator"}
-_REVIEWER_TEST_SET_REFUSAL = "Unauthorized: test-set documents are worked by Annotators"
 
 
 def _is_reviewer_only(groups):
@@ -184,46 +183,44 @@ def _is_reviewer_only(groups):
     return _REVIEWER_GROUP in groups and not _TEST_SET_WORK_GROUPS.intersection(groups)
 
 
-def _refuse_reviewer_on_test_set(operation, groups, object_key, row):
-    """Refuse a Reviewer-only caller a document a Test Studio run submitted.
+def _refuse_withheld_document(groups, object_key, row=None, *, row_read=False):
+    """Refuse a caller without Test Studio a document they are not shown.
 
-    The document is recognised by ``document_scope.hides_test_run_document``, from
-    ``row`` (its tracking row, or a projection holding the Test Studio markers;
-    empty or ``None`` when there is none) and the run's folder in ``object_key``,
-    so a document marked only by ``SubmissionSource`` or its run's folder is refused
-    as one carrying a ``TestSetId`` is.
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a Reviewer)
+    is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message, so the answer does not say whether a key names a
+    document or a run's folder. With ``row_read`` the caller has read the tracking
+    row already: ``row`` is it, or a projection holding the Test Studio markers, and
+    ``None`` when there is none. Otherwise the row is read here. A caller holding
+    one of those groups is not read.
 
     A decision about the OBJECT, so it raises `ResourceAccessDenied` (a
     `PermissionError`, 403, ``authzControl: "resource"``), as this resolver's other
-    per-object refusals do.
+    per-object refusals do. A read that fails refuses too.
     """
-    if not _is_reviewer_only(groups):
-        return
     from idp_common import document_scope
 
     try:
-        hidden = document_scope.hides_test_run_document(
+        document_scope.refuse_withheld_document(
             groups,
             object_key,
-            tracking_table=_tracking_table_resource,
-            item=row or None,
+            # A callable, so the table is looked up when it is read.
+            tracking_table=lambda: _tracking_table_resource(),
+            item=row if row_read else document_scope.ABSENT,
         )
+    except PermissionError:
+        raise
     except Exception as e:  # noqa: BLE001 — fail closed
         logger.error(
-            "Refusing a reviewer: whether the document is a Test Studio run's could "
+            "Refusing a reviewer: whether the document is one they are shown could "
             "not be read: %s",
             e,
         )
         raise ResourceAccessDenied(
             "Unauthorized: your access to this document could not be verified"
         ) from e
-    if hidden:
-        logger.warning(
-            "Forbidden: reviewer may not %s a test-set document; test-set documents "
-            "are worked by Annotators",
-            operation,
-        )
-        raise ResourceAccessDenied(_REVIEWER_TEST_SET_REFUSAL)
 
 
 # Built on first use, not at import. The scope check is the only thing in this module
@@ -319,7 +316,7 @@ def _assert_annotator_scope(event, object_key):
     test_set_id = (item.get("Item") or {}).get("TestSetId")
     if _is_reviewer_only(groups):
         # A Reviewer re-groups production documents only; same read, no second one.
-        _refuse_reviewer_on_test_set("re-group", groups, object_key, item.get("Item"))
+        _refuse_withheld_document(groups, object_key, item.get("Item"), row_read=True)
         return
     if not test_set_id:
         # A production document: an Annotator may re-group it only while holding its
@@ -582,7 +579,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
         ) from e
 
     # A Reviewer processes production documents only, read off the same row.
-    _refuse_reviewer_on_test_set("process changes on", groups, object_key, row)
+    _refuse_withheld_document(groups, object_key, row, row_read=True)
 
     hitl_status = row.get("HITLStatus")
     view = normalize_hitl_status(hitl_status)
@@ -1399,6 +1396,17 @@ def handler(event, context):
             logger.info(
                 "No section or page modifications - reprocessing for evaluation/summarization only"
             )
+
+        # Before the document is read: a caller without Test Studio is not told
+        # whether a key names a document (`_refuse_withheld_document`).
+        _refuse_withheld_document(
+            groups_from_claim(
+                ((event.get("identity") or {}).get("claims") or {}).get(
+                    "cognito:groups"
+                )
+            ),
+            object_key,
+        )
 
         logger.info(f"Processing changes for document: {object_key}")
         logger.info(f"Modified sections: {json.dumps(modified_sections)}")

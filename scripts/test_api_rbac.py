@@ -2913,6 +2913,9 @@ MATRIX_DOCUMENT_ARGS = {
 #: rather than a document key, and the shape that URI goes in.
 MATRIX_DOCUMENT_URI_FIELDS = ("getFileContents", "getFilePresignedUrl")
 MATRIX_DOCUMENT_URI_LIST_FIELDS = ("getFilePresignedUrls",)
+#: What the expectations file writes for those URIs: bucket and key both resolved
+#: at run time.
+MATRIX_DOCUMENT_URI_PLACEHOLDER = f"s3://{RESOLVED_AT_RUNTIME}/{RESOLVED_AT_RUNTIME}"
 
 #: The Configuration Profile the seeded document records: one every matrix user's
 #: scope covers (unscoped users are not scope-checked, and under Strict isolation
@@ -3074,6 +3077,19 @@ def apply_dynamic_args(ops, ctx, tokens):
         for f in MATRIX_DOCUMENT_URI_FIELDS + MATRIX_DOCUMENT_URI_LIST_FIELDS
         if f in ops
     ]
+    # The URI arguments are rebuilt below from the stack's bucket and the seeded
+    # key, so a real URI in the expectations file would be discarded unseen.
+    for field in wanted_uris:
+        args = ops[field].get("args") or {}
+        if field in MATRIX_DOCUMENT_URI_LIST_FIELDS:
+            uris = [f.get("s3Uri") for f in args.get("files") or [{}]]
+        else:
+            uris = [args.get("s3Uri")]
+        if uris != [MATRIX_DOCUMENT_URI_PLACEHOLDER]:
+            raise ValueError(
+                f"{field}: its s3Uri must be {MATRIX_DOCUMENT_URI_PLACEHOLDER!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
     document_key = None
     if wanted_documents or wanted_uris:
         document_key = seed_matrix_document(ctx)

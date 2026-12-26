@@ -175,8 +175,9 @@ anchors:
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
   # Every review_queues_resolver operation that names an objectKey refuses a Test
-  # Studio run's document to a caller without Test Studio before the item is looked
-  # up (_refuse_hidden_test_run_document in the handler).
+  # Studio run's document, and a key no document is tracked under, to a caller
+  # without Test Studio before the item is looked up (_refuse_withheld_document in
+  # the handler).
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
   bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
@@ -1359,7 +1360,11 @@ operations:
     testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", sections: [] }
-    object_scoped_roles: [Annotator]
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Annotator, Reviewer]
     note: >-
       As completeSectionReview, and for the same reason: the group list admits
       Annotator, and `_assert_annotator_scope` in the same resolver then confines an
@@ -1388,6 +1393,11 @@ operations:
     scope_enforced_in: _assert_caller_may_process
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", modifiedSections: [] }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
   getProcessChangesPlan:
     strict_refusal: unrecorded_object
     groups: [Admin, Reviewer]
@@ -1396,8 +1406,13 @@ operations:
     scope_enforced_in: _assert_caller_may_process
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
-      Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
+      Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404 for an Admin; a Reviewer is refused it, as a Test Studio run's document is.
   saveDocumentSectionEdits:
     strict_refusal: unrecorded_object
     groups: [Admin, Author]
@@ -1427,7 +1442,11 @@ operations:
     # unconditionally. Read by the Annotator-scope closure test, which otherwise
     # cannot determine the entry point and reports that rather than guessing.
     scope_enforced_in: handler
-    object_scoped_roles: [Annotator]
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Annotator, Reviewer]
     note: >-
       The Annotator cell asserts a refusal that is NOT the group floor's.
       _assert_annotator_scope reads this objectKey's TestSetId out of the tracking
@@ -1449,7 +1468,11 @@ operations:
     scope_enforced_in: handler
     enforced_in: src/lambda/complete_section_review/index.py
     args: { objectKey: "__x__" }
-    object_scoped_roles: [Annotator]
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Annotator, Reviewer]
     note: >-
       As completeSectionReview, and for this operation specifically: claimReview is
       what makes a queue entry exclusive to one annotator, so "refused for the
@@ -1471,7 +1494,11 @@ operations:
     scope_enforced_in: handler
     enforced_in: src/lambda/complete_section_review/index.py
     args: { objectKey: "__x__" }
-    object_scoped_roles: [Annotator]
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Annotator, Reviewer]
     note: >-
       As claimReview, and for this operation specifically: releasing another
       annotator's claim is how a queue entry would be taken from them, so a caller
@@ -1489,13 +1516,19 @@ operations:
     scope_enforced_in: handler
     enforced_in: src/lambda/complete_section_review/index.py
     args: { objectKey: "__x__", reason: "Other (see note)" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       HITL review op. The handler gates on {Admin,Reviewer,Annotator} at its
       global group check and on {Admin,Reviewer} in the skipAllSectionsReview
       branch, matching the schema directive. Authorization is checked BEFORE objectKey is used, so an
-      allowed role passing a bogus objectKey gets a benign 400 (doc-not-found),
-      never a masked auth failure; a disallowed role (Viewer/Author) is rejected
-      with Unauthorized regardless of the objectKey.
+      Admin passing a bogus objectKey gets a benign 400 (doc-not-found), never a
+      masked auth failure, and a Reviewer is refused it as a Test Studio run's
+      document is; a disallowed role (Viewer/Author) is rejected with Unauthorized
+      regardless of the objectKey.
   bulkSkipAllReviews:
     groups: [Admin, Reviewer]
     kind: mutation
@@ -1583,6 +1616,11 @@ operations:
     scope_enforced_in: handler
     enforced_in: src/lambda/complete_section_review/index.py
     args: { objectKey: "__x__", sectionId: "1", editedData: "{}" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       HITL review op. It overwrites a section's extraction result in the output
       bucket, so it is limited to the production review roles; Annotator saves
@@ -1854,8 +1892,9 @@ operations:
   # Profile scope (allowedConfigVersions) is applied to each item by its own
   # profile, in the listings as in the per-item operations, and an item with no
   # profile is admitted to no scoped caller. Every other operation is Admin only. The mutation args name an item nobody has, so
-  # an allowed role gets a benign 404 (ITEM_NOT_FOUND); claimNextReviewItem names
-  # an undefined queue (400).
+  # an Admin or an Annotator gets a benign 404 (ITEM_NOT_FOUND) and a Reviewer is
+  # refused the key, which names no tracked document; claimNextReviewItem names an
+  # undefined queue (400).
   getMyReviewQueues:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1890,8 +1929,13 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
-      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404. Before the item is looked up, a caller without Test Studio is refused a Test Studio run's document (_refuse_hidden_test_run_document in the handler), as on every operation of this resolver that names a document.
+      One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent item is a benign 404. Before the item is looked up, a caller without Test Studio is refused a Test Studio run's document and a key no document is tracked under (_refuse_withheld_document in the handler), as on every operation of this resolver that names a document.
   getReviewCompletionPlan:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1899,8 +1943,13 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
-      What finishing a review runs: the start step, the steps of the run and the sections extracted again, for completing and for sending back. For the holder of the item, and for an Admin on an item that is open or assigned (NOT_LEASE_HOLDER otherwise), and only when the item's own profile is in the caller's allowedConfigVersions. Reads the item, the document's tracking row and the configuration revision it is pinned to; returns step ids, labels and section ids, no document content. A nonexistent key is a benign 404.
+      What finishing a review runs: the start step, the steps of the run and the sections extracted again, for completing and for sending back. For the holder of the item, and for an Admin on an item that is open or assigned (NOT_LEASE_HOLDER otherwise), and only when the item's own profile is in the caller's allowedConfigVersions. Reads the item, the document's tracking row and the configuration revision it is pinned to; returns step ids, labels and section ids, no document content. A nonexistent item is a benign 404 for a caller with Test Studio; a Reviewer is refused a key that names no tracked document.
   claimReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1908,6 +1957,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Takes one queue item for the caller, assigning it to them (no expiry); the claim is one conditional write. An Annotator may claim only in a queue that lists them (NOT_A_MEMBER); a Reviewer in any Production queue.
   claimNextReviewItem:
@@ -1935,6 +1989,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
   revealProtectedValues:
@@ -1977,6 +2036,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", sectionId: "1", data: "{}" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Saves a section draft for an item assigned to the caller (bounded size and depth).
   saveReviewAnswers:
@@ -1986,6 +2050,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", answers: "{}" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Saves questionnaire answers as a draft for an item assigned to the caller. The
       service also requires the caller to hold the item and to be a signed-in person.
@@ -1996,6 +2065,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Completes an item assigned to the caller (Admin: any held item) and starts its durable finalize run.
   rejectReviewItem:
@@ -2005,6 +2079,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Rejects an item assigned to the caller with a reason from the queue's list; the document ends REJECTED.
   sendBackReviewItem:
@@ -2014,6 +2093,11 @@ operations:
     scope_checked: true
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
+    # The probe names no tracked document, which a Reviewer (no Test Studio
+    # role) is refused, as a Test Studio run's document is
+    # (document_scope.refuse_withheld_document); the Reviewer cell asserts that
+    # refusal and that it is not the group floor's.
+    object_scoped_roles: [Reviewer]
     note: >-
       Sends a document in review back to be processed again, starting at classification (the beginning in Blueprint mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
   skipReviewItem:
