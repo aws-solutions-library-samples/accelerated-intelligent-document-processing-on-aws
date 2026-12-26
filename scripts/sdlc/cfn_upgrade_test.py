@@ -1056,7 +1056,8 @@ class Run(tmt.Run):
         if code != 0 or status != "CREATE_COMPLETE":
             raise PhaseFailed(
                 f"idp-feature-cli deploy exited {code} and {self.extension_stack} is "
-                f"{status}; see logs/install-extension.log"
+                f"{status}; see logs/install-extension.log; last lines:\n"
+                f"{tmt.log_tail(self.work / 'logs' / 'install-extension.log')}"
             )
         installed = self.outputs(self.extension_stack).get("InstalledVersion")
         if installed != source["version"]:
@@ -1183,7 +1184,8 @@ class Run(tmt.Run):
         elif not verdict["refused"]:
             problems.append(
                 "idp-cli upgrade check passed an update that must wait for the "
-                "extension; see logs/upgrade-check-before.log.stdout"
+                "extension; see logs/upgrade-check-before.log.stdout; last lines:\n"
+                + tmt.log_tail(self.work / "logs" / "upgrade-check-before.log.stdout")
             )
         elif verdict["missing"]:
             problems.append(
@@ -1278,7 +1280,8 @@ class Run(tmt.Run):
         if code != 0 or status != "UPDATE_COMPLETE":
             raise PhaseFailed(
                 f"idp-feature-cli deploy exited {code} and {self.extension_stack} is "
-                f"{status}; see logs/update-extension.log"
+                f"{status}; see logs/update-extension.log; last lines:\n"
+                f"{tmt.log_tail(self.work / 'logs' / 'update-extension.log')}"
             )
         problems = []
         installed = self.outputs(self.extension_stack).get("InstalledVersion")
@@ -1315,7 +1318,11 @@ class Run(tmt.Run):
             if code != 0:
                 raise PhaseFailed(
                     "idp-cli upgrade check still refuses the update after the "
-                    "extension was updated; see logs/upgrade-check-ready.log.stdout"
+                    "extension was updated; see logs/upgrade-check-ready.log.stdout; "
+                    "last lines:\n"
+                    + tmt.log_tail(
+                        self.work / "logs" / "upgrade-check-ready.log.stdout"
+                    )
                 )
             self.ctx["toShim"] = to_shim_count(text)
             self.ctx["mainUpdateStartedAt"] = (

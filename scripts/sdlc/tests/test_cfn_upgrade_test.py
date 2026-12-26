@@ -713,3 +713,102 @@ def test_a_failing_cli_command_logs_its_stdout_once_and_reports_its_tail(
     assert str(failed.value).endswith("Stack update failed: UPDATE_ROLLBACK_COMPLETE")
     log = (tmp_path / "logs" / "update-main.log").read_text()
     assert log.count("UPDATE_ROLLBACK_COMPLETE") == 1
+
+
+def _write_log(run, name, text):
+    (run.work / "logs" / name).write_text(text)
+
+
+class _S3:
+    def put_object(self, **kw):
+        return {}
+
+
+def test_a_failed_extension_install_reports_its_log_tail(tmp_path, monkeypatch):
+    run = cut.Run(_settings(tmp_path))
+    run.ctx["source"] = {
+        "extension": {
+            "template_text": "Resources: {}",
+            "artifact_bucket": "b",
+            "version": "0.2.7",
+        }
+    }
+    monkeypatch.setattr(run, "boto", lambda service: _S3())
+
+    def feature_cli(*args, log):
+        _write_log(run, log, "Error: the extension template was refused\n")
+        return 1
+
+    monkeypatch.setattr(run, "feature_cli", feature_cli)
+    monkeypatch.setattr(
+        run, "wait_stack", lambda name, timeout=None: "ROLLBACK_COMPLETE"
+    )
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_install_extension()
+    assert str(failed.value).endswith("Error: the extension template was refused")
+
+
+def test_a_failed_extension_update_reports_its_log_tail(tmp_path, monkeypatch):
+    run = cut.Run(_settings(tmp_path))
+    run.ctx["toExtensionVersion"] = "0.2.8"
+    monkeypatch.setattr(run, "outputs", lambda name: {"InstalledVersion": "0.2.7"})
+
+    def feature_cli(*args, log):
+        _write_log(run, log, "Error: the extension update was refused\n")
+        return 1
+
+    monkeypatch.setattr(run, "feature_cli", feature_cli)
+    monkeypatch.setattr(
+        run, "wait_stack", lambda name, timeout=None: "UPDATE_ROLLBACK_COMPLETE"
+    )
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_update_extension()
+    assert str(failed.value).endswith("Error: the extension update was refused")
+
+
+def _fake_upgrade_check(run, monkeypatch, code, text):
+    def upgrade_check(log):
+        _write_log(run, f"{log}.stdout", text)
+        return code, text
+
+    monkeypatch.setattr(run, "upgrade_check", upgrade_check)
+
+
+def test_a_premature_update_the_check_passed_reports_its_output(tmp_path, monkeypatch):
+    run = cut.Run(_settings(tmp_path))
+    run.ctx.update(
+        expectedImporters=["ExportA"],
+        prematureStartedAt=datetime.now(timezone.utc).isoformat(),
+        fromVersion="0.7.0",
+        fromExtensionVersion="0.2.7",
+    )
+    _fake_upgrade_check(
+        run, monkeypatch, 0, "Upgrade check passed: nothing to wait for"
+    )
+    monkeypatch.setattr(
+        cut,
+        "upgrade_check_verdict",
+        lambda *a: {"unlisted": False, "refused": False, "missing": []},
+    )
+    monkeypatch.setattr(run, "stack", lambda name=None: {})
+    monkeypatch.setattr(
+        run, "wait_stack", lambda name, timeout=None: "UPDATE_ROLLBACK_COMPLETE"
+    )
+    monkeypatch.setattr(run, "stack_events", lambda name, since: [])
+    monkeypatch.setattr(cut, "premature_update_problems", lambda *a: [])
+    monkeypatch.setattr(cut, "template_version", lambda stack: "0.7.0")
+    monkeypatch.setattr(run, "extension_problems", lambda *a, **kw: ([], None))
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_premature_update()
+    assert str(failed.value).endswith("Upgrade check passed: nothing to wait for")
+
+
+def test_an_upgrade_check_still_refusing_reports_its_output(tmp_path, monkeypatch):
+    run = cut.Run(_settings(tmp_path))
+    run.ctx["toVersion"] = "0.7.1"
+    monkeypatch.setattr(run, "stack", lambda name=None: {})
+    monkeypatch.setattr(cut, "template_version", lambda stack: "0.7.0")
+    _fake_upgrade_check(run, monkeypatch, 1, "Refused: an extension imports ExportA")
+    with pytest.raises(cut.PhaseFailed) as failed:
+        run.phase_update_main()
+    assert str(failed.value).endswith("Refused: an extension imports ExportA")

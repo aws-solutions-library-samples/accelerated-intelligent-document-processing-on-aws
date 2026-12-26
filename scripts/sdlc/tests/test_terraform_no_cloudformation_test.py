@@ -2393,3 +2393,25 @@ def test_a_failed_cli_process_reports_its_log_tail(tmp_path, monkeypatch):
     with pytest.raises(nocfn.PhaseFailed) as failed:
         run.phase_cli_process()
     assert str(failed.value).endswith("Error: no deployment found")
+
+
+def test_a_document_cli_status_did_not_settle_reports_its_log_tail(
+    tmp_path, monkeypatch
+):
+    import contextlib
+
+    run = nocfn.Run(_settings(tmp_path))
+    monkeypatch.setattr(run, "denied_identity", lambda name: contextlib.nullcontext())
+
+    def idp_cli(*args, log, check=True, **kw):
+        if args[0] == "status":
+            (run.work / "logs" / log).write_text("Error: status read timed out\n")
+            return 1, ""
+        return 0, ""
+
+    monkeypatch.setattr(run, "idp_cli", idp_cli)
+    with pytest.raises(nocfn.PhaseFailed) as failed:
+        run.phase_cli_process()
+    assert "see logs/cli-status.log; last lines:\nError: status read timed out" in str(
+        failed.value
+    )
