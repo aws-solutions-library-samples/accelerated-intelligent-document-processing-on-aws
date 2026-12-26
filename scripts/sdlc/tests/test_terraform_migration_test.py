@@ -979,6 +979,51 @@ def test_a_failing_terraform_command_reports_its_log_tail(tmp_path):
     )
 
 
+def _fake_cli(run, monkeypatch, returncode, stdout, stderr=""):
+    """Stand in for Run.sh as idp_cli calls it: stderr goes to the log, stdout is
+    returned, which is what the real sh does."""
+
+    def sh(cmd, log, timeout=0, check=True):
+        with (run.work / "logs" / log).open("a") as err:
+            err.write(stderr)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout)
+
+    monkeypatch.setattr(run, "sh", sh)
+
+
+def test_a_failing_idp_cli_command_reports_what_it_printed(tmp_path, monkeypatch):
+    # The weekly no-CloudFormation run's destroy failed with only "exited 1; see
+    # logs/delete.log" and the log was never uploaded, so nothing said why. The
+    # CLI prints its errors on stdout, which the wrapper used to keep out of the
+    # log; the failure now carries the log's tail, stdout included.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(
+        run,
+        monkeypatch,
+        1,
+        stdout="Destroying...\nError: deleting security group: DependencyViolation\n",
+        stderr="a warning on stderr\n",
+    )
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.idp_cli("delete", "--terraform", "--stack-name", "x", log="delete.log")
+    message = str(failed.value)
+    assert "exited 1" in message and "see logs/delete.log" in message
+    assert message.endswith("Error: deleting security group: DependencyViolation")
+    assert "a warning on stderr" in message
+    log = (tmp_path / "logs" / "delete.log").read_text()
+    assert "DependencyViolation" in log and "a warning on stderr" in log
+
+
+def test_a_succeeding_idp_cli_command_still_returns_its_parsed_json(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 0, stdout='note\n{"ok": true}')
+    code, parsed = run.idp_cli("status", "--json", log="status.log")
+    assert (code, parsed) == (0, {"ok": True})
+    assert (tmp_path / "logs" / "status.log").read_text() == 'note\n{"ok": true}\n'
+
+
 def test_private_files_are_owner_only_even_when_they_existed(tmp_path):
     path = tmp_path / "s.json"
     path.write_text("old")
