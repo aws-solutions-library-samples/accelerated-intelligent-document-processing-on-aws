@@ -42,7 +42,8 @@ REPO = Path(__file__).resolve().parents[2]
 # Under yaml.Loader, FullLoader or UnsafeLoader this imports os and calls it.
 _PAYLOAD = "a: !!python/object/apply:os.system ['true']"
 
-# The base-class expression a loader under scripts/ may name directly. A bare
+# The one base named directly that is SAFE, for the safety check only: the C-parser
+# check below rejects it too, so a new loader must use _SAFE_BASE_EXPR. A bare
 # yaml.CSafeLoader is safe but fails to import where PyYAML has no libyaml.
 _SAFE_BASE_TEXT = {"yaml.SafeLoader"}
 # The one expression a name used as a loader base may be bound to.
@@ -89,9 +90,17 @@ def _is_loaderish(text: str) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+def _parse_source(text: str) -> ast.Module:
+    return ast.parse(text)
+
+
 def _parsed(path: Path) -> ast.Module:
-    """One parse per file, shared by the two source checks below."""
-    return ast.parse(path.read_text(encoding="utf-8"))
+    """One parse per content, shared by the two source checks below.
+
+    Keyed on the text rather than the path, so a file rewritten during a run is never
+    answered from its old content.
+    """
+    return _parse_source(path.read_text(encoding="utf-8"))
 
 
 def _findings(allowed_text: frozenset[str]) -> list[str]:
@@ -120,9 +129,10 @@ def _loader_bases(
     """``(line, class name, problem)`` for each loader class with an unsafe base.
 
     A class is a loader when its name, a base, or the value a base name is bound
-    to mentions a loader. Each of its bases must then be ``yaml.SafeLoader``,
-    another class in the same file, or a name bound only to ``yaml.SafeLoader`` or
-    to the fallback expression.
+    to mentions a loader. Each of its bases must then be a name in
+    ``allowed_text`` (by default ``yaml.SafeLoader``; the C-parser check passes
+    none), another class in the same file, or a name bound only to an allowed name
+    or to the fallback expression.
     """
     tree = _parsed(path)
     module_bound = _bindings(tree)
