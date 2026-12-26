@@ -388,3 +388,39 @@ def test_the_gitlab_job_shares_out_its_own_cpu_limit() -> None:
     jobs = yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     variables = jobs["package_tests"]["variables"]
     assert variables["TEST_CPUS"] == variables["KUBERNETES_CPU_LIMIT"]
+
+
+def test_each_gitlab_job_pins_xdist_auto_to_its_own_cpu_limit() -> None:
+    """With psutil, `-n auto` counts the node's physical cores, not the pod's limit.
+
+    So every GitLab job that sets PYTEST_XDIST_AUTO_NUM_WORKERS must set it to its own
+    KUBERNETES_CPU_LIMIT, and the two jobs that run `-n auto` must set it (#3075).
+    """
+    jobs = yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+    pinned = {
+        name: job["variables"]
+        for name, job in jobs.items()
+        if isinstance(job, dict)
+        and "PYTEST_XDIST_AUTO_NUM_WORKERS" in (job.get("variables") or {})
+    }
+    assert {"unit_tests", "terraform_checks"} <= set(pinned), sorted(pinned)
+    for name, variables in pinned.items():
+        assert (
+            variables["PYTEST_XDIST_AUTO_NUM_WORKERS"]
+            == variables["KUBERNETES_CPU_LIMIT"]
+        ), name
+
+
+def test_each_github_job_running_xdist_auto_pins_it_to_the_runner_size() -> None:
+    """A hosted ubuntu-latest runner has 4 vCPUs but 2 physical cores (#3075)."""
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/developer-tests.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    pinned = {
+        name: (job.get("env") or {}).get("PYTEST_XDIST_AUTO_NUM_WORKERS")
+        for name, job in workflow["jobs"].items()
+    }
+    pinned = {name: value for name, value in pinned.items() if value is not None}
+    assert pinned == {"unit_tests": "4", "terraform_checks": "4"}, pinned

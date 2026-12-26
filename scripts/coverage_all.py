@@ -207,7 +207,7 @@ def worker_share(jobs: int, cpus: int | None = None) -> int:
 #: of the default C tracer.
 #:
 #: Measured on 2026-11-12 on 4 CPUs, the size of a GitHub runner, running what the
-#: ``unit_tests`` CI job runs: ``test-cicd`` for idp_common took 485 s under the C
+#: ``unit_tests`` CI job ran then: ``test-cicd`` for idp_common took 485 s under the C
 #: tracer and 249 s under ``sysmon``, and ``coverage-all-cicd`` over the other ten
 #: trees took 2,417 s and 589 s. The ``scripts`` tree alone, the longest, took 389 s,
 #: against 434 s with no coverage at all. The ratchet passed on both runs over the same
