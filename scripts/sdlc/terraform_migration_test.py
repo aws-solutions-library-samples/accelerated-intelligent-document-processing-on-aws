@@ -1626,7 +1626,8 @@ class Run:
             )
         if check and proc.returncode != 0:
             raise PhaseFailed(
-                f"`{' '.join(cmd[:6])} ...` exited {proc.returncode}; see {log_path}"
+                f"`{' '.join(cmd[:6])} ...` exited {proc.returncode}; see {log_path}; "
+                f"last lines:\n{log_tail(log_path)}"
             )
         return proc
 
@@ -1681,9 +1682,20 @@ class Run:
         self, *args: str, log: str, timeout: int = 3 * 3600, check: bool = True
     ) -> Tuple[int, Any]:
         """``idp-cli`` from this checkout. Returns (exit code, parsed --json output
-        or None)."""
+        or None).
+
+        Its stdout is appended to ``logs/<log>`` after its stderr, so the log holds
+        everything the command printed, and a failure carries the log's tail: the
+        work directory is not uploaded, so a finding naming only the log's path
+        leaves nothing to diagnose once the build ends."""
         cmd = [sys.executable, "-m", "idp_cli.cli", *args]
         proc = self.sh(cmd, log, timeout=timeout, check=False)
+        log_path = self.work / "logs" / log
+        if proc.stdout:
+            with log_path.open("a") as out:
+                out.write(
+                    proc.stdout if proc.stdout.endswith("\n") else proc.stdout + "\n"
+                )
         parsed = None
         text = (proc.stdout or "").strip()
         if "--json" in args and text:
@@ -1696,7 +1708,8 @@ class Run:
             if isinstance(parsed, dict) and parsed.get("findings"):
                 detail = ": " + "; ".join(parsed["findings"])[:1500]
             raise PhaseFailed(
-                f"idp-cli {' '.join(args[:3])} exited {proc.returncode}{detail}; see logs/{log}"
+                f"idp-cli {' '.join(args[:3])} exited {proc.returncode}{detail}; "
+                f"see logs/{log}; last lines:\n{log_tail(log_path)}"
             )
         return proc.returncode, parsed if parsed is not None else proc.stdout
 
@@ -1710,6 +1723,7 @@ class Run:
     ) -> Dict[str, Any]:
         """One phase of the migrate command, as the guide spells it, with --json."""
         common = ["--stack-name", self.s.new_name, "--region", self.s.region]
+        log = log or f"migrate-{label or phase}.log"
         code, out = self.idp_cli(
             "terraform",
             "migrate-from-genai-idp-terraform",
@@ -1717,7 +1731,7 @@ class Run:
             *common,
             *args,
             "--json",
-            log=log or f"migrate-{label or phase}.log",
+            log=log,
             timeout=timeout,
             check=False,
         )
@@ -1733,7 +1747,8 @@ class Run:
                 + (
                     ": " + "; ".join(findings)[:2000]
                     if findings
-                    else f"; see logs/{log or f'migrate-{phase}.log'}"
+                    else f"; see logs/{log}; last lines:\n"
+                    f"{log_tail(self.work / 'logs' / log)}"
                 )
             )
         return out if isinstance(out, dict) else {"raw": out}

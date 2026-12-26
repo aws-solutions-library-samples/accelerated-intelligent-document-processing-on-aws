@@ -468,6 +468,12 @@ prevent the failures that are hardest to recover from:
   PYTHONPATH=lib/idp_common_pkg python3 -c "import yaml; from idp_common.config.models import PricingConfig; PricingConfig(**yaml.safe_load(open('config_library/pricing.yaml')))"
   ```
 
+A release whose CHANGELOG section has ⚠️ action items also gets a migration page,
+`docs/migration-v<previous>-to-v<new>.md`, linked from the section's intro and listed
+under Upgrade in the docs site's sidebar, such as
+[v0.7.0 → v0.7.1 Migration](./migration-v070-to-v071.md) and
+[v0.6.18 → v0.7.0 Migration](./migration-v0618-to-v070.md).
+
 [Troubleshooting](./troubleshooting.md) covers recovering a stack whose update or
 rollback has failed.
 
