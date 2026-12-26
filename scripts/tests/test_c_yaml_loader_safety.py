@@ -3,12 +3,12 @@
 
 """The private YAML loaders under ``scripts/`` stay safe on either parser.
 
-Most of those loaders derive from ``getattr(yaml, "CSafeLoader", yaml.SafeLoader)``:
+Those loaders derive from ``getattr(yaml, "CSafeLoader", yaml.SafeLoader)``:
 libyaml's parser when PyYAML was built with it, the pure-Python one otherwise.
-``yaml.CSafeLoader`` is not a ``yaml.SafeLoader`` subclass, so the
-``issubclass(..., yaml.SafeLoader)`` check that guards the SDLC harness's loaders
-(``scripts/sdlc/tests/test_cfn_loader_safety.py``) cannot vouch for these. This
-file does instead:
+``yaml.CSafeLoader`` is not a ``yaml.SafeLoader`` subclass, so an
+``issubclass(..., yaml.SafeLoader)`` check cannot vouch for them.
+``scripts/sdlc/tests/test_cfn_loader_safety.py`` checks the loaders it lists against
+both bases; this file covers every loader under ``scripts/``:
 
 - every loader class under ``scripts/`` derives from a safe base, read from the
   source, so a base changed to ``yaml.Loader`` (or a fallback changed to it) fails
@@ -17,10 +17,7 @@ file does instead:
 - a ``python/object/apply`` payload is refused, or parses to inert data, under
   loaders built this way.
 
-Some loaders still derive from ``yaml.SafeLoader`` directly. The ones that
-``test_cfn_loader_safety.py`` lists stay there while that test asserts
-``issubclass(..., yaml.SafeLoader)``. The loader in ``gate_premises.py`` and the
-two test files that share its shape are left for the change that reworks them.
+A loader may still name ``yaml.SafeLoader`` directly, which is safe and only slower.
 """
 
 from __future__ import annotations

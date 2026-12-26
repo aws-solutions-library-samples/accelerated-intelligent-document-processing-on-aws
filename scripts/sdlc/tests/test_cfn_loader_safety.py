@@ -76,6 +76,18 @@ def test_loader_subclasses_safeloader(module_name, attr):
     )
 
 
+@pytest.mark.skipif(
+    not hasattr(yaml, "CSafeLoader"), reason="PyYAML was built without libyaml"
+)
+@pytest.mark.parametrize(("module_name", "attr"), _LOADERS)
+def test_loader_uses_the_c_parser_when_pyyaml_has_one(module_name, attr):
+    """Parsing in pure Python made template-reading tests several times slower."""
+    assert issubclass(_loader(module_name, attr), yaml.CSafeLoader), (
+        f"{module_name}.{attr} should derive from "
+        'getattr(yaml, "CSafeLoader", yaml.SafeLoader)'
+    )
+
+
 @pytest.mark.parametrize(("module_name", "attr"), _LOADERS)
 def test_loader_does_not_register_python_object_constructors(module_name, attr):
     loader_cls = _loader(module_name, attr)
