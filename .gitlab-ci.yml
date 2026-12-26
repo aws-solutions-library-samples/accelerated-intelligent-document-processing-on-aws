@@ -356,6 +356,12 @@ unit_tests:
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
     # Equal to KUBERNETES_CPU_LIMIT above. See the comment above this job.
     PYTEST_XDIST_AUTO_NUM_WORKERS: "32"
+    # Full history and every release tag, as in coverage_trees below: the index
+    # checks in tests/unit/review_queues/test_table_parity.py and
+    # tests/unit/test_attribute_lookup.py read the previous release's template from
+    # its tag, and fail or skip on a clone without tags.
+    GIT_DEPTH: 0
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --tags"
   tags:
     - arch:arm64
 
