@@ -143,6 +143,11 @@ def _high_lines(summary: str) -> list[str]:
     return [line for line in summary.splitlines() if line.startswith("• ")]
 
 
+def _header(result: str, took: str = "62 min") -> str:
+    """The status line: what ran, the result, how long it took."""
+    return f"{slack.STATUS_LABEL} · {result} · {took}"
+
+
 # ---------------------------------------------------------------------------
 # Composition
 # ---------------------------------------------------------------------------
@@ -181,12 +186,13 @@ def test_highs_found_tonight_and_still_open_are_listed_by_connection() -> None:
     body = _payload(night)
 
     assert set(body) == {"status", "commit", "job_url", "summary"}
-    assert body["status"] == "⚠️ 3 high findings"
+    assert body["status"] == _header("⚠️ 3 high findings")
     assert body["commit"] == HEAD[:8]
     assert body["job_url"] == JOB_URL
     lines = body["summary"].splitlines()
-    assert lines[0] == f"develop {HEAD[:8]} · range {BASE[:8]}..{HEAD[:8]}"
-    assert lines[1] == slack.EXPLAINER
+    assert lines[0] == f"range {BASE[:8]}..{HEAD[:8]}"
+    assert lines[1].startswith("• "), "no explainer and no blank line before the list"
+    assert "" not in lines, "no blank-line padding"
     assert "where two features meet" not in body["summary"]
     assert _high_lines(body["summary"]) == [
         "• User Management ↔ Review queues: An Annotator cannot be created. "
@@ -199,7 +205,7 @@ def test_highs_found_tonight_and_still_open_are_listed_by_connection() -> None:
     assert "Also found: 2 medium and 1 low, 2 of them from tonight's reviews." in lines
     assert (
         "Coverage: 3 connections touched; 2 reviewed tonight, 1 still open from "
-        "earlier nights, none missed. Complete, in 62 min."
+        "earlier nights, none missed. Complete."
     ) in lines
     assert lines[-1] == "Spend: $5.00 of $50.00"
 
@@ -218,7 +224,7 @@ def test_a_night_with_no_high_findings_says_so() -> None:
 
     body = _payload(night)
 
-    assert body["status"] == "✅ no high findings"
+    assert body["status"] == _header("✅ no high findings")
     assert "🔴 High" not in body["summary"] and not _high_lines(body["summary"])
     assert (
         "Found: 1 medium and 0 low, all of them from tonight's reviews."
@@ -230,11 +236,11 @@ def test_a_night_with_no_high_findings_says_so() -> None:
 def test_a_quiet_night_has_nothing_to_list() -> None:
     body = _payload(_night([], order=(), touched=()))
 
-    assert body["status"] == "✅ no high findings"
+    assert body["status"] == _header("✅ no high findings")
     assert "No medium or low findings." in body["summary"]
     assert (
         "Coverage: no connection touched; 0 reviewed tonight, none missed. "
-        "Complete, in 62 min." in body["summary"]
+        "Complete." in body["summary"]
     )
 
 
@@ -257,12 +263,13 @@ def test_a_run_that_stopped_early_leads_with_where_and_why() -> None:
 
     body = _payload(night)
 
-    assert body["status"] == (
-        "⚠️ stopped after 1 of 3: the run's budget of $50.00 was spent; 1 high finding"
+    assert body["status"] == _header(
+        "⚠️ stopped after 1 of 3: the run's budget of $50.00 was spent; 1 high finding",
+        "under a minute",
     )
     assert (
         "Coverage: 4 connections touched; 1 reviewed tonight, 3 missed (1 over the "
-        "cap, 2 not reached). Incomplete, in under a minute."
+        "cap, 2 not reached). Incomplete."
     ) in body["summary"].splitlines()
 
 
@@ -275,13 +282,15 @@ def test_a_run_that_never_started_names_its_reason() -> None:
         ]
     )
 
-    assert _payload(night)["status"] == (
+    assert _payload(night)["status"] == _header(
         "⚠️ stopped after 0 of 2: the claude CLI is not on PATH; no high findings"
     )
     failed = _night(
         [edge_sweep.Outcome("queues-read-profiles", "failed", "no worktree")]
     )
-    assert _payload(failed)["status"].startswith("⚠️ stopped after 0 of 1: no worktree")
+    assert _payload(failed)["status"].startswith(
+        f"{slack.STATUS_LABEL} · ⚠️ stopped after 0 of 1: no worktree"
+    )
 
 
 @pytest.mark.unit
@@ -296,7 +305,7 @@ def test_one_failed_review_is_missed_but_does_not_stop_the_run() -> None:
 
     body = _payload(night)
 
-    assert body["status"] == "✅ no high findings"
+    assert body["status"] == _header("✅ no high findings")
     assert "1 missed (1 failed). Incomplete" in body["summary"]
 
 
@@ -365,7 +374,7 @@ def test_a_withheld_review_carries_no_finding_and_is_counted() -> None:
 
     body = _payload(night)
 
-    assert body["status"] == "✅ no high findings"
+    assert body["status"] == _header("✅ no high findings")
     assert "1 reviewed tonight, 1 of them withheld from the report" in body["summary"]
     assert "token" not in body["summary"]
 
@@ -405,7 +414,7 @@ def test_a_gap_and_an_unread_memory_are_reported() -> None:
 
     lines = _payload(night)["summary"].splitlines()
 
-    assert any(line.endswith("Incomplete, in 62 min.") for line in lines)
+    assert any(line.endswith("Incomplete.") for line in lines)
     assert (
         "Not swept: the last sweep covered through 1234abcd, which this sweep refused"
         in lines
@@ -535,7 +544,7 @@ def test_at_most_ten_highs_are_listed_and_the_rest_are_counted() -> None:
     summary = body["summary"]
     assert len(_high_lines(summary)) == slack.HIGH_LISTED
     assert "+3 more in the report." in summary.splitlines()
-    assert body["status"] == "⚠️ 13 high findings"
+    assert body["status"] == _header("⚠️ 13 high findings")
 
 
 @pytest.mark.unit
@@ -784,7 +793,8 @@ def test_the_sweep_posts_on_the_schedule_and_no_review_holds_the_webhook(
     assert slack.WEBHOOK_ENV not in os.environ
     ((webhook, body),) = poster.calls
     assert webhook == WEBHOOK
-    assert body["status"] == "⚠️ 2 high findings" and body["commit"] == head[:8]
+    assert body["status"] == _header("⚠️ 2 high findings", "under a minute")
+    assert body["commit"] == head[:8]
     assert (
         "• Alpha ↔ Beta: Beta's API no longer serves the route Alpha calls."
         in (body["summary"])

@@ -1303,9 +1303,11 @@ def managed_addresses(addresses: Iterable[str]) -> List[str]:
 
 def summarise(result: Dict[str, Any]) -> str:
     """The human summary: the header, then the findings and leftovers, then one
-    line per phase. Findings come first because chat posts keep only the start of
-    the summary (the GitLab job cuts it at 2000 characters), and a phase table
-    pushed the reason for a failure out of every post."""
+    line per phase. Findings come first because a reader of the job log, the
+    failure email or a chat post that quotes the summary's start reaches them
+    before the phase table. The Slack post itself is built from this text by
+    scripts/sdlc/slack_compact.py, which reads the phase rows and findings
+    wherever they are."""
     lines = [
         f"Terraform migration test: {result.get('status', 'UNKNOWN')}",
         f"  upstream {result.get('upstreamTag')} ({result.get('upstreamCommit', '')[:12]}), "

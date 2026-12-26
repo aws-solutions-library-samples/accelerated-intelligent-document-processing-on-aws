@@ -3370,7 +3370,6 @@ def test_the_scheduled_digest_compares_with_the_nights_it_read_and_posts_once(
         run=json.loads((out / story_verdict.RUN_FILE).read_text("utf-8")),
         history=read[0],
         titles={story.id: story.title for story in catalogue.stories},
-        permissions={story.id: story.rbac for story in catalogue.stories if story.rbac},
         # The night's cap is the sum of the caps the shards recorded, each derived
         # from the flows that shard planned.
         cap_usd=sum(
@@ -3380,18 +3379,15 @@ def test_the_scheduled_digest_compares_with_the_nights_it_read_and_posts_once(
     )
     ((webhook, payload),) = posted
     (sent,) = composed
-    assert sent.permissions == facts.permissions
-    assert sent.permissions["route-folder-to-profile"] == "Manage prefix mappings"
     assert webhook == WEBHOOK
     assert payload == story_digest.slack_payload(digest, job_url=JOB_URL, facts=facts)
-    assert payload["status"] == "⚠️ 1 of 2 passed"
+    assert payload["status"] == f"{story_digest.SLACK_STATUS_LABEL} · ⚠️ 1 of 2 passed"
     assert payload["job_url"] == JOB_URL
-    assert payload["summary"].split("\n")[3:5] == [
+    assert payload["summary"].split("\n")[1:3] == [
         "❔ Make one input folder use one configuration (new analyst): reported done "
         "on a task the docs say this role is not offered, unproven as nothing was "
         "pressed (unconfirmed)",
-        "✅ Make one input folder use one configuration (platform admin), 3 of 50 "
-        "steps",
+        "✅ 1 passed",
     ]
     assert "Offered, unproven, not counted as regressions: 1." in (
         payload["summary"].split("\n")
