@@ -1610,7 +1610,7 @@ two controls that answer opposite questions produce it:
 | Question | Control | Label |
 |---|---|---|
 | "do this caller's **groups** admit this operation?" | the field-level floor in `authz.py` — including an undeclared field and an `IAM_ONLY` operation | `api-group-floor` |
-| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
+| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
 | neither is established | a resolver refusal that did not declare which control it was. A resolver's own group check is here, and so is every fail-closed refusal about the **deployment** or the **principal** — a scope that could not be evaluated, a tracking-table read that stayed throttled, a table name the template did not wire | `resolver` |
 | an invocation asserted its own `identity` | `normalize_event`, reachable only with `lambda:InvokeFunction` on the dispatcher | `unverified-identity` |
 

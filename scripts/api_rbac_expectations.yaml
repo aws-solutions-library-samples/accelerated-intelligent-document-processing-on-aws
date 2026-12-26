@@ -915,17 +915,22 @@ operations:
       createdBy is their verified Cognito sub), and a scoped caller only jobs whose
       profile is in scope.
   deleteDiscoveryJob:
-    strict_refusal: unrecorded_object
     groups: [Admin, Author]
     kind: mutation
     ownership: true
     scope_checked: true
     scope_enforced_in: _delete_discovery_job
     enforced_in: *ddb
-    args: { jobId: "__nope__" }
+    # Replaced at run time with a running job the matrix Author started
+    # (seed_discovery_job in scripts/test_api_rbac.py): a nonexistent job is
+    # refused to an Author by the ownership check, so the Author cell would measure
+    # that control instead of the group floor. Both admitted roles then get the
+    # running-job refusal (400) and nothing is deleted.
+    args: { jobId: "__resolved-at-runtime__" }
     note: >-
-      An Author deletes only a job they started, an Admin any job; a refused job
-      gets the out-of-scope refusal.
+      An Author deletes only a job they started, an Admin any job; a refused job,
+      and a job id that names no job, gets the out-of-scope refusal, labelled as a
+      per-object refusal.
   updateDiscoveryJobStatus:
     groups: IAM_ONLY
     kind: mutation

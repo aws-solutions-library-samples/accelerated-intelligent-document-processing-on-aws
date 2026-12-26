@@ -2817,6 +2817,76 @@ def ensure_author_profile(ctx, tokens):
     return True
 
 
+#: The profile the seeded discovery job records. Any non-empty name does: an
+#: unscoped matrix Author is not scope-checked, and under Strict isolation the
+#: matrix users are scoped to ``MATRIX_SCOPE`` (every profile).
+DISCOVERY_JOB_PROFILE = "default"
+
+
+def seed_discovery_job(ctx, owner_token):
+    """Seed a RUNNING discovery job started by the matrix Author. Returns its id.
+
+    ``deleteDiscoveryJob`` refuses a non-Admin a job they did not start, and one
+    that does not exist, with a per-object refusal, so with a bogus ``jobId`` the
+    Author's allowed-role cell measures that control instead of the group floor.
+    With this job both admitted roles clear authorization (the Author started it,
+    an Admin may delete any job) and reach the running-job check, which refuses
+    every caller with 400 and deletes nothing, so the Admin call cannot remove the
+    row before the Author's call reads it. A disallowed role still gets the
+    dispatcher's 403. Returns None when the table cannot be found or written
+    (-> SKIP). :func:`cleanup_seeded_discovery_jobs` removes the row.
+    """
+    table = _stack_resource(ctx, "DiscoveryTrackingTable")
+    if not table or not owner_token:
+        return None
+    job_id = f"sectest-rbac-discovery-{uuid.uuid4().hex[:12]}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    item = {
+        "jobId": {"S": job_id},
+        "status": {"S": "IN_PROGRESS"},
+        "createdBy": {"S": _jwt_claims(owner_token)["sub"]},
+        "version": {"S": DISCOVERY_JOB_PROFILE},
+        "createdAt": {"S": now},
+        "updatedAt": {"S": now},
+    }
+    ctx["_discovery_table"] = table
+    ctx.setdefault("_seeded_discovery_jobs", []).append(job_id)
+    try:
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            table,
+            "--item",
+            json.dumps(item),
+            region=ctx["region"],
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed_discovery_job failed: {e})")
+        return None
+    return job_id
+
+
+def cleanup_seeded_discovery_jobs(ctx):
+    """Delete the discovery job rows :func:`seed_discovery_job` wrote (best-effort)."""
+    table = ctx.get("_discovery_table")
+    for job_id in ctx.get("_seeded_discovery_jobs", []):
+        if not table:
+            continue
+        try:
+            aws(
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                table,
+                "--key",
+                json.dumps({"jobId": {"S": job_id}}),
+                region=ctx["region"],
+            )
+        except Exception:  # noqa: BLE001
+            print(f"  WARNING: could not remove the seeded discovery job {job_id}")
+
+
 def apply_dynamic_args(ops, ctx, tokens):
     """Replace placeholder args that a real object reference is needed for.
 
@@ -2914,6 +2984,27 @@ def apply_dynamic_args(ops, ctx, tokens):
                 f"  {', '.join(wanted)}: could not create the harness profile "
                 f"{AUTHOR_PROFILE}"
             )
+
+    # deleteDiscoveryJob: an Author deletes only a job they started, and a job id
+    # that names no row is refused the same way (so the refusal does not say
+    # whether a job exists). Drive it with a running job the matrix Author started
+    # (see seed_discovery_job), so the group floor is what answers.
+    if "deleteDiscoveryJob" in ops:
+        args = ops["deleteDiscoveryJob"].get("args") or {}
+        if args.get("jobId") != RESOLVED_AT_RUNTIME:
+            raise ValueError(
+                f"deleteDiscoveryJob: args.jobId must be {RESOLVED_AT_RUNTIME!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
+        job_id = seed_discovery_job(ctx, tokens.get("Author"))
+        if job_id:
+            ops["deleteDiscoveryJob"]["args"] = {**args, "jobId": job_id}
+            print(
+                f"  deleteDiscoveryJob: using a running job the Author started ({job_id})"
+            )
+        else:
+            skip.add("deleteDiscoveryJob")
+            print("  deleteDiscoveryJob: could not seed a discovery job")
 
     if "getStepFunctionExecution" in ops:
         arn = resolve_execution_arn(ctx, tokens)
@@ -4204,6 +4295,7 @@ def main():
         # Always remove any agent-job rows the IDOR suite seeded (independent of
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
+        cleanup_seeded_discovery_jobs(ctx)
         cleanup_seeded_inbox_messages(ctx)
         cleanup_author_profile(ctx)
         if args.no_teardown:
