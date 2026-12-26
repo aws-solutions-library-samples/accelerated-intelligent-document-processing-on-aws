@@ -522,16 +522,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
-    # One pytest-xdist worker per CPU for this job's `-n auto` (#3075). With psutil
-    # installed, which idp_common's test extra pulls in, xdist's `auto` counts PHYSICAL
-    # cores, and a 4-vCPU hosted runner has 2, so `-n auto` started 2 workers. xdist
-    # reads this variable before that count. Set only on the two jobs that run
-    # `-n auto` (this one, for the Terraform binary tests' PYTEST_XDIST, and unit_tests): the coverage trees pass an explicit
-    # share and the package suites a TEST_CPUS budget. Measure a change with
-    # `created: N/N workers` in the job log, comparing runs that ran at the same time.
-    env:
-      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
-
     permissions:
       contents: read
 
@@ -539,6 +529,9 @@ jobs:
       image: python:3.13-bookworm
 
     env:
+      # One pytest-xdist worker per CPU for the Terraform binary tests' `-n auto`
+      # (PYTEST_XDIST), as in unit_tests, whose comment says why (#3075).
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
       # Keep in step with TERRAFORM_*_VERSION / OPENTOFU_*_VERSION in the Makefile;
       # scripts/tests/test_ci_gate_parity.py fails if this, .gitlab-ci.yml and the
       # Makefile disagree.
