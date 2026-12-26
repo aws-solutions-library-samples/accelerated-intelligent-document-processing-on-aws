@@ -45,6 +45,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # scripts/sdlc/tests/<this file> -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -188,8 +192,8 @@ def cognito_subcommands_called() -> dict[str, set[Path]]:
     return found
 
 
-class CfnLoader(yaml.SafeLoader):
-    """SafeLoader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
+class CfnLoader(_YamlLoaderBase):
+    """A safe loader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
 
     Registered in ``test_cfn_loader_safety._LOADERS``, which asserts the base
     class and that no ``python/object`` constructor is reachable from it.
@@ -214,7 +218,7 @@ CfnLoader.add_multi_constructor("!", _intrinsic)
 
 
 def granted_cognito_actions() -> set[str]:
-    template = yaml.load(  # nosec B506 - SafeLoader subclass, see CfnLoader
+    template = yaml.load(  # nosec B506 - safe-loader subclass, see CfnLoader
         PIPELINE_TEMPLATE.read_text(encoding="utf-8"), Loader=CfnLoader
     )
     policies = [

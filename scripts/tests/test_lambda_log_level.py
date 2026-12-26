@@ -111,8 +111,13 @@ LEVEL_NAMES = {"DEBUG", "INFO", "WARN", "WARNING", "ERROR", "CRITICAL", "FATAL"}
 CONFIGURE_LOGGING_SOURCE = "lib/idp_common_pkg/idp_common/agents/common/config.py"
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags.
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags.
 
     Not ``gate_premises.CfnLoader``: that one reads ``!Ref`` as ``Fn::Ref``, and the
     checks below compare with ``Ref``.

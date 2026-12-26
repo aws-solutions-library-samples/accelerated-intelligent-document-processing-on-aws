@@ -10,10 +10,14 @@ import sys
 
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 # Custom YAML loader that ignores CloudFormation intrinsic functions.
-# CFNLoader subclasses yaml.SafeLoader (NOT yaml.Loader), so no unsafe
-# Python-object constructors are ever enabled: `python/object`, `python/name`
+# CFNLoader derives from yaml.CSafeLoader or yaml.SafeLoader (NOT yaml.Loader),
+# so no unsafe Python-object constructors are ever enabled: `python/object`, `python/name`
 # and `python/object/apply` are not registered, so nothing in the document can
 # instantiate an object or import a module. The only customization is a no-op
 # multi-constructor for `!`-prefixed tags (e.g. !Ref, !Sub, !GetAtt) that
@@ -24,7 +28,7 @@ import yaml
 # file with only PyYAML installed (see .gitlab-ci.yml), so it must stay
 # dependency-free. The collapse-to-None policy is also specific to this script —
 # _iter_statements below is built around it.
-class CFNLoader(yaml.SafeLoader):
+class CFNLoader(_YamlLoaderBase):
     pass
 
 # PyYAML calls a multi-constructor positionally as (loader, tag_suffix, node);
@@ -37,8 +41,8 @@ def cfn_constructor(_loader, _tag_suffix, _node):
 CFNLoader.add_multi_constructor('!', cfn_constructor)
 
 # A second loader that PRESERVES the text of an intrinsic instead of collapsing
-# it to None. Same safety properties as CFNLoader above — it subclasses
-# yaml.SafeLoader, registers no `python/` constructors, and every value it can
+# it to None. Same safety properties as CFNLoader above — it has the same
+# safe base, registers no `python/` constructors, and every value it can
 # produce is a plain str, list, dict or None — and test_cfn_loader_safety.py
 # asserts that for this class too.
 #
@@ -50,7 +54,7 @@ CFNLoader.add_multi_constructor('!', cfn_constructor)
 # the permissions-boundary check was skipped entirely — the single widest hole in
 # this gate. The permission-sufficiency half of the script still uses CFNLoader,
 # whose collapse-to-None behaviour _iter_statements is built around.
-class PatternCFNLoader(yaml.SafeLoader):
+class PatternCFNLoader(_YamlLoaderBase):
     pass
 
 

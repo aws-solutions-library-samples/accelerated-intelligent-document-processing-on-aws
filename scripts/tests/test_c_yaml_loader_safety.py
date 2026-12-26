@@ -3,29 +3,28 @@
 
 """The private YAML loaders under ``scripts/`` stay safe on either parser.
 
-Most of those loaders derive from ``getattr(yaml, "CSafeLoader", yaml.SafeLoader)``:
+Those loaders derive from ``getattr(yaml, "CSafeLoader", yaml.SafeLoader)``:
 libyaml's parser when PyYAML was built with it, the pure-Python one otherwise.
-``yaml.CSafeLoader`` is not a ``yaml.SafeLoader`` subclass, so the
-``issubclass(..., yaml.SafeLoader)`` check that guards the SDLC harness's loaders
-(``scripts/sdlc/tests/test_cfn_loader_safety.py``) cannot vouch for these. This
-file does instead:
+``yaml.CSafeLoader`` is not a ``yaml.SafeLoader`` subclass, so an
+``issubclass(..., yaml.SafeLoader)`` check cannot vouch for them.
+``scripts/sdlc/tests/test_cfn_loader_safety.py`` runs its payload checks on the loaders
+it lists; this file covers every loader under ``scripts/``:
 
 - every loader class under ``scripts/`` derives from a safe base, read from the
   source, so a base changed to ``yaml.Loader`` (or a fallback changed to it) fails
   here whichever parser the host has;
+- every one of them names the fallback expression rather than ``yaml.SafeLoader``,
+  so none parses in pure Python where PyYAML has libyaml, which made the tests that
+  read templates several times slower;
 - ``yaml.CSafeLoader`` builds values with ``SafeConstructor`` and nothing richer;
 - a ``python/object/apply`` payload is refused, or parses to inert data, under
   loaders built this way.
-
-Some loaders still derive from ``yaml.SafeLoader`` directly. The ones that
-``test_cfn_loader_safety.py`` lists stay there while that test asserts
-``issubclass(..., yaml.SafeLoader)``. The loader in ``gate_premises.py`` and the
-two test files that share its shape are left for the change that reworks them.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import sys
 from pathlib import Path
@@ -89,7 +88,35 @@ def _is_loaderish(text: str) -> bool:
     return "Loader" in text or "yaml." in text
 
 
-def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
+@functools.lru_cache(maxsize=None)
+def _parsed(path: Path) -> ast.Module:
+    """One parse per file, shared by the two source checks below."""
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+def _findings(allowed_text: frozenset[str]) -> list[str]:
+    """Every loader class under ``scripts/`` whose base is outside ``allowed_text``.
+
+    An unparseable tracked file is a finding rather than an error, and a discovery that
+    finds almost nothing fails, so neither check can pass having read nothing.
+    """
+    sources = _scripts_sources()
+    assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
+    found = []
+    for path in sources:
+        try:
+            problems = _loader_bases(path, allowed_text)
+        except SyntaxError as exc:
+            found.append(f"{path.relative_to(REPO)}: cannot be parsed ({exc.msg})")
+            continue
+        for line, name, problem in problems:
+            found.append(f"{path.relative_to(REPO)}:{line} {name}: {problem}")
+    return found
+
+
+def _loader_bases(
+    path: Path, allowed_text: frozenset[str] = frozenset(_SAFE_BASE_TEXT)
+) -> list[tuple[int, str, str]]:
     """``(line, class name, problem)`` for each loader class with an unsafe base.
 
     A class is a loader when its name, a base, or the value a base name is bound
@@ -97,10 +124,10 @@ def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
     another class in the same file, or a name bound only to ``yaml.SafeLoader`` or
     to the fallback expression.
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parsed(path)
     module_bound = _bindings(tree)
     classes = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
-    safe_values = _SAFE_BASE_TEXT | {_SAFE_BASE_EXPR}
+    safe_values = allowed_text | {_SAFE_BASE_EXPR}
     problems = []
     scopes = [
         n
@@ -126,7 +153,7 @@ def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
             if not any("Loader" in m for m in mentions):
                 continue
             for text, values in resolved:
-                if text in _SAFE_BASE_TEXT or (text in classes and values is None):
+                if text in allowed_text or (text in classes and values is None):
                     continue
                 if values is not None and not any(_is_loaderish(v) for v in values):
                     continue  # bound to something that is not a loader
@@ -137,21 +164,36 @@ def _loader_bases(path: Path) -> list[tuple[int, str, str]]:
 
 
 def test_every_loader_under_scripts_has_a_safe_base() -> None:
-    sources = _scripts_sources()
-    assert len(sources) > 100, "found almost no files under scripts/; discovery broke"
-    found = []
-    for path in sources:
-        try:
-            problems = _loader_bases(path)
-        except SyntaxError as exc:
-            found.append(f"{path.relative_to(REPO)}: cannot be parsed ({exc.msg})")
-            continue
-        for line, name, problem in problems:
-            found.append(f"{path.relative_to(REPO)}:{line} {name}: {problem}")
+    found = _findings(frozenset(_SAFE_BASE_TEXT))
     assert not found, (
         "loader classes under scripts/ whose base is not yaml.SafeLoader or "
         f"{_SAFE_BASE_EXPR}:\n  " + "\n  ".join(found)
     )
+
+
+def test_every_loader_under_scripts_uses_the_c_parser_where_there_is_one() -> None:
+    """A safe base is not enough: ``yaml.SafeLoader`` named directly parses in Python."""
+    found = _findings(frozenset())
+    assert not found, (
+        f"loader classes under scripts/ whose base is not {_SAFE_BASE_EXPR}:\n  "
+        + "\n  ".join(found)
+    )
+
+
+def test_the_c_parser_check_reads_a_direct_safeloader_base(tmp_path: Path) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import yaml\n"
+        "Slow = yaml.SafeLoader\n"
+        'Fast = getattr(yaml, "CSafeLoader", yaml.SafeLoader)\n'
+        "class A(yaml.SafeLoader):\n    pass\n"
+        "class B(Slow):\n    pass\n"
+        "class C(Fast):\n    pass\n"
+        "class D(C):\n    pass\n",
+        encoding="utf-8",
+    )
+    flagged = _loader_bases(probe, allowed_text=frozenset())
+    assert sorted(name for _, name, _ in flagged) == ["A", "B"]
 
 
 def test_the_check_reads_an_unsafe_base(tmp_path: Path) -> None:
