@@ -1610,7 +1610,7 @@ two controls that answer opposite questions produce it:
 | Question | Control | Label |
 |---|---|---|
 | "do this caller's **groups** admit this operation?" | the field-level floor in `authz.py` — including an undeclared field and an `IAM_ONLY` operation | `api-group-floor` |
-| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
+| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to, and a document or test run the caller may not act on under `idp_common.document_scope`'s rules (out of their configuration scope, no profile recorded, a Test Studio run's document for a role without Test Studio, or a key or run id nothing is tracked under, all refused alike), on every operation that lets that refusal through: `getDocument`, the document version and history operations, the test-run operations (`getTestRun`, `getTestRunStatus`, `compareTestRuns`, `deleteTests`, `abortTestRuns`) and the other one-document operations. An operation that catches such a refusal and raises its own, as `getStepFunctionExecution` does, carries its own refusal's label, and the review-queue item operations' refusal of a Test Studio run's document, which those operations raise in their own code, stays `resolver` | `resource` |
 | neither is established | a resolver refusal that did not declare which control it was. A resolver's own group check is here, and so is every fail-closed refusal about the **deployment** or the **principal** — a scope that could not be evaluated, a tracking-table read that stayed throttled, a table name the template did not wire | `resolver` |
 | an invocation asserted its own `identity` | `normalize_event`, reachable only with `lambda:InvokeFunction` on the dispatcher | `unverified-identity` |
 
@@ -1666,7 +1666,12 @@ resolvers return, which the dispatcher passes through and never sees).
 `deleteDiscoveryJob`'s refusals are labelled `resource` although the live matrix
 no longer provokes them: it drives that operation with a job the matrix Author
 started, so that the group floor is what its cells measure, and the label is
-pinned offline instead.
+pinned offline instead. The same holds for `getDocument`, `listDocumentHistory`,
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls`: a Viewer or
+Reviewer is refused a key no document is tracked under, so the matrix drives them
+with a document it seeds for the run, one every role may read, and removes it in
+teardown.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the

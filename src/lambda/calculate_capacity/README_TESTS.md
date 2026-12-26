@@ -105,22 +105,16 @@ When adding new functionality:
 
 ## CI/CD Integration
 
-Both CI systems reach this suite through `make test-packages-cicd`, which names this
-directory explicitly:
-
-```
-cd src/lambda/calculate_capacity && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-```
-
-`$(PYTEST_HERMETIC)` runs pytest with the AWS environment stripped — no region, no
-credentials, no profile — because that is what a CI runner has. A suite that needs a
+Both CI systems run this suite in `make coverage-all-cicd`, as part of the `src/lambda`
+coverage tree, with the AWS environment stripped — no region, no credentials, no
+profile — because that is what a CI runner has. A suite that needs a
 region or placeholder credentials supplies them from its own `conftest.py`.
 
 `make test` runs this suite too, via `scripts/run_all_tests.py`'s auto-discovery, and
 is the command to use locally. It is not what CI runs: neither `.gitlab-ci.yml` nor
 any workflow in `.github/workflows/` invokes it. `scripts/tests/test_src_lambda_tests_in_ci.py`
 is what keeps the two in agreement, by failing when a directory `make test` discovers
-is reachable from neither CI-invoked target. For a local coverage run, use
+is reachable from no CI-invoked target. For a local coverage run, use
 `make test-capacity-coverage` (above).
 
 ## Mock Environment Variables

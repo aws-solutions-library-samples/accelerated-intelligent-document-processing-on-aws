@@ -47,6 +47,8 @@ This release tightens access controls across the solution: who can change config
 
 ### Changed
 
+- **A refused document or test-run read is labelled `authzControl: resource`.** When `getDocument`, a document version or history operation, a test-run operation, or another operation that applies the shared document-scope rules refuses a document or test run that is out of the caller's scope, a Test Studio run's document, or a key or run id nothing is tracked under, the refusal is now labelled as a per-object one rather than `resolver`, alike for every rule; the status, `errorType` and message are unchanged. See [RBAC](docs/rbac.md#which-control-refused--errors0authzcontrol).
+
 - **A refused `deleteDiscoveryJob` is labelled `authzControl: resource`.** The refusal of a discovery job outside the caller's scope, started by another user, or missing is a per-object refusal and is now labelled as one rather than `resolver`; the status, `errorType` and message are unchanged. See [RBAC](docs/rbac.md#which-control-refused--errors0authzcontrol).
 
 - **The documentation site's sidebar is grouped by purpose: Get Started, Guides, Concepts, Reference, Extensions and Contributing.** Get Started holds the guided path in the order it is walked; Guides covers deployment options, configuring document types, improving accuracy, human review, the Web UI and agents, integration, operations, security and upgrades; contributor material such as the release runbook and release validation records moved out of the customer groups. Quick Start is labelled Configuration Assistant (Quick Start), and the processing mode pages are labelled by mode. Every page keeps its URL. The `docs/` folder's index, `docs/README.md`, is now generated from the sidebar with `make docs-index`, so the two cannot list different pages ([#1829](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1829)).
@@ -86,6 +88,8 @@ This release tightens access controls across the solution: who can change config
 - **Review queue and Test Studio Inbox messages, and the notice that an MCP credential expires soon, show in the reader's language.** They were stored as finished English text; they now also carry a message key and arguments, and the web UI words them in English, French (Canada) or Korean. Messages stored before this release, or read by a client that does not know the key, show as before. See [Interface language](docs/web-ui.md#interface-language) (#2917, [#2997](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2997)).
 
 - **The upgrade neutraliser's role is denied every API resolver, with no exception.** The exception it kept for the MCP credential manager served only some December 2026 development builds, and no release needs it ([AWS services and IAM roles](docs/aws-services-and-roles.md), #2783).
+
+- **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
 
 ### Fixed
 

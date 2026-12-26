@@ -1441,3 +1441,56 @@ def test_both_documents_name_the_steward_as_the_github_unmapped_consumer():
     repo = SCRIPT_DIR.parents[1]
     for rel in ("docs/testing.md", ".github/workflows/dep-audit.yml"):
         assert "dep-steward.yml" in (repo / rel).read_text(encoding="utf-8"), rel
+
+
+def _slack_item(klass, package, **extra):
+    return {
+        "class": klass,
+        "ecosystem": "npm",
+        "package": package,
+        "from": "7.0.6",
+        "to": "7.1.0",
+        "lockfile": "src/ui/package-lock.json",
+        "severity": "HIGH",
+        "ids": ["GHSA-aaaa", "GHSA-bbbb", "GHSA-cccc"],
+        "sources": ["osv"],
+        "reason": "the fix is inside the release-age window",
+        **extra,
+    }
+
+
+@pytest.mark.unit
+class TestTheSlackPost:
+    """One header line, then one line per item a person must act on."""
+
+    PROPOSAL = [{"allowlist": {"id": "GHSA-aaaa"}, "ash": {"rule_id": "GHSA-aaaa"}}]
+
+    def test_each_item_is_one_line_and_no_allowlist_block_is_quoted(self):
+        items = [
+            _slack_item("auto", "minimist"),
+            _slack_item("review", "cross-spawn"),
+            _slack_item("human", "semver", allowlist_proposal=self.PROPOSAL),
+        ]
+        text = dep_steward.slack_text(items, "Run: https://run/1")
+        assert text.splitlines() == [
+            "Dependency steward needs a person: 1 to merge, 1 to decide. "
+            "Run: https://run/1",
+            "• merge: npm:cross-spawn 7.0.6 -> 7.1.0 in src/ui/package-lock.json, "
+            "HIGH GHSA-aaaa, GHSA-bbbb +1: the fix is inside the release-age window",
+            "• decide: npm:semver 7.0.6 -> 7.1.0 in src/ui/package-lock.json, HIGH "
+            "GHSA-aaaa, GHSA-bbbb +1: the fix is inside the release-age window "
+            "(allowlist entry proposed in the run log)",
+        ]
+        for markup in ("<details>", "```", "###", "**", "minimist"):
+            assert markup not in text, markup
+
+    def test_a_failed_run_with_no_plan_still_says_where_to_look(self):
+        assert dep_steward.slack_text([], "The steward run failed. Run: https://r") == (
+            "Dependency steward needs a person. The steward run failed. Run: https://r"
+        )
+
+    def test_a_long_plan_is_cut_with_a_count_of_the_rest(self):
+        items = [_slack_item("human", f"pkg-{n}") for n in range(40)]
+        text = dep_steward.slack_text(items, "Run: https://run/1")
+        assert len(text) <= dep_steward.SLACK_TEXT_CHARS
+        assert text.splitlines()[-1].endswith("more in the run log")

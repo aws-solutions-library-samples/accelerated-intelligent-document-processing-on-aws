@@ -319,6 +319,11 @@ def _get_document(event: Dict[str, Any]) -> Any:
     Studio, and so is a key no document is tracked under, so that neither kind of
     caller can tell a missing key from a withheld one. The answer carries
     ``IsTestRunDocument`` for every caller it is served to.
+
+    Every refusal here decides about the key the caller named, so each is
+    ``ResourceAccessDenied`` (``authzControl: "resource"``), the class
+    ``document_scope.assert_document_in_scope`` raises for the scope rule too: the
+    label is the same whichever rule refused.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -339,7 +344,7 @@ def _get_document(event: Dict[str, Any]) -> Any:
             "Denied getDocument: no tracked document has that key, and the caller "
             "has no Test Studio role."
         )
-        raise PermissionError(document_scope.REFUSAL)
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     is_test_run = testrun_documents.is_test_run_document(
         object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
     )
@@ -348,7 +353,7 @@ def _get_document(event: Dict[str, Any]) -> Any:
             "Denied getDocument: the document was submitted by a Test Studio run, "
             "and the caller has no Test Studio role."
         )
-        raise PermissionError(document_scope.REFUSAL)
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     if item is None:
         return None
     # Computed rather than stored, so the web UI can tell a test-run document from

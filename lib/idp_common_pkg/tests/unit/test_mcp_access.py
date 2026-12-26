@@ -20,6 +20,7 @@ import pytest
 from moto import mock_aws
 
 from idp_common import mcp_access as ma
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
     TENANT_GRANT_SOURCE_ENV,
@@ -623,8 +624,9 @@ def test_a_test_run_document_is_withheld_from_a_viewer_or_reviewer(roles):
     assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == [
         "up/b.pdf"
     ]
-    # A missing key under a run's folder is refused like a present one.
-    with pytest.raises(PermissionError, match="^Unauthorized"):
+    # A missing key under a run's folder is refused like a present one, as the
+    # per-object refusal the scope rule beside it raises.
+    with pytest.raises(ResourceAccessDenied, match="^Unauthorized"):
         ma.require_document_keys_not_withheld(
             who, ["run-1/missing.pdf"], tracking_table=table
         )
