@@ -3517,7 +3517,11 @@ class Run:
                 self.old_dir, "state", "rm", *stale, log="old-state-rm.log", check=False
             )
             if proc.returncode != 0:
-                print("  could not forget them; see logs/old-state-rm.log", flush=True)
+                print(
+                    "  could not forget them; see logs/old-state-rm.log; last lines:\n"
+                    + log_tail(self.work / "logs" / "old-state-rm.log"),
+                    flush=True,
+                )
 
     def _attempt(self, name: str, fn: Optional[Callable[[], str]] = None) -> None:
         if fn is not None:
