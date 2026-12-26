@@ -698,8 +698,8 @@ def test_the_make_target_refuses_without_a_template_url():
 def test_a_failing_cli_command_logs_its_stdout_once_and_reports_its_tail(
     tmp_path, monkeypatch
 ):
-    # The inherited wrapper appends the CLI's stdout to the log; this driver's
-    # override used to append it a second time.
+    # The inherited wrapper appends the CLI's stdout to the log, so this driver's
+    # override must not append it again.
     run = cut.Run(_settings(tmp_path))
 
     def sh(cmd, log, timeout=0, check=True):
