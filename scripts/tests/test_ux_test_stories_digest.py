@@ -1304,6 +1304,7 @@ SECTIONS = (
     "## Regressions",
     "## Offered (unproven)",
     "## Permission and visibility findings",
+    "## Permission checks that held",
     "## Still failing",
     "## Unstable",
     "## Friction trend",
@@ -1320,7 +1321,7 @@ def _section_of(text: str, heading: str) -> str:
 
 
 @pytest.mark.unit
-def test_the_digest_markdown_has_the_nine_sections_in_order() -> None:
+def test_the_digest_markdown_has_its_sections_in_order() -> None:
     digest, results, run = _digest_fixture()
     text = story_digest.compose_digest_md(digest, results, run, uncovered=["A lead"])
     headings = [line for line in text.splitlines() if line.startswith("#")]
@@ -1751,6 +1752,66 @@ def test_an_offer_a_re_run_proved_is_not_labelled_nothing_pressed() -> None:
     assert _section_of(text, "## Offered (unproven)").strip() == "None."
     assert f"`{REFUSED}`" in _section_of(text, "## Permission and visibility findings")
     assert "nothing pressed" not in text
+
+
+@pytest.mark.parametrize(
+    ("expectation", "permission", "said"),
+    [
+        (
+            "not_offered",
+            "Manage prefix mappings",
+            "correctly not offered to an Author (permission: Manage prefix mappings)",
+        ),
+        (
+            "refused",
+            "Create/delete test sets",
+            "correctly kept from an Author (permission: Create or delete test sets)",
+        ),
+        (None, None, "correctly not offered to an Author, as the docs say"),
+    ],
+    ids=["not-offered", "refused", "no-permission-row"],
+)
+@pytest.mark.unit
+def test_the_digest_records_which_permission_checks_held(
+    expectation: str | None, permission: str | None, said: str
+) -> None:
+    """The Slack post counts permission checks; digest.md is where each one is named,
+    with whom the task was kept from and the docs/rbac.md row it was held to."""
+    digest, facts = _slack_night(
+        *_clean_attempts()[:2],
+        _result(REFUSED, verdict="refused_as_expected", expectation=expectation),
+        history=_good_history(KEY, OTHER_KEY, REFUSED),
+    )
+    rows = {} if permission is None else {"route-folder-to-profile": permission}
+    text = story_digest.compose_digest_md(
+        digest, facts.results or {}, facts.run or {}, uncovered=[], permissions=rows
+    )
+    held = _section_of(text, "## Permission checks that held")
+    assert held.strip() == f"- `{REFUSED}` — {said}"
+    assert f"`{REFUSED}`" not in _section_of(
+        text, "## Permission and visibility findings"
+    )
+    # The Slack summary stays compact: a count, no permission check named.
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert "correctly" not in payload["summary"]
+
+
+@pytest.mark.unit
+def test_a_permission_row_reaches_the_digest_as_plain_words() -> None:
+    digest, facts = _slack_night(
+        _result(REFUSED, verdict="refused_as_expected"),
+        history=_good_history(REFUSED),
+    )
+    text = story_digest.compose_digest_md(
+        digest,
+        facts.results or {},
+        facts.run or {},
+        uncovered=[],
+        permissions={"route-folder-to-profile": HOSTILE},
+    )
+    held = _section_of(text, "## Permission checks that held")
+    assert "evil.invalid" not in held and "evil invalid" in held
+    assert "@all" not in held and "http://" not in held and "<!--" not in held
 
 
 @pytest.mark.unit

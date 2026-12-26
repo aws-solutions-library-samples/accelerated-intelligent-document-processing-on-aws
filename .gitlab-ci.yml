@@ -1844,7 +1844,10 @@ govcloud_notification:
       passed = all(statuses.get(phase) == "success" for phase in phases)
       outcome = "PASS" if passed else "FAIL"
       # One line: the phases that did not succeed, by name, with a warning when
-      # the teardown failed, because then a stack may be left standing.
+      # the teardown failed or was skipped, because then a stack may be left
+      # standing. A skipped teardown found no state file and deleted nothing,
+      # but the deploy writes that file before creating anything, so a missing
+      # one can also mean the deploy's artifact did not reach the teardown.
       teardown = statuses.get("teardown", "unavailable")
       not_ok = [
           f"{phase} {statuses.get(phase, 'unavailable')}"
@@ -1853,8 +1856,14 @@ govcloud_notification:
       ]
       if passed:
           summary = "Deploy, test and teardown passed."
-      elif teardown in {"success", "skipped"}:
+      elif teardown == "success":
           summary = f"❌ {', '.join(not_ok)}."
+      elif teardown == "skipped":
+          summary = (
+              f"❌ {', '.join(not_ok)}. ⚠️ Teardown deleted nothing (no state file), "
+              "so an idp-*-govcloud stack and its IAM pre-stack may be left: check "
+              "CloudFormation in us-gov-west-1."
+          )
       else:
           summary = (
               f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
@@ -3160,6 +3169,26 @@ nightly_notification:
       MAX_JOBS = 4
 
 
+      def cut_line(line, limit=MAX_LINE):
+          """``line`` within ``limit`` characters, cut at a word.
+
+          The cut is slack_compact.shorten, which integration_tests carries as an
+          artifact beside slack_posted.txt, so it is here whenever the "other
+          checks failed" post is. A line that fits is returned untouched, keeping
+          its indentation. Only if the module cannot be imported is the line cut
+          where the limit falls.
+          """
+          if len(line) <= limit:
+              return line
+          try:
+              if "scripts/sdlc" not in sys.path:
+                  sys.path.insert(0, "scripts/sdlc")
+              from slack_compact import shorten
+          except Exception:  # noqa: BLE001 - the post must go out
+              return line[: limit - 1] + "…"
+          return shorten(line, limit)
+
+
       def clean_trace(trace):
           lines = []
           for raw in trace.replace("\r\n", "\n").split("\n"):
@@ -3216,7 +3245,7 @@ nightly_notification:
 
           def unique(items):
               seen = set()
-              cut = [x[:MAX_LINE] for x in items]
+              cut = [cut_line(x) for x in items]
               return [x for x in cut if not (x in seen or seen.add(x))]
 
           totals = unique(totals)
@@ -3250,6 +3279,12 @@ nightly_notification:
           # the GATING header) and the last ones (the totals), until it fits.
           while len(lines) > 2 and len("\n".join([header] + lines)) > budget:
               del lines[len(lines) // 2]
+          # Still too long: cut the first line, at a word, to the room the header
+          # and the totals leave it. The final slice only guards a header that
+          # does not fit on its own.
+          room = budget - len("\n".join([header] + lines[1:])) - 1
+          if lines and len("\n".join([header] + lines)) > budget and room > 12:
+              lines[0] = "  " + cut_line(lines[0][2:], room - 2)
           return "\n".join([header] + lines)[:budget]
 
 

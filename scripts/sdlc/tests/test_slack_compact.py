@@ -785,7 +785,12 @@ def test_the_govcloud_post_is_one_line(tmp_path):
         teardown_result=False,
     )
     assert skipped["status"] == "GovCloud integration tests (FAIL)"
-    assert skipped["summary"] == "❌ teardown skipped."
+    assert skipped["summary"] == (
+        "❌ teardown skipped. ⚠️ Teardown deleted nothing (no state file), so an "
+        "idp-*-govcloud stack and its IAM pre-stack may be left: check "
+        "CloudFormation in us-gov-west-1."
+    )
+    assert "\n" not in skipped["summary"]
 
 
 def test_the_compact_body_is_an_artifact_for_the_fallback():
