@@ -518,9 +518,11 @@ class TestDelete:
         assert env.jobs.acquire_lock("brj-" + "6" * 24, 0)
 
 
-#: The document limit for the scale test: a tenth of MAX_JOB_DOCS. A job stops at
-#: the limit after paced steps the same way at either size, and each document is a
-#: row of its own, so the shipped 10,000 only made the test ten times slower.
+#: The document limit for the scale test: a tenth of MAX_JOB_DOCS. What the test
+#: checks is that a job reaches the limit, stops there and paces its resubmits over
+#: many steps, which it does at this size too: each document is a row of its own,
+#: and at the shipped 10,000 it was ten times slower. A cost that grew faster than
+#: the document count between the two sizes would not be seen here.
 SCALE_TEST_DOCS = MAX_JOB_DOCS // 10
 
 

@@ -1229,6 +1229,9 @@ def _fill_to_one_below_the_cap(store, put_args):
     """
     prefix, profile, kwargs = put_args(0)
     first = store.put(prefix, profile, **kwargs)
+    # The field map agrees with the entry put itself stored.
+    for argument, value in kwargs.items():
+        assert first[_PUT_ARGUMENT_FIELDS[argument]] == value, argument
     entries = [first]
     for n in range(1, MAX_MAPPINGS - 1):
         prefix, profile, kwargs = put_args(n)
