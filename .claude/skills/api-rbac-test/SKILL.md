@@ -123,6 +123,14 @@ Notes:
   authorization check and changes nothing. Teardown deletes the profile; a run
   that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
   and the profile can then be deleted by hand from the Configuration page.
+- **A live run also writes and removes one discovery job row,
+  `sectest-rbac-discovery-<hex>`,** in the stack's `DiscoveryTrackingTable`: a
+  running job started by the matrix Author, which `deleteDiscoveryJob` is driven
+  against (`seed_discovery_job`). An Author deletes only a job they started, and a
+  missing job is refused the same way, so a bogus id would measure that ownership
+  check instead of the group floor. Both admitted roles get the running-job refusal
+  (400) and nothing is deleted. A run that could not remove it prints a `WARNING`
+  naming it.
 - **The profile-create suite (`run_profile_create_suite`) creates and removes one
   more profile, `sectest-rbac-create-<hex>`, as the Author** (unscoped, or scoped
   to `MATRIX_SCOPE` on a Strict stack, which exercises the pattern-scope branch of
