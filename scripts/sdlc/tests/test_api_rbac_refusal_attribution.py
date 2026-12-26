@@ -768,7 +768,49 @@ _DECLARED_RESOURCE_REFUSALS = (
         "_assert_production_document_in_profile_scope",
     ),
     ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
+    # The shared one-document rules every document read applies (getDocument and
+    # the version and history operations among them), and getDocument's own two.
+    ("idp_common/document_scope.py", "assert_profile_in_scope"),
+    ("idp_common/document_scope.py", "assert_document_in_scope"),
+    ("idp_common/document_scope.py", "assert_not_hidden_test_run_document"),
+    ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
+    ("http_api_dispatcher/ddb_direct.py", "_get_document"),
+    ("idp_common/mcp_access.py", "require_document_keys_not_withheld"),
 )
+
+
+#: The converted sites in which EVERY refusal decides about the object named, so
+#: no branch may stay a bare ``PermissionError``: one that did would label one rule
+#: ``resolver`` beside another's ``resource``, and the label would say which rule
+#: refused a key whose message is the same either way. A presence assertion cannot
+#: hold that, because it is satisfied by converting one branch of several.
+_UNIFORMLY_PER_OBJECT_SITES = (
+    ("idp_common/document_scope.py", "assert_profile_in_scope"),
+    ("idp_common/document_scope.py", "assert_document_in_scope"),
+    ("idp_common/document_scope.py", "assert_not_hidden_test_run_document"),
+    ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
+    ("http_api_dispatcher/ddb_direct.py", "_get_document"),
+    ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
+    ("idp_common/mcp_access.py", "require_document_keys_not_withheld"),
+)
+
+#: The shared document-scope helpers whose refusal is about the caller or the
+#: deployment rather than an object, so they stay unattributed beside the converted
+#: ones in the same module: no verified identity, a scope that cannot be resolved,
+#: and an operation no scoped caller may use at all.
+_UNATTRIBUTED_LIBRARY_SITES = (
+    ("idp_common/document_scope.py", "caller_claims"),
+    ("idp_common/document_scope.py", "resolve_caller_scope"),
+    ("idp_common/document_scope.py", "refuse_if_scoped"),
+)
+
+
+def _site_path(relative: str) -> Path:
+    return (
+        _REPO / "lib" / "idp_common_pkg" / relative
+        if relative.startswith("idp_common/")
+        else _RESOLVERS / relative
+    )
 
 
 def _raise_class_names(node) -> list:
@@ -823,6 +865,42 @@ def _raised_names(path: Path, function: str) -> set:
 
 def test_the_declared_resource_refusal_list_is_not_empty():
     assert len(_DECLARED_RESOURCE_REFUSALS) >= 4
+    assert len(_UNIFORMLY_PER_OBJECT_SITES) >= 1
+    assert len(_UNATTRIBUTED_LIBRARY_SITES) >= 1
+
+
+@pytest.mark.parametrize(
+    "relative,function",
+    _UNIFORMLY_PER_OBJECT_SITES,
+    ids=[f"{r.split('/')[-1]}:{f}" for r, f in _UNIFORMLY_PER_OBJECT_SITES],
+)
+def test_a_per_object_site_has_no_unattributed_branch_left(relative, function):
+    raised = _raised_names(_site_path(relative), function)
+
+    assert "ResourceAccessDenied" in raised, (
+        f"{relative}:{function} no longer declares its per-object refusal; raised "
+        f"{sorted(raised)}"
+    )
+    assert "PermissionError" not in raised, (
+        f"{relative}:{function} refuses one branch with a bare PermissionError, so "
+        "the dispatcher labels that rule `resolver` and the others `resource`, and "
+        f"the label says which rule refused; raised {sorted(raised)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "relative,function",
+    _UNATTRIBUTED_LIBRARY_SITES,
+    ids=[f"{r.split('/')[-1]}:{f}" for r, f in _UNATTRIBUTED_LIBRARY_SITES],
+)
+def test_a_library_refusal_about_the_caller_stays_unattributed(relative, function):
+    raised = _raised_names(_site_path(relative), function)
+
+    assert raised == {"PermissionError"}, (
+        f"{relative}:{function} refuses for a reason about the caller or the "
+        "deployment, not an object, so it must stay the unattributed class; raised "
+        f"{sorted(raised)}"
+    )
 
 
 @pytest.mark.parametrize(

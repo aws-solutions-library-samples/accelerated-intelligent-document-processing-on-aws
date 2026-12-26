@@ -32,6 +32,10 @@ DOCUMENTS_PER_REQUEST = 25
 REFUSAL_ERRORS = frozenset(
     {
         "PermissionError",
+        # The PermissionError subclass a per-object refusal raises
+        # (idp_common.api_adapter.ResourceAccessDenied); only the class name
+        # crosses the invoke boundary.
+        "ResourceAccessDenied",
         "ValueError",
         *(error.__name__ for error in (RunPlanError, UnknownStep, StepNotInMode)),
     }

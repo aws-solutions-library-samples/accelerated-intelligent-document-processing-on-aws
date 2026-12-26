@@ -2896,6 +2896,125 @@ def cleanup_seeded_discovery_jobs(ctx):
             print(f"  WARNING: could not remove the seeded discovery job {job_id}")
 
 
+#: The operations that read one document by key, and the argument naming it. Each
+#: refuses a caller without Test Studio (a Viewer or Reviewer) a key no document is
+#: tracked under, with the refusal a withheld document gets, so a bogus key makes
+#: those allowed-role cells measure that per-document rule instead of the group
+#: floor. They are driven with :func:`seed_matrix_document`'s document instead.
+MATRIX_DOCUMENT_ARGS = {
+    "getDocument": "ObjectKey",
+    "listDocumentHistory": "objectKey",
+    "listDocumentVersions": "objectKey",
+    "getDocumentVersion": "objectKey",
+    "compareDocumentVersions": "objectKey",
+}
+
+#: The object-read operations, whose argument is an S3 URI in the input bucket
+#: rather than a document key, and the shape that URI goes in.
+MATRIX_DOCUMENT_URI_FIELDS = ("getFileContents", "getFilePresignedUrl")
+MATRIX_DOCUMENT_URI_LIST_FIELDS = ("getFilePresignedUrls",)
+
+#: The Configuration Profile the seeded document records: one every matrix user's
+#: scope covers (unscoped users are not scope-checked, and under Strict isolation
+#: they are scoped to ``MATRIX_SCOPE``, every profile).
+MATRIX_DOCUMENT_PROFILE = "default"
+
+#: How long to wait for the seeded row to be readable by the dispatcher's
+#: eventually-consistent ``GetItem`` before the matrix starts.
+MATRIX_DOCUMENT_READY_S = 30.0
+MATRIX_DOCUMENT_POLL_S = 2.0
+
+
+def seed_matrix_document(ctx):
+    """Seed a tracking row for a document every matrix role may read. Returns its key.
+
+    A document a Test Studio run did not submit (no ``TestSetId`` or
+    ``SubmissionSource``, and a key under no run's folder), whose profile every
+    matrix user's scope covers. The per-document rules of the document reads and the
+    object-read path therefore admit every allowed role, so the group floor is what
+    each cell measures. Only the row is written: there are no versions, history or
+    S3 object behind it, so an allowed role gets the answer an Admin got for a
+    missing key (an empty or not-found answer), and the object reads answer "File not
+    found". The row is not in the list index (it carries no index keys), so it does
+    not appear in ``listDocuments``. Returns None when the tracking table cannot be
+    found or written (-> SKIP). :func:`cleanup_seeded_matrix_document` removes it.
+    """
+    table = _stack_resource(ctx, "TrackingTable")
+    if not table or table == "None":
+        return None
+    object_key = f"sectest-rbac-matrix-{uuid.uuid4().hex[:12]}.pdf"
+    item = {
+        "PK": {"S": f"doc#{object_key}"},
+        "SK": {"S": "none"},
+        "ObjectKey": {"S": object_key},
+        "ObjectStatus": {"S": "COMPLETED"},
+        "ConfigVersion": {"S": MATRIX_DOCUMENT_PROFILE},
+        # The table's TTL attribute, so a row teardown could not remove ages out.
+        "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
+    }
+    ctx["_matrix_document_table"] = table
+    ctx["_matrix_document_key"] = object_key
+    try:
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            table,
+            "--item",
+            json.dumps(item),
+            region=ctx["region"],
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed_matrix_document failed: {e})")
+        return None
+    return object_key
+
+
+def _wait_for_matrix_document(ctx, object_key, token):
+    """Wait until ``token``'s caller is served the seeded document by getDocument.
+
+    The dispatcher reads the row with an eventually-consistent ``GetItem``, so a
+    call made right after the put may find no row and be refused as for a missing
+    key. On the deadline it returns anyway, so the matrix records the real answer.
+    """
+    if not token or not ctx.get("api_base"):
+        return
+    deadline = _monotonic() + MATRIX_DOCUMENT_READY_S
+    while True:
+        status, _ = call_body(
+            ctx["api_base"], "getDocument", {"ObjectKey": object_key}, token
+        )
+        if status == 200:
+            return
+        if _monotonic() >= deadline:
+            print(
+                "  (matrix document: getDocument still answered "
+                f"{status} after {MATRIX_DOCUMENT_READY_S:.0f}s)"
+            )
+            return
+        _sleep(MATRIX_DOCUMENT_POLL_S)
+
+
+def cleanup_seeded_matrix_document(ctx):
+    """Delete the row :func:`seed_matrix_document` wrote (best-effort)."""
+    table = ctx.get("_matrix_document_table")
+    object_key = ctx.get("_matrix_document_key")
+    if not (table and object_key):
+        return
+    try:
+        aws(
+            "dynamodb",
+            "delete-item",
+            "--table-name",
+            table,
+            "--key",
+            json.dumps({"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}}),
+            region=ctx["region"],
+        )
+    except Exception:  # noqa: BLE001
+        print(f"  WARNING: could not remove the seeded matrix document {object_key}")
+
+
 def apply_dynamic_args(ops, ctx, tokens):
     """Replace placeholder args that a real object reference is needed for.
 
@@ -2935,41 +3054,79 @@ def apply_dynamic_args(ops, ctx, tokens):
             args["email"] = VALIDATION_ONLY_CREATE_EMAIL
         ops["createUser"]["args"] = args
 
+    # The one-document reads (MATRIX_DOCUMENT_ARGS) and the object reads refuse a
+    # caller without Test Studio (a Viewer or Reviewer) a key no document is tracked
+    # under, with the refusal a withheld document gets, so the answer does not say
+    # whether a key exists. With a bogus key those allowed-role cells measured that
+    # per-document rule instead of the group floor. Drive them all with one seeded
+    # document every matrix role may read (seed_matrix_document); a disallowed role
+    # still gets the dispatcher's 403, which runs before any resolver.
+    wanted_documents = [f for f in MATRIX_DOCUMENT_ARGS if f in ops]
+    for field in wanted_documents:
+        name = MATRIX_DOCUMENT_ARGS[field]
+        if (ops[field].get("args") or {}).get(name) != RESOLVED_AT_RUNTIME:
+            raise ValueError(
+                f"{field}: args.{name} must be {RESOLVED_AT_RUNTIME!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
+    wanted_uris = [
+        f
+        for f in MATRIX_DOCUMENT_URI_FIELDS + MATRIX_DOCUMENT_URI_LIST_FIELDS
+        if f in ops
+    ]
+    document_key = None
+    if wanted_documents or wanted_uris:
+        document_key = seed_matrix_document(ctx)
+        if document_key:
+            _wait_for_matrix_document(
+                ctx, document_key, tokens.get("Viewer") or tokens.get("Reviewer")
+            )
+            print(f"  matrix document: seeded {document_key}")
+        else:
+            print("  matrix document: could not seed a tracking row")
+    for field in wanted_documents:
+        if not document_key:
+            skip.add(field)
+            continue
+        name = MATRIX_DOCUMENT_ARGS[field]
+        ops[field]["args"] = {**ops[field]["args"], name: document_key}
+
     # getFileContents / getFilePresignedUrl: the bucket allow-list is a DIFFERENT
     # control from the group floor, and the matrix can only exercise one at a time.
     # With a bucket that is not in the allow-list, the resolver refuses every caller
     # with a 403, so the allowed-role cells read as "DENIED but allowed" — the
     # matrix would report the allow-list working as a group-check failure. Point the
-    # matrix at an IN-allow-list bucket with a key that does not exist, so an
-    # allowed role gets a clean 400 "File not found" (auth passed, argument was
-    # bogus — the same shape every mutation op in this file uses) and a disallowed
-    # role still gets the dispatcher's 403.
+    # matrix at an IN-allow-list bucket, at the key of the seeded document (whose
+    # object does not exist), so an allowed role gets a clean 400 "File not found"
+    # (auth passed, argument was bogus — the same shape every mutation op in this
+    # file uses) and a disallowed role still gets the dispatcher's 403. The key has
+    # to be a tracked document's for the reason above: the object-read path refuses
+    # a Viewer or Reviewer an object no tracked document owns.
     #
     # The bucket name is RESOLVED FROM THE STACK rather than written in the YAML,
     # because it is per-deployment. The allow-list refusal itself is asserted
     # offline, where the allow-list contents are known:
     # nested/api-resolvers/src/lambda/get_file_contents_resolver/test_index.py.
-    bucket = _input_bucket(ctx)
-    uri_fields = ("getFileContents", "getFilePresignedUrl")
+    bucket = _input_bucket(ctx) if wanted_uris else ""
     # The batch field takes the same URI inside a list, so the substitution has to
     # reach into it. Written as its own tuple rather than branching on the field
     # name inside one loop, so adding a field to either shape is a one-line edit
     # that cannot accidentally give a batch field a scalar argument the validator
     # would reject before the group floor ever answered.
-    list_fields = ("getFilePresignedUrls",)
-    for field in uri_fields + list_fields:
-        if field not in ops:
-            continue
+    for field in wanted_uris:
         if not bucket:
             skip.add(field)
             print(f"  {field}: could not resolve the stack's input bucket")
             continue
-        uri = f"s3://{bucket}/__sectest-nonexistent-key__.json"
-        if field in list_fields:
+        if not document_key:
+            skip.add(field)
+            continue
+        uri = f"s3://{bucket}/{document_key}"
+        if field in MATRIX_DOCUMENT_URI_LIST_FIELDS:
             ops[field]["args"] = {"files": [{"s3Uri": uri}]}
         else:
             ops[field]["args"] = {"s3Uri": uri}
-        print(f"  {field}: using this stack's input bucket {bucket}")
+        print(f"  {field}: using the seeded document in the input bucket {bucket}")
 
     # Profile writes: `default`, a stack-managed profile and a profile that does not
     # exist yet are written by Admins only (ConfigurationManager
@@ -4305,6 +4462,7 @@ def main():
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
         cleanup_seeded_discovery_jobs(ctx)
+        cleanup_seeded_matrix_document(ctx)
         cleanup_seeded_inbox_messages(ctx)
         cleanup_author_profile(ctx)
         if args.no_teardown:
