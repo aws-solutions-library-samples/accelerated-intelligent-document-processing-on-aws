@@ -913,12 +913,7 @@ def test_a_converted_per_object_control_still_declares_itself(relative, function
     attribution for that operation silently — the dispatcher would label it
     ``resolver``, the harness would apply the strict verdict, and the cell would go
     back to reading as a group-check failure."""
-    base = (
-        _REPO / "lib" / "idp_common_pkg"
-        if relative.startswith("idp_common/")
-        else _RESOLVERS
-    )
-    raised = _raised_names(base / relative, function)
+    raised = _raised_names(_site_path(relative), function)
 
     assert "ResourceAccessDenied" in raised, (
         f"{relative}:{function} no longer declares its per-object refusal; raised "
