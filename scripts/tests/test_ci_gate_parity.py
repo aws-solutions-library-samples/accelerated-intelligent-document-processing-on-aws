@@ -2746,6 +2746,10 @@ def test_dep_audit_runs_on_the_same_triggers_in_both_cis() -> None:
 def _ci_yaml_files() -> list[Path]:
     workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml"))
     actions = sorted(GITHUB_ACTIONS_DIR.glob("*/action.y*ml"))
+    assert workflows and actions, (
+        f"found {len(workflows)} workflows and {len(actions)} composite actions "
+        "under .github/, so the duplicate-key sweep would read only .gitlab-ci.yml"
+    )
     return [GITLAB, *workflows, *actions]
 
 
@@ -2774,7 +2778,7 @@ def test_the_ci_loader_refuses_a_job_with_two_env_keys():
         + "".join(lines[header + 1 :])
     )
     assert "env" in loaded["jobs"][job], "the job this mutates has lost its env:"
-    assert yaml.safe_load(duplicated)["jobs"][job]["env"]
+    assert yaml.safe_load(duplicated)["jobs"][job]["env"] == loaded["jobs"][job]["env"]
     with pytest.raises(yaml.constructor.ConstructorError, match="duplicate key 'env'"):
         _load_ci_yaml(duplicated)
 
