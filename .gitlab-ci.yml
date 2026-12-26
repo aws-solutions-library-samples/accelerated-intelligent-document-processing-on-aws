@@ -3348,7 +3348,15 @@ nightly_notification:
                   if compact.is_file()
                   else summary_path.read_text(errors="replace").strip()
               )
-              body = "The deploy's own post failed; this replaces it.\n" + also + result
+              lead = "The deploy's own post failed; this replaces it.\n"
+              if compact.is_file():
+                  # The compact body is bounded already and ends with the cause,
+                  # the teardown and the evidence, so the other failures give way
+                  # to it rather than cutting its end off.
+                  room = max(MAX_BODY - len(lead) - len(result) - 2, 0)
+                  if len(also) > room:
+                      also = also[: max(room - 2, 0)] + "…\n"
+              body = lead + also + result
           else:
               names, causes = read_causes()
               if names is None:

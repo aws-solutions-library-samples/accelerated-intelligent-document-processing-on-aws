@@ -29,7 +29,8 @@ SLACK_STATUS_LABEL = "🧭 UX STORIES"
 #: Each verdict's icon: passed (a permission check that held as the docs say is a
 #: pass too), missed the docs' expectation, did not finish, the harness failed, never
 #: started. Only the flows that did not pass get a Slack line; passes, permission
-#: checks included, reach Slack as one count, and digest.md tells their kinds apart.
+#: checks included, reach Slack as one count. digest.md lists the flows that did not
+#: pass and every flow's steps; it does not itemise the passes either.
 SLACK_ICONS: dict[str, str] = {
     "done": "✅",
     "refused_as_expected": "✅",

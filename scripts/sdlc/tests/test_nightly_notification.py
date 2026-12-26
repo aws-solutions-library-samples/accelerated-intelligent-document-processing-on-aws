@@ -672,3 +672,24 @@ def test_an_undelivered_result_resends_the_compact_body_not_the_whole_summary(
     assert "RESULT NOT DELIVERED" in payload["status"]
     assert payload["summary"].endswith("❌ Step 11: test-compare — boom")
     assert "a passing row" not in payload["summary"]
+
+
+def test_long_other_failures_give_way_to_the_compact_body(
+    notifier, monkeypatch, tmp_path
+):
+    """The compact body ends with the teardown and the evidence; those survive."""
+    compact = "\n".join(
+        [*(f"❌ Step {n}: " + "x" * 100 for n in range(5)), "📦 Evidence: s3://e/x"]
+    )
+    (tmp_path / "slack_summary.txt").write_text(compact + "\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="full summary",
+        failed=[f"job_{n}" + "y" * 300 for n in range(4)],
+    )
+    assert len(payload["summary"]) <= notifier["MAX_BODY"]
+    assert payload["summary"].endswith(compact)
+    assert "Also failed:" in payload["summary"]

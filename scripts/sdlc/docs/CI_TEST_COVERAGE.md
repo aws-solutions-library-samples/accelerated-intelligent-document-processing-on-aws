@@ -2346,7 +2346,8 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   persona with one icon per outcome: confirmed regressions first, then the others, each
   saying why, then the offered (unproven) ones, marked ❔. The passes are one count,
   `✅ 11 passed`, given only beside a failure, since on a night with none the status
-  already counts them; each pass, with its steps, is in `digest.md`. A night that could
+  already counts them. `digest.md` lists the flows that did not pass and every flow's
+  steps, and does not itemise the passes either. A night that could
   not be compared says why in words on a line of its own, and keeps its ✅ when every
   story passed and the run of uncompared nights is shorter than four. It closes with
   what tonight was compared with, how many offered (unproven) results it left out of the

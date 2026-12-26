@@ -548,8 +548,9 @@ icon per outcome (❌ missed the docs' expectation, ❔ offered (unproven), ⚠�
 finish, 🛠️ harness error, ⏭️ not run): confirmed regressions first, then the other flows
 that did not pass, each saying why in a few words, then the offered (unproven) ones. The
 passes, permission checks included, are one count, `✅ 11 passed`, given only beside a
-failure, because on a night with none the status already counts them; `digest.md` has
-every flow. A night that could not be compared, in a shorter run, keeps its ✅ when every
+failure, because on a night with none the status already counts them. Passes are
+counted, not itemised, in `digest.md` too, which lists the flows that did not pass and
+every flow's steps. A night that could not be compared, in a shorter run, keeps its ✅ when every
 story passed and says why on its own line, such as "Not compared with earlier nights:
 the review stack's update could not be confirmed." It closes with what the night was
 compared with, how many offered (unproven) results it left out of the regressions, its

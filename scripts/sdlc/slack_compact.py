@@ -242,7 +242,7 @@ def _causes(paras: list[list[str]]) -> tuple[list[str], list[str]]:
                 break
             ev = _EVIDENCE.match(text)
             if ev:
-                evidence.append(f"📦 Evidence: {ev.group(1)}")
+                evidence.append(shorten(f"📦 Evidence: {ev.group(1)}"))
                 continue
             if text.startswith("⚠️ Failed to generate"):
                 causes.append(text)
