@@ -24,10 +24,8 @@ COMPLETION_GOOD = 3
 FIXED_NIGHTS = 2
 DIGEST_MAX_BYTES = 512 * 1024
 SLACK_SUMMARY_CHARS = 2000
-SLACK_INTRO = (
-    "Each story is a first-time user doing one task from the docs alone, "
-    "in a real browser."
-)
+#: Heads the Slack status line, so the post says what ran.
+SLACK_STATUS_LABEL = "🧭 UX STORIES"
 #: Each verdict's icon on its Slack line: passed (a permission check that held as the
 #: docs say is a pass too, and its words say which kind it is), missed the docs'
 #: expectation, did not finish, the harness failed, never started.
@@ -209,7 +207,6 @@ _URL_CHARS = 500
 _SLACK_LISTED = 10
 _SLACK_TITLE_CHARS = 80
 _SLACK_TEXT_CHARS = frozenset(" ',;:()?-’")
-_SLACK_PASSES = ("done", "refused_as_expected")
 _STACK_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,127}")
 _CLEAN_AUDITS = frozenset({"clean", "not_run"})
 _AUDIT_STATES = ("clean", "violations", "unavailable", "not_run")
@@ -1298,15 +1295,13 @@ class SlackFacts:
     ``results`` and ``run`` are the merged night's results.json and
     story-run.json, ``history`` the earlier nights it was compared with, None
     when they were not read, ``titles`` each story id's title in the catalogue,
-    ``permissions`` each story id's Permission Matrix row in docs/rbac.md, and
-    ``cap_usd`` the night's dollar cap.
+    and ``cap_usd`` the night's dollar cap.
     """
 
     results: Mapping[str, Any] | None = None
     run: Mapping[str, Any] | None = None
     history: History | None = None
     titles: Mapping[str, str] = field(default_factory=dict)
-    permissions: Mapping[str, str] = field(default_factory=dict)
     cap_usd: float | None = None
 
 
@@ -1427,61 +1422,6 @@ def _failure_lines(
         if flow.key in unproven and flow.key not in regressed
     ]
     return confirmed_lines + other_lines + unproven_lines
-
-
-def _held(result: story_verdict.FlowResult | None, permission: object) -> str:
-    """A permission check that passed, in words: whom the task was kept from, and the
-    docs/rbac.md row that says so.
-
-    A ``not_offered`` story passes only when the app never showed the control, so it
-    reads "not offered to". A ``refused`` story also passes when the persona reported
-    no way to do the task at all, so it claims only that the task was kept from the
-    role. Without the flow's result the role is not known, and without the row the
-    docs are cited in general.
-    """
-    group = _slack_text(result.group, _NAME_CHARS) if result is not None else ""
-    if group:
-        refused = result is not None and result.expectation == "refused"
-        how = "kept from" if refused else "not offered to"
-        text = f"correctly {how} {'an' if group[0].upper() in 'AEIOU' else 'a'} {group}"
-    else:
-        text = "correctly kept from this role"
-    if isinstance(permission, str):
-        permission = permission.replace("/", " or ")
-    row = _slack_text(permission, _SLACK_TITLE_CHARS)
-    return f"{text} (permission: {row})" if row else f"{text}, as the docs say"
-
-
-def _pass_lines(
-    flows: Sequence[NightFlow],
-    shown: Mapping[str, story_verdict.FlowResult],
-    titles: Mapping[str, str],
-    permissions: Mapping[str, str],
-) -> list[str]:
-    """The flows that passed: done with its steps, then the permission checks."""
-    lines: list[str] = []
-    unit = " steps"
-    for verdict in _SLACK_PASSES:
-        for flow in flows:
-            if flow.verdict != verdict:
-                continue
-            who = _who(flow.key, titles)
-            if verdict == "refused_as_expected":
-                story = flow.key.partition("@")[0]
-                held = _held(shown.get(flow.key), permissions.get(story))
-                lines.append(f"{SLACK_ICONS[verdict]} {who}: {held}")
-                continue
-            result = shown.get(flow.key)
-            steps = ""
-            if (
-                result is not None
-                and _is_int(result.actions_used)
-                and _is_int(result.budget)
-            ):
-                steps = f", {result.actions_used} of {result.budget}{unit}"
-                unit = ""
-            lines.append(f"{SLACK_ICONS[verdict]} {who}{steps}")
-    return lines
 
 
 def _uncompared_nights(digest: Mapping[str, Any], history: History | None) -> int:
@@ -1615,21 +1555,17 @@ def _slack_head(sha8: str, run: Mapping[str, Any] | None) -> str:
 def _fit(
     head: Sequence[str],
     failing: Sequence[str],
-    passing: Sequence[str],
+    passed: Sequence[str],
     foot: Sequence[str],
     limit: int,
 ) -> str:
-    """The summary within ``limit``: passes give way first, so a failure stays listed."""
-    for shown in range(len(passing), -1, -1):
+    """The summary within ``limit``, the failure list giving way from its end."""
+    for shown in range(len(failing), -1, -1):
         more = (
-            [] if shown == len(passing) else [f"and {len(passing) - shown} more passed"]
+            []
+            if shown == len(failing)
+            else [f"and {len(failing) - shown} more did not pass"]
         )
-        text = "\n".join([*head, *failing, *passing[:shown], *more, *foot])
-        if len(text) <= limit:
-            return text
-    passed = [f"and {len(passing)} more passed"] if passing else []
-    for shown in range(len(failing) - 1, -1, -1):
-        more = [f"and {len(failing) - shown} more did not pass"]
         text = "\n".join([*head, *failing[:shown], *more, *passed, *foot])
         if len(text) <= limit:
             return text
@@ -1660,14 +1596,17 @@ def slack_payload(
 ) -> dict[str, str]:
     """The Slack workflow's four variables, in plain text built from closed values only.
 
-    ``status`` is the night's outcome from its stories, and says so once no night
-    has been compared for BASELINE_NIGHTS nights in a row. ``summary`` lists every
-    flow, under its catalogue title and persona, confirmed regressions first,
-    then the other flows that did not pass, each saying why, then the offered
-    (unproven) ones, which ``facts.results`` names, then the passes,
-    which give way to "and N more passed" when the summary would pass
-    SLACK_SUMMARY_CHARS. It closes with whether the night was compared and
-    with what, its friction and its spend. Titles are the catalogue's, reduced
+    ``status`` is one header line: SLACK_STATUS_LABEL, then the night's outcome
+    from its stories, which says so once no night has been compared for
+    BASELINE_NIGHTS nights in a row. ``summary`` names develop's head and the
+    review stack, then lists each flow that did not pass, under its catalogue
+    title and persona, confirmed regressions first, then the others, each saying
+    why, then the offered (unproven) ones, which ``facts.results`` names. The
+    passes are one count, given only beside a failure, because the status
+    already counts them on a night with none. The failure list gives way to "and
+    N more did not pass" when the summary would pass SLACK_SUMMARY_CHARS. It
+    closes with whether the night was compared and with what, its friction and
+    its spend, one line each with no blank lines. Titles are the catalogue's, reduced
     to letters, digits and plain punctuation, and everything else is a closed
     value, a count or fixed text, so nothing in it can mention a channel or
     carry a link but ``job_url``, which is the job's own.
@@ -1691,7 +1630,8 @@ def slack_payload(
     confirmed = sum(1 for key in regressed if key not in unconfirmed)
     url = section.flatten(job_url) if isinstance(job_url, str) else ""
     payload = {
-        "status": _slack_status(
+        "status": f"{SLACK_STATUS_LABEL} · "
+        + _slack_status(
             digest, flows, confirmed, _uncompared_nights(digest, facts.history)
         ),
         "commit": sha8,
@@ -1707,9 +1647,7 @@ def slack_payload(
     shown = _shown_flows(facts.results)
     unproven = _unproven_keys(facts.results) - set(regressed)
     titles = facts.titles if isinstance(facts.titles, Mapping) else {}
-    permissions = facts.permissions if isinstance(facts.permissions, Mapping) else {}
     foot = [
-        "",
         _comparison_line(digest, facts.history, confirmed, len(regressed) - confirmed),
     ]
     fixed_flows = [
@@ -1745,10 +1683,12 @@ def slack_payload(
             f"Spend: ${float(spend):.2f}"
             + (f" of ${float(cap):.2f}" if _is_number(cap) else "")
         )
+    failing = _failure_lines(flows, regressed, unconfirmed, shown, titles, unproven)
+    passed = sum(1 for flow in flows if flow.verdict in story_verdict.GOOD_VERDICTS)
     payload["summary"] = _fit(
-        [head, SLACK_INTRO, ""],
-        _failure_lines(flows, regressed, unconfirmed, shown, titles, unproven),
-        _pass_lines(flows, shown, titles, permissions),
+        [head],
+        failing,
+        [f"✅ {passed} passed"] if failing and passed else [],
         foot,
         SLACK_SUMMARY_CHARS,
     )

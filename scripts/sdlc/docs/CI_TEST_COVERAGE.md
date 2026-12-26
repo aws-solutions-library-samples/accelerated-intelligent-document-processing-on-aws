@@ -1556,12 +1556,24 @@ catches it.
 - **Somebody has to watch the nightly result.** A scheduled pipeline nobody reads
   is strictly worse than no pipeline, because it looks like coverage. Three
   channels carry it, and each has a different blind spot:
-  - **Slack** — the `integration_tests` job posts the result and the deploy
-    summary to the team channel, but only on the **scheduled** run. Needs the
-    masked `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
+  - **Slack** — the `integration_tests` job posts the result to the team
+    channel, but only on the **scheduled** run. Needs the masked
+    `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
     Three verdicts, not two: ✅ PASSED, ❌ FAILED, and **⚠️ UNVERIFIED** when the
     monitor handed off before the pipeline reached a terminal state — the job
     exits 0 in that case as well, so a green job is two different claims.
+
+    The post is compact (`scripts/sdlc/slack_compact.py`). `status` is one line:
+    the run's label, the verdict, the stack and how long the job took, and
+    `job_url` is the link. `summary` holds each failed or warned row of the
+    consolidated table with its reason, the analysis's one-line root cause, one
+    count of the passed, skipped and failed rows, the teardown (always, because
+    it says whether anything was left behind) with any manual-destroy or
+    kept-stack notes, and the evidence bundle's address. A weekly driver's
+    free-text summary keeps its findings and leftovers and counts its passed
+    phases. The whole summary, with the model's analysis and fix guidance, stays
+    in `deployment_summary.txt` (a job artifact), the S3 summary and the failure
+    email. The body the post sent is kept as `slack_summary.txt`.
 
     ⚠️ A post from `integration_tests` describes the deploy and nothing else.
     `deployment_validation` and `integration_tests` declare `needs: []`, so a red
@@ -1577,9 +1589,10 @@ catches it.
       causes. With none it stays quiet, so a green nightly gets one message.
       When the API cannot be read it posts **⚠️ OTHER CHECKS NOT READ**, so the
       deploy's post never stands unchallenged as the run's verdict.
-    - **Summary present, post failed:** it sends the summary as
-      **⚠️ RESULT NOT DELIVERED**, with any other failed jobs ahead of it so the
-      body cap trims the summary rather than them.
+    - **Summary present, post failed:** it sends the compact body the deploy's
+      post tried to send (`slack_summary.txt`, or the summary itself when that
+      file is absent) as **⚠️ RESULT NOT DELIVERED**, with any other failed jobs
+      ahead of it so the body cap trims the summary rather than them.
     - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
       there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
       SUMMARY** when `integration_tests` itself failed, since a stack may have
@@ -1588,7 +1601,8 @@ catches it.
     The causes come from the GitLab API (with `GITLAB_REVIEW_TOKEN`, which
     already reaches every job): the decisive lines of each failed job's log,
     meaning the dep-audit `GATING` block, pytest's `FAILED` lines and tally,
-    `make: ***`, or else the end of the script output. Without the token, or if
+    `make: ***`, or else the end of the script output, at most five lines per
+    job, with the job's own link for the rest. Without the token, or if
     the API cannot be read, the no-summary post falls back to the pipeline link
     and says why. The job declares **no `needs`** on purpose (GitLab skips a job
     whose needed job was skipped, which would bring the silence back) and posts
@@ -2320,24 +2334,26 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   result and never counted as a regression: `digest.md` lists it under **Offered
   (unproven)**, so on its own it cannot make the night's status `❌`. A re-run that
   disagreed makes it unstable instead, in `digest.md` and on Slack alike.
-- **The Slack post.** It reads like the integration build's own: `status` is the night's
-  outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
+- **The Slack post.** It reads like the integration build's own: `status` is one line,
+  `🧭 UX STORIES · ` and then the night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
   regressions only, `⚠️ harness problem` for a harness error or an unclean audit, `⚠️ 11
   of 13 passed` when a flow did not pass and none is a confirmed regression, `⏭️ not
   run`). Once no night has been compared for four nights in a row, tonight included and
   a night with no readable digest counted as not compared, the tally says so instead of
   carrying a ✅: `⚠️ 13 of 13 passed, not compared for 4 nights`. A regression or a
   harness problem still comes first. And `summary` names develop's commit and the review
-  stack's version, then lists every flow under its catalogue title and persona with one
-  icon per outcome: confirmed regressions first, then the other flows that did not pass,
-  each saying why, then the offered (unproven) ones, marked ❔, then the passes, with
-  their steps. A night that could not be compared says why in words on a line of its
-  own, and keeps its ✅ when every story passed and the run of uncompared nights is
-  shorter than four. It closes with what tonight was compared with, how many offered
-  (unproven) results it left out of the regressions, the night's hesitations and dead
-  ends, and its spend against the night's cap. The summary is plain text, because the
+  stack's version, then lists each flow that did not pass under its catalogue title and
+  persona with one icon per outcome: confirmed regressions first, then the others, each
+  saying why, then the offered (unproven) ones, marked ❔. The passes are one count,
+  `✅ 11 passed`, given only beside a failure, since on a night with none the status
+  already counts them; each pass, with its steps, is in `digest.md`. A night that could
+  not be compared says why in words on a line of its own, and keeps its ✅ when every
+  story passed and the run of uncompared nights is shorter than four. It closes with
+  what tonight was compared with, how many offered (unproven) results it left out of the
+  regressions, the night's hesitations and dead ends, and its spend against the night's
+  cap, one line each with no blank lines. The summary is plain text, because the
   workflow shows Slack's `<url|label>`, `*` and backticks as typed, and stays within
-  2,000 characters by folding passes into "and N more passed" before any failure is cut.
+  2,000 characters by cutting the failure list to "and N more did not pass".
   Every value is a closed one, a count, fixed text or a catalogue title reduced to
   letters, digits and plain punctuation, so nothing in it can mention a channel or carry
   a link but the job's own `job_url`.
@@ -2487,16 +2503,16 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 - **The Slack post** (`scripts/sdlc/edge_sweep_slack.py`) goes out from the
   scheduled `develop` pipeline only, never from Run pipeline or a local run, and
   only with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set; otherwise the log says why nothing
-  was posted. `status` is the night's high findings (`⚠️ 4 high findings`,
-  `✅ no high findings`), led by `⚠️ stopped after 5 of 8:` and the reason when the
-  run reviewed fewer edges than it planned. `summary` names the range, says in one
-  sentence what a review checks, then lists each high finding as its connection
+  was posted. `status` is one line: `🔎 EDGE SWEEP · `, the night's high findings
+  (`⚠️ 4 high findings`, `✅ no high findings`), led by `⚠️ stopped after 5 of 8:`
+  and the reason when the run reviewed fewer edges than it planned, and how long the
+  run took. `summary` names the range, then lists each high finding as its connection
   (the edge's participants, by the map's names and the extensions' display names)
   and the first sentence of the finding, saying whether it was found tonight, was
   reviewed again tonight after an earlier finding, or is still open from an earlier
   night's review. Medium and low findings are counted, and it closes with what the
   night covered (connections touched, reviewed, still open, missed and why),
-  whether that was complete, how long it took, and its spend against the night's
+  whether that was complete, and its spend against the night's
   cap. The severity comes from each finding's `**<kind> · <severity>**` tag, which
   the skill fixes. The review texts are the ones the report keeps, and everything
   a review or the map wrote is reduced to letters, digits and plain punctuation,

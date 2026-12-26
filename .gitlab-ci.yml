@@ -1320,27 +1320,43 @@ integration_tests:
       # something nobody checked.
       handed_off = pathlib.Path("monitor_handoff.txt").is_file()
 
-      summary = ""
+      full = ""
       p = pathlib.Path("deployment_summary.txt")
       if p.is_file():
-          summary = p.read_text(errors="replace").strip()
+          full = p.read_text(errors="replace").strip()
+      # The post carries only what a reader acts on (scripts/sdlc/slack_compact.py):
+      # failed rows with their reason, the root cause, the pass count, the
+      # teardown and the evidence address. The whole summary stays in the job
+      # artifacts, which job_url leads to. If the module cannot be imported, the
+      # start of the full summary is posted instead, so a broken import costs
+      # compactness, never the post.
+      stack = took = ""
+      try:
+          sys.path.insert(0, "scripts/sdlc")
+          import slack_compact
+
+          compact = slack_compact.compact_summary(full)
+          summary, stack = compact.text, compact.stack
+          took = slack_compact.duration(os.environ.get("CI_JOB_STARTED_AT", ""))
+      except Exception as exc:  # noqa: BLE001 - the post must still go out
+          print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
+          summary = full[:1500]
       if not summary:
           summary = "(no deployment summary was produced — see the job log)"
-      # A Slack message caps at 4000 characters and the whole post is rejected past
-      # it, so truncate rather than lose the notification. The rest is in the job
-      # artifacts, which the message links to. Truncate AFTER the notes below are
-      # attached, so a long summary can never push the handoff warning off the end
-      # — that warning is the part a reader most needs.
+      # Notes attached AFTER compaction, so nothing can push the handoff warning
+      # (the part a reader most needs) off the end.
       if not ok:
-          summary += ("\n\nTriage by bisecting the merges since the last green run: "
-                      "the pipeline's own commit is not necessarily the cause.")
+          summary += "\nTriage: bisect the merges since the last green run."
       elif handed_off:
           summary = (
-              pathlib.Path("monitor_handoff.txt").read_text(errors="replace").strip()
-              + "\n\n" + summary
+              "The monitor stopped before the run finished: this green job is not "
+              "a pass. The result is in the S3 summary and the failure email.\n"
+              + summary
           )
       if len(summary) > 2000:
           summary = summary[:2000] + "\n… (truncated — full summary in the job artifacts)"
+      # nightly_notification re-sends this body if the post below fails.
+      pathlib.Path("slack_summary.txt").write_text(summary + "\n")
 
       if not ok:
           status = "❌ FAILED"
@@ -1348,6 +1364,9 @@ integration_tests:
           status = "⚠️ UNVERIFIED (monitor handed off)"
       else:
           status = "✅ PASSED"
+      # One header line: what ran (the labels below), the result, the stack and
+      # how long the job took; job_url is the link.
+      status += slack_compact.header_suffix(stack, took) if stack or took else ""
       if probe_run:
           status = "🔬 WEEKLY VARIANT PROBES · " + status
       if region_run:
@@ -1444,6 +1463,9 @@ integration_tests:
       # Present only when the Slack post above SUCCEEDED. nightly_notification
       # reads it to decide whether the channel already has this run's result.
       - slack_posted.txt
+      # The compact body the post above sent (or tried to). nightly_notification
+      # re-sends it when the post failed, rather than the whole summary.
+      - slack_summary.txt
     expire_in: 1 week
 
 # The weekly load probe: a few dozen sample packets submitted at once to the
@@ -1764,13 +1786,28 @@ govcloud_notification:
           statuses["teardown"] = "skipped"
       passed = all(statuses.get(phase) == "success" for phase in phases)
       outcome = "PASS" if passed else "FAIL"
+      # One line: the phases that did not succeed, by name, and the teardown
+      # always, because it says whether a stack may be left standing.
+      teardown = statuses.get("teardown", "unavailable")
+      not_ok = [
+          f"{phase} {statuses.get(phase, 'unavailable')}"
+          for phase in phases[:2]
+          if statuses.get(phase) != "success"
+      ]
+      if passed:
+          summary = "Deploy, test and teardown passed."
+      else:
+          summary = (
+              (f"❌ {', '.join(not_ok)}. " if not_ok else "")
+              + {"success": "Teardown done.", "skipped": "Nothing to tear down."}.get(
+                  teardown, f"⚠️ Teardown {teardown}: a stack may be left standing."
+              )
+          )
       payload = {
           "status": f"GovCloud integration tests ({outcome})",
           "commit": os.environ["CI_COMMIT_SHA"][:8],
           "job_url": os.environ["CI_PIPELINE_URL"],
-          "summary": "\n".join(
-              f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
-          ),
+          "summary": summary,
       }
       webhook = os.environ.get("SLACK_WEBHOOK_URL")
       if webhook:
@@ -3051,12 +3088,14 @@ nightly_notification:
           r"^(section_end:\d+:step_script|Uploading artifacts|Running after_script"
           r"|Cleaning up project directory|ERROR: Job failed)"
       )
-      MAX_LINE = 200
-      MAX_CAUSE_LINES = 12
-      # The whole body is capped at 2000 characters. Each described job gets an
+      MAX_LINE = 160
+      # A few lines per failed job say why it failed; the rest is in its log,
+      # which the job's line links to.
+      MAX_CAUSE_LINES = 5
+      # The whole body is capped at 1500 characters. Each described job gets an
       # equal share of it, trimmed from its detail lines, so every job keeps its
       # header and its totals rather than the last ones being cut off.
-      MAX_BODY = 2000
+      MAX_BODY = 1500
       MAX_JOBS = 4
 
 
@@ -3145,7 +3184,7 @@ nightly_notification:
           if reason and reason != "script_failure":
               header += f" — {reason.replace('_', ' ')}"
           header += f": {job.get('web_url', '')}"
-          lines = [f"    {line}" for line in cause_lines]
+          lines = [f"  {line}" for line in cause_lines]
           # Drop detail from the middle, keeping the first line (the verdict, or
           # the GATING header) and the last ones (the totals), until it fits.
           while len(lines) > 2 and len("\n".join([header] + lines)) > budget:
@@ -3217,7 +3256,7 @@ nightly_notification:
               return None, f"{type(exc).__name__}: {detail}"
           if not sections:
               return [], "the API listed no failed blocking job"
-          return names, "\n\n".join(sections)
+          return names, "\n".join(sections)
 
 
       def status_suffix(names):
@@ -3235,28 +3274,23 @@ nightly_notification:
               # costly direction.
               return (
                   "❌ DEPLOY FAILED WITHOUT A SUMMARY" + status_suffix(names),
-                  "The deploy job failed before it wrote its deployment summary, so "
-                  "there is no test result for this run, and a stack may have been "
-                  "left standing. Check the job log and the retained-stack markers.\n\n"
-                  + causes,
+                  "No test result, and a stack may have been left standing: check "
+                  "the job log and the retained-stack markers.\n" + causes,
               )
           no_result = (
-              "The deploy job left no deployment summary, so there is NO "
-              "integration test result for this run: it was cancelled or skipped, "
-              "or failed before it could write one. Open the integration_tests job "
-              "to see which."
+              "No deploy summary, so there is NO integration test result: the deploy was "
+              "cancelled, skipped or failed before writing one."
           )
           if names:
               return (
                   "❌ NO DEPLOY RESULT" + status_suffix(names),
-                  no_result + " These jobs also failed:\n\n" + causes,
+                  no_result + " Also failed:\n" + causes,
               )
           if names == []:
               return "❌ NO DEPLOY RESULT", no_result + " No other job failed."
           return (
               "❌ NO DEPLOY RESULT",
-              no_result + "\n\nWhether any other job failed could not be read from "
-              f"the GitLab API ({causes}). Open the pipeline to see.",
+              no_result + f" Other jobs not read ({causes}); open the pipeline.",
           )
 
 
@@ -3264,11 +3298,9 @@ nightly_notification:
           """The status and body for jobs that failed beside a reported deploy."""
           return (
               "❌ OTHER CHECKS FAILED" + status_suffix(names),
-              "The deploy and its integration tests ran, and their result is "
-              "posted separately. These jobs also failed on this run, and the "
-              "pipeline is red because of them; a failure here can be a newly "
-              "published advisory or a dated expiry alarm with no code change "
-              "at all:\n\n" + causes,
+              "The deploy's result is posted separately. These jobs made the "
+              "pipeline red (possibly a new advisory or a dated alarm, with no "
+              "code change):\n" + causes,
           )
 
 
@@ -3286,9 +3318,8 @@ nightly_notification:
                   print(f"⚠️ Could not read the failed jobs ({causes})")
                   status = "⚠️ OTHER CHECKS NOT READ"
                   body = (
-                      "The deploy's result is posted separately. Whether any other "
-                      "job in this pipeline failed could not be read from the GitLab "
-                      f"API ({causes}); open the pipeline to see."
+                      "The deploy's result is posted separately. Other jobs not "
+                      f"read ({causes}); open the pipeline."
                   )
               elif not names:
                   print("✅ integration_tests posted this run's result and no other job failed")
@@ -3300,24 +3331,24 @@ nightly_notification:
               status = "⚠️ RESULT NOT DELIVERED"
               # Other failures first, so the body cap trims the summary, not them.
               if names:
-                  also = "These jobs also failed on this run:\n\n" + causes + "\n\n"
+                  also = "Also failed:\n" + causes + "\n"
               elif names is None:
                   # As beside a posted deploy: the summary must not stand as the
                   # run's verdict when the other jobs could not be read.
-                  also = (
-                      "Whether any other job failed could not be read from the "
-                      f"GitLab API ({causes}); open the pipeline to see.\n\n"
-                  )
+                  also = f"Other jobs not read ({causes}); open the pipeline.\n"
               else:
                   also = ""
               if names:
                   status += status_suffix(names)
-              body = (
-                  "The deploy ran but its own Slack post did not succeed, so this is "
-                  "a replacement carrying the summary it would have sent.\n\n"
-                  + also
-                  + summary_path.read_text(errors="replace").strip()
+              # The compact body integration_tests built for its own post, when
+              # it got that far; else the start of the full summary.
+              compact = pathlib.Path("slack_summary.txt")
+              result = (
+                  compact.read_text(errors="replace").strip()
+                  if compact.is_file()
+                  else summary_path.read_text(errors="replace").strip()
               )
+              body = "The deploy's own post failed; this replaces it.\n" + also + result
           else:
               names, causes = read_causes()
               if names is None:

@@ -348,7 +348,7 @@ def test_many_failed_tests_do_not_push_out_the_tally(notifier):
 def test_describe_names_the_job_and_only_an_unusual_failure_reason(notifier):
     job = {"name": "unit_tests", "stage": "fast_checks", "web_url": "https://j/1"}
     plain = notifier["describe"]({**job, "failure_reason": "script_failure"}, ["x"])
-    assert plain == "• unit_tests (fast_checks) failed: https://j/1\n    x"
+    assert plain == "• unit_tests (fast_checks) failed: https://j/1\n  x"
     timed_out = notifier["describe"](
         {**job, "failure_reason": "job_execution_timeout"}, []
     )
@@ -652,5 +652,23 @@ def test_an_undelivered_result_says_when_the_other_jobs_were_not_read(
         notifier, monkeypatch, tmp_path, posted=False, summary="all passed", failed=None
     )
     assert "RESULT NOT DELIVERED" in payload["status"]
-    assert "could not be read" in payload["summary"]
+    assert "Other jobs not read" in payload["summary"]
     assert payload["summary"].endswith("all passed")
+
+
+def test_an_undelivered_result_resends_the_compact_body_not_the_whole_summary(
+    notifier, monkeypatch, tmp_path
+):
+    """integration_tests leaves the body it tried to post; that is what is re-sent."""
+    (tmp_path / "slack_summary.txt").write_text("❌ Step 11: test-compare — boom\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="CONSOLIDATED TEST SUMMARY\n" + "  ✅ a passing row\n" * 40,
+        failed=[],
+    )
+    assert "RESULT NOT DELIVERED" in payload["status"]
+    assert payload["summary"].endswith("❌ Step 11: test-compare — boom")
+    assert "a passing row" not in payload["summary"]

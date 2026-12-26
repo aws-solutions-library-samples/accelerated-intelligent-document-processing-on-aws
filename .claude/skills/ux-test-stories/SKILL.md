@@ -534,7 +534,8 @@ the digest and on Slack. An attempt that reported the control offered
 `UX_TEST_STORIES_RUN=all` runs the nightly set. Every job is `allow_failure` and none is
 a gate.
 
-**Reading the Slack post.** The status is the night's outcome from its stories: `✅ 13 of
+**Reading the Slack post.** The status is one line, `🧭 UX STORIES · ` and then the
+night's outcome from its stories: `✅ 13 of
 13 passed`; `❌ 2 regressions`, for confirmed regressions only; `⚠️ harness problem`, for
 a harness error or an unclean audit; `⚠️ 11 of 13 passed`, when a flow did not pass and
 none is a confirmed regression; or `⏭️ not run`. Once no night has been compared for
@@ -542,22 +543,19 @@ four nights in a row, tonight included and a night with no readable digest count
 not compared, the tally carries a warning instead, as `⚠️ 13 of 13 passed, not compared
 for 4 nights`, because in such a run no regression can be flagged. A tally that includes
 permission checks says how many, as `✅ 15 of 15 passed, 2 of them permission checks`.
-The summary lists every flow by its catalogue title and persona, one icon per outcome (✅
-done, or a permission check that held as the docs say, ❌ missed the docs' expectation, ❔
-offered (unproven), ⚠️ did not finish, 🛠️ harness error, ⏭️ not run): confirmed
-regressions first, then the other flows that did not pass, each saying why in a few
-words, then the offered (unproven) ones, then the passes with their steps, then the
-permission checks, each naming the group the task was kept from and the [Permission
-Matrix](../../../docs/rbac.md#permission-matrix) row the story cites, as "correctly not
-offered to a Viewer (permission: Upload documents)". A story that expects the app to
-refuse the attempt reads "correctly kept from" instead, because it also passes when the
-persona found no way to do the task. A night that could not be compared, in a shorter
-run, keeps its ✅ when every story passed and says why on its own line, such as "Not
-compared with earlier nights: the review stack's update could not be confirmed." It
-closes with what the night was compared with, how many offered (unproven) results it
-left out of the regressions, its hesitations and dead ends, and its spend against the
-night's cap, and stays within 2,000 characters of plain text by folding passes into "and
-N more passed" before any failure is cut.
+The summary lists each flow that did not pass by its catalogue title and persona, one
+icon per outcome (❌ missed the docs' expectation, ❔ offered (unproven), ⚠️ did not
+finish, 🛠️ harness error, ⏭️ not run): confirmed regressions first, then the other flows
+that did not pass, each saying why in a few words, then the offered (unproven) ones. The
+passes, permission checks included, are one count, `✅ 11 passed`, given only beside a
+failure, because on a night with none the status already counts them; `digest.md` has
+every flow. A night that could not be compared, in a shorter run, keeps its ✅ when every
+story passed and says why on its own line, such as "Not compared with earlier nights:
+the review stack's update could not be confirmed." It closes with what the night was
+compared with, how many offered (unproven) results it left out of the regressions, its
+hesitations and dead ends, and its spend against the night's cap, one line each, and
+stays within 2,000 characters of plain text by cutting the failure list to "and N more
+did not pass".
 
 ## Writing a story
 
