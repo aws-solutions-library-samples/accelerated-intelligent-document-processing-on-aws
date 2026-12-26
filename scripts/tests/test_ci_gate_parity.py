@@ -84,6 +84,41 @@ GITHUB_DEP_AUDIT = REPO_ROOT / ".github/workflows/dep-audit.yml"
 GITHUB_ACTIONS_DIR = REPO_ROOT / ".github/actions"
 MAKEFILE = REPO_ROOT / "Makefile"
 
+
+class _CiYamlLoader(yaml.SafeLoader):
+    """``yaml.SafeLoader`` that refuses a mapping key written twice.
+
+    ``yaml.safe_load`` keeps the last of two equal keys, and GitHub refuses a
+    workflow holding one, so a second ``env:`` on a job read as a valid file here
+    while GitHub reported no checks for the whole workflow. Every CI file this
+    module reads goes through :func:`_load_ci_yaml`, so such a file fails here.
+    A merge key (``<<``) is not a duplicate of what it merges: keys written
+    beside it override the merged ones, which is how YAML defines it.
+    """
+
+    def construct_mapping(self, node, deep=False):
+        if isinstance(node, yaml.MappingNode):
+            seen = {}
+            for key_node, _value in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    continue
+                key = self.construct_object(key_node, deep=True)
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        f"found duplicate key {key!r}, first written{seen[key]}",
+                        key_node.start_mark,
+                    )
+                seen[key] = key_node.start_mark
+        return super().construct_mapping(node, deep=deep)
+
+
+def _load_ci_yaml(text: str):
+    """Parse CI configuration text, refusing a mapping key written twice."""
+    return yaml.load(text, Loader=_CiYamlLoader)  # nosec B506 - SafeLoader subclass
+
+
 # Gates that MUST run in both CIs. Each is a static, no-AWS check.
 #
 # `make srt-scan` and the dependency audit are the two incidents this module's
@@ -1100,8 +1135,8 @@ TERRAFORM_CHECK_CI_PLATFORMS = ("linux_amd64", "linux_arm64")
 
 def _terraform_check_binaries_in_ci() -> list[tuple[str, str]]:
     """``(label, value)`` of ``TERRAFORM_CHECK_BINARIES`` in each CI's job."""
-    gitlab = yaml.safe_load(GITLAB.read_text())
-    github = yaml.safe_load(GITHUB_TESTS.read_text())
+    gitlab = _load_ci_yaml(GITLAB.read_text())
+    github = _load_ci_yaml(GITHUB_TESTS.read_text())
     found = [
         (f"{GITLAB.name}:{name}", body["variables"]["TERRAFORM_CHECK_BINARIES"])
         for name, body in gitlab.items()
@@ -1477,8 +1512,8 @@ def _ci_python_setups() -> list[tuple[str, list[str]]]:
     multi-line item is one command). GitHub's is the install step of the
     ``python-env`` composite action, one command per uncommented line.
     """
-    gitlab = yaml.safe_load(GITLAB.read_text())[".python_setup"]
-    action = yaml.safe_load(GITHUB_PYTHON_ENV.read_text())
+    gitlab = _load_ci_yaml(GITLAB.read_text())[".python_setup"]
+    action = _load_ci_yaml(GITHUB_PYTHON_ENV.read_text())
     (install,) = [
         step["run"]
         for step in action["runs"]["steps"]
@@ -1593,9 +1628,9 @@ def test_every_ci_install_is_constrained_to_the_lock() -> None:
 
     # After the environment step: GitLab jobs that use `.python_setup`, and every
     # step of the two GitHub workflows (the composite action is not a step's `run`).
-    setup = set(_flatten(yaml.safe_load(GITLAB.read_text())[".python_setup"]))
+    setup = set(_flatten(_load_ci_yaml(GITLAB.read_text())[".python_setup"]))
     later: list[tuple[str, str]] = []
-    for name, body in yaml.safe_load(GITLAB.read_text()).items():
+    for name, body in _load_ci_yaml(GITLAB.read_text()).items():
         if not isinstance(body, dict) or "script" not in body:
             continue
         lines = _flatten(body.get("before_script")) + _flatten(body.get("script"))
@@ -1897,7 +1932,7 @@ def test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job() -> No
         for p in present
         if p != GITLAB
     }
-    loaded = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))
     for name, body in loaded.items():
         if not isinstance(body, dict):
             continue
@@ -1964,7 +1999,7 @@ def _gitlab_job_commands() -> dict[str, list[str]]:
     toolchain arrives through a merge key (``<<: *fast_check_job``) as readily as
     through its own lines, and a text slice cannot follow one.
     """
-    loaded = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))
     jobs: dict[str, list[str]] = {}
     for name, body in loaded.items():
         if not isinstance(body, dict) or "script" not in body:
@@ -1988,7 +2023,7 @@ def _github_job_steps(workflow: Path = GITHUB_TESTS) -> dict[str, list[str]]:
     written about; reading only the inputs would accept one no action honours,
     which is the assertion after this one.
     """
-    loaded = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(workflow.read_text(encoding="utf-8"))
     jobs: dict[str, list[str]] = {}
     for name, body in (loaded.get("jobs") or {}).items():
         rendered: list[str] = []
@@ -2320,7 +2355,7 @@ def test_the_github_ui_deps_input_actually_installs_the_dependencies() -> None:
 
     honouring: list[str] = []
     for action in actions:
-        loaded = yaml.safe_load(action.read_text(encoding="utf-8"))
+        loaded = _load_ci_yaml(action.read_text(encoding="utf-8"))
         # The input has to be DECLARED as well as tested. An undeclared input
         # passed through `with:` is a warning on GitHub rather than an error, and
         # `inputs.ui-deps` then evaluates to the empty string — so the condition
@@ -2365,7 +2400,7 @@ def test_github_gate_workflows_cancel_superseded_runs(workflow: Path) -> None:
       re-run — the recovery path for a dropped event — is never killed by a second
       one, only queued behind it.
     """
-    loaded = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(workflow.read_text(encoding="utf-8"))
     concurrency = loaded.get("concurrency")
     assert isinstance(concurrency, dict), (
         f"{workflow.name} has no top-level `concurrency` block, so a superseded "
@@ -2396,7 +2431,7 @@ def test_the_gitlab_gate_jobs_are_interruptible(job: str) -> None:
     security gates, the twins of ``security-checks.yml``, do not use the anchor and
     set it themselves, so each is pinned on its own.
     """
-    loaded = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))
     definition = loaded.get(job) or {}
     assert definition.get("interruptible") is True, (
         f"{job} is no longer interruptible, so a superseded MR pipeline's run of "
@@ -2440,10 +2475,10 @@ def test_the_terraform_checks_timeout_leaves_margin_over_its_longest_run() -> No
     the job's timeout must hold its longest measured run with at least half again
     to spare. GitLab's `terraform_checks` sets no timeout of its own, which takes
     the project's default; if it gains one, it must match GitHub's."""
-    job = yaml.safe_load(GITHUB_TESTS.read_text())["jobs"]["terraform_checks"]
+    job = _load_ci_yaml(GITHUB_TESTS.read_text())["jobs"]["terraform_checks"]
     minutes = job["timeout-minutes"]
     assert minutes >= 1.5 * TERRAFORM_CHECKS_LONGEST_MINUTES, minutes
-    gitlab = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["terraform_checks"]
+    gitlab = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))["terraform_checks"]
     if "timeout" in gitlab:
         assert gitlab["timeout"] in (f"{minutes}m", f"{minutes // 60}h"), gitlab
 
@@ -2475,13 +2510,13 @@ DEP_AUDIT_SELF = {
 
 
 def _gitlab_dep_audit_rules() -> list[dict]:
-    rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["dep_audit"]["rules"]
+    rules = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))["dep_audit"]["rules"]
     assert isinstance(rules, list) and rules, "dep_audit has no rules: list"
     return rules
 
 
 def _github_dep_audit_triggers() -> dict:
-    loaded = yaml.safe_load(GITHUB_DEP_AUDIT.read_text(encoding="utf-8"))
+    loaded = _load_ci_yaml(GITHUB_DEP_AUDIT.read_text(encoding="utf-8"))
     # `on:` is a YAML 1.1 boolean, so safe_load keys it as True.
     triggers = loaded.get(True, loaded.get("on"))
     assert isinstance(triggers, dict), f"{GITHUB_DEP_AUDIT.name} has no on: mapping"
@@ -2675,7 +2710,7 @@ def test_dep_audit_runs_on_the_same_triggers_in_both_cis() -> None:
     # CI_COMMIT_BRANCH and evaluates `changes:` as true). The selector set is read
     # from the ux stories' rules, so a new weekly schedule excluded there must be
     # excluded here too.
-    ux_rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))[
+    ux_rules = _load_ci_yaml(GITLAB.read_text(encoding="utf-8"))[
         "ai_ux_test_stories_nightly"
     ]["rules"]
     weekly = [
@@ -2699,3 +2734,60 @@ def test_dep_audit_runs_on_the_same_triggers_in_both_cis() -> None:
         assert not isinstance(rule.get("changes"), dict), (
             "dep_audit's changes: uses a mapping (compare_to); see the job's comment"
         )
+
+
+def _ci_yaml_files() -> list[Path]:
+    workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml"))
+    actions = sorted(GITHUB_ACTIONS_DIR.glob("*/action.y*ml"))
+    return [GITLAB, *workflows, *actions]
+
+
+@pytest.mark.parametrize(
+    "path", _ci_yaml_files(), ids=lambda p: str(p.relative_to(REPO_ROOT))
+)
+def test_every_ci_file_has_no_mapping_key_written_twice(path):
+    """The files this module reads, read the way it reads them, and also the
+    workflows no assertion here names: GitHub refuses any of them with a
+    duplicate key, and the result is a workflow that reports no checks."""
+    assert isinstance(_load_ci_yaml(path.read_text(encoding="utf-8")), dict)
+
+
+def test_the_ci_loader_refuses_a_job_with_two_env_keys():
+    """A second ``env:`` on ``terraform_checks``, the edit GitHub refused, is
+    refused here, while ``yaml.safe_load`` would read it and keep the last."""
+    text = GITHUB_TESTS.read_text(encoding="utf-8")
+    loaded = _load_ci_yaml(text)
+    job = "terraform_checks"
+    assert job in loaded["jobs"]
+    lines = text.splitlines(keepends=True)
+    header = lines.index(f"  {job}:\n")
+    duplicated = (
+        "".join(lines[: header + 1])
+        + '    env:\n      B71_PROBE: "1"\n'
+        + "".join(lines[header + 1 :])
+    )
+    assert "env" in loaded["jobs"][job], "the job this mutates has lost its env:"
+    assert yaml.safe_load(duplicated)["jobs"][job]["env"]
+    with pytest.raises(yaml.constructor.ConstructorError, match="duplicate key 'env'"):
+        _load_ci_yaml(duplicated)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: 1\na: 2\n",
+        "jobs:\n  x:\n    env: {}\n    env: {}\n",
+        "rules:\n  - if: one\n    if: two\n",
+        "base: &b {x: 1}\njob:\n  <<: *b\n  y: 1\n  y: 2\n",
+    ],
+    ids=["top-level", "nested", "in-a-list", "beside-a-merge"],
+)
+def test_the_ci_loader_refuses_any_mapping_key_written_twice(text):
+    with pytest.raises(yaml.constructor.ConstructorError, match="duplicate key"):
+        _load_ci_yaml(text)
+
+
+def test_the_ci_loader_reads_a_merge_key_as_yaml_defines_it():
+    """A key beside ``<<`` overrides the merged one; that is not a duplicate."""
+    loaded = _load_ci_yaml("base: &b {x: 1, y: 1}\njob:\n  <<: *b\n  y: 2\n")
+    assert loaded["job"] == {"x": 1, "y": 2}
