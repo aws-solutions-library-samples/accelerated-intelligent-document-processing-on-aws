@@ -128,7 +128,9 @@ if (_GATE_DIR / "first_party_provenance.py").is_file():
 
         assert_resolves_in("idp_common", __file__)
     finally:
-        sys.path.pop(0)
+        # By value: assert_resolves_in puts this checkout's roots first on
+        # sys.path, so position 0 is no longer the entry added above.
+        sys.path.remove(str(_GATE_DIR))
 
 
 @pytest.fixture(scope="session", autouse=True)

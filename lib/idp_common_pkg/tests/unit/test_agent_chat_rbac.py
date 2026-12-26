@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError
 # Imported before any fixture stubs idp_common.agents.common.config, which this
 # package's __init__ imports from.
 from idp_common.agents.common.caller_context import current_claims
+from tests.unit._handler_loading import modules_stubbed
 
 _REPO_LAMBDA = os.path.join(
     os.path.dirname(__file__),
@@ -86,7 +87,7 @@ def list_agents_index():
     mock_factory.list_available_agents.return_value = [{"name": "doc-agent"}]
     stub = types.ModuleType("idp_common.agents.factory")
     stub.agent_factory = mock_factory
-    with patch.dict(sys.modules, {"idp_common.agents.factory": stub}):
+    with modules_stubbed({"idp_common.agents.factory": stub}):
         module = _load("list_available_agents_index", "list_available_agents/index.py")
         yield module
 
@@ -140,7 +141,7 @@ def analytics_processor():
             setattr(stub, attr, MagicMock())
         stubs[name] = stub
     with (
-        patch.dict(sys.modules, stubs),
+        modules_stubbed(stubs),
         patch("boto3.resource"),
         patch("boto3.Session"),
     ):
@@ -362,7 +363,7 @@ def agent_chat_processor():
     ):
         module = stubs.setdefault(name, types.ModuleType(name))
         setattr(module, attr, value)
-    with patch.dict(sys.modules, stubs):
+    with modules_stubbed(stubs):
         yield _load_from_repo(
             "agent_chat_processor_index", "src/lambda/agent_chat_processor/index.py"
         )

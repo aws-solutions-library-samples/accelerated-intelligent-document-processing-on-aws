@@ -104,7 +104,9 @@ def test_the_module_under_test_is_the_one_in_this_checkout():
 
         assert_resolves_in(config_ops.__name__, __file__)
     finally:
-        sys.path.pop(0)
+        # By value: assert_resolves_in puts this checkout's roots first on
+        # sys.path, so position 0 is no longer the entry added above.
+        sys.path.remove(str(gate_dir))
 
 
 @pytest.mark.unit

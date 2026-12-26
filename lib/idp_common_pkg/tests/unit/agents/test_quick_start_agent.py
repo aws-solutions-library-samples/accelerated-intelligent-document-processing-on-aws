@@ -12,6 +12,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# Imported before the processor fixture stubs idp_common.agents.common.config,
+# which this package's __init__ imports get_environment_config from: imported
+# first under the stub, the package fails, and the test errors in setup when it
+# runs before any other test that imports the package.
+import idp_common.agents.common  # noqa: F401
+from tests.unit._handler_loading import modules_stubbed
+
 pytestmark = pytest.mark.unit
 
 QUICK_START_AGENT_ID = "Quick-Start-Agent"
@@ -99,7 +106,7 @@ def processor(monkeypatch):
         module = stubs.setdefault(name, types.ModuleType(name))
         setattr(module, attr, value)
     path = _repo_root() / "src/lambda/agent_chat_processor/index.py"
-    with patch.dict(sys.modules, stubs):
+    with modules_stubbed(stubs):
         spec = importlib.util.spec_from_file_location("quick_start_routing", path)
         module = importlib.util.module_from_spec(spec)
         sys.modules["quick_start_routing"] = module

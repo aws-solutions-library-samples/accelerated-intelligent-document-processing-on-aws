@@ -32,6 +32,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Imported before the processor fixture stubs idp_common.agents.common.config,
+# which this package's __init__ imports get_environment_config from: imported
+# first under the stub, the package fails, and the test errors in setup when it
+# runs before any other test that imports the package.
+import idp_common.agents.common  # noqa: F401
+from tests.unit._handler_loading import modules_stubbed
+
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
 
 
@@ -141,7 +148,7 @@ def agent_chat_processor():
     ):
         module = stubs.setdefault(name, types.ModuleType(name))
         setattr(module, attr, value)
-    with patch.dict(sys.modules, stubs):
+    with modules_stubbed(stubs):
         yield _load(
             "strict_agent_chat_processor", "src/lambda/agent_chat_processor/index.py"
         )

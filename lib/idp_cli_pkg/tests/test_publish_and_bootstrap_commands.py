@@ -477,7 +477,9 @@ class TestChatCommandForwarding:
         assert result.exit_code != 0
         assert "--stack-name" in result.output
 
-    def test_the_missing_dependency_remedy_keeps_the_agents_extra(self, runner):
+    def test_the_missing_dependency_remedy_keeps_the_agents_extra(
+        self, runner, monkeypatch
+    ):
         """The printed remedy has to be the command that fixes the problem.
 
         `chat` guards its import of the optional agents dependency tree and prints a
@@ -499,12 +501,15 @@ class TestChatCommandForwarding:
 
         Forced by putting `None` at `sys.modules["idp_cli.chat"]`, which the import
         system treats as "this module is known to be unimportable" and turns into an
-        `ImportError` at the `from .chat import run_chat` statement.
+        `ImportError` at the `from .chat import run_chat` statement. Only that one
+        key is set and restored: `patch.dict(sys.modules)` would also unload every
+        module the command imported for the first time, Rich's included, so the
+        next test to use one would get a second copy.
         """
         import sys
 
-        with patch.dict(sys.modules, {"idp_cli.chat": None}):
-            result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
+        monkeypatch.setitem(sys.modules, "idp_cli.chat", None)
+        result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
 
         assert result.exit_code == 1
         assert "Chat requires idp_common[agents] to be installed." in result.output

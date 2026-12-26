@@ -89,25 +89,91 @@ def index():
     env = {"AWS_DEFAULT_REGION": "us-east-1", "LOG_LEVEL": "INFO"}
 
     with (
-        patch.dict(sys.modules, {"crhelper": fake_crhelper}),
         patch.dict(os.environ, env, clear=False),
         patch("boto3.client") as mock_client,
     ):
         mock_client.side_effect = lambda name, **_kw: MagicMock(name=f"client-{name}")
-
-        sys.path.insert(0, str(_INDEX_PATH.parent))
-        try:
-            spec = importlib.util.spec_from_file_location(_MODULE_NAME, _INDEX_PATH)
-            assert spec and spec.loader
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[_MODULE_NAME] = module
-            spec.loader.exec_module(module)
-        finally:
-            sys.path.remove(str(_INDEX_PATH.parent))
+        module = _load_index({"crhelper": fake_crhelper})
 
     yield module
 
     sys.modules.pop(_MODULE_NAME, None)
+
+
+def _from_directory(module, directory: Path) -> bool:
+    path = getattr(module, "__file__", None)
+    return bool(path) and Path(path).resolve().is_relative_to(directory)
+
+
+def _load_index(stubs, path: Path = _INDEX_PATH, name: str = _MODULE_NAME):
+    """Execute ``path`` as ``name`` with ``stubs`` in ``sys.modules`` for the load.
+
+    Afterwards the stubs, the module under test and the modules from its own
+    directory (``log_sanitizer``) are removed, and the stubs' previous entries
+    restored. Every other module the load imported for the first time stays.
+    ``patch.dict(sys.modules)`` used to undo the whole load, which unloaded boto3,
+    s3transfer and multiprocessing whenever this file ran first, so the next test
+    to import one got a second copy of it.
+    """
+    directory = path.parent.resolve()
+    restore = {key: sys.modules[key] for key in stubs if key in sys.modules}
+    before = set(sys.modules)
+    sys.path.insert(0, str(directory))
+    try:
+        sys.modules.update(stubs)
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(directory))
+        for key in set(sys.modules) - before:
+            if (
+                key in stubs
+                or key == name
+                or _from_directory(sys.modules[key], directory)
+            ):
+                del sys.modules[key]
+        for key in stubs:
+            sys.modules.pop(key, None)
+        sys.modules.update(restore)
+    return module
+
+
+def test_a_load_keeps_the_third_party_modules_it_imported(tmp_path, monkeypatch):
+    """A module the load imported for the first time from outside the handler's
+    directory stays imported; the stub, the module under test and the handler's
+    own sibling module do not.
+
+    The third-party module is a stand-in for one such as numpy, which cannot be
+    imported a second time in one process once it is dropped from ``sys.modules``.
+    """
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "b71_cb_third_party_probe.py").write_text("VALUE = 1\n")
+    handler_dir = tmp_path / "handler"
+    handler_dir.mkdir()
+    (handler_dir / "b71_cb_sibling_probe.py").write_text("VALUE = 2\n")
+    (handler_dir / "index.py").write_text(
+        "import b71_cb_stub_probe\n"
+        "import b71_cb_third_party_probe\n"
+        "import b71_cb_sibling_probe\n"
+    )
+    monkeypatch.syspath_prepend(str(site))
+    stub = SimpleNamespace()
+    try:
+        module = _load_index(
+            {"b71_cb_stub_probe": stub}, handler_dir / "index.py", "b71_cb_index"
+        )
+        assert module.b71_cb_stub_probe is stub
+        kept = sys.modules.get("b71_cb_third_party_probe")
+        assert kept is not None and kept is module.b71_cb_third_party_probe
+        for gone in ("b71_cb_stub_probe", "b71_cb_sibling_probe", "b71_cb_index"):
+            assert gone not in sys.modules, gone
+    finally:
+        for name in ("b71_cb_third_party_probe", "b71_cb_sibling_probe"):
+            sys.modules.pop(name, None)
 
 
 def test_the_module_under_test_is_this_worktree_copy(index):
