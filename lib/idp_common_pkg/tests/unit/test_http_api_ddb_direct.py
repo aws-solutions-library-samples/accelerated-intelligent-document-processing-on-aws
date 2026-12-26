@@ -501,7 +501,6 @@ def test_a_running_job_the_author_started_clears_authorization_and_is_kept(ddb_e
     ):
         with pytest.raises(ValueError) as excinfo:
             mod.dispatch("deleteDiscoveryJob", event)
-        assert not isinstance(excinfo.value, PermissionError)
         assert str(excinfo.value) == mod.DISCOVERY_JOB_RUNNING_REFUSAL
     assert "Item" in table.get_item(Key={"jobId": "running"})
 

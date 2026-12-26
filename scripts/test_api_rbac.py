@@ -2833,18 +2833,24 @@ def seed_discovery_job(ctx, owner_token):
     an Admin may delete any job) and reach the running-job check, which refuses
     every caller with 400 and deletes nothing, so the Admin call cannot remove the
     row before the Author's call reads it. A disallowed role still gets the
-    dispatcher's 403. Returns None when the table cannot be found or written
-    (-> SKIP). :func:`cleanup_seeded_discovery_jobs` removes the row.
+    dispatcher's 403. The row counts as running for an hour after it is written
+    (``_DISCOVERY_JOB_STALE_SECONDS`` in the dispatcher's ``ddb_direct.py``), which
+    is why it is seeded just before the matrix runs. Returns None when the table
+    cannot be found or written, or the token carries no ``sub`` (-> SKIP).
+    :func:`cleanup_seeded_discovery_jobs` removes the row.
     """
     table = _stack_resource(ctx, "DiscoveryTrackingTable")
     if not table or not owner_token:
+        return None
+    owner_sub = _jwt_claims(owner_token).get("sub")
+    if not owner_sub:
         return None
     job_id = f"sectest-rbac-discovery-{uuid.uuid4().hex[:12]}"
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     item = {
         "jobId": {"S": job_id},
         "status": {"S": "IN_PROGRESS"},
-        "createdBy": {"S": _jwt_claims(owner_token)["sub"]},
+        "createdBy": {"S": owner_sub},
         "version": {"S": DISCOVERY_JOB_PROFILE},
         "createdAt": {"S": now},
         "updatedAt": {"S": now},

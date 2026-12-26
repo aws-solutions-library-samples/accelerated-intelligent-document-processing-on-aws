@@ -758,6 +758,7 @@ _DECLARED_RESOURCE_REFUSALS = (
         "process_changes_resolver/index.py",
         "_assert_production_document_in_profile_scope",
     ),
+    ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
 )
 
 

@@ -123,3 +123,14 @@ def test_a_fixed_job_id_in_the_expectations_file_is_refused(harness):
     ops = {"deleteDiscoveryJob": {"args": {"jobId": "__nope__"}}}
     with pytest.raises(ValueError, match="__resolved-at-runtime__"):
         h.apply_dynamic_args(ops, {"region": "us-west-2", "stack": "s"}, {})
+
+
+def test_a_token_without_a_sub_skips_the_operation(harness):
+    payload = base64.urlsafe_b64encode(json.dumps({}).encode()).decode()
+    skip = h.apply_dynamic_args(
+        _ops(),
+        {"region": "us-west-2", "stack": "s"},
+        {"Author": f"header.{payload.rstrip('=')}.signature"},
+    )
+    assert "deleteDiscoveryJob" in skip
+    assert not [c for c in harness.calls if c[1] == "put-item"]
