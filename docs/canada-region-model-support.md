@@ -1,5 +1,6 @@
 ---
 title: "Canada (Central) Region Model Support"
+description: "Model availability and default model changes in ca-central-1"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

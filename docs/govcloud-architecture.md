@@ -1,5 +1,6 @@
 ---
 title: "GovCloud Architecture"
+description: "Services removed vs. retained, limitations, and workarounds"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

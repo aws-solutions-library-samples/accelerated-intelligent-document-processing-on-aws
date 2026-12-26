@@ -123,6 +123,25 @@ def test_the_limit_is_clamped_to_the_model():
     assert svc._single_agent_token_limit() == room
 
 
+def test_the_limit_is_clamped_to_the_window_less_the_real_image_cost():
+    """On a model the limits file does not know, the flat image reserve leaves
+    more page-text room than the window has once the images are priced by their
+    real rule; the limit takes the smaller of the two."""
+    svc = _service(limit=10_000_000, model="us.example.unlisted-model-v1:0")
+    plan = svc._get_sizing_plan()
+    flat_room = (
+        int(plan.max_input_tokens * (1.0 - plan.context_buffer))
+        - plan.output_reserve_tokens
+        - plan.image_reserve_tokens
+        - plan.prompt_overhead_tokens
+    )
+    window_room = (
+        plan.max_input_tokens - plan.image_window_tokens - plan.prompt_overhead_tokens
+    )
+    assert 0 < window_room < flat_room
+    assert svc._single_agent_token_limit() == window_room
+
+
 def test_a_shard_budget_override_does_not_clamp_the_limit():
     """``shard_token_budget`` bounds a shard; it says nothing about one agent."""
     svc = _service(limit=50_000)

@@ -1,5 +1,6 @@
 ---
 title: "Solution Profile"
+description: "The versioned, machine-readable description of the accelerator attached to each release: what it does, where it stops, how to extend it and how to judge fit"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

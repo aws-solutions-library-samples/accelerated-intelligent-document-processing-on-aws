@@ -2123,6 +2123,9 @@ docs-build: docs-setup ## Build documentation site (no serve)
 	@echo -e "$(GREEN)✅ Docs site built! $(NC)"
 	@echo "Preview at: http://localhost:4321"
 
+docs-index: ## Regenerate docs/README.md from the docs site's sidebar (checked by scripts/tests/test_docs_index.py)
+	@$(PYTHON) scripts/generate_docs_index.py
+
 docs-deploy: docs-build ## Deploy docs to GitHub Pages (from local build)
 	@echo "Deploying documentation site to GitHub Pages..."
 	touch docs-site/dist/.nojekyll

@@ -1,5 +1,6 @@
 ---
 title: "Policy Discovery Module"
+description: "Extract business rules from policy documents into a configuration profile for rule validation"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

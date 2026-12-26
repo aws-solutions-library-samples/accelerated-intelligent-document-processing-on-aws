@@ -1,5 +1,6 @@
 ---
 title: "Release Benchmark Audit Trail"
+description: "One benchmark comparison per release against the previous published release"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

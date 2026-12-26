@@ -136,30 +136,3 @@ class TestBedrockClientEmptyContent:
 
         result = client.extract_text_from_response(response)
         assert result == ""
-
-
-class TestEmptyContentArrayDetection:
-    """Test the logic for detecting and handling empty content arrays."""
-
-    def test_empty_list_detection(self):
-        """Test basic empty list detection logic."""
-        content = []
-        # This is the check pattern used in the fixes
-        assert not content or len(content) == 0
-
-    def test_nonempty_list_detection(self):
-        """Test that non-empty lists pass the check."""
-        content = [{"text": "data"}]
-        # Should NOT trigger the empty check
-        assert not (not content or len(content) == 0)
-
-    def test_none_detection(self):
-        """Test that None triggers the empty check."""
-        content = None
-        # None should be treated as empty
-        # Use .get() with default [] like in the code
-        content_array = {} if content is None else content
-        result = (
-            content_array.get("content", []) if isinstance(content_array, dict) else []
-        )
-        assert not result or len(result) == 0

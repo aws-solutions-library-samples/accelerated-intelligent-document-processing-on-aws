@@ -1,5 +1,6 @@
 ---
 title: "Amazon Bedrock Service Tiers"
+description: "Configurable service tier options"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

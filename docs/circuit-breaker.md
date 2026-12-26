@@ -1,5 +1,6 @@
 ---
 title: "Circuit Breaker"
+description: "Automatic protection from cascading failures during Bedrock outages"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

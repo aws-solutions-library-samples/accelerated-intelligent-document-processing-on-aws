@@ -1,5 +1,6 @@
 ---
 title: "Configuration and Customization"
+description: "Configuration and customization options"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

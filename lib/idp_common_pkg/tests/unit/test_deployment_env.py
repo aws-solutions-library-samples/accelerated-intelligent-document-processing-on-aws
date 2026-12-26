@@ -220,3 +220,40 @@ def test_isolated_undoes_a_bind_and_restored_carries_a_binding_to_a_thread(ambie
         thread.start()
         thread.join(timeout=10)
     assert seen == ["ambient-table", "outer"]
+
+
+@pytest.mark.unit
+def test_an_agent_scope_binds_a_stacks_agent_values_and_ends_with_the_block(ambient):
+    import os
+
+    values = {
+        "AWS_STACK_NAME": "StackA",
+        "TRACKING_TABLE_NAME": "a-tracking",
+        "ATHENA_DATABASE": "",
+        "LOOKUP_FUNCTION_NAME": None,
+        "AWS_REGION": "eu-west-1",
+    }
+    with deployment_env.agent_scope(values):
+        assert deployment_env.getenv("AWS_STACK_NAME") == "StackA"
+        assert deployment_env.getenv("TRACKING_TABLE_NAME") == "a-tracking"
+        # Bound empty: this stack has none, not the environment's.
+        assert deployment_env.getenv("ATHENA_DATABASE", "default") == ""
+        # Given as None: left to the environment.
+        assert deployment_env.getenv("LOOKUP_FUNCTION_NAME", "fallback") == "fallback"
+        # Either Region spelling binds both.
+        assert deployment_env.getenv("AWS_DEFAULT_REGION") == "eu-west-1"
+        assert deployment_env.bound_region() == "eu-west-1"
+        # Not bound: the environment's.
+        assert deployment_env.getenv("CONFIGURATION_TABLE_NAME") == "ambient-table"
+        assert {n: os.environ[n] for n in AMBIENT} == AMBIENT
+    assert deployment_env.current() is None
+    assert deployment_env.getenv("AWS_REGION") == "sa-east-1"
+
+
+@pytest.mark.unit
+def test_an_agent_scope_refuses_a_name_that_is_not_a_deployment_variable():
+    with pytest.raises(ValueError, match="PATH"):
+        deployment_env.bind_values({"PATH": "/tmp"})
+    assert set(deployment_env.AGENT_VARIABLES).isdisjoint(
+        deployment_env.SCOPED_VARIABLES
+    )

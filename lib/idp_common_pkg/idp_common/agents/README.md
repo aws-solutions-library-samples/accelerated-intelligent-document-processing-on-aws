@@ -391,7 +391,16 @@ The system includes several specialized agents:
 2. **Analytics Agent**: Queries and visualizes data from Athena
 3. **Error Analyzer Agent**: Diagnoses errors in CloudWatch logs
 4. **Sample Calculator Agent**: Performs calculations and data analysis
-5. **External MCP Agents**: Connects to external MCP servers
+5. **External MCP Agents**: Connects to external MCP servers. These are not
+   registered at import: the factory asks `external_mcp.registration` for the
+   agents of the stack the current call serves (`IDPAgentFactory(dynamic_agents=...)`),
+   which reads that stack's `<stack>/external-mcp-agents/credentials` secret once
+   per process, keyed by the secret's Region and name. A process serving several
+   stacks through `deployment_env.agent_scope` (the SDK's chat) gives each stack
+   only its own agents and server configurations; a Lambda, outside any scope,
+   reads the one its environment names. Look an agent up with
+   `agent_factory.agent_info(agent_id)` rather than the private registry, which
+   holds only the agents registered at import
 6. **Quick Start Agent** (`quick_start/`): Drafts a document-class schema from a
    description, saves it as a configuration profile and activates it; see
    [Quick Start](../../../../docs/quick-start.md)
@@ -450,9 +459,15 @@ The flag lives as long as the owner row, whose expiry is the retention period pl
 an hour after the last turn. Memory items carry `ExpiresAfter` set to the
 retention period (`DATA_RETENTION_DAYS`) after their last write
 (`DynamoDBMemoryHookProvider(expires_after_seconds=...)`), so memory expires
-before the flag that describes it. An item past its `ExpiresAfter` is not read,
-since DynamoDB deletes expired items some time later and per table. Items written
-before the expiry existed carry none and are still read.
+before the flag that describes it. The factory reads `DATA_RETENTION_DAYS` through
+`idp_common.deployment_env.getenv`: a chat Lambda has it in its environment, set
+from the stack's `DataRetentionInDays`, and the SDK's chat binds its stack's value
+in `agent_scope`, read from the host's contract (revision 7) or the stack's
+parameters, or the template's default of 365 days when neither answers, so two
+stacks chatting in one process each write their own expiry. An item past its
+`ExpiresAfter` is not read, since DynamoDB deletes expired items some time later
+and per table. Items written before the expiry existed carry none and are still
+read.
 
 ### What the analytics agent's tools read
 
@@ -725,12 +740,19 @@ Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
 backfill state machine (`states:ListExecutions`,
 `TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
 
-### The web UI's language reaches the agent that writes the reply
+### The web UI's language reaches the agents that write what the user reads
 
 Every agent chat request carries `locale`, the language the web UI is in (`intl.locale`
 in `use-agent-chat.ts`), on both delivery paths: the streaming body of `/chat/agent`,
 and the `locale` argument of `sendAgentChatMessage`, which `agent_chat_resolver` passes
-to the processor when it is a string of at most 35 characters. The request is
+to the processor when it is a string of at most 35 characters. So does every
+`submitAgentQuery` from the Document Analytics page and the Troubleshoot dialog:
+`agent_request_handler` passes `locale` on in the processor's invoke payload under the
+same bound, and `agent_processor` resolves it the same way and passes it to
+`process_agent_query` as `ui_locale`, which hands it to the single agent or the
+orchestrator it builds. `locale` is optional on `submitAgentQuery` and
+`process_agent_query(..., ui_locale=None)` defaults to English, so a caller that sends
+none, such as the SDK or an extension, gets the English prompts. The request is
 untrusted, so the processor reads it through
 `idp_common.ui_language.resolve_ui_locale`, which returns it only when it is exactly one
 of the translated UI languages (`fr-CA`, `ko`) and `None` otherwise, English included.
@@ -741,10 +763,22 @@ The processor passes the result to the factory as `ui_locale`.
 string, so an English turn's prompt is the same text as before. For a translated
 language it is a block that sets the reply language and maps each screen, menu item,
 setting and extension the prompts name in English to the label that user's screens
-show. The orchestrator pops `ui_locale` before it forwards its arguments, so the
-sub-agents never see it; their answers reach the user through the orchestrator, which
-writes them in the user's language. The document chat (`chat_with_document_processor`)
-adds the same instruction without the labels to its profile's system prompt.
+show. The document chat (`chat_with_document_processor`) adds the same instruction
+without the labels to its profile's system prompt.
+
+`create_analytics_agent` and `create_error_analyzer_agent` take an optional `ui_locale`
+keyword (English by default) and add
+`tool_agent_language_instruction(ui_locale)`, again empty for English. It moves only the
+text the user reads to the language (a text answer, chart titles, axis labels and table
+column headings, the Error Analyzer's analysis and its headings) and keeps every tool
+argument, SQL and Python identifier included, and every result-format key and value as
+it would be in English, because those are what the tools and the UI's result parser
+read. The orchestrator passes a translated `ui_locale` on to the sub-agents it builds,
+so the text an Analytics or Error Analyzer sub-agent streams into the tool-activity
+block is in the user's language too; for English it passes nothing, so an English
+sub-agent is built with the same arguments as before. The Code Intelligence and External
+MCP creators ignore it: their queries go to services outside the deployment, whose
+search behaviour under a translated query was not measured.
 
 The labels come from `idp_common/ui_language/labels.json`, which
 `scripts/generate_agent_ui_labels.py` writes from the UI's message catalogs
@@ -840,6 +874,71 @@ of the same pattern in the `agent_chat_resolver`, which carries no `idp_common`.
 Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a
 change that renames one of them updates the prompt in the same change.
+
+### A result is found wherever it is in the reply
+
+The agents are told to reply with the result JSON alone (`responseType` `text`,
+`table` or `plotData`, as `common/config.py`'s `load_result_format_description`
+defines it), and sometimes write a sentence before it, put it in a code fence or
+add a remark after it. `common/response_utils.py`'s `find_agent_response_json`
+returns the last JSON object in the reply that `is_valid_agent_response` accepts
+(the type's fields are present: a string `content`, `headers` and `rows` lists, or
+a `data` object with `datasets`), ignoring the prose around it. It only parses,
+with the standard JSON decoder, and nothing in the reply is evaluated.
+
+Only a reply from an agent told to reply with the result format alone is searched:
+the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
+answers in prose, and a result-format example it quotes, such as the Code
+Intelligence agent explaining how this repository formats a table, is part of its
+answer. The orchestrator's own reply on the Document Analytics page is not searched
+either, because it writes a text answer as prose, which can relay such an example.
+Its prompt tells it to pass a table or chart through as the raw JSON, which the
+default path parses, so a multi-agent selection shows a table or chart when the
+orchestrator does that. An orchestrator reply that puts a sentence before the JSON
+is still shown as text, as before; searching it for table and chart objects only
+would let a table example quoted in a prose answer replace that answer.
+`test_response_utils.py` derives `RESULT_FORMAT_AGENT_IDS` from the agents' code, so
+an agent that starts loading the format fails there until it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+Document Analytics and Troubleshoot jobs use, returns the object found; with none,
+or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
+and any other reply is a text response holding the whole reply. The orchestrator's
+sub-agent tool does the same for each sub-agent's result, so an Analytics table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
+prose answer holding a code block is handed on whole.
+
+Agent Chat chooses the result object in the reply it receives with the same
+object-selection rule: `src/ui/src/utils/agent-response-json.ts` is a TypeScript
+copy of `find_agent_response_json` and `is_valid_agent_response`. It finds the `}`
+that closes each candidate with string values skipped, so a `{` or `}` inside a
+header, a cell or a chart label is part of that string, parses the candidate with
+`JSON.parse`, and takes the last valid result. The final reply is the
+orchestrator's and reaches the chat with no agent id, so the server applies the
+`RESULT_FORMAT_AGENT_IDS` gate for it: the orchestrator's sub-agent tool yields
+`RESULT_FORMAT_EVENT` when one of those agents returned a valid result object, and
+`agent_chat_processor` records that as `resultFormat` on the final streamed message
+and on the stored reply, which `getChatMessages` returns for the polling path and a
+reopened session. The chat searches a reply only when `resultFormat` is true, so a
+Code Intelligence answer quoting the format's example table stays text; a reply
+stored before the mark was recorded has no `resultFormat` and is searched, as it
+always was. A turn that calls the Analytics agent and another agent is searched
+whole. `structured_data_detected`, which makes the chat show a placeholder until a
+table or chart arrives, is yielded under the same gate, so a bare JSON table from
+another agent is handed on as its JSON but announced as nothing and shown as text. The two are measured against one fixture
+table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
+the recorded reply above: the vitest suite beside it checks the copy and
+`scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change
+to the rule goes into both, with its cases added to the table. The parsers differ in
+two ways no result type depends on, and which the table cannot show because each
+side parses the expected values with its own parser: Python's decoder accepts `NaN`
+and `Infinity` and `JSON.parse` does not, and an integer beyond 2^53 decodes exactly
+in Python and is rounded by `JSON.parse`.
+
+The orchestrator's prompt describes each result type in the shape it is passed on
+in: a text answer's `content`, a table's `headers` and `rows`, and a chart's
+Chart.js `data` (with its `datasets`), `options` and `type`.
+`tests/unit/agents/orchestrator/test_orchestrator_result_shape_prompt.py` checks
+that, and that every example in `load_result_format_description` is a valid result
+and its schema block names only the fields those examples use.
 
 ### A system prompt names only tools its agent registers
 
@@ -969,7 +1068,7 @@ This tests:
 #### AgentChatResolver
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
 - `AGENT_CHAT_PROCESSOR_FUNCTION`: Processor function name
-- `DATA_RETENTION_DAYS`: TTL for messages (default: 30)
+- `DATA_RETENTION_DAYS`: TTL for messages, the stack's `DataRetentionInDays` (the template's default is 365)
 
 #### AgentChatProcessor
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
@@ -986,6 +1085,19 @@ This tests:
   helpers check the variable and no-op when it is empty, falling back to writing
   DynamoDB directly. If you grep and find it, that is why — do not set it to a
   URL, and do not expect streaming to depend on it.
+
+#### Reading a stack value from agent code
+
+Read a stack value (`TRACKING_TABLE_NAME`, `AWS_STACK_NAME`, `ATHENA_DATABASE`,
+`AWS_REGION` and the others in `idp_common.deployment_env.AGENT_VARIABLES` and
+`SCOPED_VARIABLES`) with `deployment_env.getenv`, not `os.environ`, and build a
+boto3 client or session with `region_name=deployment_env.bound_region()`. In a
+Lambda both read the environment exactly as before. The SDK's chat
+(`idp_sdk/_core/chat_processor.py`) serves several stacks from one process and
+binds each stack's values with `deployment_env.agent_scope` rather than setting
+them in the environment, so a reader of `os.environ` would get another stack's
+value, or none. A process-wide cache of something stack-specific must be keyed by
+the binding.
 
 ### CloudFormation Resources
 
@@ -1192,7 +1304,7 @@ Look for:
   ownership checks against the caller's Cognito `sub`. The REST authorizer only
   authenticates; it does not evaluate any group policy.
 - **Encryption**: KMS encryption for DynamoDB tables
-- **TTL**: Messages expire after 30 days (configurable)
+- **TTL**: Messages expire on the stack's retention period (`DataRetentionInDays`, default 365 days)
 - **VPC**: Not required (uses AWS service APIs)
 
 ## Monitoring

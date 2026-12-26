@@ -101,6 +101,10 @@ import pytest
 import yaml
 from repo_files import tracked_paths
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 def _is_no_value(node: Any) -> bool:
     """``!Ref AWS::NoValue`` — removes whatever property it stands in.
@@ -174,8 +178,8 @@ CUSTOM_RESOURCE_ONLY: dict[str, set[str]] = {
 }
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):

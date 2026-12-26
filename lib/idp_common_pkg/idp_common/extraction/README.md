@@ -2286,6 +2286,46 @@ Key behaviors:
   which more pages carry under `_LOW_TEXT_PAGE_TOKENS` (100) than
   `max_images_per_agent` lets one agent open. Each refusal is logged.
   Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
+- **The image reserve is flat; a window cap prices the images for real.**
+  `compute_sizing_plan` books `bedrock.sizing._TOKENS_PER_IMAGE` (1,600) for each of
+  `max_images_per_agent` images, which under-states a page on several families.
+  Measured for a 300-dpi page on 2026-12-25 (us-west-2): Claude Sonnet 5 reported
+  4,761 tokens at full size and 3,999 at the 2,000 px the many-image cap clamps a
+  20-image request to; GPT-6 Astra's rule gives 9,984 and 3,705; Nova Pro's rule books 2,610,
+  its largest figure for any image size (the page reports 1,611).
+  On every model in `model_config_limits.yaml` the output reserve absorbs the
+  difference, because it is subtracted from the input side although Bedrock does
+  not count `maxTokens` against the input window (Sonnet 5 accepted a
+  111,176-token prompt with `maxTokens` 128,000). In-process, a 27-page Sonnet 5
+  section (about 7,600 OCR tokens by the chars/4 estimate, so within
+  `single_agent_token_limit`; Bedrock counted 15,958) sent to one agent with 20
+  attached pages sent at most 110,296 prompt
+  tokens, 55% of the window, against the 32,000 the plan had booked for its images.
+  Replacing the flat figure with the real one would put Sonnet 5's shard budget on
+  the 2,000-token floor and clamp `single_agent_token_limit` to 0, so the figure
+  stays. What is added is a hard cap, `sizing.image_window_tokens`: the shard budget
+  and `_single_agent_token_limit` never exceed the window less the prompt overhead
+  and the images one agent can carry, priced by
+  `model_utils.estimate_image_tokens` at the size they are sent (the OCR render
+  ceiling of 2,600 x 3,600 px, clamped to 2,000 px when the request is sized for
+  more than 20 blocks; the worst over every image count; 0 for the text-only Nova
+  Micro). At the shipped `max_images_per_agent: 20` it changes no plan for a model
+  the limits file knows at the default `context_buffer`. With the image cap off (`0`)
+  the cap is best-effort: it prices `max_pages_per_shard` images (or 20 when that is
+  off too), but the repack can put more pages than that in one shard, so the
+  request-size guard is then the only real backstop. The cap is the window itself,
+  with no `context_buffer` behind it, and chars/4 can under-count dense text (by
+  about 2x on the package above), so where it binds it is a bound, not a guarantee.
+  It binds for a
+  model the file does not know, such as an application inference profile ARN,
+  whose fallback limits carry an 8,000-token output cap and whose images are
+  priced by the legacy (w*h)/750 rule: there a full shard with ten 300-dpi pages
+  came to about 204,000 tokens against a 180,000-token window, and the default
+  shard budget falls from 88,399 to 55,200. The case that comes nearest the window
+  on Sonnet 5 is a conversation that adds a `view_image` copy of every attached
+  page (40 images at 2,000 px with 16,000 tokens of text measured 175,920); that is
+  conversation growth, which the distinct-page limit and the conversation manager
+  bound, not the plan. Tests: `tests/unit/bedrock/test_sizing_image_reserve.py`.
 - **The opt-in correction pass** (#2876, `extraction.agentic.correction_pass`).
   After a sharded section's merge, `ExtractionService._run_correction_pass` runs one
   more agent (`structured_output` with `correction_pass.CorrectionPassResult` as the
@@ -2301,7 +2341,14 @@ Key behaviors:
   one that would empty a populated value; then validates the corrected result with the shard transport
   model and discards every correction if it fails. The pass never raises: it is
   skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
-  does not fit the model's window, the Lambda deadline is moved
+  does not fit the model's window (`bedrock.sizing.correction_pass_room`, #3161: the
+  prompt's chars/4 estimate at `_TEXT_UNDERCOUNT_FACTOR` (2.2x), the
+  `MAX_PAGE_IMAGES` images at `image_window_tokens`, the expected answer from
+  `correction_targets` (`correction_output_reserve`, never above the output cap; the
+  request still asks for the full cap) and the agent's overhead must fit the window,
+  and by the plain estimate its `context_buffer` share; a model with no limits row
+  takes the fallback limits; a skip logs a warning and the figures go in
+  `metadata.correction_pass.reason`), the Lambda deadline is moved
   `RESERVE_SECONDS` (150 s) earlier for the agent (`lambda_deadline.earlier_deadline`, restored on
   exit) so its deadline guard stops
   it with that left, and a failed or time-limited agent changes nothing. Its usage is
@@ -2320,7 +2367,8 @@ Key behaviors:
   a path, so a correction to it is recorded as rejected ("path not in the
   result"); and the retry stops at the same grounding deadline grounding uses, so
   a retry that runs to it leaves grounding no time and grounding records
-  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py`.
+  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py` and
+  `test_correction_pass_sizing.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
@@ -3469,9 +3517,12 @@ signals make both loud without changing what is extracted:
   `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
   estimates are written into the call's metering entry: output at
   `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
-  replies), input as the preflight's text tokens only, a lower bound, because the
-  preflight's image figure for a model other than Claude is the legacy
-  (width x height)/750 per image, which overstated a 7,750-token Nova request as 116,678. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  replies), input as the preflight's text tokens plus its image tokens when
+  `bedrock.model_utils.image_token_estimate_is_exact` holds for the model (Claude,
+  Nova 2, and GPT-5.4, GPT-5.5, GPT-5.6 and GPT-6 Astra). For Nova 1 the image figure is an
+  upper bound, for any other OpenAI model it is the largest OpenAI rule's figure, and for a
+  model with no documented rule it is the legacy (width x height)/750, so there the input is
+  the text tokens only, a lower bound. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
   were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
   characters) for each of four further runs at temperature 0 without the stop; the
   seventh re-emitted its list
@@ -3559,11 +3610,16 @@ signals make both loud without changing what is extracted:
   `ValidationException` (in the shard path, `from` the agentic `ValueError` whose cause is
   that `ValidationException`; the transient check follows the whole chain) with the section size (from the logged pre-flight estimate,
   `_simple_mode_input_preflight`: text chars/4 + images priced by
-  `bedrock.model_utils.estimate_image_tokens`, which is Claude's 28px-patch count capped
-  at the model's resolution tier — 1,568 tokens before Claude 4.7, 4,784 after. The older
-  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x, 11,223 against a measured
-  4,761, which is how an image **rejection** came to be explained as a token overflow
-  (#994); non-Claude families keep the legacy figure, where over-stating is harmless) and the
+  `bedrock.model_utils.estimate_image_tokens`, which prices an image by the model family's
+  documented rule: Claude's 28px-patch count capped at the model's resolution tier (1,568
+  tokens before Claude 4.7, 4,784 after), Nova 2's flat 232 per image, Nova 1's largest
+  measured figure (2,610), OpenAI's 32px patches times 1.2 after its `auto` resize, and the
+  legacy `(w*h)/750` only for a model with no documented rule, such as xAI Grok. The
+  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x on Claude, 11,223 against a
+  measured 4,761, which is how an image **rejection** came to be explained as a token
+  overflow (#994), and it put a Nova 2 Lite request of 7,750 real input tokens at 116,678.
+  The sources and the measurements behind each rule are in the comments above
+  `estimate_image_tokens`) and the
   remedy; the wording is mode-aware (`_explain_input_overflow`) and the matcher is the shared
   `bedrock_utils.is_input_token_overflow` (also used by summarization). The class name is in
   no retry list, so #787 keeps it hard. The matcher judges a `ClientError` by its code

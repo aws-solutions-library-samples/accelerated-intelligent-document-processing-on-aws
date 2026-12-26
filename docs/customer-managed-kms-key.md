@@ -1,5 +1,6 @@
 ---
 title: "Customer Managed KMS Key"
+description: "Encrypting a new deployment's data with a KMS key you supply, and the key policy it needs"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

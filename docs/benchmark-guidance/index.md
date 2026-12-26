@@ -1,5 +1,6 @@
 ---
 title: "How We Benchmark Configurations"
+description: "How each configuration choice is measured, and what we recommend"
 tableOfContents:
   maxHeadingLevel: 3
 ---

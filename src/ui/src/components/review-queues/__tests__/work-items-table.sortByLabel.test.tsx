@@ -67,3 +67,39 @@ describe('WorkItemsTable in Korean', () => {
     expect(documents).toEqual(['b-test-set.pdf', 'a-production.pdf']);
   });
 });
+
+/**
+ * The Document, Queue and Owner columns collate in the UI's language too. French (Canada)
+ * orders accents from the end of the word, so "côte" comes before "coté"; the browser's
+ * English collation, which these columns used, puts them the other way round.
+ */
+describe('WorkItemsTable in French (Canada)', () => {
+  const accented = (word: string): WorkItem => ({ ...row(`${word}.pdf`, 'production'), queue: word, assignedTo: `${word}@example.com` });
+
+  it.each([
+    ['Document', 1],
+    ['Queue', 2],
+    ['Owner', 3],
+  ])('sorts the %s column in the UI language', (_label, column) => {
+    const { container } = render(
+      <IntlProvider locale="fr-CA" defaultLocale="en" messages={{}}>
+        <WorkItemsTable
+          items={[accented('coté'), accented('côte')]}
+          title="Items"
+          columns={['document', 'queue', 'owner']}
+          preferencesKey="test-work-items-sort-fr"
+        />
+      </IntlProvider>,
+    );
+    const table = createWrapper(container).findTable()!;
+    act(() => table.findColumnSortingArea(column)!.click());
+    const documents = table.findRows().map((_, i) =>
+      table
+        .findBodyCell(i + 1, 1)!
+        .find('span[title]')!
+        .getElement()
+        .getAttribute('title'),
+    );
+    expect(documents).toEqual(['côte.pdf', 'coté.pdf']);
+  });
+});

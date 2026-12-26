@@ -227,6 +227,11 @@ class _Library:
         #: Module-level objects a writer is registered into at import time, e.g.
         #: ``agent_factory.register_agent(creator_func=create_quick_start_agent)``.
         self.carriers: Set[Symbol] = set()
+        #: ``_attribute_types`` per (module, class). The fixed point asks for the same
+        #: class once per method per pass. That pair is the whole key: the answer depends
+        #: on neither set above, and ``local_classes`` comes from the import table and
+        #: class names of the module, which every scope in it shares.
+        self._class_attributes: Dict[Symbol, Dict[str, Symbol]] = {}
         self._fixed_point()
 
     def canonical(self, symbol: Symbol, _seen: int = 0) -> Symbol:
@@ -317,12 +322,16 @@ class _Library:
         """``self.x`` types assigned anywhere in the enclosing class."""
         if not scope.cls:
             return {}
+        known = self._class_attributes.get((scope.module, scope.cls))
+        if known is not None:
+            return known
         out: Dict[str, Symbol] = {}
         for (module, qual), other in self.defs.items():
             if module == scope.module and qual.startswith(f"{scope.cls}."):
                 for key, sym in _assigned_types(other.node, local_classes).items():
                     if key.startswith("self."):
                         out.setdefault(key, sym)
+        self._class_attributes[(scope.module, scope.cls)] = out
         return out
 
     def _fixed_point(self) -> None:

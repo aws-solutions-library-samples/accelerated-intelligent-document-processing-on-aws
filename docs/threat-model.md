@@ -1,5 +1,6 @@
 ---
 title: "Threat Model"
+description: "STRIDE threat model: trust boundaries, controls in place, residual risks and open items, and the currency gate that keeps it from going stale"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -79,12 +80,12 @@ dangerous than one that is merely out of date, because it reads as assurance.
 And the corpus does not claim uniform freshness. Each document records the release
 it was last verified against in an **Applies to release** row, and a row moves only
 when that document was checked as a whole against the code. In the most recent
-review, against 0.7.0, every document that carries the row was checked that way,
+review, against 0.7.1, every document that carries the row was checked that way,
 including the derived summaries — the risk matrix, the STRIDE analysis, the
 threat-ID glossary, the executive summary and the implementation guide — whose
 content follows the per-surface documents. The README's "What reviewed covers"
 section says what that review checked and what it did not: nothing was measured
-against a deployed stack, and test citations were checked to exist rather than
+against a deployed stack, and `Evidence` citations were checked to resolve rather than
 matched to each mitigation.
 
 The distinction matters when reading a status column. A derived summary is exactly

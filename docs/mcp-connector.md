@@ -1,5 +1,6 @@
 ---
 title: "IDP MCP Connector"
+description: "Local tool that connects IDE-based AI coding assistants to the solution's MCP server"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

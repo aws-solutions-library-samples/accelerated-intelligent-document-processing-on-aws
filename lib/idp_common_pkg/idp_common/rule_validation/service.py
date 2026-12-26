@@ -1035,6 +1035,10 @@ class RuleValidationService:
             all_responses = {}
             multiple_sections = len(document.sections) > 1
             chunking_occurred = False  # Initialize chunking flag
+            # Sections with no page text to validate. Each one fails the document:
+            # validating nothing and reporting the section as checked would read as
+            # a pass.
+            sections_without_text: List[str] = []
 
             async def process_one_section(section):
                 """Process a single section - same logic as before, just wrapped in async function."""
@@ -1059,11 +1063,13 @@ class RuleValidationService:
                 # Read text from section pages (following summarization service pattern)
                 sorted_page_ids = sorted(section.page_ids, key=int)
                 all_text = ""
+                missing_pages: List[str] = []
                 for page_id in sorted_page_ids:
                     if page_id not in document.pages:
                         error_msg = f"Page {page_id} not found in document"
                         logger.error(error_msg)
                         document.errors.append(error_msg)
+                        missing_pages.append(error_msg)
                         continue
 
                     page = document.pages[page_id]
@@ -1071,10 +1077,15 @@ class RuleValidationService:
                     all_text += f"<page-number>{page_id}</page-number>\n{page_text}\n\n"
 
                 if not all_text:
-                    logger.warning(
-                        f"No text content found in section {section.section_id}"
+                    # Same shape as every other return, so the caller's unpacking
+                    # cannot fail and replace the real reason with its own.
+                    reason = "; ".join(missing_pages) or "the section lists no pages"
+                    sections_without_text.append(
+                        f"Section {section.section_id} has no page text to "
+                        f"validate: {reason}"
                     )
-                    return section_responses
+                    logger.warning(sections_without_text[-1])
+                    return section_responses, 0, False
 
                 # Read extraction results if available (following summarization service pattern)
                 extraction_results = {}
@@ -1206,6 +1217,17 @@ class RuleValidationService:
                 process_one_section(section) for section in document.sections
             ]
             section_results = await asyncio.gather(*section_tasks)
+
+            if sections_without_text:
+                # Other sections may already have called the model; keep that cost.
+                document.metering = utils.merge_metering_data(
+                    document.metering, self.token_metrics
+                )
+                return self._update_document_status(
+                    document,
+                    success=False,
+                    error_message="; ".join(sections_without_text),
+                )
 
             # Merge results from all sections
             total_chunks_created = 0

@@ -26,7 +26,7 @@ import {
   TextFilter,
   CollectionPreferences,
 } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 
 import yaml from 'js-yaml';
 import { generateClient } from '../../api/client-shim';
@@ -1118,7 +1118,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
 
   const allExpanded = allItems.filter((item) => hasChildren(item.fieldName)).every((item) => expandedFields.has(item.fieldName));
 
-  const { items, collectionProps, paginationProps, filterProps } = useCollection(displayItems, {
+  const { items, collectionProps, paginationProps, filterProps } = useLocaleCollection(displayItems, {
     filtering: {
       empty: intl.formatMessage(messages.fieldMetricsEmpty),
       noMatch: intl.formatMessage(messages.fieldMetricsNoMatch),

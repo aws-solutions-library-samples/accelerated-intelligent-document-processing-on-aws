@@ -1,5 +1,6 @@
 ---
 title: "Release Validation Records"
+description: "One record per release of the tests that need a real deployed stack"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -34,6 +34,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from idp_common import document_scope, page_tokens, testrun_documents
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.api_arguments import (
     PAGE_CURSOR_REFUSAL,
     encode_page_token,
@@ -613,12 +614,15 @@ def _delete_discovery_job(event: Dict[str, Any]) -> bool:
                 "Denied deleteDiscoveryJob: the job's configuration profile is "
                 "outside the caller's allowedConfigVersions."
             )
-            raise PermissionError(document_scope.REFUSAL)
+            raise ResourceAccessDenied(document_scope.REFUSAL)
     if not _discovery_job_is_callers(event, item or {}):
         # The refusal an out-of-scope job gets, for a job another user started and
         # for one that does not exist alike, so it does not say whether one exists.
+        # Both branches decide about the job the caller named, so both raise
+        # ResourceAccessDenied: the dispatcher labels them alike (authzControl
+        # "resource"), and the label says nothing about which branch answered.
         logger.warning("Denied deleteDiscoveryJob: the caller did not start the job.")
-        raise PermissionError(document_scope.REFUSAL)
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     if item is None:
         return True
     # A running job keeps working after its row is deleted, and would still save

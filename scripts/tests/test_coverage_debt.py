@@ -127,6 +127,132 @@ class TestReportParsing:
         assert ccd.report_total(report) == 77.86
 
 
+#: The checkout root a foreign report names: the remote gate runner's and a CI job's
+#: both look like this, and neither exists here.
+FOREIGN_CHECKOUT = Path("/codebuild/output/src123/src")
+
+
+def _foreign_report(tmp_path: Path, tree, files: list[str]) -> Path:
+    """``files`` (tree-root-relative) as coverage.py writes them when ``tree``'s suite
+    runs in :data:`FOREIGN_CHECKOUT`: `<source>` is that checkout's `<cwd>/<cov>`, and
+    each `filename` is relative to it. A fixture tree rooted in `tmp_path` has an
+    absolute `cwd`, which stands for a directory of that name in the other checkout;
+    joined as it is, it would name this checkout and test nothing."""
+    cwd = Path(tree.cwd)
+    if cwd.is_absolute():
+        cwd = Path(cwd.name)
+    if tree.cov == ".":
+        source, names = FOREIGN_CHECKOUT / cwd, files
+    else:
+        source = FOREIGN_CHECKOUT / cwd / tree.cov
+        names = [str(Path(f).relative_to(tree.cov)) for f in files]
+    return _report(tmp_path, {n: 50.0 for n in names}, source=source)
+
+
+@pytest.mark.unit
+class TestAReportFromAnotherCheckout:
+    """A report measured elsewhere -- the remote gate runner's `test-reports/remote/`
+    download, a CI artifact -- is keyed exactly as this checkout's own would be.
+
+    `idp_sdk` and `idp_feature_sdk` are trees whose root directory and package share a
+    name (`lib/idp_sdk/idp_sdk`). Re-rooting matched the foreign `<source>`'s last
+    component against the tree root's before looking under it, so every file of those
+    two trees lost its package prefix (`client.py` for `idp_sdk/client.py`), matched no
+    recorded floor, and the report could be compared only after its `<source>` was
+    rewritten by hand.
+    """
+
+    @pytest.mark.parametrize("tree", ccd.TREES, ids=lambda t: t.name)
+    def test_every_tracked_file_of_every_tree_keeps_its_key(self, tmp_path, tree):
+        """Every tracked source file of the real tree, measured in another checkout,
+        comes back under the key `git ls-files` and the baseline use. Fails for
+        `idp_sdk` and `idp_feature_sdk` without the fix."""
+        tracked = ccd.tracked_source_files(tree)
+        assert tracked, f"{tree.name} has no tracked source files to place"
+        report = _foreign_report(tmp_path, tree, tracked)
+        assert sorted(ccd.read_report(report, ccd.tree_root(tree))) == tracked
+
+    def test_a_tree_whose_root_and_package_share_a_name_keeps_the_prefix(
+        self, tmp_path
+    ):
+        """The shape, independent of today's registry: `<x>/same/same/mod.py`."""
+        root = tmp_path / "same"
+        _touch(root, "same/mod.py", "same/sub/deep.py")
+        tree = ccd.Tree("same", str(root), "same")
+        report = _foreign_report(tmp_path, tree, ["same/mod.py", "same/sub/deep.py"])
+        assert str(FOREIGN_CHECKOUT) in report.read_text(encoding="utf-8")
+        assert ccd.read_report(report, root) == {
+            "same/mod.py": 50.0,
+            "same/sub/deep.py": 50.0,
+        }
+
+    def test_the_ratchet_compares_such_a_report_against_its_floors(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """End to end through `check`: the recorded floors are found, so a fall is
+        reported as a fall rather than as every file being absent from the report."""
+        root = tmp_path / "same"
+        _touch(root, "same/mod.py", "same/low.py")
+        tree = ccd.Tree("same", str(root), "same")
+        _install(
+            monkeypatch,
+            tmp_path,
+            [tree],
+            {
+                "trees": {
+                    "same": {
+                        "total": 50.0,
+                        "files": {"same/mod.py": 50.0, "same/low.py": 90.0},
+                    }
+                }
+            },
+        )
+        monkeypatch.setattr(
+            ccd, "tracked_source_files", lambda t: ["same/low.py", "same/mod.py"]
+        )
+        report = _write_tree_report(tree, {"mod.py": 50.0, "low.py": 10.0})
+        text = report.read_text(encoding="utf-8")
+        stamp = report.stat().st_mtime
+        report.write_text(
+            text.replace(str(root / "same"), str(FOREIGN_CHECKOUT / "same" / "same")),
+            encoding="utf-8",
+        )
+        os.utime(report, (stamp, stamp))
+        result = ccd.check()
+        assert result.checked == ["same"], result
+        assert result.code == 1, result
+        text = "\n".join(result.problems)
+        assert "same/low.py fell from 90.00% to 10.00%" in text, text
+        assert "does not mention it" not in text, text
+
+    def test_a_file_this_checkout_does_not_hold_is_refused_not_guessed(self, tmp_path):
+        """The fail-safe half. A foreign file is placed only where it exists here; one
+        that exists under no candidate directory is named in a refusal, never keyed by
+        a guess about the other checkout's layout and never dropped."""
+        root = tmp_path / "same"
+        _touch(root, "same/mod.py")
+        tree = ccd.Tree("same", str(root), "same")
+        report = _foreign_report(tmp_path, tree, ["same/mod.py", "same/gone.py"])
+        with pytest.raises(ccd.ReportRootError, match=r"gone\.py") as raised:
+            ccd.read_report(report, root)
+        # The refusal says what it costs: the file that did place is refused with it.
+        assert "whole report is refused, including the 1 file(s)" in str(raised.value)
+
+    def test_an_unambiguous_mapping_keys_a_file_this_checkout_lacks(self, tmp_path):
+        """Where the foreign source can stand for exactly one directory here, there is
+        nothing to guess, so a file deleted here since that run keeps its key and the
+        rest of the report is compared, as before this placement rule existed. Only
+        the ambiguous mapping (the shared-name shape) refuses."""
+        root = tmp_path / "pkgroot"
+        _touch(root, "pkg/mod.py")
+        tree = ccd.Tree("pkgroot", str(root), "pkg")
+        report = _foreign_report(tmp_path, tree, ["pkg/mod.py", "pkg/gone.py"])
+        assert ccd.read_report(report, root) == {
+            "pkg/mod.py": 50.0,
+            "pkg/gone.py": 50.0,
+        }
+
+
 @pytest.mark.unit
 class TestRegressionDetection:
     """`check_tree` against a synthetic report, per tree."""
@@ -1207,6 +1333,15 @@ def _fake_tree(tmp_path: Path, name: str = "faketree"):
     root = tmp_path / name
     (root / "pkg").mkdir(parents=True, exist_ok=True)
     return ccd.Tree(name, str(root), "pkg")
+
+
+def _touch(root: Path, *files: str) -> None:
+    """Create ``files`` under ``root``: a report from another checkout is placed only
+    where the file it names exists here, so a fixture standing for this checkout has
+    to hold them."""
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("", encoding="utf-8")
 
 
 def _install(monkeypatch, tmp_path, trees, baseline: dict | None = None) -> Path:
@@ -3013,6 +3148,7 @@ class TestWriteMissingCannotMoveAnExistingFloor:
             measured={"old.py": 95.0, "new.py": 97.71},
             tracked=["pkg/old.py", "pkg/new.py"],
         )
+        _touch(ccd.tree_root(tree), "pkg/old.py", "pkg/new.py")
         self._measured_elsewhere(tree, "/builds/ci-runner/checkout/faketree/pkg")
         monkeypatch.setattr(sys, "argv", ["check_coverage_debt.py", "--write-missing"])
         assert ccd.main() == 0
@@ -3029,7 +3165,7 @@ class TestWriteMissingCannotMoveAnExistingFloor:
         No trailing part of it names a directory *under* the root, which is why the
         root itself has to be a candidate."""
         root = tmp_path / "rooted"
-        (root / "pkg").mkdir(parents=True)
+        _touch(root, "pkg/old.py", "pkg/new.py")
         tree = ccd.Tree("rooted", str(root), ".")
         path = _install(
             monkeypatch,

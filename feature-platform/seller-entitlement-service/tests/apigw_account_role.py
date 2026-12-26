@@ -26,6 +26,14 @@ before the test is gone (CloudTrail keeps it for 90 days).
   is deleted. When the setting cannot be put back, the role is kept and the
   command to restore it by hand is printed.
 
+``teardown_test_stack.sh`` calls it once more, as ``settle`` once the stack is
+deleted, which makes the decision ``idp-cli delete`` makes for a deployment's
+retained logging role (``idp_sdk._core.apigw_logging_role``): the role is kept,
+with a note, while the setting names it, and deleted once nothing does. It never
+clears the setting or moves it off a role that exists. After a ``restore`` that
+deleted the role it finds nothing to do. After a teardown run on its own, it
+deletes the role when nothing uses it, and says why it is kept when it is.
+
 The resolved role name is written back into the state file before anything is
 changed, so a ``restore`` run again after a refusal, once the stack is gone,
 still knows which role to put the setting back from. A recorded value naming an
@@ -217,6 +225,61 @@ def restore(clients: ClientFactory, state_file: Path, stack_name: str) -> List[s
     return problems
 
 
+def _logging_role_module() -> Any:
+    """``idp_sdk._core.apigw_logging_role``, the decision ``idp-cli delete``
+    makes for a deployment's retained logging role. This checkout's copy when
+    the interpreter has none installed."""
+    # The SDK's own decision, imported from its internal module on purpose: this
+    # stack's delete path must make the same one, not a copy of it.
+    try:
+        from idp_sdk._core import apigw_logging_role as module  # noqa: TID251
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib" / "idp_sdk"))
+        from idp_sdk._core import apigw_logging_role as module  # noqa: TID251
+    return module
+
+
+def settle(clients: ClientFactory, stack_id: str, region: str) -> List[str]:
+    """After the stack is deleted, settle its retained logging role the way
+    ``idp-cli delete`` does (``apigw_logging_role.settle_stack``): keep it while
+    the Region's setting names it, delete it once nothing does, and never clear
+    the setting or move it off a role that exists.
+
+    ``stack_id`` is the deleted stack's id, since a deleted stack answers only by
+    id. Prints what the user must know; returns one message per problem."""
+    try:
+        module = _logging_role_module()
+    except Exception as e:  # noqa: BLE001 - reported, nothing was changed
+        return [
+            f"the retained API Gateway CloudWatch role of {stack_id} was not "
+            f"checked: the IDP SDK could not be imported ({e})"
+        ]
+    try:
+        settlements = module.settle_stack(
+            clients("cloudformation"),
+            clients("apigateway"),
+            clients("iam"),
+            stack_id,
+            region,
+        )
+    except Exception as e:  # noqa: BLE001 - reported, nothing was changed
+        return [
+            f"cannot list the resources of the deleted stack {stack_id}: {e}; its "
+            "retained API Gateway CloudWatch role, if any, was not checked"
+        ]
+    problems: List[str] = []
+    for settled in settlements:
+        if settled.action == module.DELETED:
+            print(f"deleted the retained role {settled.role_name}", flush=True)
+        if not settled.note:
+            continue
+        if settled.action == module.KEPT or settled.action == module.ABSENT:
+            problems.append(settled.note)
+        else:
+            print(settled.note, flush=True)
+    return problems
+
+
 def _boto_clients(region: str) -> ClientFactory:
     import boto3
 
@@ -236,6 +299,11 @@ def main(
     res.add_argument("--region", required=True)
     res.add_argument("--state-file", required=True, type=Path)
     res.add_argument("--stack-name", required=True)
+    stl = sub.add_parser(
+        "settle", help="settle the retained role once the stack is deleted"
+    )
+    stl.add_argument("--region", required=True)
+    stl.add_argument("--stack-id", required=True)
     args = parser.parse_args(argv)
     clients = clients or _boto_clients(args.region)
 
@@ -252,7 +320,10 @@ def main(
         )
         return 0
 
-    problems = restore(clients, args.state_file, args.stack_name)
+    if args.command == "settle":
+        problems = settle(clients, args.stack_id, args.region)
+    else:
+        problems = restore(clients, args.state_file, args.stack_name)
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0

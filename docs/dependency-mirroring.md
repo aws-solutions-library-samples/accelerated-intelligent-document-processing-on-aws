@@ -1,5 +1,6 @@
 ---
 title: "Dependency Mirroring for Air-Gapped Builds"
+description: "Listing every Python and Node.js dependency for mirroring into an artifact repository"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -23,8 +24,9 @@ Output (gitignored, under `dist/manifests/`):
 
 `idp-cli publish` (and the SDK's `publish.build()`) takes one setting per mirror. Each
 defaults from the first non-empty standard environment variable listed, so a host or CI
-runner already configured for a mirror needs no flag at all. The values are exported to
-every tool the publish runs: `npm ci` for the UI and the container image builds. All of
+runner already configured for a mirror needs no flag at all. The values are passed to
+every tool the publish runs, in that tool's environment, leaving the publishing
+process's own environment unchanged: `npm ci` for the UI and the container image builds. All of
 them run on the publishing host (or, for two optional images, in the remote arm64
 builder described below); a deployed stack builds nothing and downloads no package, so
 only the publishing side needs these mirrors.
@@ -34,7 +36,7 @@ only the publishing side needs these mirrors.
 | `--python-index-url` | `UV_INDEX_URL`, `PIP_INDEX_URL`, PyPI | `uv pip compile` and `uv pip install` in the image build |
 | `--python-extra-index-url` (repeatable) | `UV_EXTRA_INDEX_URL`, `PIP_EXTRA_INDEX_URL` | the same |
 | `--npm-registry` | `npm_config_registry`, `NPM_CONFIG_REGISTRY` | every `npm ci` |
-| `--node-mirror` | `NODE_MIRROR`, `N_NODE_MIRROR`, `NVM_NODEJS_ORG_MIRROR` | exported as `NODE_MIRROR`, which `scripts/setup_node.sh` reads when it installs Node |
+| `--node-mirror` | `NODE_MIRROR`, `N_NODE_MIRROR`, `NVM_NODEJS_ORG_MIRROR` | passed as `NODE_MIRROR`, which `scripts/setup_node.sh` reads when it installs Node |
 | `--maven-mirror-url` | `MAVEN_MIRROR_URL` | a generated `settings.xml` mounted into the Maven container that builds the DMN engine |
 | `--lambda-python-base-image` | `IDP_LAMBDA_PYTHON_BASE_IMAGE`, then the pin | `FROM` of every Python image |
 | `--lambda-java-base-image` | `IDP_LAMBDA_JAVA_BASE_IMAGE`, then the pin | `FROM` of the java image |

@@ -115,8 +115,13 @@ def hermetic_aws_environment(monkeypatch):
     assert what `--profile` does to the session boto3 builds; leaving an ambient one
     in place would let such a test pass for the wrong reason.
     """
+    # Set, then deleted: `delenv` on a variable that is absent records nothing to
+    # restore, so a profile `main()` sets during the test would outlive it. Setting
+    # it first registers the variable, and teardown then removes whatever the test
+    # left in it.
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
@@ -125,6 +130,12 @@ def hermetic_aws_environment(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # `main()` records the --profile it was given for the commands the CLI prints
+    # (`idp_cli.hints`); a test that runs `main()` with one would otherwise put
+    # `--profile` into the printed commands of every later test on the worker.
+    from idp_cli import hints
+
+    monkeypatch.setattr(hints, "_invocation_profile", None)
 
 
 @pytest.fixture(autouse=True)
@@ -340,3 +351,30 @@ def _assert_first_party_provenance(packages):
 
 
 _assert_first_party_provenance(FIRST_PARTY_UNDER_TEST)
+
+
+# Reuse the data botocore parsed for one AWS session in the next one, so that creating a
+# client in a test costs less (#3073), and fail the run if a test changed that data. The
+# repository's root conftest.py does this for most suites, but pytest does not load it
+# here, because this package has its own pytest.ini. See
+# scripts/tests/shared_botocore_cache.py.
+def _share_botocore_cache():
+    import pathlib as _pathlib
+    import sys as _sys
+
+    for ancestor in _pathlib.Path(__file__).resolve().parents:
+        helper = ancestor / "scripts" / "tests"
+        if not (helper / "shared_botocore_cache.py").is_file():
+            continue
+        _sys.path.insert(0, str(helper))
+        try:
+            from shared_botocore_cache import fixture, install
+
+            install()
+            return fixture()
+        finally:
+            _sys.path.pop(0)
+    return None
+
+
+shared_botocore_data = _share_botocore_cache()

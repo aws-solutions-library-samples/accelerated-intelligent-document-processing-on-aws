@@ -1,5 +1,6 @@
 ---
 title: "External Identity Provider (Federation)"
+description: "Federating sign-in from a SAML or OIDC identity provider through Amazon Cognito"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

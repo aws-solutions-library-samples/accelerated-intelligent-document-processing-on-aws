@@ -44,6 +44,7 @@ export type AgentChatMessage = {
   content: Scalars['String']['output'];
   isProcessing?: Maybe<Scalars['Boolean']['output']>;
   messageType?: Maybe<Scalars['String']['output']>;
+  resultFormat?: Maybe<Scalars['Boolean']['output']>;
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
   timestamp: Scalars['String']['output'];
@@ -3098,6 +3099,7 @@ export type QuerySearchCasesArgs = {
 
 export type QuerySubmitAgentQueryArgs = {
   agentIds: Array<Scalars['String']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   query: Scalars['String']['input'];
 };
 
@@ -5166,7 +5168,7 @@ export type GetChatMessagesQueryVariables = Exact<{
 }>;
 
 
-export type GetChatMessagesQuery = { getChatMessages?: Array<{ role: string, content: string, timestamp: string, isProcessing?: boolean | null, sessionId?: string | null, messageType?: string | null, toolMetadata?: { toolName?: string | null, toolUseId?: string | null } | null } | null> | null };
+export type GetChatMessagesQuery = { getChatMessages?: Array<{ role: string, content: string, timestamp: string, isProcessing?: boolean | null, sessionId?: string | null, messageType?: string | null, resultFormat?: boolean | null, toolMetadata?: { toolName?: string | null, toolUseId?: string | null } | null } | null> | null };
 
 export type GetCircuitBreakerStatusQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -5676,6 +5678,7 @@ export type RevealProtectedValuesQuery = { revealProtectedValues?: string | null
 export type SubmitAgentQueryQueryVariables = Exact<{
   query: Scalars['String']['input'];
   agentIds: Array<Scalars['String']['input']> | Scalars['String']['input'];
+  locale?: InputMaybe<Scalars['String']['input']>;
 }>;
 
 

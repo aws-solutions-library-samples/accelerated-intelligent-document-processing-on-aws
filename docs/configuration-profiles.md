@@ -1,5 +1,6 @@
 ---
 title: "Configuration Profiles"
+description: "Managing multiple named configurations and their revision history"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

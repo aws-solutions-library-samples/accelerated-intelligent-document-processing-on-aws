@@ -1,5 +1,6 @@
 ---
 title: "Feature Platform — Developer Guide"
+description: "How to build an extension and add it to the catalog"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -359,6 +360,7 @@ a host that does not publish it is revision 1.
 | 4 | 0.7.1 | the host value `LoggingBucketName` (with its `<MainStackName>-LoggingBucketName` export), where an extension's custom-resource bridge bucket logs its access on a Terraform install (see [The bridge bucket's access log](#the-bridge-buckets-access-log)) |
 | 5 | 0.7.1 | `FeaturePlatformSimulatorControlEndpoint`, the marketplace simulator's IAM-authorized control endpoint, published only when the stack parameter of that name is set (`SIMULATOR_CONTROL_ENDPOINT_NAME` in `host_values.py`). Like `HostDeploymentTool` it has no export and no extension reads it; `idp-feature-cli` does |
 | 6 | 0.7.1 | the host value `ReportingBucketKmsKeyArn` (with its `<MainStackName>-ReportingBucketKmsKeyArn` export), the key an extension that reads the reporting bucket's objects, or writes Athena query results there, grants itself `kms:Decrypt` and `kms:GenerateDataKey` on (see [Reading reporting data](#reading-reporting-data)), and the host value `TrackingIndexBackfillStateMachineArn` (with its `<MainStackName>-TrackingIndexBackfillStateMachineArn` export), which an extension that lists Test Studio runs needs (see [Listing Test Studio runs](#listing-test-studio-runs)) |
+| 7 | 0.7.1 | the client value `DataRetentionInDays`, the host's retention period in days, which `idp-cli chat` and the SDK's chat keep the conversation memory they write for, published by the API resolver nested stack |
 
 The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
 the SDK need, together with some of the host values, to address a host by its name

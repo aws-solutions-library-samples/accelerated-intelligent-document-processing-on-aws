@@ -152,7 +152,9 @@ class _RowCountingService:
         self.calls.append(len(rows))
         return AssessmentCoreResult(
             enhanced_assessment={
-                self.list_field: [{"amount": {"confidence": 0.9}} for _ in rows],
+                self.list_field: [
+                    {col: {"confidence": 0.9} for col in row} for row in rows
+                ],
             },
             parsing_succeeded=True,
             truncated=False,
@@ -296,7 +298,11 @@ class LadderService:
             self.escalation_calls.append(len(rows))
             return AssessmentCoreResult(
                 enhanced_assessment={
-                    self.list_field: [{"amount": {"confidence": 0.92}} for _ in rows],
+                    # Every column of each row: an omitted column reads as
+                    # unscored and would be escalated again.
+                    self.list_field: [
+                        {col: {"confidence": 0.92} for col in row} for row in rows
+                    ],
                     "account_holder": {"confidence": 0.95},
                 },
                 parsing_succeeded=True,
@@ -533,7 +539,9 @@ class WarmThenTruncatingService:
         if first:
             return AssessmentCoreResult(
                 enhanced_assessment={
-                    self.list_field: [{"amount": {"confidence": 0.9}} for _ in rows],
+                    self.list_field: [
+                        {col: {"confidence": 0.9} for col in row} for row in rows
+                    ],
                     "account_holder": {"confidence": 0.95},
                 },
                 parsing_succeeded=True,
@@ -678,9 +686,14 @@ class PartialProgressService:
             self.primary_calls.append(len(rows))
             if self.clock is not None and self.seconds_per_call:
                 self.clock["now"] += self.seconds_per_call
+        # A scored row scores every column; an unscored one is a null leaf on
+        # every column (the deliberate partial progress this fake exists for).
         scored = [
-            {"amount": {"confidence": 0.9 if i < self.scored_per_call else None}}
-            for i in range(len(rows))
+            {
+                col: {"confidence": 0.9 if i < self.scored_per_call else None}
+                for col in row
+            }
+            for i, row in enumerate(rows)
         ]
         return AssessmentCoreResult(
             enhanced_assessment={
@@ -900,8 +913,11 @@ class TruncatesOnceThenPartial:
                 duration_seconds=self.first_call_seconds,
                 metering={"Assessment/bedrock/model": {"outputTokens": 9999}},
             )
+        # The first row scores every column; the rest are null leaves on every
+        # column (an omitted column would read as unscored too).
         scored = [
-            {"amount": {"confidence": 0.9 if i < 1 else None}} for i in range(len(rows))
+            {col: {"confidence": 0.9 if i < 1 else None} for col in row}
+            for i, row in enumerate(rows)
         ]
         return AssessmentCoreResult(
             enhanced_assessment={
