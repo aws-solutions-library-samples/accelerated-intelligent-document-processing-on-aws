@@ -1,37 +1,38 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""The compact Slack body for a scheduled integration run.
+"""The Slack body for a scheduled integration run.
 
 ``integration_tests``' after_script posts the run's result to a Slack Workflow
-Builder webhook whose ``summary`` variable used to be the first 2000 characters
-of ``deployment_summary.txt``: the consolidated table with every passing row, the
-run label a second time, the model's whole narrative and its fix bullets. A
-reader had to scroll past thirty green rows to find the one red one, and the cut
-fell wherever 2000 characters happened to end.
+Builder webhook. The post answers three questions and nothing else: did the run
+pass, if not why, and briefly what ran. Its status line (built in the
+after_script) names the run, the result, the branch and commit and how long the
+job took; :func:`compact_summary` writes the body below it from
+``deployment_summary.txt``:
 
-:func:`compact_summary` reads that same file and keeps only what someone needs in
-order to act:
+* ``Failed: <step> — <cause>``, for at most two failures, the rest named on the
+  second line. The cause is the failure agent's ROOT CAUSE, its first sentence,
+  when there is one; otherwise the failing row's own error;
+* ``Ran 17 steps (16 passed) · 9 probes (9 passed) · 12 sweeps · skipped: ...``,
+  counts only, naming nothing that passed;
+* ``Teardown: clean``, ``retained for inspection`` or what was left behind. A
+  passing run with a clean teardown leaves this line out, so its post is the
+  status line and the ``Ran`` line.
 
-* each failed or warned row, one line with its short reason;
-* the passes and skips as one count;
-* the teardown, always, because it says whether anything was left behind, with
-  any manual-destroy or kept-stack notes;
-* the one-line root cause the analysis gives, and the evidence bundle's address.
-
-Everything else stays in the full summary, which the job keeps as an artifact,
-the build uploads to S3 and the failure email carries.
+The body is at most :data:`MAX_BODY_LINES` lines of at most :data:`MAX_LINE`
+characters, each cut at a word, so it fits by construction and is never cut
+again downstream. Everything else stays in the full summary, which the job keeps
+as an artifact, the build uploads to S3 and the failure email carries.
 
 The file has two shapes. A nightly, a probe run or a region run writes the
 consolidated table (``build_consolidated_summary`` in codebuild_deployment.py),
-which is read row by row. A weekly Terraform or CloudFormation run, a refused
-run or a run whose summary could not be fetched writes free text, which is
-reduced line by line: phase rows that passed are counted, URLs are dropped and
-the rest is kept within :data:`MAX_LINES` and :data:`MAX_CHARS`.
-
-:func:`header_suffix` adds the stack and the job's duration to the status line.
+read row by row. A weekly Terraform or CloudFormation driver writes free text
+with ``Phases:``, ``Findings:`` and ``Leftovers after teardown`` sections, read
+the same way. A summary that is neither (a refused run, or a passing run's
+summary rebuilt from the job log, which holds the narrative without the table)
+gives its status line, or failing that its first lines.
 
 Standard library only: the after_script imports this module from the checkout,
-and the post falls back to the raw summary if the import fails.
+and posts the first lines of the raw summary if the import fails.
 """
 
 from __future__ import annotations
@@ -40,17 +41,14 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-#: Longest line kept. A row's reason can be a raw SDK exception string.
-MAX_LINE = 160
-#: Most lines in a body; the rest is counted and left to the artifacts.
-MAX_LINES = 14
-#: Most characters in a body. A Workflow Builder Text variable takes far more,
-#: but a post is meant to be read in the channel, not scrolled.
-MAX_CHARS = 1500
-#: Most root-cause lines quoted: the primary suite's and up to two probes'.
-MAX_CAUSES = 3
-#: Most bullets kept under a manual-destroy or kept-stack note.
-MAX_NOTE_BULLETS = 3
+#: Longest body line.
+MAX_LINE = 200
+#: Longest cause quoted inside a ``Failed:`` line.
+MAX_CAUSE = 160
+#: Most body lines; with the status line a post is at most five.
+MAX_BODY_LINES = 4
+#: Most names in a "skipped:" or "also failed:" list before "+N more".
+MAX_NAMED = 3
 
 TABLE_TITLE = "CONSOLIDATED TEST SUMMARY"
 #: codebuild_deployment.DEPLOYMENT_SUMMARY_LOG_MARKER, where a summary rebuilt from
@@ -68,108 +66,25 @@ _ICONS = {
     "❓": "unknown",
 }
 _ROW = re.compile(r"^\s+(✅|❌|⚠️|⚠|⏭️|⏭|⚪|❓)\s+(.*)$")
+_SECTION = re.compile(r"^(🧹|📦|🧪|🔬|🌙)\s*(.*)$")
 _STACK_IN_TABLE = re.compile(r"\(shared stack (\S+?)\)")
-#: A free-text summary's stack, most specific first: a migration names the old
-#: deployment before the new one, and the new one is what the run deployed.
-_STACKS_IN_TEXT = tuple(
-    re.compile(rf"\b{word}\s+([A-Za-z][\w-]{{2,}})\b(?:,| in )")
-    for word in ("new deployment", "deployment", "stack")
-)
-_PHASE = re.compile(r"^\s*([a-z][a-z-]*)\s+(?:[\d.]+ min|-)\s+(\S.*)$")
+_STEP = re.compile(r"^(Step \d+[a-z]?):\s*")
+_PHASE = re.compile(r"^\s*([a-z][a-z-]*)\s+(?:[\d.]+ min|-)\s+(\S+)(?:\s+-\s+(.*))?$")
 _PHASE_PASS = frozenset({"passed", "ok", "done", "success", "succeeded", "completed"})
 _PHASE_UNRUN = frozenset({"skipped", "not-run"})
-_URLISH = re.compile(r"^\s*(?:\w*(?:url|Url|URL)\s*:|module\s+s3://)")
-_RUN_HEADER = re.compile(r"^[A-Z][\w -]* test: [A-Z_]+$")
 _PROBE_HEADING = re.compile(r"^--- Deployment-variant probe: (.+?) \(Step 4b\) ---$")
-_CAUSE = re.compile(
-    r"^📋[^:]*:\s*(.*?)\bFAILED\b\s*(?:\(Terraform\)\s*)?[-—:]*\s*(.*)$"
+_STATUS = re.compile(r"^📋[^:]*:\s*(.*)$")
+_FAILED_STATUS = re.compile(r"^(.*?)\bFAILED\b\s*(?:\(Terraform\)\s*)?[-—:]*\s*(.*)$")
+_LEFTOVERS = re.compile(r"^Leftovers after teardown[^:]*:\s*(.*)$")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"(])")
+#: A parenthetical citing a file or log line: noise in a one-line cause.
+_CITATION = re.compile(r"\s*\([^()]*(?:build\.log|\.py|\.ya?ml|\.json|\.md)[^()]*\)")
+_DROPPED_HEADINGS = (
+    "EVIDENCE",
+    "RECOMMENDED FIX",
+    "CONFIDENCE",
+    "PRODUCT REGRESSION OR CI/HARNESS ISSUE",
 )
-_EVIDENCE = re.compile(r"^📦 Evidence bundle:\s*(\S+)")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"(])")
-_SECTION = re.compile(r"^(🧹|📦|🧪|🔬|🌙)\s*(.*)$")
-
-
-@dataclass
-class Compact:
-    """A compact body, in parts, and the stack the header names."""
-
-    problems: list[str] = field(default_factory=list)
-    causes: list[str] = field(default_factory=list)
-    tally: str = ""
-    teardown: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-    evidence: list[str] = field(default_factory=list)
-    stack: str = ""
-    interim: bool = False
-
-    @property
-    def lines(self) -> list[str]:
-        """Failures and their cause first, then the counts, then what was left."""
-        head = (
-            ["⏳ Interim: deployment-variant probes may still be running"]
-            if self.interim
-            else []
-        )
-        tally = [self.tally] if self.tally else []
-        return [
-            *head,
-            *self.problems,
-            *self.causes,
-            *tally,
-            *self.teardown,
-            *self.notes,
-            *self.evidence,
-        ]
-
-    @property
-    def text(self) -> str:
-        """The body within the bounds, the problem list giving way first.
-
-        The problem rows are cut to "… and N more" before anything after them is
-        touched, because on a night with many failed rows the cause, the count,
-        the teardown and the evidence are what a reader needs most. If even that
-        is too long, the foot is shortened from its least needed part: the notes,
-        then all but the first few teardown findings, causes and evidence lines.
-        Each kept line is at most MAX_LINE characters, so the last step always fits.
-        """
-        head = self.lines[: 1 if self.interim else 0]
-        tally = [self.tally] if self.tally else []
-        groups = [self.causes, tally, self.teardown, self.notes, self.evidence]
-        shortened = [
-            groups,
-            [self.causes, tally, self.teardown, _capped(self.notes, 2), self.evidence],
-            [
-                _capped(self.causes, 1),
-                tally,
-                _capped(self.teardown, 1),
-                [],
-                _capped(self.evidence, 1),
-            ],
-        ]
-        for foot in ([line for group in g for line in group] for g in shortened):
-            for shown in range(len(self.problems), -1, -1):
-                hidden = len(self.problems) - shown
-                more = [f"… and {hidden} more in the full summary (job artifacts)"]
-                lines = [
-                    *head,
-                    *self.problems[:shown],
-                    *(more if hidden else []),
-                    *foot,
-                ]
-                if _fits(lines):
-                    return "\n".join(lines)
-        return "\n".join(lines)  # pragma: no cover - bounded by MAX_LINE above
-
-
-def _capped(lines: list[str], keep: int) -> list[str]:
-    """The first ``keep`` lines, and a count of the rest."""
-    if len(lines) <= keep:
-        return lines
-    return [*lines[:keep], f"• +{len(lines) - keep} more in the full summary"]
-
-
-def _fits(lines: list[str]) -> bool:
-    return len(lines) <= MAX_LINES + 1 and len("\n".join(lines)) <= MAX_CHARS
 
 
 def shorten(text: str, limit: int = MAX_LINE) -> str:
@@ -182,6 +97,68 @@ def shorten(text: str, limit: int = MAX_LINE) -> str:
     if space > limit // 2:
         cut = cut[:space]
     return cut.rstrip(" ,;:-–—") + "…"
+
+
+def _named(names: list[str]) -> str:
+    """``a, b, c +2 more``."""
+    shown = ", ".join(names[:MAX_NAMED])
+    return shown + (
+        f" +{len(names) - MAX_NAMED} more" if len(names) > MAX_NAMED else ""
+    )
+
+
+def _count(n: int, noun: str) -> str:
+    """``1 step``, ``2 steps``."""
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _cause(text: str) -> str:
+    """The first sentence of a cause, without file citations or code quotes."""
+    flat = _CITATION.sub("", " ".join(text.split())).replace("`", "")
+    return shorten(_SENTENCE_END.split(flat, maxsplit=1)[0], MAX_CAUSE)
+
+
+@dataclass
+class Failure:
+    name: str
+    detail: str = ""
+    probe: bool = False
+
+
+@dataclass
+class Compact:
+    """A body, in parts, and the facts the status line needs."""
+
+    failures: list[Failure] = field(default_factory=list)
+    #: Lines for what is neither a failure row nor a count: findings, a cause
+    #: with no row to attach to, a status line, or the start of unknown text.
+    notes: list[str] = field(default_factory=list)
+    ran: str = ""
+    teardown: str = ""
+    stack: str = ""
+    interim: bool = False
+
+    @property
+    def lines(self) -> list[str]:
+        """The body: the first failure, the counts and the teardown always; the
+        second failure line and the notes as room allows."""
+        first: list[str] = []
+        more: list[str] = []
+        for index, failure in enumerate(self.failures[:2]):
+            line = f"Failed: {failure.name}" + (
+                f" — {failure.detail}" if failure.detail else ""
+            )
+            if index == 1 and len(self.failures) > 2:
+                line = "Also failed: " + _named([f.name for f in self.failures[1:]])
+            (first if index == 0 else more).append(shorten(line))
+        tail = [x for x in (self.ran, self.teardown) if x]
+        room = max(MAX_BODY_LINES - len(first) - len(tail), 0)
+        middle = [*more, *(shorten(x) for x in self.notes)][:room]
+        return [*first, *middle, *tail]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
 
 
 def _paragraphs(text: str) -> list[list[str]]:
@@ -202,17 +179,18 @@ def _paragraphs(text: str) -> list[list[str]]:
 
 def _is_label(para: list[str]) -> bool:
     """A run label paragraph: the status line already names the run."""
-    return "This is not the" in " ".join(para) or "this is not the" in " ".join(para)
+    return "this is not the" in " ".join(para).casefold()
 
 
-def _first_sentence(text: str) -> str:
-    return _SENTENCE_END.split(" ".join(text.split()), maxsplit=1)[0]
+def _analysis(paras: list[list[str]]) -> tuple[dict[str, str], dict[str, str], str]:
+    """(agent causes, single-shot causes, single-shot status of a pass).
 
-
-def _causes(paras: list[list[str]]) -> tuple[list[str], list[str]]:
-    """(root-cause lines, evidence lines) from the analysis paragraphs."""
-    causes: list[str] = []
-    evidence: list[str] = []
+    Causes are keyed by the probe whose analysis they come from, "" for the
+    primary suite's.
+    """
+    agent: dict[str, str] = {}
+    single: dict[str, str] = {}
+    passed = ""
     probe = ""
     for para in paras:
         for index, line in enumerate(para):
@@ -221,50 +199,62 @@ def _causes(paras: list[list[str]]) -> tuple[list[str], list[str]]:
             if heading:
                 probe = heading.group(1)
                 continue
-            match = _CAUSE.match(text)
-            if match:
-                # "📋 Status: <stack> FAILED - <cause>": the stack is in the header
-                # already, so the cause is what follows FAILED, when there is any.
-                stack, after = match.groups()
-                what = (after or stack).strip(" -—")
-                causes.append(f"Cause{f' ({probe})' if probe else ''}: {what}")
-                continue
             if text == "ROOT CAUSE" and index + 1 < len(para):
                 body = " ".join(x.strip() for x in para[index + 1 :])
-                causes.append(
-                    f"Cause{f' ({probe})' if probe else ''}: " + _first_sentence(body)
+                agent.setdefault(probe, _cause(body))
+                break
+            status = _STATUS.match(text)
+            if status:
+                failed = _FAILED_STATUS.match(status.group(1))
+                if failed:
+                    what = (failed.group(2) or failed.group(1)).strip(" -—")
+                    single.setdefault(probe, _cause(what))
+                elif not probe:
+                    passed = passed or status.group(1)
+    return agent, single, passed
+
+
+def _attach(failures: list[Failure], agent: dict[str, str], single: dict[str, str]):
+    """Put each cause on the failure it explains; return the causes left over."""
+    left = []
+    for key, causes in (("agent", agent), ("single", single)):
+        for probe, cause in causes.items():
+            if probe:
+                target = next(
+                    (f for f in failures if f.probe and f.name.startswith(probe)), None
                 )
-                break
-            if text == "PRODUCT REGRESSION OR CI/HARNESS ISSUE" and index + 1 < len(
-                para
-            ):
-                causes.append("Kind: " + para[index + 1].strip())
-                break
-            ev = _EVIDENCE.match(text)
-            if ev:
-                evidence.append(shorten(f"📦 Evidence: {ev.group(1)}"))
-                continue
-            if text.startswith("⚠️ Failed to generate"):
-                causes.append(text)
-    # The first few: the primary suite's and the first probes'. One more than
-    # MAX_CAUSES, because the failure agent gives two lines for one cause (its
-    # first sentence and its regression-or-harness line). The rest is in the full
-    # summary.
-    return [shorten(c) for c in causes[: MAX_CAUSES + 1]], evidence
+            else:
+                target = next((f for f in failures if not f.probe), None) or next(
+                    iter(failures), None
+                )
+            if target is None:
+                left.append(cause)
+            elif key == "agent" or not target.detail:
+                # The agent read the evidence; the row only says what was asserted.
+                target.detail = cause
+    return list(dict.fromkeys(left))
 
 
-def _table(paras: list[list[str]], start: int) -> tuple[Compact, int]:
-    """Read the consolidated table; return the body so far and the index after it."""
+def _split(label: str) -> tuple[str, str]:
+    name, _, detail = label.partition(" — ")
+    return _STEP.sub(r"\1 ", name.strip()), detail.strip()
+
+
+def _table(paras: list[list[str]], start: int) -> tuple[Compact, int, bool]:
+    """Read the consolidated table: (body so far, index after it, overall ok)."""
     out = Compact()
-    counts = {"passed": 0, "skipped": 0, "failed": 0}
-    problems: list[str] = []
-    teardown: list[str] = []
+    steps = {"run": 0, "passed": 0}
+    probes = {"run": 0, "passed": 0}
+    sweeps: dict[str, str] = {}
+    not_run: list[str] = []
+    no_steps = False
+    teardown = ""
+    teardown_left: list[str] = []
     section = ""
-    index = start
     for index in range(start, len(paras)):
         for line in paras[index]:
             text = line.strip()
-            if text in (TABLE_TITLE,):
+            if text == TABLE_TITLE:
                 continue
             heading = _SECTION.match(text)
             if heading and not line.startswith(" "):
@@ -274,127 +264,188 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int]:
                     out.stack = stack.group(1)
                 continue
             if text.startswith(("🎉 OVERALL", "💥 OVERALL")):
-                return _finish(out, counts, problems, teardown), index + 1
+                ok = text.startswith("🎉")
+                out.ran = _ran(steps, probes, sweeps, not_run, no_steps)
+                if teardown_left:
+                    teardown = f"Teardown: {len(teardown_left)} left: " + "; ".join(
+                        teardown_left
+                    )
+                out.teardown = shorten(teardown) if teardown else ""
+                return out, index + 1, ok
             row = _ROW.match(line)
             if not row:
                 continue
             status = _ICONS[row.group(1)]
-            label = row.group(2)
+            name, detail = _split(row.group(2))
             if section.startswith("UX review stack"):
-                # A shared fixture, reported but never part of the verdict.
-                if status != "passed":
-                    problems.append(
-                        shorten(f"{row.group(1)} UX review stack (advisory): {label}")
-                    )
+                continue  # a shared fixture, never part of the verdict
+            if section.startswith("Startup sweeps"):
+                sweep = name.removesuffix(" (enumerated, swept)")
+                if status == "failed":
+                    out.failures.append(Failure(sweep, detail))
+                if sweeps.get(sweep) != "failed":
+                    sweeps[sweep] = status
                 continue
             if section.startswith("Teardown"):
-                # A teardown row may carry its own "Teardown — " lead.
-                label = re.sub(r"^Teardown\s*[—-]\s*", "", label)
                 if status == "failed":
-                    counts["failed"] += 1
-                    teardown.append(shorten(f"❌ Teardown: {label}"))
+                    teardown_left.append(detail or name)
                 elif status == "passed":
-                    teardown.append("🧹 Teardown verified: nothing left behind")
-                elif status == "skipped":
-                    teardown.append(shorten(f"⏭️ Teardown: {label}"))
-                else:
-                    teardown.append(
-                        shorten(f"⚪ Teardown: {label}; check for leftovers")
+                    teardown = "Teardown: clean"
+                elif name.startswith("Retained for inspection"):
+                    teardown = "Teardown: retained for inspection" + (
+                        f" ({out.stack})" if out.stack else ""
                     )
+                elif status == "cancelled":
+                    teardown = "Teardown: not reached; check for leftovers"
+                else:
+                    teardown = f"Teardown: {name}"
                 continue
-            if status == "passed":
-                counts["passed"] += 1
-            elif status == "skipped":
-                counts["skipped"] += 1
-            elif status == "failed":
-                counts["failed"] += 1
-                problems.append(shorten(f"❌ {label}"))
-            elif status == "cancelled" and label == "None run":
+            if section.startswith("Deployment-variant probes"):
+                if status == "cancelled":
+                    not_run.append("variant probes")
+                elif status == "skipped":
+                    not_run.append(name)
+                else:
+                    probes["run"] += 1
+                    probes["passed"] += status in ("passed", "warning")
+                    if status == "failed":
+                        out.failures.append(Failure(name, detail, probe=True))
                 continue
-            else:
-                icon = row.group(1)
-                problems.append(shorten(f"{icon} {label}"))
-    return _finish(out, counts, problems, teardown), len(paras)
+            if section.startswith("Primary suite"):
+                if name in ("Deployment/health check",) or status == "cancelled":
+                    no_steps = True
+                    if status == "failed":
+                        out.failures.append(Failure(name, detail))
+                    continue
+                if name == "All steps passed":
+                    no_steps = False
+                    steps["run"] = -1
+                    continue
+                if status == "skipped":
+                    not_run.append(name)
+                    continue
+                steps["run"] += 1
+                steps["passed"] += status in ("passed", "warning")
+                if status == "failed":
+                    out.failures.append(Failure(name, detail))
+                continue
+            if status == "failed":
+                out.failures.append(Failure(name, detail))
+    out.ran = _ran(steps, probes, sweeps, not_run, no_steps)
+    return out, len(paras), not out.failures
 
 
-def _finish(
-    out: Compact, counts: dict[str, int], problems: list[str], teardown: list[str]
-) -> Compact:
-    tally = [f"✅ {counts['passed']} passed"]
-    if counts["skipped"]:
-        tally.append(f"⏭️ {counts['skipped']} skipped")
-    if counts["failed"]:
-        tally.append(f"❌ {counts['failed']} failed")
-    out.problems, out.tally, out.teardown = problems, " · ".join(tally), teardown
-    return out
+def _ran(steps, probes, sweeps, not_run, no_steps) -> str:
+    parts = []
+    if steps["run"] == -1:
+        parts.append("all steps (passed)")
+    elif steps["run"]:
+        parts.append(f"{_count(steps['run'], 'step')} ({steps['passed']} passed)")
+    elif no_steps:
+        parts.append("no steps")
+    if probes["run"]:
+        parts.append(f"{_count(probes['run'], 'probe')} ({probes['passed']} passed)")
+    if sweeps:
+        odd = [
+            f"{sum(1 for s in sweeps.values() if s == kind)} {said}"
+            for kind, said in (("warning", "warned"), ("cancelled", "not reported"))
+            if kind in sweeps.values()
+        ]
+        parts.append(
+            _count(len(sweeps), "sweep") + (f" ({', '.join(odd)})" if odd else "")
+        )
+    if not parts:
+        return ""
+    line = "Ran " + " · ".join(parts)
+    if not_run:
+        line += " · skipped: " + _named(not_run)
+    return shorten(line)
 
 
-def _notes(paras: list[list[str]]) -> list[str]:
-    """Manual-destroy and kept-stack notes: things left behind."""
-    lines: list[str] = []
+def _notes_left(paras: list[list[str]]) -> str:
+    """Manual-destroy and kept-stack notes, as counts for the teardown line."""
+    said = []
     for para in paras:
         head = para[0].strip()
-        if "MANUAL DESTROY" in head or "STACKS KEPT" in head:
-            bullets = [shorten(x.strip()) for x in para[1:]]
-            lines.append(shorten(head))
-            lines += bullets[:MAX_NOTE_BULLETS]
-            if len(bullets) > MAX_NOTE_BULLETS:
-                lines.append(f"• +{len(bullets) - MAX_NOTE_BULLETS} more")
-    return lines
+        if "MANUAL DESTROY" in head:
+            said.append(
+                f"{len(para) - 1} Terraform deployment(s) need a manual destroy"
+            )
+        elif "STACKS KEPT" in head:
+            said.append(f"{len(para) - 1} -iam stack(s) kept, main stack not gone")
+    return " · ".join(said)
 
 
-def _free_text(paras: list[list[str]]) -> Compact:
-    """Reduce a summary that is not the consolidated table."""
+def _free_text(paras: list[list[str]]) -> tuple[Compact, list[str]]:
+    """Read a summary that is not the table: (body so far, its first lines)."""
     out = Compact()
-    passed = skipped = 0
+    run = passed = unrun = 0
+    findings: list[str] = []
+    left: list[str] | None = None
+    first: list[str] = []
     for para in paras:
-        if para[0].lstrip().startswith(("🚀", "🔍", "💡", "✅ What passed")):
+        lead = para[0].strip()
+        if lead.startswith(("🚀", "🔍", "💡", "✅ What passed")):
             continue
-        if para[0].strip() in (
-            "ROOT CAUSE",
-            "EVIDENCE",
-            "RECOMMENDED FIX",
-            "CONFIDENCE",
-            "PRODUCT REGRESSION OR CI/HARNESS ISSUE",
-        ):
+        if lead in ("ROOT CAUSE", *_DROPPED_HEADINGS) or lead.startswith("📋"):
             continue
+        if lead == "Notes:" or lead.startswith("(an earlier attempt"):
+            continue
+        in_findings = lead == "Findings:"
+        in_left = False
         for line in para:
             text = line.strip()
-            if text in ("✅ PASSED", "❌ FAILED", "Phases:", "Findings:", "Notes:"):
+            if text in ("✅ PASSED", "❌ FAILED", "Phases:", "Findings:", LOG_MARKER):
                 continue
-            if text == LOG_MARKER or text.startswith(
-                ("📋", "📦 Evidence bundle", "⚠️ Failed to generate")
-            ):
+            if text.startswith(("📦 Evidence bundle", "⚠️ Failed to generate")):
                 continue
-            if _RUN_HEADER.match(text) or _URLISH.match(text):
+            leftovers = _LEFTOVERS.match(text)
+            if leftovers:
+                value = leftovers.group(1).strip()
+                left = (
+                    [] if value in ("", "0") or value.isdigit() else value.split(", ")
+                )
+                in_left = True
                 continue
-            if not out.stack:
-                found = (pattern.search(text) for pattern in _STACKS_IN_TEXT)
-                out.stack = next((m.group(1) for m in found if m), "")
+            if in_left and text.startswith("- "):
+                left.append(text[2:])
+                continue
+            if in_findings:
+                findings.append(text.lstrip("-✗ ").strip())
+                continue
+            if text.startswith("Premature main-stack update:"):
+                findings.append(text)
+                continue
             phase = _PHASE.match(line)
-            if phase and phase.group(1) in _PHASE_PASS:
-                passed += 1
-                continue
-            if phase and phase.group(1) in _PHASE_UNRUN:
-                skipped += 1
-                continue
             if phase:
-                out.problems.append(shorten(f"❌ {phase.group(2)} ({phase.group(1)})"))
+                state, name, detail = phase.groups()
+                if state in _PHASE_UNRUN:
+                    unrun += 1
+                    continue
+                run += 1
+                if state in _PHASE_PASS:
+                    passed += 1
+                else:
+                    out.failures.append(Failure(name, detail or state))
                 continue
-            if text.startswith(("✓", "✅")):
-                passed += 1
-                continue
-            out.problems.append(shorten(text))
-    if passed or skipped:
-        out.tally = f"✅ {passed} phases passed"
-        if skipped:
-            out.tally += f" · ⏭️ {skipped} skipped"
-    return out
+            first.append(text)
+    if run or unrun:
+        out.ran = f"Ran {_count(run, 'phase')} ({passed} passed)" + (
+            f" · {unrun} not run" if unrun else ""
+        )
+    if findings:
+        out.notes.append("Findings: " + "; ".join(findings))
+    if left is not None:
+        out.teardown = shorten(
+            f"Teardown: {len(left)} left: " + "; ".join(left)
+            if left
+            else "Teardown: clean"
+        )
+    return out, first
 
 
 def compact_summary(text: str) -> Compact:
-    """The compact body for ``deployment_summary.txt``; see the module docstring."""
-    # A summary rebuilt from the build log starts at the marker; it says nothing.
+    """The body for ``deployment_summary.txt``; see the module docstring."""
     kept = [x for x in (text or "").splitlines() if x.strip() != LOG_MARKER]
     paras = [p for p in _paragraphs("\n".join(kept)) if not _is_label(p)]
     interim = any(p[0].startswith("⏳ INTERIM") for p in paras)
@@ -403,20 +454,29 @@ def compact_summary(text: str) -> Compact:
         (i for i, p in enumerate(paras) if any(x.strip() == TABLE_TITLE for x in p)),
         None,
     )
+    agent, single, passed = _analysis(paras)
     if start is None:
-        out = _free_text(paras)
-        rest = paras
+        out, first = _free_text(paras)
+        ok = not out.failures and not out.notes
     else:
-        out, after = _table(paras, start)
-        rest = paras[after:]
-        out.notes = _notes(rest)
-    out.causes, out.evidence = _causes(rest)
+        out, after, ok = _table(paras, start)
+        first = []
+        notes = _notes_left(paras[after:])
+        if notes:
+            out.teardown = shorten(f"{out.teardown or 'Teardown'} · {notes}")
+    leftover = _attach(out.failures, agent, single)
+    out.notes += [f"Cause: {c}" for c in leftover]
+    if ok and not out.failures and out.teardown == "Teardown: clean":
+        out.teardown = ""  # a clean pass is the status line and the Ran line
+    if not (out.failures or out.notes or out.ran or out.teardown):
+        # Neither shape: the analysis's own status line, else the first lines.
+        out.notes = [f"Status: {passed}"] if passed else first[:MAX_BODY_LINES]
     out.interim = interim
     return out
 
 
 def duration(started_at: str, now: datetime | None = None) -> str:
-    """``1h 52m`` or ``14m`` since ``started_at`` (ISO 8601), or "" if unreadable."""
+    """``61 min`` since ``started_at`` (ISO 8601), or "" if unreadable."""
     try:
         start = datetime.fromisoformat(started_at.strip().replace("Z", "+00:00"))
     except (AttributeError, ValueError):
@@ -426,12 +486,4 @@ def duration(started_at: str, now: datetime | None = None) -> str:
     seconds = ((now or datetime.now(timezone.utc)) - start).total_seconds()
     if seconds < 0:
         return ""
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return f"{minutes}m"
-    return f"{minutes // 60}h {minutes % 60:02d}m"
-
-
-def header_suffix(stack: str, took: str) -> str:
-    """`` · <stack> · <duration>`` for the status line, leaving out what is unknown."""
-    return "".join(f" · {part}" for part in (stack, took) if part)
+    return f"{int(seconds // 60)} min"

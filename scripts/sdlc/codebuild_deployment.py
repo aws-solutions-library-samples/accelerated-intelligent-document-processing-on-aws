@@ -3372,15 +3372,63 @@ def test_step12_api_rbac(stack_name):
     )
     result = run_command(cmd, check=False, timeout=1800)
     if result.returncode != 0:
-        # Surface the report location; the full report is in the build log.
+        # The failing cells themselves, so the summary row (and the Slack post
+        # read from it) says what failed; the full report is in the build log.
         return {
             "success": False,
-            "error": (
-                "API RBAC test failed (static scan or dynamic authorization "
-                f"matrix) — see {report_dir} output in build log"
+            "error": rbac_failure_detail(
+                f"{result.stdout or ''}\n{result.stderr or ''}"
             ),
         }
     return {"success": True}
+
+
+#: A failing cell in `make api-test`'s RESULT block: "✗ op[role]: detail" for a
+#: failure, "🛑 op[role]: detail" for a check that could not be run.
+_RBAC_CELL = re.compile(r"^(?:✗|🛑)\s+(\S+?\[[^\]]*\]):")
+_RBAC_TOTALS = re.compile(r"^(\d+) checks: .*\((\d+) hard fail\)$")
+
+
+def rbac_failure_detail(output):
+    """One line naming what made `make api-test` fail.
+
+    The dynamic matrix prints its failing cells after "=== RESULT ===" and ends
+    with a totals line; this names the first two cells and counts the rest. When
+    there is no RESULT block (the static scan or the harness itself failed), it
+    quotes the last line the command printed that is not make's own.
+    """
+    cells, totals, in_result = [], None, False
+    for line in (output or "").splitlines():
+        text = line.strip()
+        if text == "=== RESULT ===":
+            cells, totals, in_result = [], None, True
+            continue
+        if not in_result:
+            continue
+        cell = _RBAC_CELL.match(text)
+        if cell:
+            cells.append(cell.group(1))
+            continue
+        found = _RBAC_TOTALS.match(text)
+        if found:
+            totals = found.groups()
+            in_result = False
+    if cells:
+        named = ", ".join(cells[:2])
+        if len(cells) > 2:
+            named += f" +{len(cells) - 2} more"
+        if totals:
+            named += f" ({totals[1]} hard fail of {totals[0]} checks)"
+        return f"API RBAC matrix: {named}"
+    last = next(
+        (
+            x.strip()
+            for x in reversed((output or "").splitlines())
+            if x.strip() and not x.strip().startswith(("make:", "make["))
+        ),
+        "",
+    )
+    return f"API RBAC static scan or harness failed: {last or 'no output'}"
 
 
 def test_step11_test_compare(stack_name):

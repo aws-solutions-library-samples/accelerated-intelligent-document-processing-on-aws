@@ -1,25 +1,26 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The scheduled integration run's Slack post carries only what a reader acts on.
+"""The scheduled integration run's Slack post: pass or fail, why, and what ran.
 
 ``integration_tests``' after_script used to post the first 2000 characters of
 ``deployment_summary.txt``: every passing row of the consolidated table, the
 run label a second time and the model's whole narrative, cut wherever the
-limit fell. ``slack_compact`` reduces the same file to the failed rows with
-their reason, the root cause, one count of the rest, the teardown and the
-evidence address. What is pinned here:
+limit fell. ``slack_compact`` reduces the same file to at most four lines. What
+is pinned here:
 
-- a pass lists no row, only the count and the teardown;
-- a failure lists each failed or warned row, the one-line root cause and the
-  evidence address, and the passes still only as a count;
-- the teardown is always said, including a retained or unreached one, and the
-  manual-destroy and kept-stack notes survive;
-- a weekly driver's free-text summary keeps its findings and leftovers, counts
-  its passed phases and drops its URLs;
-- the after_script itself posts the compact body, names the stack and the
-  duration on the status line, leaves the body for nightly_notification, and
-  still posts when the module cannot be imported.
+- a clean pass is one ``Ran`` line of counts, naming only what was skipped;
+- a failure says ``Failed: <step> — <cause>``, the cause being the failure
+  agent's first sentence when there is one and the row's own error otherwise,
+  then the counts and the teardown;
+- a teardown that is not clean is said even on a pass, with the manual-destroy
+  and kept-stack notes counted on the same line;
+- a weekly driver's summary gives its failed phase, findings and leftovers;
+- every body fits by construction, including real failing runs' summaries;
+- the after_script itself posts the body under a one-line status (label,
+  verdict, branch and commit, duration), leaves it for nightly_notification,
+  and still posts when the module cannot be imported;
+- the GovCloud notification, at the end, is one line.
 """
 
 from __future__ import annotations
@@ -104,31 +105,42 @@ def nightly_summary(cbd, *, failed: bool, teardown=None, probes=None, sweeps=Non
     return text
 
 
-def test_a_pass_lists_no_row_only_the_count_and_the_teardown(cbd):
+def _ran(
+    cbd, *, failed=0, probes="4 probes (4 passed)", skipped="Step 3 Default config"
+):
+    run = len(cbd.ALL_TEST_STEPS) - 1
+    parts = [f"{run} steps ({run - failed} passed)", probes]
+    parts.append(f"{len(cbd.STARTUP_SWEEPS)} sweeps")
+    return "Ran " + " · ".join(p for p in parts if p) + f" · skipped: {skipped}"
+
+
+def _bounded(lines):
+    assert len(lines) <= slack_compact.MAX_BODY_LINES, lines
+    assert all(len(line) <= slack_compact.MAX_LINE for line in lines), lines
+    assert not any("truncated" in line for line in lines), lines
+
+
+def test_a_pass_is_only_the_ran_line(cbd):
+    """A clean pass: the status line says it passed, this says what ran."""
     compact = slack_compact.compact_summary(nightly_summary(cbd, failed=False))
-    passed = len(cbd.ALL_TEST_STEPS) - 1 + 4 + len(cbd.STARTUP_SWEEPS) + 1
-    assert compact.lines == [
-        f"✅ {passed} passed · ⏭️ 1 skipped",
-        "🧹 Teardown verified: nothing left behind",
-    ]
+    assert compact.lines == [_ran(cbd)]
     assert compact.stack == STACK
 
 
-def test_a_failure_leads_with_the_row_its_cause_and_the_evidence(cbd):
+def test_a_failure_says_what_failed_why_what_ran_and_the_teardown(cbd):
     compact = slack_compact.compact_summary(nightly_summary(cbd, failed=True))
-    lines = compact.lines
-    assert lines[0] == (
-        "❌ Step 11: test-compare — Timeout waiting for test run run-1 after 300s"
-    )
-    assert lines[1] == "Cause: Step 11 test-compare timed out after 300s"
-    assert re.fullmatch(r"✅ \d+ passed · ⏭️ 1 skipped · ❌ 1 failed", lines[2])
-    assert lines[3] == "🧹 Teardown verified: nothing left behind"
-    assert lines[4] == f"📦 Evidence: {EVIDENCE}"
-    assert len(lines) == 5, "nothing else: no passing row, no fix bullets"
-    assert "Fix Guidance" not in compact.text and "✓" not in compact.text
+    assert compact.lines == [
+        "Failed: Step 11 test-compare — Timeout waiting for test run run-1 after 300s",
+        _ran(cbd, failed=1),
+        "Teardown: clean",
+    ]
+    text = compact.text
+    assert "Fix Guidance" not in text and "Evidence" not in text
+    assert "Step 4" not in text, "a passing step is never named"
+    assert "sweep (" not in text, "a passing sweep is never named"
 
 
-def test_a_failed_probe_and_a_warned_sweep_are_each_one_line(cbd):
+def test_a_failed_probe_is_named_and_a_warned_sweep_only_counted(cbd):
     sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
     warned = next(s for s in cbd.STARTUP_SWEEPS if not s.fails_run)
     sweeps[warned.func] = ["could not list blueprints: AccessDenied"]
@@ -138,8 +150,10 @@ def test_a_failed_probe_and_a_warned_sweep_are_each_one_line(cbd):
     ]
     text = nightly_summary(cbd, failed=False, probes=probes, sweeps=sweeps)
     lines = slack_compact.compact_summary(text).lines
-    assert f"⚠️ {warned.label} — could not list blueprints: AccessDenied" in lines
-    assert "❌ waf — WAF did not block the probe" in lines
+    assert lines[0] == "Failed: waf — WAF did not block the probe"
+    assert "2 probes (1 passed)" in lines[1]
+    assert f"{len(cbd.STARTUP_SWEEPS)} sweeps (1 warned)" in lines[1]
+    assert warned.label not in "\n".join(lines)
 
 
 @pytest.mark.parametrize(
@@ -147,49 +161,47 @@ def test_a_failed_probe_and_a_warned_sweep_are_each_one_line(cbd):
     [
         (
             {"findings": ["idp-ci-0101-iam still standing"]},
-            "❌ Teardown: idp-ci-0101-iam still standing",
+            "Teardown: 1 left: idp-ci-0101-iam still standing",
         ),
-        ({"retained": True}, "⏭️ Teardown: Retained for inspection"),
+        ({"retained": True}, f"Teardown: retained for inspection ({STACK})"),
     ],
     ids=["finding", "retained"],
 )
-def test_the_teardown_is_always_said(cbd, teardown, said):
+def test_a_teardown_that_is_not_clean_is_said_even_on_a_pass(cbd, teardown, said):
     lines = slack_compact.compact_summary(
         nightly_summary(cbd, failed=False, teardown=teardown)
     ).lines
-    assert any(line.startswith(said) for line in lines), lines
+    assert lines[-1] == said, lines
 
 
 def test_an_unreached_teardown_asks_for_a_leftover_check(cbd):
     primary = {"stack_name": STACK, "success": False, "error": "deploy failed"}
     table = cbd.build_consolidated_summary(STACK, primary, [], True, {})
     lines = slack_compact.compact_summary(table).lines
-    assert "⚪ Teardown: Not reached; check for leftovers" in lines
-    assert "❌ Deployment/health check — deploy failed" in lines
-    assert not any("None run" in line for line in lines), (
-        "no probes on a nightly is normal, not a problem to list"
-    )
+    assert lines[0] == "Failed: Deployment/health check — deploy failed"
+    assert lines[1].startswith("Ran no steps · ")
+    assert lines[1].endswith(" · skipped: variant probes")
+    assert lines[-1] == "Teardown: not reached; check for leftovers"
+    assert not any("None run" in line for line in lines)
 
 
-def test_manual_destroy_and_kept_stack_notes_survive(cbd):
+def test_manual_destroy_and_kept_stack_notes_are_counted_on_the_teardown_line(cbd):
     text = nightly_summary(cbd, failed=False).replace(
         PASS_NARRATIVE,
         "⚠️ TERRAFORM DEPLOYMENTS NEEDING A MANUAL DESTROY\n"
         + "\n".join(f"• idp-tf-{n}: destroy failed" for n in range(5))
+        + "\n\n⚠️ IDP -IAM STACKS KEPT — MAIN STACK NOT GONE\n• idp-old-iam: wedged"
         + "\n\n"
         + PASS_NARRATIVE,
     )
     lines = slack_compact.compact_summary(text).lines
-    at = lines.index("⚠️ TERRAFORM DEPLOYMENTS NEEDING A MANUAL DESTROY")
-    assert lines[at + 1 : at + 5] == [
-        "• idp-tf-0: destroy failed",
-        "• idp-tf-1: destroy failed",
-        "• idp-tf-2: destroy failed",
-        "• +2 more",
-    ]
+    assert lines[-1] == (
+        "Teardown: clean · 5 Terraform deployment(s) need a manual destroy"
+        " · 1 -iam stack(s) kept, main stack not gone"
+    )
 
 
-def test_the_run_label_and_the_interim_marker_are_not_repeated(cbd):
+def test_the_run_label_is_dropped_and_the_interim_marker_reported(cbd):
     text = (
         "⏳ INTERIM SUMMARY (primary suite done; deployment-variant probes may "
         "still be running — final summary overwrites this)\n\n"
@@ -198,13 +210,11 @@ def test_the_run_label_and_the_interim_marker_are_not_repeated(cbd):
         + nightly_summary(cbd, failed=False)
     )
     compact = slack_compact.compact_summary(text)
-    assert compact.lines[0] == (
-        "⏳ Interim: deployment-variant probes may still be running"
-    )
-    assert "WEEKLY REGION RUN" not in compact.text
+    assert compact.interim
+    assert compact.lines == [_ran(cbd)]
 
 
-def test_the_failure_agent_report_gives_its_first_sentence_and_kind(cbd):
+def test_the_failure_agent_gives_the_cause_in_its_first_sentence(cbd):
     report = (
         "ROOT CAUSE\n  Step 11 timed out because Step 7 held the test set. The "
         "budget predates the parallel suite.\n\nEVIDENCE\n  • log 03:12:01\n\n"
@@ -213,22 +223,36 @@ def test_the_failure_agent_report_gives_its_first_sentence_and_kind(cbd):
     )
     text = nightly_summary(cbd, failed=True).replace(FAILED_NARRATIVE, report)
     lines = slack_compact.compact_summary(text).lines
-    assert "Cause: Step 11 timed out because Step 7 held the test set." in lines
-    assert "Kind: CI/harness: a stale timeout" in lines
-    assert not any("raise it" in line for line in lines)
+    assert lines[0] == (
+        "Failed: Step 11 test-compare — Step 11 timed out because Step 7 held the "
+        "test set."
+    )
+    assert not any("raise it" in line or "budget" in line for line in lines)
 
 
-def test_a_probe_failure_cause_names_its_probe(cbd):
-    probe = (
+def test_a_probe_s_own_analysis_explains_that_probe(cbd):
+    probes = [{"probe": "waf", "success": False, "error": "probe failed"}]
+    analysis = (
+        "--- Deployment-variant probe: waf (Step 4b) ---\n\n"
+        "ROOT CAUSE\n  The WebACL association was refused. Details follow."
+    )
+    text = nightly_summary(cbd, failed=True, probes=probes) + "\n\n" + analysis
+    lines = slack_compact.compact_summary(text).lines
+    assert lines[0].startswith("Failed: Step 11 test-compare — Timeout")
+    assert lines[1] == "Failed: waf — The WebACL association was refused."
+
+
+def test_a_cause_with_no_failed_row_is_still_said(cbd):
+    analysis = (
         "--- Deployment-variant probe: waf (Step 4b) ---\n🚀 DEPLOYMENT RESULT\n\n"
         "📋 Status: idp-ci-0101-waf FAILED - WebACL association was refused\n"
     )
-    text = nightly_summary(cbd, failed=True) + "\n\n" + probe
+    text = nightly_summary(cbd, failed=True) + "\n\n" + analysis
     lines = slack_compact.compact_summary(text).lines
-    assert "Cause (waf): WebACL association was refused" in lines
+    assert "Cause: WebACL association was refused" in lines
 
 
-def test_a_weekly_driver_summary_keeps_findings_and_leftovers(cbd):
+def test_a_weekly_driver_summary_gives_its_failed_phase_findings_and_leftovers(cbd):
     import terraform_migration_test as tmt
 
     text = (
@@ -261,54 +285,43 @@ def test_a_weekly_driver_summary_keeps_findings_and_leftovers(cbd):
             }
         )
     )
-    compact = slack_compact.compact_summary(text)
-    assert compact.stack == "idp-mig-new"
-    text = compact.text
-    assert "- 2 documents were lost in the migration" in text
-    assert "Leftovers after teardown (standing or unlistable): 1" in text
-    assert "❌ verify-documents - 2 of 5 missing (failed)" in text
-    assert "✅ 6 phases passed" in text
-    assert "s3://" not in text and "MIGRATION RUN" not in text
+    assert slack_compact.compact_summary(text).lines == [
+        "Failed: verify-documents — 2 of 5 missing",
+        "Findings: 2 documents were lost in the migration",
+        "Ran 7 phases (6 passed)",
+        "Teardown: 1 left: aws_s3_bucket.input",
+    ]
 
 
-def test_many_failed_rows_never_push_out_the_cause_teardown_or_evidence(cbd):
+def test_a_weekly_upgrade_with_no_leftovers_says_the_teardown_was_clean():
+    import cfn_upgrade_test as cut
+
+    text = cut.summarise(
+        {
+            "status": "FAILED",
+            "stackName": "idp-upg",
+            "region": "us-east-1",
+            "findings": ["the extension stack did not update"],
+            "leftovers": [],
+            "phases": [{"phase": "deploy-from", "status": "passed", "seconds": 60}],
+        }
+    )
+    assert slack_compact.compact_summary(text).lines == [
+        "Findings: the extension stack did not update",
+        "Ran 1 phase (1 passed)",
+        "Teardown: clean",
+    ]
+
+
+def test_many_failed_rows_are_named_on_one_line_and_never_push_out_the_rest(cbd):
     """A deadline overrun fails every in-flight step at once, each with a long
-    reason; that is the night the teardown and the evidence matter most."""
+    reason; that is the night the teardown matters most."""
     rows = {
         f"Step {n}: step {n}": {
             "status": "failed",
             "error": f"Command timed out after 900s: exit code -9 {'x' * 120}",
         }
         for n in range(20)
-    }
-    primary = {
-        "stack_name": STACK,
-        "success": False,
-        "step_results": rows,
-        "teardown": {"findings": ["idp-ci-0101-iam still standing"]},
-    }
-    sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
-    table = cbd.build_consolidated_summary(STACK, primary, [], True, sweeps)
-    body = slack_compact.compact_summary(
-        f"{table}\n\n{FAILED_NARRATIVE}\n\n📦 Evidence bundle: {EVIDENCE}"
-    ).text
-    lines = body.splitlines()
-    assert len(body) <= slack_compact.MAX_CHARS
-    assert lines[0].startswith("❌ Step 0: step 0")
-    assert any(
-        re.fullmatch(r"… and \d+ more in the full summary \(job artifacts\)", x)
-        for x in lines
-    )
-    assert "Cause: Step 11 test-compare timed out after 300s" in lines
-    assert "❌ Teardown: idp-ci-0101-iam still standing" in lines
-    assert lines[-1] == f"📦 Evidence: {EVIDENCE}"
-
-
-def test_a_long_foot_is_shortened_but_keeps_the_teardown_and_evidence(cbd):
-    """Many teardown findings, many kept stacks and many failed rows at once."""
-    rows = {
-        f"Step {n}: step {n}": {"status": "failed", "error": "x" * 150}
-        for n in range(10)
     }
     primary = {
         "stack_name": STACK,
@@ -321,21 +334,25 @@ def test_a_long_foot_is_shortened_but_keeps_the_teardown_and_evidence(cbd):
     sweeps = {sweep.func: [] for sweep in cbd.STARTUP_SWEEPS}
     table = cbd.build_consolidated_summary(STACK, primary, [], True, sweeps)
     kept = "⚠️ IDP -IAM STACKS KEPT — MAIN STACK NOT GONE\n" + "\n".join(
-        f"• idp-old-{n}-iam: main stack DELETE_FAILED, destroy by hand " + "z" * 80
-        for n in range(5)
+        f"• idp-old-{n}-iam: main stack DELETE_FAILED" for n in range(5)
     )
-    body = slack_compact.compact_summary(
+    lines = slack_compact.compact_summary(
         f"{table}\n\n{kept}\n\n{FAILED_NARRATIVE}\n\n📦 Evidence bundle: {EVIDENCE}"
-    ).text
-    lines = body.splitlines()
-    assert len(body) <= slack_compact.MAX_CHARS
-    assert len(lines) <= slack_compact.MAX_LINES + 1
-    assert any(line.startswith("❌ Teardown: policy idp-ci-0101-0") for line in lines)
-    assert any(line.startswith("Cause: Step 11") for line in lines)
-    assert lines[-1] == f"📦 Evidence: {EVIDENCE}"
+    ).lines
+    _bounded(lines)
+    assert lines[0].startswith("Failed: Step 0 step 0 — Command timed out after 900s")
+    assert (
+        lines[1] == "Also failed: Step 1 step 1, Step 2 step 2, Step 3 step 3 +16 more"
+    )
+    assert (
+        lines[2]
+        == f"Ran 20 steps (0 passed) · {len(cbd.STARTUP_SWEEPS)} sweeps · skipped: variant probes"
+    )
+    assert lines[3].startswith("Teardown: 6 left: policy idp-ci-0101-0 ")
+    assert lines[3].endswith("…")
 
 
-def test_a_ux_review_stack_row_says_it_is_advisory_and_is_not_counted(cbd):
+def test_a_ux_review_stack_row_is_never_in_the_post(cbd):
     primary = {
         "stack_name": STACK,
         "success": True,
@@ -346,36 +363,103 @@ def test_a_ux_review_stack_row_says_it_is_advisory_and_is_not_counted(cbd):
     table = cbd.build_consolidated_summary(
         STACK, primary, [], True, sweeps, ux_nightly_update={"state": "failed"}
     )
-    compact = slack_compact.compact_summary(table)
-    ux = [line for line in compact.lines if "UX review stack" in line]
-    assert len(ux) == 1 and "(advisory)" in ux[0], compact.lines
-    passed = 1 + len(cbd.STARTUP_SWEEPS) + 1
-    assert compact.tally == f"✅ {passed} passed"
+    assert slack_compact.compact_summary(table).lines == [
+        f"Ran 1 step (1 passed) · {len(cbd.STARTUP_SWEEPS)} sweeps · skipped: variant probes"
+    ]
 
 
-def test_a_summary_rebuilt_from_the_log_does_not_lead_with_its_marker(cbd):
+def test_a_failed_summary_rebuilt_from_the_log_gives_its_cause(cbd):
     assert slack_compact.LOG_MARKER == cbd.DEPLOYMENT_SUMMARY_LOG_MARKER
     body = slack_compact.compact_summary(
         f"{cbd.DEPLOYMENT_SUMMARY_LOG_MARKER}\n{FAILED_NARRATIVE}"
     ).text
-    assert cbd.DEPLOYMENT_SUMMARY_LOG_MARKER not in body
-    assert body.splitlines()[0] == "Cause: Step 11 test-compare timed out after 300s"
+    assert body == "Cause: Step 11 test-compare timed out after 300s"
 
 
-def test_the_body_is_bounded_and_says_what_it_left_out():
-    text = "\n".join(f"line {n} " + "x" * 100 for n in range(40))
-    body = slack_compact.compact_summary(text).text
-    assert len(body) <= slack_compact.MAX_CHARS
-    assert len(body.splitlines()) <= slack_compact.MAX_LINES + 1
-    assert body.splitlines()[-1].startswith("… ")
-    assert body.splitlines()[-1].endswith("more in the full summary (job artifacts)")
+def test_a_passing_summary_rebuilt_from_the_log_gives_its_status(cbd):
+    """The S3 copy could not be fetched, so the job rebuilt the file from the log,
+    which starts after the table: only the narrative is there. A summary exists,
+    so the post must say what it says rather than that none was produced."""
+    rebuilt = f"{cbd.DEPLOYMENT_SUMMARY_LOG_MARKER}\n{PASS_NARRATIVE}"
+    assert slack_compact.compact_summary(rebuilt).lines == [
+        "Status: idp-ci-0101 deployed; 20 passed, 1 skipped"
+    ]
+
+
+def test_unknown_text_gives_its_first_lines_each_cut_at_a_word():
+    text = "\n".join(f"line {n} " + "word " * 60 for n in range(40))
+    lines = slack_compact.compact_summary(text).lines
+    _bounded(lines)
+    assert len(lines) == slack_compact.MAX_BODY_LINES
+    assert lines[0].startswith("line 0 word") and lines[0].endswith("word…")
+
+
+FIXTURES = REPO_ROOT / "scripts" / "sdlc" / "tests" / "fixtures" / "slack_compact"
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        (
+            "terraform-nightly-step12-agent.txt",
+            [
+                "Failed: Step 12 API RBAC — The 11 hard failures in Step 12's dynamic "
+                "RBAC matrix are not a product defect — they are a harness gating "
+                "defect.",
+                "Ran 18 steps (17 passed) · 12 sweeps · skipped: variant probes",
+                "Teardown: clean",
+            ],
+        ),
+        (
+            "variant-probes-step12-agent.txt",
+            [
+                "Failed: Step 12 API RBAC — Step 12's dynamic API-RBAC matrix produced "
+                '11 hard FAILs, all of a single kind: an "allowed" role was refused '
+                "by the resolver on an object the stack has no…",
+                "Ran 17 steps (16 passed) · 9 probes (9 passed) · 12 sweeps",
+                "Teardown: retained for inspection (idp-1226-052825)",
+            ],
+        ),
+    ],
+)
+def test_real_failing_runs(fixture, expected):
+    """Summaries from real scheduled runs (account ids and bucket names removed)."""
+    lines = slack_compact.compact_summary((FIXTURES / fixture).read_text("utf-8")).lines
+    _bounded(lines)
+    assert lines == expected
+
+
+def test_a_real_run_without_the_agent_gives_the_step_s_own_error(cbd):
+    """No failure agent: the cause is the row's error, which Step 12 now writes
+    from the matrix's failing cells (rbac_failure_detail)."""
+    text = (FIXTURES / "cloudformation-nightly-step12-single-shot.txt").read_text(
+        "utf-8"
+    )
+    generic = (
+        "API RBAC test failed (static scan or dynamic authorization matrix) — see "
+        "/tmp/api-test-results output in build log"
+    )
+    assert generic in text
+    detail = cbd.rbac_failure_detail(
+        "=== RESULT ===\n"
+        + "".join(f"  ✗ op{n}[Viewer]: DENIED but allowed\n" for n in range(11))
+        + "".join(f"  🛑 op{n}[Author]: could not run\n" for n in range(6))
+        + "1597 checks: 1516 passed, 11 failed, 6 could not be run, 64 skipped, "
+        "0 known-gap warn (17 hard fail)\n"
+    )
+    lines = slack_compact.compact_summary(text.replace(generic, detail)).lines
+    assert lines[0] == (
+        "Failed: Step 12 API RBAC — API RBAC matrix: op0[Viewer], op1[Viewer] "
+        "+15 more (17 hard fail of 1597 checks)"
+    )
+    assert lines[2] == "Teardown: retained for inspection (idp-1226-010718)"
 
 
 @pytest.mark.parametrize(
     ("started", "said"),
     [
-        ("2026-12-26T01:00:00Z", "1h 52m"),
-        ("2026-12-26T02:38:30Z", "14m"),
+        ("2026-12-26T01:00:00Z", "112 min"),
+        ("2026-12-26T02:38:30Z", "14 min"),
         ("not a time", ""),
         ("", ""),
         ("2026-12-26T03:00:00Z", ""),
@@ -415,6 +499,7 @@ def _post(tmp_path, summary, *, status="failed", module=True, handoff=False):
         "PATH": "/usr/bin:/bin",
         "CI_PIPELINE_SOURCE": "schedule",
         "CI_JOB_STARTED_AT": "2000-01-01T00:00:00Z",
+        "CI_COMMIT_REF_NAME": "develop",
     }
     out = subprocess.run(
         [sys.executable, "-S", str(script), status, "https://job/1", "abcdef123456"],
@@ -427,22 +512,36 @@ def _post(tmp_path, summary, *, status="failed", module=True, handoff=False):
     return json.loads(out.stdout), (work / "slack_summary.txt").read_text()
 
 
-def test_the_post_sends_the_compact_body_with_a_one_line_header(cbd, tmp_path):
+def test_the_post_is_a_header_line_and_a_short_body(cbd, tmp_path):
     payload, left = _post(tmp_path, nightly_summary(cbd, failed=True))
     assert set(payload) == {"status", "commit", "job_url", "summary"}
     assert re.fullmatch(
-        rf"☁️ NIGHTLY CLOUDFORMATION RUN · ❌ FAILED · {STACK} · \d+h \d\dm",
+        r"☁️ NIGHTLY CLOUDFORMATION RUN · ❌ FAILED · develop abcdef12 · \d+ min",
         payload["status"],
     ), payload["status"]
-    assert payload["summary"].startswith("❌ Step 11: test-compare")
-    assert payload["summary"].endswith(
-        "Triage: bisect the merges since the last green run."
-    )
-    assert "\n\n" not in payload["summary"], "no blank-line padding"
+    lines = payload["summary"].splitlines()
+    assert lines[0].startswith("Failed: Step 11 test-compare — ")
+    assert lines[-1] == "Teardown: clean"
+    assert len(lines) <= slack_compact.MAX_BODY_LINES
     assert "CONSOLIDATED TEST SUMMARY" not in payload["summary"]
+    assert "====" not in payload["summary"] and "truncated" not in payload["summary"]
     assert left.strip() == payload["summary"], (
         "nightly_notification re-sends this file when the post fails"
     )
+
+
+def test_a_pass_posts_the_status_line_and_the_ran_line(cbd, tmp_path):
+    payload, _ = _post(tmp_path, nightly_summary(cbd, failed=False), status="success")
+    assert payload["status"].startswith("☁️ NIGHTLY CLOUDFORMATION RUN · ✅ PASSED · ")
+    assert payload["summary"].startswith("Ran ") and "\n" not in payload["summary"]
+
+
+def test_an_interim_summary_says_so_on_the_status_line(cbd, tmp_path):
+    text = "⏳ INTERIM SUMMARY (probes may still be running)\n\n" + nightly_summary(
+        cbd, failed=False
+    )
+    payload, _ = _post(tmp_path, text, status="success")
+    assert " · ⏳ interim, probes may still be running · develop " in payload["status"]
 
 
 def test_a_handoff_note_leads_the_body(cbd, tmp_path):
@@ -456,29 +555,31 @@ def test_a_handoff_note_leads_the_body(cbd, tmp_path):
 def test_the_post_still_goes_out_when_the_module_cannot_be_imported(cbd, tmp_path):
     summary = nightly_summary(cbd, failed=True)
     payload, _ = _post(tmp_path, summary, module=False)
-    assert payload["status"] == "☁️ NIGHTLY CLOUDFORMATION RUN · ❌ FAILED"
-    assert payload["summary"].startswith(summary[:1500])
+    assert (
+        payload["status"]
+        == "☁️ NIGHTLY CLOUDFORMATION RUN · ❌ FAILED · develop abcdef12"
+    )
+    lines = payload["summary"].splitlines()
+    assert lines[0] == "🧹 Startup sweeps (resources leaked by PRIOR runs)"
+    assert len(lines) == 3
+    assert "====" not in payload["summary"]
 
 
-def test_a_summary_with_nothing_to_compact_is_posted_as_it_is(cbd, tmp_path):
+def test_a_summary_rebuilt_from_the_log_is_posted_not_called_missing(cbd, tmp_path):
     # When the S3 summary cannot be fetched, the after_script rebuilds
     # deployment_summary.txt from the job log, starting at the Bedrock marker.
     # The consolidated table is printed before that marker, so a passing run's
-    # rebuilt file is the narrative alone, from which the compactor keeps
-    # nothing. A summary did exist, so the post must not say none was produced.
+    # rebuilt file is the narrative alone. A summary did exist, so the post must
+    # not say none was produced.
     rebuilt = f"{cbd.DEPLOYMENT_SUMMARY_LOG_MARKER}\n{PASS_NARRATIVE}"
-    assert slack_compact.compact_summary(rebuilt).text == ""
     payload, left = _post(tmp_path, rebuilt, status="success")
-    assert "no deployment summary was produced" not in payload["summary"]
-    assert payload["summary"] == rebuilt.strip()[:1500]
+    assert payload["summary"] == "Status: idp-ci-0101 deployed; 20 passed, 1 skipped"
     assert left.strip() == payload["summary"]
 
 
 def test_an_empty_summary_says_none_was_produced(tmp_path):
     payload, _ = _post(tmp_path, "", status="success")
-    assert payload["summary"] == (
-        "(no deployment summary was produced — see the job log)"
-    )
+    assert payload["summary"] == "No deployment summary was produced; see the job log."
 
 
 def _govcloud(tmp_path, statuses, *, teardown_result=True):

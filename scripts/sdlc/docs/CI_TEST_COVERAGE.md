@@ -1563,17 +1563,47 @@ catches it.
     monitor handed off before the pipeline reached a terminal state — the job
     exits 0 in that case as well, so a green job is two different claims.
 
-    The post is compact (`scripts/sdlc/slack_compact.py`). `status` is one line:
-    the run's label, the verdict, the stack and how long the job took, and
-    `job_url` is the link. `summary` holds each failed or warned row of the
-    consolidated table with its reason, the analysis's one-line root cause, one
-    count of the passed, skipped and failed rows, the teardown (always, because
-    it says whether anything was left behind) with any manual-destroy or
-    kept-stack notes, and the evidence bundle's address. A weekly driver's
-    free-text summary keeps its findings and leftovers and counts its passed
-    phases. The whole summary, with the model's analysis and fix guidance, stays
-    in `deployment_summary.txt` (a job artifact), the S3 summary and the failure
-    email. The body the post sent is kept as `slack_summary.txt`.
+    The post answers three questions and nothing else: did the run pass, if
+    not why, and briefly what ran (`scripts/sdlc/slack_compact.py`). `status` is
+    one line: the run's label, the verdict, the branch and commit, and how long
+    the job took; `job_url` is the link. `summary` is at most four lines, each
+    cut at a word, so the post fits by construction and nothing cuts it again:
+
+    ```text
+    🧱 NIGHTLY TERRAFORM RUN · ❌ FAILED · develop 6d586f5f · 61 min
+    Failed: Step 12 API RBAC — <the cause, in one sentence>
+    Ran 18 steps (17 passed) · 12 sweeps · skipped: variant probes
+    Teardown: clean
+    ```
+
+    - **`Failed:`** names a failed step, probe, sweep or phase, at most two lines
+      (a third failure onwards is named on the second line). The cause is the
+      first sentence of the failure agent's ROOT CAUSE when the summary has one,
+      cut to about 160 characters, and otherwise the failed row's own error.
+      Step 12 writes its failing matrix cells into that error
+      (`getDocument[Viewer], getDocument[Reviewer] +15 more (17 hard fail of
+      1597 checks)`, from `rbac_failure_detail` in `codebuild_deployment.py`).
+    - **`Ran`** counts the steps, probes and sweeps (or a weekly driver's
+      phases) and names only what was skipped. Nothing that passed is named.
+    - **`Teardown:`** says `clean`, `retained for inspection`, `not reached`, or
+      what was left behind, with a count of manual-destroy and kept-stack notes.
+      A passing run with a clean teardown leaves it out, so its post is the
+      status line and the `Ran` line.
+
+    A summary that is neither the consolidated table nor a weekly driver's
+    phases (a refused run, or a passing run whose summary was rebuilt from the
+    job log, which holds the narrative without the table) gives its status line
+    or its first lines. The whole summary, with the model's analysis and fix
+    guidance, stays in `deployment_summary.txt` (a job artifact), the S3 summary
+    and the failure email. The body the post sent is kept as
+    `slack_summary.txt`.
+
+    ⚠️ The four variables are a contract with the Slack workflow, and the
+    workflow's message template decides where `commit` and `job_url` appear.
+    `status` already carries the commit, so a template that also prints
+    `{{commit}}` shows it twice. The template lives in Slack, not in this
+    repository; the shape above needs only `{{status}}`, `{{job_url}}` and
+    `{{summary}}`.
 
     ⚠️ A post from `integration_tests` describes the deploy and nothing else.
     `deployment_validation` and `integration_tests` declare `needs: []`, so a red
@@ -1591,10 +1621,11 @@ catches it.
       deploy's post never stands unchallenged as the run's verdict.
     - **Summary present, post failed:** it sends the compact body the deploy's
       post tried to send (`slack_summary.txt`, or the summary itself when that
-      file is absent) as **⚠️ RESULT NOT DELIVERED**, with any other failed jobs
-      ahead of it. The compact body is never cut: when the two do not fit, the
-      other jobs' causes shrink to their names. A raw summary is trimmed
-      instead of the other jobs.
+      file is absent, the same body built from the summary) as **⚠️ RESULT NOT
+      DELIVERED**, with any other failed jobs ahead of it. The compact body is
+      never cut: when the two do not fit, the other jobs' causes shrink to their
+      names. Only if the module cannot be imported is a raw summary sent, and
+      trimmed instead of the other jobs.
     - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
       there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
       SUMMARY** when `integration_tests` itself failed, since a stack may have

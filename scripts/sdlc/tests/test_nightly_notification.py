@@ -674,6 +674,30 @@ def test_an_undelivered_result_resends_the_compact_body_not_the_whole_summary(
     assert "a passing row" not in payload["summary"]
 
 
+def test_an_undelivered_result_with_no_compact_body_builds_one(
+    notifier, monkeypatch, tmp_path
+):
+    """integration_tests died before writing slack_summary.txt: the same short
+    body is built here from the full summary, never its first characters."""
+    table = (
+        "=" * 72 + "\nCONSOLIDATED TEST SUMMARY\n" + "=" * 72 + "\n\n"
+        "🧪 Primary suite (shared stack idp-x)\n"
+        + "  ✅ Step 4: Blueprint mode\n"
+        * 30
+        + "  ❌ Step 12: API RBAC — API RBAC matrix: getDocument[Viewer]\n\n"
+        "💥 OVERALL: FAIL\n" + "=" * 72 + "\n"
+    )
+    payload, _ = _run_main(
+        notifier, monkeypatch, tmp_path, posted=False, summary=table, failed=[]
+    )
+    assert payload["summary"].endswith(
+        "Failed: Step 12 API RBAC — API RBAC matrix: getDocument[Viewer]\n"
+        "Ran 31 steps (30 passed)"
+    )
+    assert "Blueprint mode" not in payload["summary"]
+    assert "truncated" not in payload["summary"]
+
+
 def test_long_other_failures_give_way_to_the_compact_body(
     notifier, monkeypatch, tmp_path
 ):

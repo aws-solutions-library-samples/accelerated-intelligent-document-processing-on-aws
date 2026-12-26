@@ -1324,40 +1324,39 @@ integration_tests:
       p = pathlib.Path("deployment_summary.txt")
       if p.is_file():
           full = p.read_text(errors="replace").strip()
-      # The post carries only what a reader acts on (scripts/sdlc/slack_compact.py):
-      # failed rows with their reason, the root cause, the pass count, the
-      # teardown and the evidence address. The whole summary stays in the job
-      # artifacts, which job_url leads to. If the module cannot be imported, the
-      # start of the full summary is posted instead, so a broken import costs
-      # compactness, never the post.
-      stack = took = ""
+      # The post answers three things (scripts/sdlc/slack_compact.py): did the
+      # run pass, if not why, and briefly what ran. At most four body lines, each
+      # cut at a word, so it fits by construction and nothing here cuts it again.
+      # The whole summary stays in the job artifacts, which job_url leads to. If
+      # the module cannot be imported, the first lines of the full summary are
+      # posted instead, so a broken import costs compactness, never the post.
+      took = ""
+      interim = False
+      def first_lines(text, keep=3):
+          out = []
+          for line in text.splitlines():
+              line = " ".join(line.split())
+              if not line or set(line) <= set("=─-") or line == "CONSOLIDATED TEST SUMMARY":
+                  continue
+              out.append(line if len(line) <= 200 else line[:199].rsplit(" ", 1)[0] + "…")
+          return out[:keep]
       try:
           sys.path.insert(0, "scripts/sdlc")
           import slack_compact
 
           compact = slack_compact.compact_summary(full)
-          summary, stack = compact.text, compact.stack
+          lines, interim = compact.lines, compact.interim
           took = slack_compact.duration(os.environ.get("CI_JOB_STARTED_AT", ""))
       except Exception as exc:  # noqa: BLE001 - the post must still go out
           print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
-          summary = full[:1500]
-          stack = took = ""
-      # A summary the compactor keeps nothing of (a passing run's summary
-      # rebuilt from the job log is the narrative alone, without the table) is
-      # posted as it is; only a missing or empty file says none was produced.
-      if not summary:
-          summary = full[:1500] or "(no deployment summary was produced — see the job log)"
-      # Notes attached AFTER compaction, so nothing can push the handoff warning
-      # (the part a reader most needs) off the end.
-      if not ok:
-          summary += "\nTriage: bisect the merges since the last green run."
-      elif handed_off:
-          summary = (
-              pathlib.Path("monitor_handoff.txt").read_text(errors="replace").strip()
-              + "\n" + summary
-          )
-      if len(summary) > 2000:
-          summary = summary[:2000] + "\n… (truncated — full summary in the job artifacts)"
+          lines = first_lines(full)
+      if handed_off:
+          # The marker's own words lead: they are what a reader most needs.
+          note = pathlib.Path("monitor_handoff.txt").read_text(errors="replace")
+          lines = first_lines(note, keep=1) + lines
+      if not lines:
+          lines = ["No deployment summary was produced; see the job log."]
+      summary = "\n".join(lines)
       # nightly_notification re-sends this body if the post below fails.
       pathlib.Path("slack_summary.txt").write_text(summary + "\n")
 
@@ -1367,9 +1366,15 @@ integration_tests:
           status = "⚠️ UNVERIFIED (monitor handed off)"
       else:
           status = "✅ PASSED"
-      # One header line: what ran (the labels below), the result, the stack and
-      # how long the job took; job_url is the link.
-      status += slack_compact.header_suffix(stack, took) if stack or took else ""
+      # One header line: what ran (the labels below), the result, the branch and
+      # commit, and how long the job took; job_url is the link.
+      branch = os.environ.get("CI_COMMIT_REF_NAME", "")
+      for part in (
+          "⏳ interim, probes may still be running" if interim else "",
+          f"{branch} {sha[:8]}".strip(),
+          took,
+      ):
+          status += f" · {part}" if part else ""
       if probe_run:
           status = "🔬 WEEKLY VARIANT PROBES · " + status
       if region_run:
@@ -3345,18 +3350,28 @@ nightly_notification:
               if names:
                   status += status_suffix(names)
               # The compact body integration_tests built for its own post, when
-              # it got that far; else the start of the full summary.
+              # it got that far; else the same body built here from the full
+              # summary, or, if the module cannot be imported, its start.
               compact = pathlib.Path("slack_summary.txt")
-              result = (
-                  compact.read_text(errors="replace").strip()
-                  if compact.is_file()
-                  else summary_path.read_text(errors="replace").strip()
-              )
-              lead = "The deploy's own post failed; this replaces it.\n"
+              full = summary_path.read_text(errors="replace").strip()
+              result, bounded = full, False
               if compact.is_file():
-                  # The compact body is bounded already (slack_compact and the
-                  # after_script's own cap) and ends with the cause, the teardown
-                  # and the evidence, so it is never cut here. The other failures
+                  result, bounded = compact.read_text(errors="replace").strip(), True
+              else:
+                  try:
+                      sys.path.insert(0, "scripts/sdlc")
+                      import slack_compact
+
+                      built = slack_compact.compact_summary(full).text
+                      if built:
+                          result, bounded = built, True
+                  except Exception as exc:  # noqa: BLE001 - the post must go out
+                      print(f"⚠️ compact summary unavailable ({type(exc).__name__})")
+              lead = "The deploy's own post failed; this replaces it.\n"
+              if bounded:
+                  # The compact body is bounded already (slack_compact: at most
+                  # four lines, each cut at a word) and carries the cause and the
+                  # teardown, so it is never cut here. The other failures
                   # give way to it: their causes shrink to the job names, which
                   # the status line carries too.
                   if names and len(lead + also + result) > MAX_BODY:
