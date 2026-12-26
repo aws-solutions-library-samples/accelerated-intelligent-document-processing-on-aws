@@ -1563,8 +1563,9 @@ def test_the_new_deployment_gets_the_runs_boundary(tmp_path, monkeypatch, bounda
 
 
 def test_the_reason_for_a_failure_survives_the_chat_posts_cut():
-    """The GitLab job keeps the first 2000 characters for Slack; a run that
-    failed late fills that with its phase table unless the findings come first."""
+    """A reader of the summary's start (the job log, the failure email) sees
+    the findings first; a run that failed late would otherwise lead with its
+    phase table."""
     phases = [
         {"phase": f"phase-{i}", "status": "PASS", "seconds": 60.0, "detail": "x" * 180}
         for i in range(14)
