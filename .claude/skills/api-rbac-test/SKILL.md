@@ -131,6 +131,15 @@ Notes:
   check instead of the group floor. Both admitted roles get the running-job refusal
   (400) and nothing is deleted. A run that could not remove it prints a `WARNING`
   naming it.
+- **A live run also writes and removes one tracking row,
+  `doc#sectest-rbac-matrix-<hex>.pdf`,** in the stack's `TrackingTable`: a
+  completed document under the `default` profile that no Test Studio run
+  submitted, with no S3 object behind it (`seed_matrix_document`). `getDocument`,
+  the four version and history reads and the three object reads are driven against
+  it, because a Viewer or Reviewer is refused a key no document is tracked under,
+  so a bogus key would measure that per-document rule instead of the group floor.
+  The row carries no list-index keys, so it does not appear in `listDocuments`,
+  and it expires after a day. A run that could not remove it prints a `WARNING` naming it.
 - **The profile-create suite (`run_profile_create_suite`) creates and removes one
   more profile, `sectest-rbac-create-<hex>`, as the Author** (unscoped, or scoped
   to `MATRIX_SCOPE` on a Strict stack, which exercises the pattern-scope branch of
@@ -378,8 +387,11 @@ misattribution direction that matters.
 `allowedConfigVersions`.** That key names a role the matrix drives, and the matrix
 principals are either unscoped (isolation off), so a config-scope control is a no-op
 for all of them and the cell fails as NOT REFUSED, or scoped to every profile
-(`MATRIX_SCOPE`, under Strict), so the control refuses only an object it cannot
-place, which is what `strict_refusal: unrecorded_object` declares. Those belong in the config-version scope suite, where a
+(`MATRIX_SCOPE`, under Strict), so the control admits every object it can place:
+the document the harness seeds for the run (`seed_matrix_document`) is one, so the
+fields driven with it measure the group floor under Strict too, and an operation
+still driven with a key no object is placed under declares
+`strict_refusal: unrecorded_object` instead. Those belong in the config-version scope suite, where a
 seeded scoped Author exists — `run_document_bytes_scope_suite` is the pattern: refuse
 the scoped caller a real document's bytes, require `resource` on the refusal, and
 assert an unrestricted Admin is **not refused** the same URI so the first arm cannot

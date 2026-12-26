@@ -976,6 +976,33 @@ def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
     )
 
 
+def test_every_get_document_refusal_is_a_per_object_one_alike(ddb_env):
+    """Each way getDocument refuses a key is a decision about that key, so each is
+    ``ResourceAccessDenied`` (labelled ``authzControl: "resource"``) with one
+    message: the label and the text say nothing about which rule refused."""
+    mod, ddb = ddb_env
+    _put_doc(ddb, "g.pdf", "globex-w2")
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": "doc#run-a/inv.pdf", "SK": "none", "TestSetId": "set-1"}
+    )
+    cases = [
+        # Out of the scoped caller's profile scope.
+        ("g.pdf", _scoped),
+        # No document is tracked under the key, for a scoped caller.
+        ("missing.pdf", _scoped),
+        # No document is tracked under the key, for a caller without Test Studio.
+        ("missing.pdf", lambda a: _ev(a, groups=("Viewer",))),
+        # A Test Studio run's document, for a caller without Test Studio.
+        ("run-a/inv.pdf", lambda a: _ev(a, groups=("Reviewer",))),
+    ]
+    answers = set()
+    for key, event in cases:
+        with pytest.raises(ResourceAccessDenied) as refused:
+            mod.dispatch("getDocument", event({"ObjectKey": key}))
+        answers.add(str(refused.value))
+    assert answers == {"Unauthorized: you are not permitted to act on that document."}
+
+
 def test_an_authors_jobs_are_found_past_a_page_of_other_users_jobs(ddb_env):
     mod, ddb = ddb_env
     table = ddb.Table("DiscoveryTable")

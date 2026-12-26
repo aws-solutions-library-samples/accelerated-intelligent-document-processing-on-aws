@@ -13,6 +13,7 @@ import pytest
 from moto import mock_aws
 
 from idp_common import document_scope as ds
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.config_scope import TENANT_ISOLATION_ENV
 
 ADMIN = {"cognito:groups": ["Admin"], "email": "admin@example.com", "sub": "s-admin"}
@@ -291,3 +292,65 @@ def test_an_untracked_key_is_refused_without_test_studio_unless_the_caller_opts_
         "nowhere/missing.pdf",
         tracking_table=lambda: pytest.fail("read for a caller with Test Studio"),
     )
+
+
+@pytest.mark.unit
+def test_every_per_object_refusal_carries_the_resource_class(tables):
+    """A refusal that decides about the object named is ``ResourceAccessDenied``
+    (labelled ``authzControl: "resource"`` by the dispatcher), on every branch, so
+    the label does not say which rule refused; one about the caller or the
+    deployment stays a bare ``PermissionError`` (labelled ``resolver``)."""
+    ddb, tracking = tables
+    tracking.put_item(Item={"PK": "testrun#Set-20261224-101010", "SK": "metadata"})
+    tracking.put_item(
+        Item={
+            "PK": "doc#Set-20261224-101010/x.pdf",
+            "SK": "none",
+            "ConfigVersion": "acme-invoices",
+            "TestSetId": "set",
+        }
+    )
+    tracking.put_item(
+        Item={
+            "PK": "testrun#globex-20261224-101010",
+            "SK": "metadata",
+            "ConfigVersion": "globex-w2",
+        }
+    )
+    per_object = [
+        # Out of scope, unstamped and untracked, for a scoped caller.
+        lambda: _read(ddb, tracking, SCOPED, "g/x.pdf"),
+        lambda: _read(ddb, tracking, SCOPED, "bare/x.pdf"),
+        lambda: _read(ddb, tracking, SCOPED, "missing/x.pdf"),
+        # A run's document and an untracked key, for a caller without Test Studio.
+        lambda: _read(ddb, tracking, OPEN, "Set-20261224-101010/x.pdf"),
+        lambda: _read(ddb, tracking, OPEN, "elsewhere/missing.pdf"),
+        lambda: ds.assert_profile_in_scope(["acme-*"], "globex-w2"),
+        # An out-of-scope test run and one with no record.
+        lambda: ds.assert_test_runs_in_scope(
+            ["acme-*"], ["globex-20261224-101010"], tracking_table=tracking
+        ),
+        lambda: ds.assert_test_runs_in_scope(
+            ["acme-*"], ["missing-20261224-101010"], tracking_table=tracking
+        ),
+    ]
+    for refuse in per_object:
+        with pytest.raises(ResourceAccessDenied) as exc:
+            refuse()
+        assert str(exc.value) == ds.REFUSAL
+
+    about_the_caller = [
+        lambda: ds.caller_claims({}),
+        lambda: ds.require_document_scope(
+            {"identity": {"claims": SCOPED}},
+            ["a/x.pdf"],
+            users_table_name="",  # unwired: ScopeLookupError
+            dynamodb=ddb,
+            tracking_table=tracking,
+        ),
+        lambda: ds.refuse_if_scoped(["acme-*"], operation="listX"),
+    ]
+    for refuse in about_the_caller:
+        with pytest.raises(PermissionError) as exc:
+            refuse()
+        assert type(exc.value) is PermissionError
