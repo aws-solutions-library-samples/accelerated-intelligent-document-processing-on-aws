@@ -1222,10 +1222,10 @@ def _fill_to_one_below_the_cap(store, put_args):
     """Store ``MAX_MAPPINGS - 1`` mappings, the first through ``store.put``.
 
     The rest are copies of the entry that put stored, each with the prefix,
-    profile and keyword arguments ``put_args(n)`` gives it, written into the aggregate in one update. Putting
-    them one by one cost a transaction each over a growing item and change log,
-    and the entry the store writes is the same either way, because each copy is
-    the store's own.
+    profile and keyword arguments ``put_args(n)`` gives it, written into the
+    aggregate in one update. Putting them one by one cost a transaction each over
+    a growing item and change log, and the entry the store writes is the same
+    either way, because each copy is the store's own.
     """
     prefix, profile, kwargs = put_args(0)
     first = store.put(prefix, profile, **kwargs)
