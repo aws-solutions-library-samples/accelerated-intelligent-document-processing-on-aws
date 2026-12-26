@@ -15,6 +15,7 @@ import copy
 import functools
 import importlib.util
 import os
+import pathlib
 import re
 import sys
 import types
@@ -63,31 +64,89 @@ DEPLOYERS = {
 _STUBBED_IMPORTS = ("huggingface_hub", "pypdf")
 
 
-def _load(directory):
-    """Import one deployer's index.py with its own sibling modules."""
-    lambda_dir = LAMBDA_ROOT / directory
+#: Module names a deployer directory may ship a copy of its own; each load binds
+#: to its own copy, and the name is restored to what it was afterwards.
+_PER_DEPLOYER_MODULES = ("log_sanitizer",)
+
+
+def _from_directory(module, directory):
+    path = getattr(module, "__file__", None)
+    return bool(path) and pathlib.Path(path).resolve().is_relative_to(directory)
+
+
+def _load(directory, root=LAMBDA_ROOT):
+    """Import one deployer's index.py with its own sibling modules.
+
+    What the load adds to ``sys.modules`` is removed afterwards only when it is a
+    stub or a module from the deployer's own directory. Everything else it
+    imported for the first time stays. ``patch.dict(sys.modules)`` used to undo
+    the whole load, and that removed numpy, which ``pyarrow`` imports: numpy's C
+    extension cannot be initialised twice in one process, so the next test to
+    import numpy failed with "cannot load module more than once per process",
+    and which test that was depended on the order the suite ran in.
+    """
+    lambda_dir = pathlib.Path(root, directory).resolve()
     stubs = {}
     for name in _STUBBED_IMPORTS:
         try:
             importlib.import_module(name)
         except ImportError:
             stubs[name] = MagicMock(name=name)
-    # Every deployer ships its own log_sanitizer; drop any copy a previous load
-    # cached so each module binds to its own.
-    with (
-        patch.dict(sys.modules, stubs),
-        patch.dict(os.environ),
-        patch.object(sys, "path", [str(lambda_dir), *sys.path]),
-    ):
-        for name in ("log_sanitizer",):
+    restore = {
+        name: sys.modules[name]
+        for name in (*stubs, *_PER_DEPLOYER_MODULES)
+        if name in sys.modules
+    }
+    before = set(sys.modules)
+    try:
+        with (
+            patch.dict(os.environ),
+            patch.object(sys, "path", [str(lambda_dir), *sys.path]),
+        ):
+            for name in _PER_DEPLOYER_MODULES:
+                sys.modules.pop(name, None)
+            sys.modules.update(stubs)
+            spec = importlib.util.spec_from_file_location(
+                f"deployer_{directory}", lambda_dir / "index.py"
+            )
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+    finally:
+        for name in set(sys.modules) - before:
+            if name in stubs or _from_directory(sys.modules[name], lambda_dir):
+                del sys.modules[name]
+        for name in (*stubs, *_PER_DEPLOYER_MODULES):
             sys.modules.pop(name, None)
-        spec = importlib.util.spec_from_file_location(
-            f"deployer_{directory}", lambda_dir / "index.py"
-        )
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules.update(restore)
     return module
+
+
+def test_a_load_keeps_the_third_party_modules_it_imported(tmp_path, monkeypatch):
+    """A module the load imported for the first time from outside the deployer's
+    directory stays imported, and the deployer's own sibling module does not.
+
+    The third-party module here is a stand-in for numpy, which cannot be imported
+    a second time in one process once it is dropped from ``sys.modules``.
+    """
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "b71_third_party_probe.py").write_text("VALUE = 1\n")
+    deployer_dir = tmp_path / "lambda" / "probe_deployer"
+    deployer_dir.mkdir(parents=True)
+    (deployer_dir / "b71_sibling_probe.py").write_text("VALUE = 2\n")
+    (deployer_dir / "index.py").write_text(
+        "import b71_third_party_probe\nimport b71_sibling_probe\n"
+    )
+    monkeypatch.syspath_prepend(str(site))
+    try:
+        module = _load("probe_deployer", root=tmp_path / "lambda")
+        kept = sys.modules.get("b71_third_party_probe")
+        assert kept is not None and kept is module.b71_third_party_probe
+        assert "b71_sibling_probe" not in sys.modules
+    finally:
+        sys.modules.pop("b71_third_party_probe", None)
+        sys.modules.pop("b71_sibling_probe", None)
 
 
 def _tracking_table_definition():
