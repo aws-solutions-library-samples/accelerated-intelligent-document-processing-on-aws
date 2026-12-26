@@ -37,6 +37,12 @@ export interface ChatMessage {
   resultLoading?: boolean;
   resultDetails?: string | null;
   awaitingStructuredData?: boolean;
+  /**
+   * On an assistant reply from the server: whether an agent told to reply in the result
+   * format returned a result object in that turn. Only then is the reply searched for a
+   * table or chart. Absent on a reply stored before the server recorded it.
+   */
+  resultFormat?: boolean | null;
 }
 
 export type ChatMode = 'chat' | 'quick_start';

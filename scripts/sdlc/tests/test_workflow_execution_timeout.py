@@ -17,13 +17,17 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 PARENT = REPO_ROOT / "template.yaml"
 PATTERN = REPO_ROOT / "patterns" / "unified" / "template.yaml"
 PARAM = "WorkflowExecutionTimeoutSeconds"
 
 
-class _CfnSafeLoader(yaml.SafeLoader):
+class _CfnSafeLoader(_YamlLoaderBase):
     pass
 
 

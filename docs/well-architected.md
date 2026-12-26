@@ -1,5 +1,6 @@
 ---
 title: "AWS Well-Architected Framework Review"
+description: "What the solution implements per pillar, plus a checklist template you fill in for your own deployment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

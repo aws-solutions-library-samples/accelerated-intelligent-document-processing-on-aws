@@ -531,6 +531,24 @@ _UNASSESSED_VALUE_RETURNED_REASON = (
     "for this field where a confidence object belongs)."
 )
 
+#: ``confidence_reason`` for a populated list-row column the confidence response
+#: left out of that row's answer while scoring the row's other columns. Measured on
+#: Claude Sonnet 5 as the escalation model: 24 rows came back with two of their
+#: three columns scored and the key column absent, which read as scored rows.
+_UNASSESSED_OMITTED_COLUMN_REASON = (
+    "Not individually assessed (the confidence response left this column out of "
+    "the row's answer)."
+)
+
+#: ``confidence_reason`` for a row of a batch the confidence model truncated after
+#: halving had already stopped for the pass, because a single row elsewhere had
+#: exhausted the model's output budget (see :func:`_assess_slice_adaptive`).
+_UNASSESSED_HALVING_STOPPED_REASON = (
+    "Not individually assessed (the confidence model ran out of output budget on "
+    "this row's batch, and smaller batches were not tried because a single row "
+    "had already run out of it)."
+)
+
 
 def _is_content_filter_block(error: BaseException) -> bool:
     """``bedrock_utils.is_content_filter_block``, imported where it is used."""
@@ -562,11 +580,76 @@ def _row_placeholder(
     return {"confidence": None, "confidence_reason": reason}
 
 
+def _declared_row_columns(
+    field: str, class_schema: dict[str, Any] | None
+) -> frozenset[str] | None:
+    """The scalar columns the class schema declares for the rows of list ``field``.
+
+    These are the columns a confidence answer for a row is expected to score
+    (when the row holds a value for them). Group and list columns are left out:
+    their leaves are judged by :func:`_row_confidence_missing`'s recursion, not by
+    presence. Returns None when the schema does not say (no schema, the field is
+    not in it, or its items are not declared as an object with properties); the
+    caller then expects the row's own populated scalar columns.
+    """
+    from idp_common.config.schema_constants import (
+        SCHEMA_ITEMS,
+        SCHEMA_PROPERTIES,
+        SCHEMA_TYPE,
+        TYPE_ARRAY,
+        TYPE_OBJECT,
+    )
+    from idp_common.config.schema_utils import deref_schema
+
+    if not isinstance(class_schema, dict) or not class_schema:
+        return None
+    properties = class_schema.get(SCHEMA_PROPERTIES)
+    if not isinstance(properties, dict) or not isinstance(properties.get(field), dict):
+        return None
+    prop = deref_schema(properties[field], class_schema)
+    if prop.get(SCHEMA_TYPE) != TYPE_ARRAY or not isinstance(
+        prop.get(SCHEMA_ITEMS), dict
+    ):
+        return None
+    item_props = deref_schema(prop[SCHEMA_ITEMS], class_schema).get(SCHEMA_PROPERTIES)
+    if not isinstance(item_props, dict) or not item_props:
+        return None
+    return frozenset(
+        name
+        for name, spec in item_props.items()
+        if not isinstance(spec, dict)
+        or deref_schema(spec, class_schema).get(SCHEMA_TYPE)
+        not in (TYPE_OBJECT, TYPE_ARRAY)
+    )
+
+
+def _expected_row_columns(data_row: Any, declared: frozenset[str] | None) -> list[str]:
+    """Columns of ``data_row`` a confidence answer for it must score.
+
+    A column is expected when the row holds a value for it (a blank or null value
+    needs no score, as for top-level fields) and it is a scalar. When the schema
+    declares the row's columns (``declared``), only declared columns are expected,
+    so an off-schema column the extraction produced does not keep a row unscored
+    for ever. The answer itself never decides what is expected: a column it left
+    out is exactly what this exists to find.
+    """
+    if not isinstance(data_row, dict):
+        return []
+    return [
+        sub
+        for sub, sv in data_row.items()
+        if not isinstance(sv, (dict, list))
+        and _is_populated_value(sv)
+        and (declared is None or sub in declared)
+    ]
+
+
 def reconcile_assessment_to_data(
     assessment: dict[str, Any],
     extraction_results: dict[str, Any],
     *,
     pad_missing_scalars: bool = True,
+    class_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Force per-field assessment to index-align with the extracted data.
 
@@ -597,7 +680,9 @@ def reconcile_assessment_to_data(
     extracted value, so it is groundable and visible rather than absent (#1474).
     A list-row column answered with a bare value instead of a confidence object
     becomes a null-confidence leaf too, so the row is retried rather than read as
-    scored.
+    scored, and so does an expected column the row's answer left out entirely
+    (:func:`_expected_row_columns`: populated scalar columns, limited to the ones
+    ``class_schema`` declares for the list's items when it declares them).
     One that already carries a leaf is left alone, null confidence included. A
     field whose extracted value is absent (``None``, blank, empty container) is
     not padded — there is nothing to be confident about.
@@ -621,7 +706,9 @@ def reconcile_assessment_to_data(
     if not isinstance(assessment, dict):
         return assessment
 
-    def _expand_row_to_per_column(row_assess: Any, data_row: Any) -> Any:
+    def _expand_row_to_per_column(
+        row_assess: Any, data_row: Any, declared: frozenset[str] | None
+    ) -> Any:
         """Normalize a per-ROW confidence into per-COLUMN leaves, and mark a
         column answered with a bare value unscored.
 
@@ -665,18 +752,38 @@ def reconcile_assessment_to_data(
                 and sub in row_assess
                 and not isinstance(row_assess[sub], (dict, list))
             ]
-            if echoed:
+            # An expected column the answer left out entirely is the same gap: the
+            # other columns' leaves make the row read as scored. Which columns are
+            # expected comes from the schema and the data, never from the answer.
+            # (A whole-row leaf only reaches here when the row has no scalar value
+            # to fan out to; the guard keeps column keys off a confidence leaf.)
+            omitted = (
+                []
+                if "confidence" in row_assess
+                else [
+                    sub
+                    for sub in _expected_row_columns(data_row, declared)
+                    if sub not in row_assess
+                ]
+            )
+            if echoed or omitted:
                 row_assess = dict(row_assess)
                 for sub in echoed:
                     row_assess[sub] = {
                         "confidence": None,
                         "confidence_reason": _UNASSESSED_VALUE_RETURNED_REASON,
                     }
+                for sub in omitted:
+                    row_assess[sub] = {
+                        "confidence": None,
+                        "confidence_reason": _UNASSESSED_OMITTED_COLUMN_REASON,
+                    }
         return row_assess
 
     for field, data_val in extraction_results.items():
         if not isinstance(data_val, list):
             continue
+        declared = _declared_row_columns(field, class_schema)
         target = len(data_val)
         assessed = assessment.get(field)
         assessed = assessed if isinstance(assessed, list) else []
@@ -689,7 +796,8 @@ def reconcile_assessment_to_data(
         # Normalize any per-row scalar confidence to per-column leaves so every
         # list-item field gets its own confidence + geometry downstream.
         assessment[field] = [
-            _expand_row_to_per_column(assessed[i], data_val[i]) for i in range(target)
+            _expand_row_to_per_column(assessed[i], data_val[i], declared)
+            for i in range(target)
         ]
 
     # A POPULATED non-list field the response omitted gets the same
@@ -723,18 +831,58 @@ def reconcile_assessment_to_data(
 
 
 def _reconcile_rows_only(
-    assessment: dict[str, Any], extraction_results: dict[str, Any]
+    assessment: dict[str, Any],
+    extraction_results: dict[str, Any],
+    class_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """:func:`reconcile_assessment_to_data` with scalar padding suppressed.
 
-    The two-positional-argument shape the ``reconcile=`` parameter of
-    :func:`_assess_slice_adaptive` and :func:`_splice_missing_rows` expects. Named
-    rather than a ``partial`` so the call sites say which reconciliation they mean;
-    see that function's docstring for why an intermediate slice must not pad.
+    The shape the ``reconcile=`` parameter of :func:`_assess_slice_adaptive`
+    expects (with ``class_schema`` bound by the caller). Named rather than a
+    ``partial`` so the call sites say which reconciliation they mean; see that
+    function's docstring for why an intermediate slice must not pad.
+    ``class_schema`` must be the one the final reconcile uses, or a slice would
+    expect different row columns from the section.
     """
     return reconcile_assessment_to_data(
-        assessment, extraction_results, pad_missing_scalars=False
+        assessment,
+        extraction_results,
+        pad_missing_scalars=False,
+        class_schema=class_schema,
     )
+
+
+def _rows_only_reconciler(
+    class_schema: dict[str, Any] | None,
+) -> Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]:
+    """:func:`_reconcile_rows_only` with ``class_schema`` bound."""
+
+    def _reconcile(
+        assessment: dict[str, Any], extraction_results: dict[str, Any]
+    ) -> dict[str, Any]:
+        return _reconcile_rows_only(assessment, extraction_results, class_schema)
+
+    return _reconcile
+
+
+def _assessment_object(core: Any, scope: str) -> dict[str, Any]:
+    """``core.enhanced_assessment`` as a dict, or ``{}`` when it is not one.
+
+    ``assess_results_batched`` accepts any service with ``assess_results``, and
+    the reconcile passes a non-dict through unchanged, so every reader here would
+    otherwise call ``.get`` on it. A non-dict has assessed nothing, so it is read
+    as a reply that left every field out, and its rows go to the ladder.
+    """
+    assessment = getattr(core, "enhanced_assessment", None)
+    if isinstance(assessment, dict):
+        return assessment
+    logger.warning(
+        "Assessment for %s returned %s instead of an object; treating it as "
+        "unassessed.",
+        scope,
+        type(assessment).__name__,
+    )
+    return {}
 
 
 def _iter_confidence_leaves(node: Any) -> Iterator[dict[str, Any]]:
@@ -1105,6 +1253,9 @@ def _new_split_stats() -> dict[str, Any]:
     return {
         "truncated_calls": 0,  # assessment calls that hit max_tokens
         "splits": 0,  # times a slice was halved and re-assessed
+        # Truncated calls NOT halved because a single row had already run out
+        # of the model's output budget in this pass (see _assess_slice_adaptive).
+        "halving_stopped_calls": 0,
         "min_batch_size_used": None,  # smallest row-slice actually assessed
         "rows_recovered_by_retry": 0,  # unscored rows rescued in the retry phase
         "unrecoverable_rows": 0,  # rows still unscored after all recovery
@@ -1308,6 +1459,7 @@ def merge_split_stats(
     for key in (
         "truncated_calls",
         "splits",
+        "halving_stopped_calls",
         "rows_recovered_by_retry",
         "unrecoverable_rows",
         "rows_recovered_by_escalation",
@@ -1432,6 +1584,13 @@ def format_split_stats_report(stats: dict[str, Any] | None) -> str:
         )
     if stats.get("oversized_row_fields"):
         lines.append("  - " + _oversized_row_summary(stats))
+    if stats.get("halving_stopped_calls"):
+        lines.append(
+            f"  - Truncated calls not halved: "
+            f"{stats.get('halving_stopped_calls')} (a single row had already "
+            "run out of the model's output budget, so their rows went to the "
+            "escalation model, or were left unscored without one)"
+        )
     if stats.get("deadline_reached"):
         lines.append(
             "  - ⏱ Self-healing stopped early: Lambda wall-clock budget reached "
@@ -2391,6 +2550,35 @@ def audit_explainability(
     return gaps, issues
 
 
+def _mark_halving_stopped(row_assess: Any, data_row: Any) -> Any:
+    """Give the padding of a not-halved truncated batch its real reason.
+
+    Only padding reconciliation made for a row the truncated reply did not reach
+    (a leaf carrying :data:`_UNASSESSED_SHORT_RESPONSE_REASON`) is relabelled,
+    at the row's top level: a padded group column keeps the generic reason.
+    Every leaf the reply did return is kept as it is, scored or null, as is a
+    leaf reconciliation added for another reason (an omitted or echoed column):
+    replacing a partly scored row wholesale would discard the real scores in it.
+    """
+    if row_assess is None:
+        return _row_placeholder(data_row, _UNASSESSED_HALVING_STOPPED_REASON)
+    if not isinstance(row_assess, dict):
+        return row_assess
+
+    def _relabel(leaf: Any) -> Any:
+        if (
+            isinstance(leaf, dict)
+            and leaf.get("confidence") is None
+            and leaf.get("confidence_reason") == _UNASSESSED_SHORT_RESPONSE_REASON
+        ):
+            return {**leaf, "confidence_reason": _UNASSESSED_HALVING_STOPPED_REASON}
+        return leaf
+
+    if "confidence" in row_assess:
+        return _relabel(row_assess)
+    return {key: _relabel(leaf) for key, leaf in row_assess.items()}
+
+
 def _assess_slice_adaptive(
     one_call,
     *,
@@ -2402,6 +2590,7 @@ def _assess_slice_adaptive(
     min_slice: int = 1,
     deadline_epoch: float | None = None,
     model_id: str | None = None,
+    halving_breaker: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Assess ``rows`` for ``big_field`` and, if the model TRUNCATES the response
     (``AssessmentCoreResult.truncated``), recursively halve the slice and retry
@@ -2432,6 +2621,21 @@ def _assess_slice_adaptive(
     skipped, instead of spending further rungs re-running the same impossible call
     and then reporting a generic "rows could not be scored".
 
+    **Halving breaker:** ``halving_breaker`` is shared by every batch of one
+    primary pass. The terminal condition above sets it, and from then on a
+    truncated batch of any size in that pass is not halved: the rows its reply
+    did not reach get :data:`_UNASSESSED_HALVING_STOPPED_REASON` (leaves the
+    reply returned are kept, see :func:`_mark_halving_stopped`), and its
+    unscored rows go to the ladder, which
+    for an oversized field skips the same-model retry and escalates at most
+    once. When one row cannot fit, the cause is usually shared by the other
+    batches (a long list sent with every batch, or rows of the same shape), and
+    halving each of them to single rows multiplied calls that all ended the
+    same way. With the breaker, a sequential pass of N batches makes at most one
+    bisection's worth of calls plus one call per other batch; in the concurrent
+    fan-out, a batch already halving when the breaker trips stops at its next
+    split.
+
     Returns ``{"rows": [per-row assessment...], "scalars": {enhanced non-big
     fields}, "alerts": [...], "metering": {...}, "duration": float}`` where
     ``rows`` is index-aligned to the input ``rows``.
@@ -2454,6 +2658,21 @@ def _assess_slice_adaptive(
         _record_oversized_row(
             stats, big_field=big_field, row=rows[0], model_id=model_id
         )
+        if halving_breaker is not None:
+            halving_breaker.set()
+    halving_stopped = (
+        should_split and halving_breaker is not None and halving_breaker.is_set()
+    )
+    if halving_stopped:
+        should_split = False
+        stats["halving_stopped_calls"] = stats.get("halving_stopped_calls", 0) + 1
+        logger.warning(
+            "Assessment truncated for '%s' over %d rows; not halving, because a "
+            "single row has already run out of the model's output budget in this "
+            "pass. These rows go to the recovery ladder.",
+            big_field,
+            len(rows),
+        )
 
     # Wall-clock guard: a split doubles the number of sequential calls, so stop
     # recursing when the two halves (each ~ one model call) wouldn't fit before the
@@ -2475,12 +2694,22 @@ def _assess_slice_adaptive(
             should_split = False
 
     if not should_split:
-        enhanced = reconcile(core.enhanced_assessment, slice_results)
+        enhanced = reconcile(
+            _assessment_object(core, f"'{big_field}' over {len(rows)} rows"),
+            slice_results,
+        )
         enhanced_rows = (
             enhanced.get(big_field) if isinstance(enhanced.get(big_field), list) else []
         )
         # Pad/truncate to exactly len(rows) so indices stay aligned.
         enhanced_rows = list(enhanced_rows)[: len(rows)]
+        if halving_stopped:
+            enhanced_rows = [
+                _mark_halving_stopped(
+                    enhanced_rows[i] if i < len(enhanced_rows) else None, rows[i]
+                )
+                for i in range(len(rows))
+            ]
         scalars = {k: v for k, v in enhanced.items() if k != big_field}
         return {
             "rows": enhanced_rows,
@@ -2511,6 +2740,7 @@ def _assess_slice_adaptive(
         min_slice=min_slice,
         deadline_epoch=deadline_epoch,
         model_id=model_id,
+        halving_breaker=halving_breaker,
     )
     right = _assess_slice_adaptive(
         one_call,
@@ -2522,6 +2752,7 @@ def _assess_slice_adaptive(
         min_slice=min_slice,
         deadline_epoch=deadline_epoch,
         model_id=model_id,
+        halving_breaker=halving_breaker,
     )
     # The truncated parent call still consumed real output tokens (and wall
     # time) before we decided to split — fold its metering/duration in so cost
@@ -2760,7 +2991,9 @@ def _assess_in_separate_scopes(
     ordered = {
         k: merged_assessment[k] for k in extraction_results if k in merged_assessment
     }
-    ordered = reconcile_assessment_to_data(ordered, extraction_results)
+    ordered = reconcile_assessment_to_data(
+        ordered, extraction_results, class_schema=class_schema
+    )
     split_stats["unrecoverable_fields"] = len(
         _missing_scalar_fields(ordered, extraction_results)
     )
@@ -3075,7 +3308,9 @@ def assess_results_batched(
     if not list_fields:
         core = _one_call(extraction_results)
         merged_assessment = reconcile_assessment_to_data(
-            core.enhanced_assessment, extraction_results
+            _assessment_object(core, "the section"),
+            extraction_results,
+            class_schema=class_schema,
         )
         merged_alerts = list(core.confidence_threshold_alerts or [])
         merged_metering = core.metering or {}
@@ -3195,6 +3430,9 @@ def assess_results_batched(
     # unrun (#1488).
     split_stats["batch_count"] = len(chunks)
     split_stats["concurrent_batches"] = 1
+    # Shared by every batch of this pass, the warm batch and the fan-out alike:
+    # once one row has run out of the output budget, no batch is halved again.
+    halving_breaker = threading.Event()
 
     def _assess_chunk(chunk: list[Any], stats: dict[str, Any]) -> dict[str, Any]:
         # Same scalars/context every batch; only the big list is sliced. If the
@@ -3209,10 +3447,11 @@ def assess_results_batched(
                 base_results=extraction_results,
                 big_field=big_field,
                 rows=chunk,
-                reconcile=_reconcile_rows_only,
+                reconcile=_rows_only_reconciler(class_schema),
                 stats=stats,
                 deadline_epoch=deadline_epoch,
                 model_id=confidence_model_id,
+                halving_breaker=halving_breaker,
             )
         except Exception as e:
             # One batch Bedrock withheld (a content-filter or guardrail block on
@@ -3326,10 +3565,14 @@ def assess_results_batched(
         # above means the skipped rows have to be a suffix, and with batch 0
         # skipped that suffix is every row.
         remaining_rows = rows[len(chunks[0]) :] if warmed else []
+        # ``min_batch_size_used`` is the smallest size TRIED. After the breaker
+        # tripped it is the one row that did not fit, so re-chunking at it would
+        # send every remaining row in a call of its own, each ending the same way.
         if (
             proven
             and proven < effective_batch_size
             and split_stats.get("truncated_calls", 0) > 0
+            and not halving_breaker.is_set()
         ):
             logger.info(
                 "assess_results_batched: batch 1 succeeded at %d rows (configured "
@@ -3448,6 +3691,7 @@ def assess_results_batched(
                 for key in (
                     "truncated_calls",
                     "splits",
+                    "halving_stopped_calls",
                     "rows_recovered_by_retry",
                     "rows_recovered_by_escalation",
                     "escalation_rounds",
@@ -3525,7 +3769,7 @@ def assess_results_batched(
     merged_assessment[big_field] = big_field_acc
     # Final alignment against the full extraction (pads any residual gap).
     merged_assessment = reconcile_assessment_to_data(
-        merged_assessment, extraction_results
+        merged_assessment, extraction_results, class_schema=class_schema
     )
     merged_assessment, merged_alerts, merged_metering, dur = _retry_missing_rows(
         recovery_one_call,
@@ -3611,6 +3855,7 @@ def _splice_missing_rows(
     recovery_counter: str,
     deadline_epoch: float | None = None,
     model_id: str | None = None,
+    class_schema: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], float, bool, bool]:
     """One recovery pass over the ``missing`` indices with ``call``.
 
@@ -3681,7 +3926,7 @@ def _splice_missing_rows(
                 base_results=base_results,
                 big_field=big_field,
                 rows=[rows[i] for i in idx_chunk],
-                reconcile=_reconcile_rows_only,
+                reconcile=_rows_only_reconciler(class_schema),
                 stats=stats,
                 deadline_epoch=deadline_epoch,
                 model_id=model_id,
@@ -3695,13 +3940,61 @@ def _splice_missing_rows(
         added_duration += sliced["duration"]
         measured_call_seconds = float(sliced["duration"] or 0.0)
         for local_i, orig_i in enumerate(idx_chunk):
-            if local_i < len(retry_rows) and not _row_confidence_missing(
-                retry_rows[local_i]
-            ):
+            if local_i >= len(retry_rows):
+                continue
+            if not _row_confidence_missing(retry_rows[local_i]):
                 merged_assessment[big_field][orig_i] = retry_rows[local_i]
                 recovered_any = True
                 stats[recovery_counter] += 1
+                continue
+            # A partial answer still carries real scores for some columns (it
+            # scored the omitted column but echoed another, say). Keep those,
+            # column by column, instead of discarding the whole row.
+            merged_row, improved = _merge_scored_columns(
+                merged_assessment[big_field][orig_i], retry_rows[local_i]
+            )
+            if improved:
+                merged_assessment[big_field][orig_i] = merged_row
+                recovered_any = True
+                if not _row_confidence_missing(merged_row):
+                    stats[recovery_counter] += 1
     return merged_metering, added_duration, recovered_any, stopped_early
+
+
+def _merge_scored_columns(current: Any, retry: Any) -> tuple[Any, bool]:
+    """Take each column of ``retry`` that carries a confidence where ``current``
+    does not, and keep ``current``'s leaf everywhere else.
+
+    Per column at the top level of a row of per-column leaves. A whole-row leaf
+    on either side, or a group column, is left to the all-or-nothing rule of the
+    caller. Returns ``(row, improved)``.
+    """
+
+    def _scored(leaf: Any) -> bool:
+        return isinstance(leaf, dict) and leaf.get("confidence") is not None
+
+    def _is_leaf(leaf: Any) -> bool:
+        return isinstance(leaf, dict) and "confidence" in leaf
+
+    if (
+        not isinstance(current, dict)
+        or not isinstance(retry, dict)
+        or "confidence" in current
+        or "confidence" in retry
+    ):
+        return current, False
+    merged = dict(current)
+    improved = False
+    for key, leaf in retry.items():
+        old = merged.get(key)
+        if (
+            _scored(leaf)
+            and _is_leaf(leaf)
+            and (old is None or (_is_leaf(old) and not _scored(old)))
+        ):
+            merged[key] = leaf
+            improved = True
+    return merged, improved
 
 
 def _retry_missing_scalars(
@@ -3788,7 +4081,7 @@ def _retry_missing_scalars(
         added_duration += core.duration_seconds or 0.0
         measured_call_seconds = float(core.duration_seconds or 0.0)
 
-        retry_assessment = core.enhanced_assessment or {}
+        retry_assessment = _assessment_object(core, "a scalar retry")
         recovered_any = False
         for field in missing:
             candidate = retry_assessment.get(field)
@@ -3972,6 +4265,7 @@ def _retry_missing_rows(
             recovery_counter="rows_recovered_by_retry",
             deadline_epoch=deadline_epoch,
             model_id=model_id,
+            class_schema=class_schema,
         )
         added_duration += dur
         # THIS pass hit the wall-clock guard, so the budget is spent: start no
@@ -4058,6 +4352,7 @@ def _retry_missing_rows(
                 recovery_counter="rows_recovered_by_escalation",
                 deadline_epoch=deadline_epoch,
                 model_id=escalation_model,
+                class_schema=class_schema,
             )
             added_duration += dur
             if not recovered_any:

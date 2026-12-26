@@ -30,6 +30,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TEMPLATES = [
@@ -41,8 +45,8 @@ TEMPLATES = [
 REVISIONS_PREFIX = "config_revisions/*"
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):

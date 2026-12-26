@@ -1,5 +1,6 @@
 ---
 title: "Marginal Cost of Error"
+description: "Whether a more accurate configuration is worth its extra cost"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

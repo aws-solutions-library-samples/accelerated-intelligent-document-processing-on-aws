@@ -1,5 +1,6 @@
 ---
 title: "GenAIIDP Architecture"
+description: "Detailed component architecture and data flow"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

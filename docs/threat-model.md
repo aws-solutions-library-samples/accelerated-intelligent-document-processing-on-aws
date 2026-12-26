@@ -1,5 +1,6 @@
 ---
 title: "Threat Model"
+description: "STRIDE threat model: trust boundaries, controls in place, residual risks and open items, and the currency gate that keeps it from going stale"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

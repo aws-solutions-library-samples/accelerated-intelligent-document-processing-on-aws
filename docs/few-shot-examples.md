@@ -1,5 +1,6 @@
 ---
 title: "Few-Shot Examples in Pipeline Mode: Classification and Extraction"
+description: "Implementing few-shot examples for improved accuracy"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

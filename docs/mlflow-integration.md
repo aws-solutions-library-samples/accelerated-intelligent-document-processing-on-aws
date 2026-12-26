@@ -1,5 +1,6 @@
 ---
 title: "MLflow Experiment Tracking"
+description: "Optional logging of test-run metrics and configuration to Amazon SageMaker with MLflow"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

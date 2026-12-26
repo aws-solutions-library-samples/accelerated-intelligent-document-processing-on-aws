@@ -20,13 +20,17 @@ from typing import Any, Iterator
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.unit
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that keeps CloudFormation short-form tags as ``Fn::`` mappings."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that keeps CloudFormation short-form tags as ``Fn::`` mappings."""
 
 
 def _tag(loader, suffix, node):
@@ -68,7 +72,7 @@ def _identical_ifs(value: Any, path: str = "") -> Iterator[str]:
 
 
 def find_identical_ifs(text: str) -> list[str]:
-    return list(_identical_ifs(yaml.load(text, Loader=_CfnLoader)))  # nosec B506 - SafeLoader subclass
+    return list(_identical_ifs(yaml.load(text, Loader=_CfnLoader)))  # nosec B506 - safe-loader subclass
 
 
 def test_the_check_finds_an_identical_conditional():

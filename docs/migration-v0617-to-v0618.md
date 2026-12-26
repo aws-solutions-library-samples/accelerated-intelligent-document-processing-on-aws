@@ -1,5 +1,6 @@
 ---
 title: "v0.6.17 → v0.6.18 Migration"
+description: "The narrowed upload, discovery, revision label, Test Studio, PII Anonymizer and Jobs API behaviour, and what to do about each"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

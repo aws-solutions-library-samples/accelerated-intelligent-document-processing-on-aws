@@ -174,6 +174,7 @@ def create_orchestrator_agent(
 
                                     from ..common.response_utils import (
                                         RESULT_FORMAT_AGENT_IDS,
+                                        RESULT_FORMAT_EVENT,
                                         extract_json_from_markdown,
                                         find_agent_response_json,
                                     )
@@ -197,7 +198,6 @@ def create_orchestrator_agent(
                                         if aid in RESULT_FORMAT_AGENT_IDS
                                         else None
                                     )
-                                    parsed = found
                                     cleaned_response = response_text
                                     stripped = response_text.strip()
                                     if found is not None:
@@ -207,17 +207,30 @@ def create_orchestrator_agent(
                                     elif stripped.startswith(("{", "```")):
                                         extracted = extract_json_from_markdown(stripped)
                                         try:
-                                            parsed = json.loads(extracted)
+                                            json.loads(extracted)
                                             cleaned_response = extracted
                                         except json.JSONDecodeError:
-                                            parsed = None
+                                            pass
 
-                                    # Check if this is structured data (table/plot)
-                                    try:
-                                        response_type = parsed.get("responseType")
-
-                                        if response_type in ["table", "plotData"]:
-                                            # Yield a special event to signal structured data
+                                    if found is not None:
+                                        # Tells Agent Chat that this turn holds a
+                                        # result from an agent told the result
+                                        # format. Only then does the chat search
+                                        # the final reply for a result object,
+                                        # so a format example another agent's
+                                        # prose quotes stays text. Not streamed.
+                                        response_type = found.get("responseType")
+                                        yield {
+                                            RESULT_FORMAT_EVENT: True,
+                                            "agent_id": aid,
+                                            "responseType": response_type,
+                                        }
+                                        # A table or chart: Agent Chat shows a
+                                        # placeholder until the final reply. Under
+                                        # the same gate as the event above, so the
+                                        # placeholder never announces a result the
+                                        # chat will not render.
+                                        if response_type in ("table", "plotData"):
                                             yield {
                                                 "structured_data_detected": True,
                                                 "responseType": response_type,
@@ -225,13 +238,6 @@ def create_orchestrator_agent(
                                             logger.info(
                                                 f"Sub-agent {aid} returning {response_type} data"
                                             )
-                                    except (
-                                        json.JSONDecodeError,
-                                        AttributeError,
-                                        TypeError,
-                                    ):
-                                        # Not JSON or doesn't have responseType - continue normally
-                                        pass
 
                                     if session_gate is not None:
                                         # Flags the session before the result

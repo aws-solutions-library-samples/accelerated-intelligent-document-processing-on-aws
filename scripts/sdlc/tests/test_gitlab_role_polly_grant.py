@@ -20,11 +20,15 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 TEMPLATE = Path(__file__).resolve().parents[1] / "cfn" / "credential-vendor.yml"
 
 
-class _TagTolerantLoader(yaml.SafeLoader):
-    """SafeLoader that reads a CloudFormation short-form tag as its plain value.
+class _TagTolerantLoader(_YamlLoaderBase):
+    """A safe loader that reads a CloudFormation short-form tag as its plain value.
 
     `!Sub "arn:..."` becomes the string, `!Ref X` the name, and so on. Which
     actions a statement grants is all these tests compare, and no tag carries
@@ -32,7 +36,7 @@ class _TagTolerantLoader(yaml.SafeLoader):
     """
 
 
-def _untagged(loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node) -> Any:
+def _untagged(loader: Any, tag_suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         return loader.construct_scalar(node)
     if isinstance(node, yaml.SequenceNode):

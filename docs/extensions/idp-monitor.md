@@ -1,5 +1,6 @@
 ---
 title: "IDP Monitor"
+description: "AI-assisted operations dashboard over the reporting data"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

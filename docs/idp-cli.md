@@ -1,5 +1,6 @@
 ---
 title: "IDP CLI - Command Line Interface for Batch Document Processing"
+description: "Command line interface for batch processing and evaluation workflows"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

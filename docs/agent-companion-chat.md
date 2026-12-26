@@ -1,5 +1,6 @@
 ---
 title: "Agent Companion Chat"
+description: "Conversational agent for document analysis"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -559,7 +560,11 @@ The chat interface provides sample prompts to help you get started:
 **Message Types**:
 
 1. **Text Responses**: Standard conversational answers with Markdown formatting
-2. **Structured Data**: Automatically rendered charts, tables, or formatted code
+2. **Structured Data**: Automatically rendered charts, tables, or formatted code.
+   A reply is shown as a table or chart only when the Analytics agent returned one
+   in that turn. A JSON table that another agent quotes in its answer, such as the
+   Code Intelligence agent explaining how the chat formats a table, stays part of
+   that answer's text
 3. **Tool Usage**: Expandable sections showing agent tool executions
 4. **Error Messages**: Clear error notifications if something goes wrong
 

@@ -1,5 +1,6 @@
 ---
 title: "Monitoring and Logging"
+description: "Monitoring and logging capabilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

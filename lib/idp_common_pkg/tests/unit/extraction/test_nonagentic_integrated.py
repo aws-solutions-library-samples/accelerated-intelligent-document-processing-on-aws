@@ -671,3 +671,42 @@ def test_integrated_retry_returns_the_regenerated_global_surface():
         "would mean the surface came from the retried subset's local "
         "enumeration instead of the final spliced assessment"
     )
+
+
+def test_integrated_retry_expects_the_row_columns_the_schema_declares():
+    """The integrated retry's recovery slices reconcile against the class schema,
+    as the authoritative reconcile does. Each row also holds an off-schema
+    ``memo`` that the placeholders mirror and no confidence answer scores; without
+    the schema the slices expected ``memo`` too, so no answer could ever recover
+    a row."""
+    svc = _svc()
+    svc._document_text = "doc"
+    svc._page_images = []
+    svc._class_schema = {
+        "type": "object",
+        "properties": {
+            "Items": {
+                "type": "array",
+                "items": {"type": "object", "properties": {"rate": {"type": "string"}}},
+            }
+        },
+    }
+    section_info = SimpleNamespace(class_label="invoice")
+    extracted = {"Items": [{"rate": str(i), "memo": "note"} for i in range(4)]}
+    merged = {
+        "Items": [
+            {"rate": {"confidence": None}, "memo": {"confidence": None}}
+            for _ in range(4)
+        ]
+    }
+    fake = _ScoresWhateverItIsAsked()
+    with patch("idp_common.assessment.service.AssessmentService", return_value=fake):
+        out, _alerts, split_stats = svc._retry_missing_integrated_rows(
+            merged_assessment=merged,
+            extracted_fields=extracted,
+            section_info=section_info,
+        )
+    assert all(row["rate"]["confidence"] == 0.9 for row in out["Items"])
+    assert all("memo" not in row for row in out["Items"])
+    assert split_stats is not None
+    assert split_stats["unrecoverable_rows"] == 0

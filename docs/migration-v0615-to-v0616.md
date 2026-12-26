@@ -1,5 +1,6 @@
 ---
 title: "v0.6.15 → v0.6.16 Migration"
+description: "Review routing and run plans (workflow state names, hooks, the review status object, API and SDK changes, rollback), and the other behaviour changes an upgrade brings"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Agent Analysis Feature"
+description: "Natural language analytics and data visualization feature"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -45,6 +45,10 @@ from typing import Any, Iterator
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
@@ -61,7 +65,7 @@ IAM_TYPES = {
 }
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     pass
 
 
@@ -100,7 +104,7 @@ TEMPLATES = _relevant_templates()
 
 
 def _load(rel: str) -> dict:
-    return yaml.load((REPO / rel).read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    return yaml.load((REPO / rel).read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506 - safe-loader subclass
 
 
 def _statements(node: Any) -> Iterator[dict]:

@@ -37,6 +37,10 @@ import boto3
 import yaml
 from cognito_groups import cognito_groups_ordered, idp_group_env
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REGION = "us-west-2"
 # scripts/security/live_checks/<this file> -> repo root
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -67,7 +71,7 @@ def check(ok: bool, label: str) -> None:
     print(f"  {'PASS' if ok else 'FAIL'}  {label}")
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     pass
 
 

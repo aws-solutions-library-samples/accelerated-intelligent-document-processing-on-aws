@@ -1,5 +1,6 @@
 ---
 title: "Document Versions"
+description: "Each processing run of a document is kept as a version, so reprocessing or re-uploading does not lose prior results"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
