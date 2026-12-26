@@ -3307,6 +3307,7 @@ nightly_notification:
       def main():
           pipeline_url, sha, webhook = sys.argv[1:4]
           summary_path = pathlib.Path("deployment_summary.txt")
+          body_cap = MAX_BODY
           if pathlib.Path("slack_posted.txt").is_file():
               # The deploy's own result is in the channel already; report only
               # what it cannot see.
@@ -3350,12 +3351,14 @@ nightly_notification:
               )
               lead = "The deploy's own post failed; this replaces it.\n"
               if compact.is_file():
-                  # The compact body is bounded already and ends with the cause,
-                  # the teardown and the evidence, so the other failures give way
-                  # to it rather than cutting its end off.
-                  room = max(MAX_BODY - len(lead) - len(result) - 2, 0)
-                  if len(also) > room:
-                      also = also[: max(room - 2, 0)] + "…\n"
+                  # The compact body is bounded already (slack_compact and the
+                  # after_script's own cap) and ends with the cause, the teardown
+                  # and the evidence, so it is never cut here. The other failures
+                  # give way to it: their causes shrink to the job names, which
+                  # the status line carries too.
+                  if names and len(lead + also + result) > MAX_BODY:
+                      also = f"Also failed{status_suffix(names)}; see their logs.\n"
+                  body_cap = max(MAX_BODY, len(lead + also + result))
               body = lead + also + result
           else:
               names, causes = read_causes()
@@ -3365,8 +3368,8 @@ nightly_notification:
                   print(f"⚠️ Could not read the failed jobs ({causes}); posting the link")
               status, body = no_summary_message(names, causes)
 
-          if len(body) > MAX_BODY:
-              body = body[:MAX_BODY] + "\n… (truncated — the rest is in the job logs)"
+          if len(body) > body_cap:
+              body = body[:body_cap] + "\n… (truncated — the rest is in the job logs)"
 
           # Same label as the post in integration_tests: the weekly variant-probe
           # schedule shares the channel, and its result must not read as the nightly's.

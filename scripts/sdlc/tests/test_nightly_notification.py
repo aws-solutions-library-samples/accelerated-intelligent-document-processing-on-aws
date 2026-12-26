@@ -690,6 +690,26 @@ def test_long_other_failures_give_way_to_the_compact_body(
         summary="full summary",
         failed=[f"job_{n}" + "y" * 300 for n in range(4)],
     )
-    assert len(payload["summary"]) <= notifier["MAX_BODY"]
+    assert "y" * 300 + " failed: cause" not in payload["summary"], "causes gave way"
     assert payload["summary"].endswith(compact)
-    assert "Also failed:" in payload["summary"]
+    assert "Also failed (" in payload["summary"]
+
+
+def test_a_compact_body_at_its_own_bound_is_never_cut(notifier, monkeypatch, tmp_path):
+    """slack_compact may emit up to its own cap; the fallback must not re-cut it."""
+    compact = "\n".join(
+        [*(f"❌ Step {n}: " + "x" * 150 for n in range(9)), "📦 Evidence: s3://e/x"]
+    )
+    assert len(compact) > notifier["MAX_BODY"] - 100
+    (tmp_path / "slack_summary.txt").write_text(compact + "\n")
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="full summary",
+        failed=["dep_audit", "unit_tests"],
+    )
+    assert payload["summary"].endswith(compact)
+    assert "Also failed (dep_audit, unit_tests); see their logs." in payload["summary"]
+    assert "truncated" not in payload["summary"]

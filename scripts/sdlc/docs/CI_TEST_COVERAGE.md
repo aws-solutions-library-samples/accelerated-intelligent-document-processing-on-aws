@@ -1592,7 +1592,9 @@ catches it.
     - **Summary present, post failed:** it sends the compact body the deploy's
       post tried to send (`slack_summary.txt`, or the summary itself when that
       file is absent) as **⚠️ RESULT NOT DELIVERED**, with any other failed jobs
-      ahead of it so the body cap trims the summary rather than them.
+      ahead of it. The compact body is never cut: when the two do not fit, the
+      other jobs' causes shrink to their names. A raw summary is trimmed
+      instead of the other jobs.
     - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
       there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
       SUMMARY** when `integration_tests` itself failed, since a stack may have
