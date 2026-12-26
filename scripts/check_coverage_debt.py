@@ -1515,9 +1515,10 @@ def main() -> int:
         help=(
             "With --require-all-trees: do not require this tree here, because another "
             "job of the same CI run measures and ratchets it (repeatable). GitHub's "
-            "scripts_coverage job carries the scripts tree, so unit_tests passes "
-            "--measured-elsewhere scripts. That the other job really requires it is "
-            "asserted statically in scripts/tests/test_coverage_debt.py."
+            "unit_tests job carries the idp_common tree and scripts_coverage the scripts "
+            "tree, so coverage_trees passes --measured-elsewhere for both. That the "
+            "other job really requires it is asserted statically in "
+            "scripts/tests/test_coverage_debt.py."
         ),
     )
     args = parser.parse_args()

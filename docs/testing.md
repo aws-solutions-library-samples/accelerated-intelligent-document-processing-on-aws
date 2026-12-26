@@ -531,10 +531,10 @@ forever and block every merge.
 Three details are worth knowing about what it reads. Thirteen of the fifteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold eight jobs
-and one, the fifteen gates produce nine requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold nine jobs
+and one, the fifteen gates produce ten requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all nine have to be required
+contexts, so all ten have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic

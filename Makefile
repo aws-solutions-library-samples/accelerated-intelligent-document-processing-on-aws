@@ -439,10 +439,12 @@ coverage-all: ## Measure EVERY tree the registry names and print each one's figu
 #   --skip   by default leaves out the one tree an earlier CI step already measured
 #            (idp_common). The ratchet step below still requires it BY NAME, so
 #            dropping the wrong tree here turns the gate red rather than quietly
-#            narrowing it. GitHub's unit_tests also skips `scripts`, which its
-#            scripts_coverage job measures and ratchets instead; the ratchet there passes
-#            --measured-elsewhere scripts, and test_coverage_debt.py's cross-job
-#            closure test asserts the other job requires it.
+#            narrowing it. In both CIs that earlier step is the unit_tests job, and
+#            coverage_trees, which runs this target for the remaining trees, passes
+#            --measured-elsewhere idp_common to its ratchet.
+#            GitHub's coverage_trees also skips `scripts`, which its
+#            scripts_coverage job measures and ratchets instead. test_coverage_debt.py's
+#            cross-job closure test asserts every tree has exactly one ratchet.
 COVERAGE_CICD_JOBS ?= 4
 COVERAGE_CICD_SKIP ?= --skip idp_common
 coverage-all-cicd: ## Produce a coverage report for every tree except those an earlier step measured, trees run concurrently
@@ -455,11 +457,12 @@ coverage-summary: ## Print the recorded per-tree figures, without measuring anyt
 # report that `make test-cicd -C lib/idp_common_pkg` writes, and the lint targets
 # never build one. Wired there it would find no report and refuse (exit 2), red-lining
 # every lint run for a condition the lint targets themselves cause.
-# Both CI configurations invoke it immediately after the test step instead. GitLab
-# passes no arguments; GitHub, which splits the coverage trees across two jobs, passes
-# --measured-elsewhere in one and reaches this bare target with --require-tree in the
-# other (see test_every_tree_is_measured_and_ratcheted_by_some_github_job). Neither
-# needs more than that: with no usable report the gate refuses rather than reporting
+# Both CI configurations invoke it after the steps that write the reports instead,
+# in each job that measures coverage: the bare target with --require-tree in a job
+# that measures one tree, and check-coverage-debt-cicd with --measured-elsewhere in
+# the job that measures the rest (see
+# test_every_tree_is_measured_and_ratcheted_by_exactly_one_job). Neither needs more
+# than that: with no usable report the gate refuses rather than reporting
 # success, for every caller (#1190). CHECK_COVERAGE_DEBT_ARGS is how a caller that knows
 # which tree it just measured adds `--require-tree=<name>` and gets a failure that names
 # the tree instead of one that says only that nothing was checked.

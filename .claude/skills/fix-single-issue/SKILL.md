@@ -8,7 +8,7 @@ description: "Use for 'fix #<number>': fix one GitHub issue end to end, open a P
 Use this skill when the user asks to **fix one GitHub issue end to end** — "fix
 #1146", "take issue 1203 and open a PR", "fix this and wait for the review". It
 covers one issue (or one tight cluster in the same file tree), opens one PR
-against `develop`, and then **waits for the automated AI review and for the six
+against `develop`, and then **waits for the automated AI review and for the
 CI checks to come back clean**, iterating until they do.
 
 It is the single-issue sibling of `work-the-backlog.md`. The difference is not
@@ -263,16 +263,13 @@ gh pr checks <pr> --repo <repo>
 
 ### What you are waiting for, precisely
 
-**Six check contexts**, from three workflows:
+**Every check context the gate workflows report on the head**, from three workflows:
 
-| Context | Workflow |
+| Workflow | Contexts |
 |---|---|
-| Static Checks (lint, types, scans) | `developer-tests.yml` |
-| Unit Tests (idp_common) | `developer-tests.yml` |
-| Package and Lambda Test Suites | `developer-tests.yml` |
-| UI Unit Tests | `developer-tests.yml` |
-| SRT Security Review | `security-checks.yml` |
-| Dependency Audit (SCA) | `dep-audit.yml`, only when the PR touches a dependency file, the allowlist, the audit's scripts or that workflow; otherwise it never reports, and that is not a pending check |
+| `developer-tests.yml` | One per job, named by the job's `name:`. Read the list from the workflow file or from `gh pr checks <n>`, not from memory: jobs are added and split |
+| `security-checks.yml` | SRT Security Review |
+| `dep-audit.yml` | Dependency Audit (SCA), only when the PR touches a dependency file, the allowlist, the audit's scripts or that workflow; otherwise it never reports, and that is not a pending check |
 
 **Plus the AI review**, `AI PR Review (advisory)` in `ai-pr-review.yml`. Four things
 about it decide whether waiting for it is even meaningful:
@@ -347,7 +344,7 @@ same framing and two agents agreeing about a poisoned issue is one opinion.
 
 ## 6. Merge, then close the issue with substance
 
-Merge only when the six checks are green, every finding against the diff is fixed in
+Merge only when every one of those checks is green, every finding against the diff is fixed in
 the PR or refuted on it with a measurement, and every other review finding is answered:
 
 ```bash

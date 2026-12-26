@@ -320,17 +320,6 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "`make check-coverage-debt-cicd`, which both configurations invoke after the "
         "test steps because it reads the reports those steps write."
     ),
-    "check-coverage-debt": (
-        "The ratchet with no arguments, which is the LOCAL spelling. It names a tree "
-        "with no report and exits 0, so on a checkout holding one tree's report it "
-        "reports on that tree and passes — correct for a developer who measured one "
-        "tree, and the exact state that left eight of nine trees advisory-but-passing "
-        "in CI (#1256). Both CIs therefore reach `check-coverage-debt-cicd` instead, "
-        "which adds `--require-all-trees` and is in SHARED_GATES. GitHub's "
-        "scripts_coverage job also calls this bare target, with `--require-tree scripts`, "
-        "for the one tree it measures; it is still not a shared gate, because GitLab "
-        "has no second coverage job to call it from."
-    ),
     "coverage-table": (
         "Reprints the table from the last measurement without re-measuring. Reading "
         "a local report is not an assertion, and in CI there would be no report to "

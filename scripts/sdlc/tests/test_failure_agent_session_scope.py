@@ -19,7 +19,7 @@ skips, saying why. ``FAILURE_AGENT_PROBE_ANY_VERSION=1`` runs it against another
 version, which is how to check one before moving the pin.
 
 In CI it must not skip. The job in each CI that runs the ``scripts`` suites under
-coverage (GitLab ``unit_tests``, GitHub ``scripts_coverage``) installs the pinned CLI
+coverage (GitLab ``coverage_trees``, GitHub ``scripts_coverage``) installs the pinned CLI
 and sets ``FAILURE_AGENT_REQUIRE_CLI=1``, which turns every reason to skip into a
 failure, so a broken install or a moved pin turns the job red instead of letting this
 test quietly stop measuring. ``test_failure_agent.py`` asserts both jobs do that. The
