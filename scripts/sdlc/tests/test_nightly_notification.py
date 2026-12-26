@@ -749,6 +749,94 @@ def test_without_the_module_an_undelivered_result_posts_the_summary(
     assert len(payload["summary"]) <= notifier["MAX_BODY"] + 80
 
 
+LONG_FAILED = (
+    "FAILED tests/test_alarm.py::test_expiry - AssertionError: the model "
+    + "reached its published end-of-life date with no replacement named " * 4
+).rstrip()
+
+
+def test_a_long_cause_line_is_cut_at_a_word(notifier, monkeypatch, tmp_path):
+    """Beside a posted deploy, slack_compact.py is in the workspace as an artifact,
+    and each cause line is cut with its shorten(), never mid-word."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
+    monkeypatch.chdir(tmp_path)
+    cause = notifier["failure_cause"](
+        _trace(LONG_FAILED, "==== 1 failed in 3.00s =====")
+    )
+    line = cause[0]
+    assert len(LONG_FAILED) > notifier["MAX_LINE"] >= len(line)
+    assert line.endswith("…")
+    kept = line[:-1]
+    assert LONG_FAILED.startswith(kept)
+    assert LONG_FAILED[len(kept)] == " ", f"cut mid-word: {line!r}"
+    # A line that fits is passed through untouched, indentation and all.
+    assert notifier["cut_line"]("  GATING  x") == "  GATING  x"
+
+
+def test_a_job_over_its_share_is_cut_at_a_word(notifier, monkeypatch, tmp_path):
+    """describe() fits a job into its share of the body by cutting its first cause
+    line at a word, keeping the header and the totals whole."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
+    monkeypatch.chdir(tmp_path)
+    job = {"name": "unit_tests", "stage": "fast_checks", "web_url": "https://j/1"}
+    tally = "==== 1 failed in 3.00s ====="
+    cause = notifier["failure_cause"](_trace(LONG_FAILED, tally))
+    budget = 200
+    text = notifier["describe"](job, cause, budget)
+    assert len(text) <= budget
+    header, first, last = text.split("\n")
+    assert header.startswith("• unit_tests (fast_checks) failed")
+    assert last == f"  {tally}"
+    assert first.startswith("  FAILED ") and first.endswith("…")
+    kept = first[2:-1]
+    assert LONG_FAILED.startswith(kept)
+    assert LONG_FAILED[len(kept)] == " ", f"cut mid-word: {first!r}"
+
+
+def test_a_long_tally_beside_a_long_header_stays_listed(
+    notifier, monkeypatch, tmp_path
+):
+    """When the header and the totals alone fill a job's share, every line is cut
+    at a word to an equal share rather than the totals being sliced off."""
+    _without_slack_compact(monkeypatch)
+    module = Path(__file__).resolve().parents[1] / "slack_compact.py"
+    (tmp_path / "scripts" / "sdlc").mkdir(parents=True)
+    (tmp_path / "scripts" / "sdlc" / "slack_compact.py").write_text(module.read_text())
+    monkeypatch.chdir(tmp_path)
+    job = {
+        "name": "package_tests",
+        "stage": "fast_checks",
+        "web_url": "https://gitlab.example/group/project/-/jobs/" + "9" * 60,
+    }
+    tally = "make: *** [Makefile:1234: " + "test-target " * 15 + "] Error 1"
+    cause = notifier["failure_cause"](_trace(LONG_FAILED, tally))
+    budget = 275
+    text = notifier["describe"](job, cause, budget)
+    assert len(text) <= budget
+    header, first, last = text.split("\n")
+    assert header.startswith("• package_tests (fast_checks) failed")
+    assert last.startswith("  make: *** [Makefile:1234:")
+    for line, whole in ((first, LONG_FAILED), (last, cause[-1])):
+        kept = line[2:].removesuffix("…")
+        assert whole.startswith(kept)
+        assert len(kept) == len(whole) or whole[len(kept)] == " ", line
+
+
+def test_without_the_module_a_long_cause_line_still_fits(
+    notifier, monkeypatch, tmp_path
+):
+    _without_slack_compact(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    line = notifier["cut_line"](LONG_FAILED)
+    assert len(line) == notifier["MAX_LINE"] and line.endswith("…")
+
+
 def test_long_other_failures_give_way_to_the_compact_body(
     notifier, monkeypatch, tmp_path
 ):

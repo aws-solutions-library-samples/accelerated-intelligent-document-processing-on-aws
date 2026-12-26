@@ -718,7 +718,7 @@ the `cfn-lint` pin drifts between the `Makefile` and either config.
 for the current list rather than a copy here.
 
 **GitLab CI** (`.gitlab-ci.yml`) runs the same set in its `fast_checks` stage —
-`static_checks`, `unit_tests`, `coverage_trees`, `package_tests`, `ui_tests`, `srt_security_review`, `dep_audit` and others; read the stage's jobs in the file for the current list — plus two jobs that need
+`static_checks`, `unit_tests`, `coverage_trees`, `package_tests`, `ui_tests`, `srt_security_review`, `dep_audit` and others (read the stage's jobs in the file for the current list) — plus two jobs that need
 real AWS credentials and therefore cannot run on GitHub: `deployment_validation`
 and `integration_tests`, the latter deploying a stack and driving fourteen
 end-to-end steps through it. **A change merged through a GitHub pull request has

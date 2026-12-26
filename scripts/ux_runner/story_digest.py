@@ -30,7 +30,8 @@ SLACK_STATUS_LABEL = "🧭 UX STORIES"
 #: pass too), missed the docs' expectation, did not finish, the harness failed, never
 #: started. Only the flows that did not pass get a Slack line; passes, permission
 #: checks included, reach Slack as one count. digest.md lists the flows that did not
-#: pass and every flow's steps; it does not itemise the passes either.
+#: pass, every flow's steps, and each permission check that held with the
+#: docs/rbac.md row it was held to.
 SLACK_ICONS: dict[str, str] = {
     "done": "✅",
     "refused_as_expected": "✅",
@@ -1096,14 +1097,17 @@ def compose_digest_md(
     uncovered: Sequence[str],
     cap_usd: float | None = None,
     history: History | None = None,
+    permissions: Mapping[str, str] | None = None,
 ) -> str:
-    """digest.md: the header, then its nine sections, in order.
+    """digest.md: the header, then its sections, in order.
 
     Only closed-set values, keys, counts, hashes and sanitised titles and leads
     are shown; no model prose is. With the ``history`` tonight was compared with,
     a flow still failing, or offered (unproven), says whether it was ever good in
-    its series.
+    its series. ``permissions`` is each story id's Permission Matrix row in
+    docs/rbac.md, which the permission checks that held cite.
     """
+    rows = permissions if isinstance(permissions, Mapping) else {}
     attempts = _attempts(results)
     flows = story_verdict.flow_confirmations(attempts)
     unproven_keys = unproven_offers(results)
@@ -1137,10 +1141,17 @@ def compose_digest_md(
         lines += ["", "Fixed: " + ", ".join(f"`{key}`" for key in fixed_keys)]
 
     permission = []
+    held = []
     failing = []
     unstable = []
     unproven = []
     for key, confirmation, shown in flows:
+        if (
+            confirmation.verdict == "refused_as_expected"
+            and confirmation.state != "mixed"
+        ):
+            held.append(f"- `{_key(key)}` — {_held(shown, rows.get(shown.story))}")
+            continue
         line = (
             f"- `{_key(key)}` — {_label(confirmation, shown)} ({_ids(shown.findings)})"
         )
@@ -1176,6 +1187,8 @@ def compose_digest_md(
     lines += _listed(unproven, "None.")
     lines += ["", "## Permission and visibility findings", ""]
     lines += _listed(permission, "None.")
+    lines += ["", "## Permission checks that held", ""]
+    lines += _listed(held, "None.")
     lines += ["", "## Still failing", ""]
     lines += _listed(failing, "None.")
     lines += ["", "## Unstable", ""]
@@ -1338,6 +1351,30 @@ def _who(key: str, titles: Mapping[str, str]) -> str:
     if not title:
         title = story.replace("-", " ").capitalize()
     return f"{title} ({persona.replace('-', ' ')})"
+
+
+def _held(result: story_verdict.FlowResult, permission: object) -> str:
+    """A permission check that passed, in words: whom the task was kept from, and the
+    docs/rbac.md row that says so.
+
+    A ``not_offered`` story passes only when the app never showed the control, so it
+    reads "not offered to". A ``refused`` story also passes when the persona reported
+    no way to do the task at all, so it claims only that the task was kept from the
+    role. The row is reworded for prose ("/" reads "or"), so it is not a verbatim
+    quote of docs/rbac.md. The group is a validated closed value, so the fallback
+    for an empty one only guards a caller that skipped that validation; without the
+    row the docs are cited in general.
+    """
+    group = _slack_text(result.group, _NAME_CHARS)
+    if group:
+        how = "kept from" if result.expectation == "refused" else "not offered to"
+        text = f"correctly {how} {'an' if group[0].upper() in 'AEIOU' else 'a'} {group}"
+    else:
+        text = "correctly kept from this role"
+    if isinstance(permission, str):
+        permission = permission.replace("/", " or ")
+    row = _slack_text(permission, _SLACK_TITLE_CHARS)
+    return f"{text} (permission: {row})" if row else f"{text}, as the docs say"
 
 
 def _shown_flows(

@@ -2989,6 +2989,29 @@ def test_the_digest_keeps_the_offered_unproven_flows_out_of_its_regressions(
 
 
 @pytest.mark.unit
+def test_the_digest_cites_each_story_s_permission_row(
+    harness: StoryHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """digest.md names the permission checks that held with their docs/rbac.md row,
+    so the driver hands it the catalogue's rows."""
+    _shard_runs(harness)
+    seen: list[Any] = []
+    compose = story_digest.compose_digest_md
+
+    def recording(*args: Any, **kwargs: Any) -> str:
+        seen.append(kwargs.get("permissions"))
+        return compose(*args, **kwargs)
+
+    monkeypatch.setattr(story_digest, "compose_digest_md", recording)
+    out = harness.tmp / "digest"
+    argv = ["--digest", str(harness.tmp / "shards"), "--out", str(out)]
+    assert runner.main(argv, harness.runtime()) == 0
+    catalogue = stories.load_catalogue()
+    rows = {story.id: story.rbac for story in catalogue.stories if story.rbac}
+    assert rows and seen == [rows]
+
+
+@pytest.mark.unit
 def test_the_digest_compares_with_the_history_the_runtime_supplies(
     harness: StoryHarness,
 ) -> None:
