@@ -9,7 +9,9 @@ runs. They used to do that inside ``patch.dict("sys.modules")``, which also
 removes every module *first imported* during the call. Such a module stays bound
 inside the handler, so the next import of it builds a second copy, and a later
 test's ``patch("idp_common.x.y")`` patched that copy while the code under test ran
-the original (#1708). ``exec_with_stubs`` undoes only what has to be undone.
+the original (#1708). ``exec_with_stubs`` undoes only what has to be undone, and
+``modules_stubbed`` is the same rule as a drop-in for ``patch.dict(sys.modules,
+stubs)`` around any block.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ import builtins
 import importlib
 import importlib.util
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -50,16 +54,40 @@ def exec_with_stubs(
 ):
     """Execute the module at ``path`` with ``stubs`` in ``sys.modules`` for the call.
 
-    What is undone afterwards is exactly what has to be, and nothing else:
+    What is undone afterwards is what ``modules_stubbed`` undoes, plus the module
+    itself if it registered under ``module_name``.
+    """
+    with modules_stubbed(stubs, taint, owned=(module_name,)):
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+@contextmanager
+def modules_stubbed(
+    stubs: dict[str, Any], taint: tuple[str, ...] = (), owned: tuple[str, ...] = ()
+) -> Iterator[None]:
+    """Put ``stubs`` in ``sys.modules`` for the block; the drop-in for
+    ``patch.dict(sys.modules, stubs)`` that does not unload what the block imported.
+
+    What is undone on exit is exactly what has to be, and nothing else:
 
     - every stub key goes back to its prior state (restored, or removed);
-    - every module first imported during the call that imported a stub, directly
+    - every module first imported in the block that imported a stub, directly
       or through another such module, is removed, because it holds the stub and
-      would hand it to every later test in the process;
-    - every other module first imported during the call **stays**.
+      would hand it to every later test in the process, and so is every name in
+      ``owned`` (the module under test, when it registers itself);
+    - every other module first imported in the block **stays**.
 
-    The last point is the reason this is not ``patch.dict("sys.modules")``; see the
-    module docstring.
+    The last point is the reason this is not ``patch.dict("sys.modules")``: that
+    removes every module first imported in the block. A first-party one stays bound
+    inside the module under test, so the next import builds a second copy and a
+    later ``patch("idp_common.x.y")`` patches the copy (#1708). A third-party one
+    may not survive a second import at all: numpy's C extension refuses to be
+    initialised twice in one process, so the next test to import it fails, and
+    which test that is depends on the order the suite runs in.
 
     ``taint`` names further dotted targets that count as stubs for that rule --
     the targets a caller has ``patch()``-ed for the duration. Only the spelling
@@ -70,11 +98,11 @@ def exec_with_stubs(
 
     The rule is about recorded imports, not data flow. Imports are recorded
     through ``builtins.__import__`` (every ``import`` statement) and
-    ``importlib.import_module`` while the call runs. A stub reaching a kept module
+    ``importlib.import_module`` while the block runs. A stub reaching a kept module
     any other way is not seen: an ``import_module`` reference bound before the
-    call, ``importlib.__import__`` or the ``importlib._bootstrap`` functions,
-    reading ``sys.modules`` directly, or the handler handing a stub to a module as
-    an argument or attribute. None of these occurs in the handlers loaded today;
+    block, ``importlib.__import__`` or the ``importlib._bootstrap`` functions,
+    reading ``sys.modules`` directly, or the code handing a stub to a module as
+    an argument or attribute. None of these occurs in the modules loaded today;
     a scan of every kept module's globals across the suites that use this found no
     stub or patched object left behind.
     """
@@ -114,14 +142,11 @@ def exec_with_stubs(
             patch.object(builtins, "__import__", recording_import),
             patch.object(importlib, "import_module", recording_import_module),
         ):
-            spec = importlib.util.spec_from_file_location(module_name, path)
-            assert spec is not None and spec.loader is not None
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
+            yield
     finally:
         imported = set(sys.modules) - set(saved) - set(stubs)
         for name in imported & (
-            stub_reachers(edges, {*stubs, *taint}, imported) | {module_name}
+            stub_reachers(edges, {*stubs, *taint}, imported) | set(owned)
         ):
             removed = sys.modules.pop(name)
             parent, _, child = name.rpartition(".")
@@ -136,7 +161,6 @@ def exec_with_stubs(
         for name, value in saved.items():
             if name not in stubs and sys.modules.get(name, absent) is not value:
                 sys.modules[name] = value
-    return module
 
 
 def stub_reachers(
