@@ -47,7 +47,7 @@ This release tightens access controls across the solution: who can change config
 
 ### Changed
 
-- **A refused document read is labelled `authzControl: resource`.** When `getDocument`, a document version or history operation, or another operation that applies the shared one-document rules refuses a document that is out of the caller's scope, a Test Studio run's document or a key no document is tracked under, the refusal is now labelled as a per-object one rather than `resolver`, alike for every rule; the status, `errorType` and message are unchanged. See [RBAC](docs/rbac.md#which-control-refused--errors0authzcontrol).
+- **A refused document or test-run read is labelled `authzControl: resource`.** When `getDocument`, a document version or history operation, a test-run operation, or another operation that applies the shared document-scope rules refuses a document or test run that is out of the caller's scope, a Test Studio run's document, or a key or run id nothing is tracked under, the refusal is now labelled as a per-object one rather than `resolver`, alike for every rule; the status, `errorType` and message are unchanged. See [RBAC](docs/rbac.md#which-control-refused--errors0authzcontrol).
 
 - **A refused `deleteDiscoveryJob` is labelled `authzControl: resource`.** The refusal of a discovery job outside the caller's scope, started by another user, or missing is a per-object refusal and is now labelled as one rather than `resolver`; the status, `errorType` and message are unchanged. See [RBAC](docs/rbac.md#which-control-refused--errors0authzcontrol).
 
