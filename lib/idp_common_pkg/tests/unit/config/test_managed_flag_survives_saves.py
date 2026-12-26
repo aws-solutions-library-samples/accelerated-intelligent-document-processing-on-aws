@@ -329,10 +329,9 @@ def _each_path_and_each_preset(paths: Dict[str, Any], one_path: str) -> List[Any
     The two axes vary independently: a path decides how the profile is read and
     edited, the same on every preset, and a preset decides what the save every
     path ends in validates and stores. So each path is run once, and each preset
-    is run once through the path whose save validates the most: ``one_path``, a
-    class write, which also checks the patterns the preset's classes carry and
-    the hooks its mode can reach. Per-test coverage of the full product agreed:
-    no line inside a function that a dropped pair ran is missed by the kept ones.
+    is run once through ``one_path``, the caller's path that reaches the most of
+    what a preset changes. Per-test coverage of the full product agreed: no line
+    inside a function that a dropped pair ran is missed by the kept ones.
     """
     assert one_path in paths
     first = MANAGED_PRESETS[0]
@@ -344,6 +343,8 @@ def _each_path_and_each_preset(paths: Dict[str, Any], one_path: str) -> List[Any
     ]
 
 
+# The Quick Start tool reads and migrates the profile before it refuses, which
+# reaches migration lines that the other refusing paths do not.
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("path", "name"),
@@ -366,6 +367,8 @@ def test_bootstrap_leaves_a_managed_profile_as_it_was(manager, path, name):
     )
 
 
+# A class write: its save also checks the patterns the preset's classes carry and
+# the hooks the preset's mode can reach, which an editor update does not.
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("path", "name"),
