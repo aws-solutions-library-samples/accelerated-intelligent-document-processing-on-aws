@@ -112,6 +112,7 @@ use **Guides** for a task, **Concepts** to understand how the solution works, an
   - [Threat Model](./threat-model.md) - STRIDE threat model: trust boundaries, controls in place, residual risks and open items, and the currency gate that keeps it from going stale
   - [Well-Architected Review](./well-architected.md) - What the solution implements per pillar, plus a checklist template you fill in for your own deployment
 - **Upgrade**
+  - [v0.7.0 → v0.7.1 Migration](./migration-v070-to-v071.md) - The tightened access controls and what each role can no longer do, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions 2 to 7
   - [v0.6.18 → v0.7.0 Migration](./migration-v0618-to-v070.md) - Every function a container image built at publish: the upgrade order with extensions, the pre-flight refusals and their remedies, publishing from source, the deployment service role, and Terraform
   - [v0.6.17 → v0.6.18 Migration](./migration-v0617-to-v0618.md) - The narrowed upload, discovery, revision label, Test Studio, PII Anonymizer and Jobs API behaviour, and what to do about each
   - [v0.6.16 → v0.6.17 Migration](./migration-v0616-to-v0617.md) - The renamed review operations, fields and actions, and the conditional action items of the release

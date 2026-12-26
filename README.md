@@ -219,6 +219,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Custom MCP Agent](./docs/custom-MCP-agent.md) - Integrating external MCP servers for custom tools and capabilities
 - [Configuration](./docs/configuration.md) - Configuration and customization options
 - [JSON Schema Migration](./docs/json-schema-migration.md) - JSON Schema format guide and legacy migration details
+- [v0.7.0 → v0.7.1 Migration](./docs/migration-v070-to-v071.md) - What to do when upgrading to v0.7.1: the tightened access controls and what each role can no longer do, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions
 - [v0.6.18 → v0.7.0 Migration](./docs/migration-v0618-to-v070.md) - What to do when upgrading to v0.7.0, where every function is a container image built at publish: the upgrade order with extensions, the pre-flight refusals, publishing from source, and Terraform
 - [v0.6.17 → v0.6.18 Migration](./docs/migration-v0617-to-v0618.md) - What to do when upgrading to v0.6.18, including the narrowed upload, discovery, label and Test Studio behaviour
 - [v0.6.16 → v0.6.17 Migration](./docs/migration-v0616-to-v0617.md) - What to do when upgrading to v0.6.17, including the renamed review operations
