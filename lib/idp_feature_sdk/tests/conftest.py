@@ -289,7 +289,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 
