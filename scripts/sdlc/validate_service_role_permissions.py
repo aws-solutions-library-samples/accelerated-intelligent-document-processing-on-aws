@@ -16,9 +16,8 @@ _YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 # Custom YAML loader that ignores CloudFormation intrinsic functions.
-# CFNLoader derives from yaml.CSafeLoader or yaml.SafeLoader (NOT
-# yaml.Loader), so no unsafe
-# Python-object constructors are ever enabled: `python/object`, `python/name`
+# CFNLoader derives from yaml.CSafeLoader or yaml.SafeLoader (NOT yaml.Loader),
+# so no unsafe Python-object constructors are ever enabled: `python/object`, `python/name`
 # and `python/object/apply` are not registered, so nothing in the document can
 # instantiate an object or import a module. The only customization is a no-op
 # multi-constructor for `!`-prefixed tags (e.g. !Ref, !Sub, !GetAtt) that
