@@ -17,10 +17,9 @@ test can actually fail. Gate exemptions are covered in
 - Mock AWS with moto's `@mock_aws`. Prefer class-based tests with
   `setup_method`, and mirror the module structure under `tests/unit/<subpackage>/`.
 - Register any directory that gains a `test_*.py` in `scripts/run_all_tests.py`.
-  Put it in `RUN_ROOTS`, or in `QUARANTINE` with a reason.
-- Add each new root that no coverage tree measures to the `test-packages-cicd` recipe through
-  `$(PYTEST_HERMETIC)`, on its own line if it defines a module named `index`.
-  Being in `RUN_ROOTS` alone doesn't put it in CI.
+  Put it in `RUN_ROOTS`, which also puts it in CI, or in `QUARANTINE` with a reason.
+- Write each suite so that it can run at the same time as every other one. Put files in
+  `tmp_path`, never at a fixed path or in the source tree, and bind servers to port 0.
 - Record a new root's coverage as well, or the suite you just wrote is
   unratcheted: measure its tree with `scripts/coverage_all.py --only <tree>`
   (`--workers 2` to mirror the share CI gives a tree), add the floor with
@@ -50,8 +49,8 @@ test can actually fail. Gate exemptions are covered in
   on a mock attribute, or expectation tables that are printed instead of
   compared.
 - Delete or weaken an existing test without a replacement and a stated reason.
-- Leave a new test directory out of any of the three registries: `RUN_ROOTS`, the
-  `test-packages-cicd` recipe, and the coverage baseline.
+- Leave a new test directory out of either registry: `RUN_ROOTS` and the coverage
+  baseline.
 - Use `scripts/check_coverage_debt.py --write` to add a floor. It regenerates a
   measured tree's file set wholesale, so it can move existing floors;
   `--write-missing` cannot.

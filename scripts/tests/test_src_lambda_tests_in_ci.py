@@ -8,20 +8,26 @@ them they are the whole of it: ``make test-packages-cicd`` at the repository roo
 ``make test-cicd`` in ``lib/idp_common_pkg``, and ``make coverage-all-cicd``, which
 runs every suite a coverage tree in ``scripts/check_coverage_debt.py`` measures. All
 three are invoked by ``.github/workflows/developer-tests.yml`` and by
-``.gitlab-ci.yml``. The two recipes enumerate paths by hand, so a test directory that
-nobody adds to one of them, and that no coverage tree measures, is never run by CI —
-silently, and with a green pipeline.
+``.gitlab-ci.yml``. The first runs ``scripts/run_all_tests.py --ci``, which calculates
+its suites: the registered ones no coverage tree measures. A mistake in that calculation,
+or a tree left out of the CI coverage run, would leave a suite in no CI at all, silently
+and with a green pipeline.
 
 ``scripts/tests/test_ci_gate_parity.py`` cannot see this: it compares gate *names*
 between the two CI configs, so a suite missing from **both** sides is invisible to
 it by construction. ``scripts/run_all_tests.py`` does discover every test root, but
-it backs ``make test``, which runs in neither CI — so its registry proves a suite is
-*runnable*, not that it is *run*.
+``make test``, which runs them all, runs in neither CI — so its registry proves a suite
+is *runnable*, not that it is *run*.
 
 Both sides are DERIVED, never listed here. The universe comes from ``git ls-files``
-(via ``repo_files.tracked_paths``) and the covered set comes from parsing the two
-recipes plus the coverage registry's trees (:func:`_coverage_tree_dirs`), less any
-the Makefile's ``COVERAGE_CICD_SKIP`` leaves out of CI. A guard that enumerated the directories it knows about would reproduce the
+(via ``repo_files.tracked_paths``). The covered set is what the package job runs
+(:func:`_package_job_dirs`), plus the ``idp_common`` recipe, parsed, plus the coverage
+registry's trees (:func:`_coverage_tree_dirs`), less any the Makefile's
+``COVERAGE_CICD_SKIP`` leaves out of CI. The trees' directories are worked out here
+rather than taken from ``check_coverage_debt.tree_test_dirs``, which the package job
+uses to leave suites out: sharing it would let one mistake there hide itself here.
+
+A guard that enumerated the directories it knows about would reproduce the
 defect it exists to prevent — and one that walked the filesystem instead of asking
 git would report findings against build output and sibling agent worktrees, which is
 its own recurring defect here (see ``repo_files``' module docstring).
@@ -45,12 +51,8 @@ whose own commit message said those tests were "what would have caught it", and 
 fail-closed refusals of ``get_file_contents_resolver``. The universe is now the whole
 tree.
 
-One scope limit remains, and it is narrower than the old one. This asserts DIRECTORY
-coverage: a recipe line that names an individual file inside a covered directory
-(``cd src/lambda/queue_sender && pytest test_index.py``) still counts as covering it,
-so a second test module added beside an enumerated one is not caught. That directory
-holds only the file it names today, so there is no live gap; closing the file-level
-case would mean requiring bare-directory invocations throughout.
+This asserts DIRECTORY coverage. The package job and the coverage trees run whole
+directories, so a second test module added beside an existing one runs without an edit.
 """
 
 from __future__ import annotations
@@ -65,13 +67,16 @@ from repo_files import tracked_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: Every recipe a pull request runs that invokes pytest, as (Makefile, target).
-#: Both are in ``test_ci_gate_parity.SHARED_GATES``, which is what makes "runs on a
-#: pull request" true of them rather than assumed.
+#: Every recipe a pull request runs that invokes pytest itself, as (Makefile, target).
+#: It is reached from ``test-cicd``, which is in ``test_ci_gate_parity.SHARED_GATES``,
+#: and that is what makes "runs on a pull request" true of it rather than assumed.
 CI_RECIPES: tuple[tuple[str, str], ...] = (
-    ("Makefile", "test-packages-cicd"),
     ("lib/idp_common_pkg/Makefile", "test-unit-cicd"),
 )
+
+#: The other target a pull request runs suites through, also in ``SHARED_GATES``. Its
+#: recipe is the test runner: see :func:`_package_job_dirs`.
+PACKAGE_TARGET = "test-packages-cicd"
 
 #: The Make variable every gated pytest invocation goes through.
 PYTEST_VAR = "PYTEST_HERMETIC"
@@ -177,9 +182,19 @@ def _covered_dirs(
     return covered
 
 
+def _package_job_dirs() -> set[str]:
+    """Repo-relative directories ``make test-packages-cicd`` runs pytest against.
+
+    ``test_run_all_tests_concurrency.py`` asserts that ``--ci`` starts exactly these,
+    and ``test_offline_suites_are_hermetic.py`` that the recipe is that command.
+    """
+    module = _run_all_tests_module()
+    return set(module.ci_roots(module.RUN_ROOTS))
+
+
 #: The coverage producer both CIs run (it is in ``test_ci_gate_parity.SHARED_GATES``).
 #: Every tree it measures runs its tests on every pull request, under coverage, so a
-#: suite it measures needs no line in ``test-packages-cicd`` as well.
+#: suite it measures is left out of ``test-packages-cicd``.
 COVERAGE_TARGET = "coverage-all-cicd"
 
 
@@ -234,38 +249,14 @@ def _coverage_tree_dirs(root: Path | None = None) -> set[str]:
 def ci_run_dirs() -> set[str]:
     """Every directory a pull request's CI runs pytest against, in this checkout.
 
-    The recipe-named directories plus the trees ``make coverage-all-cicd`` measures.
+    The package job's suites, the ``idp_common`` recipe's directories and the trees
+    ``make coverage-all-cicd`` measures.
     This is the one definition of "run by CI"; other gates that need the answer (the
     threat-model and agent-capability citation checks) call it rather than parsing
     the recipes themselves, so a suite moving from a recipe into a coverage tree
     changes nothing for them.
     """
-    return _covered_dirs() | _coverage_tree_dirs()
-
-
-def _recipe_workdirs(root: Path | None = None) -> set[str]:
-    """Directories the root Makefile ``cd``s into before running pytest, by regex.
-
-    A second, deliberately cruder derivation of the same fact, used only as a floor
-    for :func:`_covered_dirs`. It reads the raw file and looks at the ``cd`` target and
-    nothing else, so a defect in ``_recipe_body``'s continuation joining, in
-    ``_target_paths``' option handling, or in the file-versus-directory resolution
-    cannot move it. A floor computed by the machinery it is supposed to bound is not a
-    floor, which is what a hardcoded ``> 20`` amounted to when the parse yields 65.
-    """
-    root = root or REPO_ROOT
-    text = (root / "Makefile").read_text(encoding="utf-8")
-    workdirs: set[str] = set()
-    for line in text.splitlines():
-        if not line.startswith("\t") or f"$({PYTEST_VAR})" not in line:
-            continue
-        stripped = line.lstrip("\t")
-        if stripped.startswith("@echo") or stripped.lstrip("@").startswith("#"):
-            continue
-        match = re.match(r"cd (\S+) &&", stripped)
-        if match:
-            workdirs.add(match.group(1).rstrip("/"))
-    return workdirs
+    return _package_job_dirs() | _covered_dirs() | _coverage_tree_dirs()
 
 
 #: pytest options whose VALUE is a separate argument, so the value is not a path.
@@ -366,9 +357,10 @@ def test_derivation_is_not_vacuous():
 
     Neither side is checked against a fixed list — that would be the defect this file
     exists to prevent. Instead: the git listing must find directories that provably
-    hold tests, and every path the recipe parse yields must exist on disk. A broken
-    listing, a broken parse, or a recipe naming a path that no longer exists all fail
-    here rather than quietly turning the assertion below into a no-op.
+    hold tests, each source of the covered side must credit one it provably runs, and
+    every path credited must exist on disk. A broken listing, a broken calculation, or
+    a recipe naming a path that no longer exists all fail here rather than quietly
+    turning the assertion below into a no-op.
     """
     discovered = _test_dirs(REPO_ROOT)
     for expected in ("src/lambda/workflow_tracker", "benchmarks/tests"):
@@ -377,23 +369,16 @@ def test_derivation_is_not_vacuous():
             f"is broken. Found {len(discovered)} directories."
         )
 
-    covered = _covered_dirs()
-    floor = _recipe_workdirs()
-    assert floor, (
-        "the regex floor matched no `cd <dir> && ...$(PYTEST_HERMETIC)` line in the "
-        "Makefile, so it cannot bound anything. Either the recipe stopped using that "
-        "shape or this regex is wrong."
+    package_job = _package_job_dirs()
+    assert "benchmarks/tests" in package_job, sorted(package_job)
+    recipe = _covered_dirs()
+    assert "lib/idp_common_pkg" in recipe or "lib/idp_common_pkg/tests" in recipe, (
+        f"the idp_common recipe parse credits only {sorted(recipe)}"
     )
-    assert len(covered) >= len(floor), (
-        f"the recipe parse credited {len(covered)} directories but the raw Makefile "
-        f"`cd`s into {len(floor)} distinct ones before running pytest, so the parse is "
-        "dropping lines and the coverage assertion below would pass on a subset. "
-        f"Missing from the parse: {sorted(floor - covered)}"
-    )
+    covered = package_job | recipe
     stale = sorted(path for path in covered if not (REPO_ROOT / path).is_dir())
     assert not stale, (
-        "the CI recipes run pytest against paths that do not exist:\n  "
-        + "\n  ".join(stale)
+        "CI runs pytest against paths that do not exist:\n  " + "\n  ".join(stale)
     )
 
 
@@ -502,24 +487,18 @@ def test_every_test_dir_is_run_by_a_ci_recipe():
     )
 
     assert not missing, (
-        "These directories hold test_*.py but are run by neither "
-        + " nor ".join(f"`make {target}`" for _, target in CI_RECIPES)
-        + f" nor `make {COVERAGE_TARGET}`"
-        + " — the only targets either CI uses to run this repository's offline "
+        f"These directories hold test_*.py but are run by neither `make {PACKAGE_TARGET}`"
+        f", nor `make {COVERAGE_TARGET}`, nor idp_common's `make test-cicd`"
+        " — the only targets either CI uses to run this repository's offline "
         "suites — so their tests run in NEITHER CI:\n  "
         + "\n  ".join(missing)
-        + "\n\nAdd each to the test-packages-cicd recipe in the root Makefile, unless it "
-        "belongs to a coverage tree in scripts/check_coverage_debt.py, which "
-        "coverage-all-cicd then runs. Give "
-        "each its own `cd <dir> && $(PYTEST_HERMETIC) ...` line if it defines a "
-        "module named `index` or ships its own conftest, because a combined "
-        "invocation fails collection on the basename collision. Every invocation "
-        "must go through $(PYTEST_HERMETIC): scripts/tests/"
-        "test_offline_suites_are_hermetic.py asserts that, and it will also collect "
-        "your suite with the AWS environment stripped, which is where an "
-        "import-time boto3 client shows up. If a suite genuinely cannot run in the "
-        "shared gate, add it to QUARANTINE in scripts/run_all_tests.py with a "
-        "reason instead."
+        + "\n\nAdd each to RUN_ROOTS in scripts/run_all_tests.py. The package job then "
+        "runs it, unless a coverage tree in scripts/check_coverage_debt.py measures it, "
+        "in which case coverage-all-cicd does. If a directory here is registered "
+        "already, a tree is credited in one place and not run in the other: compare "
+        "COVERAGE_CICD_SKIP in the Makefile with check_coverage_debt.tree_test_dirs. If "
+        "a suite genuinely cannot run in the shared gate, add it to QUARANTINE in "
+        "scripts/run_all_tests.py with a reason instead."
     )
 
 
@@ -560,7 +539,11 @@ def test_the_coverage_side_credits_real_ci_directories():
 
 
 def test_a_skipped_coverage_tree_is_not_credited(tmp_path: Path):
-    """A tree named in ``COVERAGE_CICD_SKIP`` stops counting as run."""
+    """A tree named in ``COVERAGE_CICD_SKIP`` stops counting as run.
+
+    The package job does not read that variable, so nothing picks the tree's suites up,
+    and the check has to name them.
+    """
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     patched = re.sub(
         r"^COVERAGE_CICD_SKIP\s*\??=.*$",
@@ -573,3 +556,8 @@ def test_a_skipped_coverage_tree_is_not_credited(tmp_path: Path):
     credited = _coverage_tree_dirs(tmp_path)
     assert "scripts/tests" not in credited
     assert "lib/idp_sdk" in credited
+    assert "scripts/tests" in _uncovered(
+        REPO_ROOT,
+        covered=_package_job_dirs() | _covered_dirs() | credited,
+        quarantined=set(_run_all_tests_module().QUARANTINE),
+    )

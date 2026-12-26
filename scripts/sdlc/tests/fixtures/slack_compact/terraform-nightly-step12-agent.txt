@@ -1,0 +1,80 @@
+🧱 NIGHTLY TERRAFORM RUN — the primary suite ran against a Terraform deployment of the accelerator. This is not the CloudFormation nightly result.
+
+========================================================================
+CONSOLIDATED TEST SUMMARY
+========================================================================
+
+🧹 Startup sweeps (resources leaked by PRIOR runs)
+  ✅ Stale BDA blueprint sweep (enumerated, swept)
+  ✅ Stale Textract Insights sweep (enumerated, swept)
+  ✅ Stale apigw test VPC sweep (enumerated, swept)
+  ✅ Dead-run Terraform deployment sweep (enumerated, swept)
+  ✅ Dead-run Terraform-migration sweep (enumerated, swept)
+  ✅ Stale idp- stack sweep (enumerated, swept)
+  ✅ Stale idp- bucket sweep (enumerated, swept)
+  ✅ Leaked idp- IAM role sweep (enumerated, swept)
+  ✅ Orphaned idp- IAM policy sweep (enumerated, swept)
+  ✅ Dead-run retained KMS key sweep (enumerated, swept)
+  ✅ CI diagnostics expiry (enumerated, swept)
+  ✅ Recorded Lambda ENI sweep (enumerated, swept)
+
+📦 Build & Publish
+  ✅ Publish templates to S3
+
+🧪 Primary suite (shared stack idp-1226-040656)
+  ✅ Step 2b: Terraform re-plan after apply is empty
+  ✅ Step 3: Default config
+  ✅ Step 4: Blueprint mode
+  ✅ Step 18: Textract Insights Blueprint mode
+  ✅ Step 19: Textract Insights OCR
+  ✅ Step 5: Rule validation
+  ✅ Step 6: Multi-document batch
+  ✅ Step 7: Test Studio
+  ✅ Step 8: Agentic extraction
+  ✅ Step 9: Single-doc discovery
+  ✅ Step 10: Multi-doc discovery
+  ✅ Step 11: test-compare
+  ✅ Step 13: Permission boundaries
+  ✅ Step 15: Config prefix mappings
+  ✅ Step 14: Pipeline hooks
+  ✅ Step 16: Quick Start bootstrap
+  ❌ Step 12: API RBAC — API RBAC test failed (static scan or dynamic authorization matrix) — see /tmp/api-test-results output in build log
+  ✅ Step 17: Malware gate
+
+🧹 Teardown (IAM pre-stack, boundary policy, retained KMS key)
+  ✅ Verified gone: idp-1226-040656-iam and idp-1226-040656-* policies
+
+🔬 Deployment-variant probes
+  ⚪ None run
+
+🌙 UX review stack (idp-ux-nightly, updated in place — never part of the verdict)
+  ⏭️ Not updated — not a scheduled develop run
+
+💥 OVERALL: FAIL
+========================================================================
+
+ROOT CAUSE
+  The 11 hard failures in Step 12's dynamic RBAC matrix are not a product defect — they are a harness gating defect. The matrix drives operations declared `strict_refusal: unrecorded_object` against **nonexistent resources** (`objectKey: "__nonexistent__.pdf"`, `jobId: "__nope__"`), and the resolvers correctly refuse the non-admin *allowed* roles via per-resource controls that run independently of tenant isolation: the Test-Studio-document-hiding rule refuses Viewer/Reviewer on any untracked key (`2026-12-26T04:54:26.189Z Denied getDocument: no tracked document has that key, and the caller has no Test Studio role.`), and the ownership rule refuses the Author on a job they don't own (`2026-12-26T04:55:10.779Z Denied deleteDiscoveryJob: the caller did not start the job.`). The harness only converts those refusals to SKIPs when `ctx["unscoped_denied"]` is set, and that flag is only set for `TenantIsolationMode=Strict`/external grant stacks. This stack is `TenantIsolationMode = "Off"` (build.log:668), so the skip never fires and the harness scores every one as `DENIED but allowed (…, control=resolver)` (test_api_rbac.py:2253-2258).
+
+EVIDENCE
+  - build.log:49486-49505 — 11 FAILs, all "DENIED but allowed (403/Unauthorized/None, control=resolver)": getDocument, listDocumentHistory, listDocumentVersions, getDocumentVersion, compareDocumentVersions × {Reviewer, Viewer}, plus deleteDiscoveryJob[Author]. Matrix (build.log:49151,49161-49164,49210) shows Admin/Annotator/Author=200 but Reviewer/Viewer=DENIED(403) for the reads.
+  - scripts/api_rbac_expectations.yaml:203-206,444,454,476,484,917-925 — all these ops are `groups: ANY_GROUP` (resolves to all 5 groups, build.log:49135) and carry `strict_refusal: unrecorded_object`; their harness args are the nonexistent `__nonexistent__.pdf` / `__nope__`.
+  - lib/idp_common_pkg/idp_common/document_scope.py:502-504 + 422-428 — `authorize_document_read` calls `assert_not_hidden_test_run_document`, which refuses an untracked key to any caller holding no Test Studio group, with `REFUSAL` (403), regardless of scope/tenant mode.
+  - lib/idp_common_pkg/idp_common/testrun_documents.py:54 — `TEST_STUDIO_GROUPS = ("Admin","Author","Annotator")`; Viewer/Reviewer are excluded, exactly matching who is refused.
+  - Live dispatcher log `/aws/lambda/idp-1226-040656-http-api-dispatcher`: `04:54:26.189Z Denied getDocument: no tracked document has that key, and the caller has no Test Studio role.` and `04:55:10.779Z Denied deleteDiscoveryJob: the caller did not start the job.` → `Unauthorized: you are not permitted to act on that document.` — the refusals are the test-run-hiding and ownership controls, not a config-scope/tenant refusal.
+  - scripts/test_api_rbac.py:2518-2540 — the `strict_refusal` SKIP is unreachable unless `ctx["unscoped_denied"]` is truthy.
+  - scripts/test_api_rbac.py:2438-2479,4036 + 602-621 — `detect_unscoped_denial` sets that flag only for Strict isolation / external `TenantGrantSource`; `seed_matrix_scopes` is a no-op otherwise. build.log:668 `TenantIsolationMode = "Off"`, and Step 12's log (build.log:49135-49140) prints no "unscoped non-admin is refused every profile" NOTE, confirming the flag is unset.
+  - Step Functions failure list is empty and no `exit code -9`/`-1` appears — this is an assertion failure, not a timeout or SIGKILL sweep.
+
+PRODUCT REGRESSION OR CI/HARNESS ISSUE
+  CI/harness issue. The resolvers behave exactly as designed and documented (document_scope.py:31-38, 406-414: refusing untracked keys to non-Test-Studio roles is a deliberate existence-oracle defense); the harness's `strict_refusal` exemption is wrongly gated on tenant isolation and misses these per-resource controls on an Off-mode stack.
+
+RECOMMENDED FIX
+  - Decouple the `strict_refusal: unrecorded_object` skip from `ctx["unscoped_denied"]` in scripts/test_api_rbac.py:2518-2540 so a positively-attributed per-resource/ownership refusal of an allowed non-admin role on a declared-unrecorded cell is SKIPPED (or classified ERROR like the resource cases) in every tenant mode, not only Strict.
+  - Alternatively, drive these ops against a **tracked, in-scope** resource with a benign-failure argument — the pattern already used for getFileContents (scripts/test_api_rbac.py:2859-2893, in-allow-list bucket + nonexistent key → clean 400) — so the group floor is the control under test rather than the per-document/ownership control.
+  - No change to lib/idp_common_pkg/idp_common/document_scope.py or testrun_documents.py is warranted; the refusals are correct.
+
+CONFIDENCE
+  Medium-high. The failing mechanism is confirmed in code and in live dispatcher logs. What would raise it to high: git history (blocked in this session — `git` requires approval with no surface, and no `.git` is reachable under the source tree) to date when `assert_not_hidden_test_run_document(refuse_untracked=True)` entered `authorize_document_read` versus when the harness's `unscoped_denied` gating was written, which would confirm which side drifted and whether the MR under test touched either; and confirmation that prior green runs of this step ran against Strict-mode stacks (an inference explaining why this surfaces now).
+
+📦 Evidence bundle: s3://example-sdlc-bucket/ci-diagnostics/app-sdlc_<build-id>/idp-1226-040656/evidence.json

@@ -3664,3 +3664,32 @@ def test_gitlab_never_declares_a_tree_measured_elsewhere() -> None:
         ".gitlab-ci.yml passes --measured-elsewhere, but GitLab has no second "
         "coverage job, so that tree is now ratcheted nowhere on GitLab"
     )
+
+
+class TestTreeTestDirs:
+    """What ``run_all_tests.py --ci`` leaves to the coverage run."""
+
+    @pytest.mark.parametrize(
+        ("args", "expected"),
+        [
+            ((), ("some/dir",)),
+            (("-m", "not integration"), ("some/dir",)),
+            (
+                ("-m", "not integration", "tests", "more"),
+                ("some/dir/tests", "some/dir/more"),
+            ),
+        ],
+    )
+    def test_only_the_path_arguments_are_directories(self, args, expected):
+        tree = ccd.Tree("a_tree", "some/dir", ".", args)
+        assert ccd.tree_test_dirs(tree) == expected
+
+    def test_a_fanout_tree_runs_each_of_its_roots(self):
+        tree = next(tree for tree in ccd.TREES if tree.fanout)
+        assert ccd.tree_test_dirs(tree) == ccd.fanout_roots(tree)
+
+    def test_an_unknown_option_is_refused(self):
+        """Its value could be read as a path, and that suite would then run nowhere."""
+        tree = ccd.Tree("a_tree", "some/dir", ".", ("-k", "tests"))
+        with pytest.raises(AssertionError, match="passes -k"):
+            ccd.tree_test_dirs(tree)

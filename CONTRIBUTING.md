@@ -587,11 +587,9 @@ nor quarantined, so a new suite cannot be silently skipped.
 One registered root is easy to overlook because the thing it tests is not Python:
 `patterns/unified/tests` holds structural assertions about the Step Functions
 definition in `patterns/unified/statemachine/workflow.asl.json` — retry policies
-and failure routing that no Python test can see. It is registered only in
-`scripts/run_all_tests.py`, so `make test` runs it and `make test-list` lists it,
-but neither CI configuration file names it; whether a CI job reaches it depends
-on which `make` target that job calls, and `make -n test-packages-cicd` will tell
-you. If you edit the state machine definition, run that root.
+and failure routing that no Python test can see. It is registered in
+`scripts/run_all_tests.py`, so `make test` runs it, and both CIs run it through
+`make test-packages-cicd`. If you edit the state machine definition, run that root.
 
 **Run the suites through `make`, and a run measures the checkout you started it
 from.** Every pytest invocation in both Makefiles goes through one wrapper that

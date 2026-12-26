@@ -562,6 +562,7 @@
         "scripts/sdlc/run_stacktest.py": 86.08,
         "scripts/sdlc/sandbox_network_probe.py": 97.78,
         "scripts/sdlc/scan_api_rbac.py": 88.55,
+        "scripts/sdlc/slack_compact.py": 92.65,
         "scripts/sdlc/teardown_sweeps.py": 89.87,
         "scripts/sdlc/terraform_migration_test.py": 48.21,
         "scripts/sdlc/terraform_no_cloudformation_test.py": 79.57,

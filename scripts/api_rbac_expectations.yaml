@@ -201,13 +201,17 @@ operations:
   # is a separate question, tracked in the notes on issue #979 rather than
   # settled by this declaration.
   getDocument:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
     scope_enforced_in: _get_document
     enforced_in: *ddb
-    args: { ObjectKey: "__nonexistent__.pdf" }
+    # The key is replaced at run time with a document the harness seeds
+    # (seed_matrix_document in scripts/test_api_rbac.py): a Viewer or
+    # Reviewer is refused a key no document is tracked under, so a bogus key
+    # would make their cells measure that per-document rule instead of the
+    # group floor.
+    args: { ObjectKey: "__resolved-at-runtime__" }
   listDocuments:
     groups: ANY_GROUP
     kind: read
@@ -281,7 +285,6 @@ operations:
       startDateTime: "2020-01-01T00:00:00Z"
       endDateTime: "2020-01-02T00:00:00Z"
   getFileContents:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
@@ -294,7 +297,7 @@ operations:
     # stopped doing on purpose.
     scope_enforced_in: _parse_and_validate_one
     enforced_in: nested/api-resolvers/src/lambda/get_file_contents_resolver/index.py
-    args: { s3Uri: "s3://__resolved-at-runtime__/__sectest-nonexistent-key__.json" }
+    args: { s3Uri: "s3://__resolved-at-runtime__/__resolved-at-runtime__" }
     note: >-
       Two controls, both in the resolver rather than in groups. The BUCKET
       allow-list stops the operation being a generic S3-read gadget; before
@@ -316,8 +319,9 @@ operations:
       scoped callers and bounded by the group floor for everyone else (UI.T06,
       #1033).
       ⚠️ The matrix cannot assert that third control and must not be made to try.
-      Every principal it drives is unscoped, so `assert_document_in_scope` is a
-      no-op for all of them and the substituted nonexistent key never reaches it;
+      Every principal it drives is unscoped, or on a Strict stack scoped to
+      every profile, so `assert_document_in_scope` admits all of them for the
+      substituted key;
       `object_scoped_roles:` declares a ROLE a per-object control refuses, and this
       axis is allowedConfigVersions rather than a group, so declaring it here
       would score a cell that was correctly NOT refused as a failure. The live
@@ -329,9 +333,11 @@ operations:
       deployment's own input bucket, because the matrix measures the GROUP floor
       and an out-of-allow-list bucket is refused to every caller by the
       allow-list instead — which the matrix would read as the allowed roles
-      being wrongly denied. An in-allow-list bucket with a key that does not
-      exist gives an allowed role a clean 400 (auth passed, argument bogus) and
-      a disallowed role the dispatcher's 403. The input bucket is also
+      being wrongly denied. The key is REPLACED with that of a document the
+      harness seeds (seed_matrix_document), whose object does not exist, because
+      a Viewer or Reviewer is refused an object no tracked document owns. That
+      gives an allowed role a clean 400 (auth passed, argument bogus) and a
+      disallowed role the dispatcher's 403. The input bucket is also
       deliberately NOT one of the two scoped buckets, so the substitution does
       not turn a group-floor measurement into a scope measurement. Both the
       allow-list refusal and the out-of-scope-key refusal are 403s asserted
@@ -361,7 +367,6 @@ operations:
       `document_scope.assert_not_review_artifact`, whatever the caller's profile
       scope; asserted offline in get_file_contents_resolver/test_review_data_scope.py.
   getFilePresignedUrl:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     alias_of: getFileContents
@@ -372,7 +377,7 @@ operations:
     # call graph.
     scope_enforced_in: _parse_and_validate_one
     enforced_in: nested/api-resolvers/src/lambda/get_file_contents_resolver/index.py
-    args: { s3Uri: "s3://__resolved-at-runtime__/__sectest-nonexistent-key__.json" }
+    args: { s3Uri: "s3://__resolved-at-runtime__/__resolved-at-runtime__" }
     note: >-
       capability-issuing: the returned URL carries its own authorization for the
       lifetime of the signature, so it is the operation least able to rely on a
@@ -382,7 +387,6 @@ operations:
       runtime bucket substitution as getFileContents, and the same per-document
       scope check — see its note.
   getFilePresignedUrls:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     alias_of: getFileContents
@@ -395,7 +399,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/get_file_contents_resolver/index.py
     args:
       files:
-        - s3Uri: "s3://__resolved-at-runtime__/__sectest-nonexistent-key__.json"
+        - s3Uri: "s3://__resolved-at-runtime__/__resolved-at-runtime__"
     note: >-
       The batch form of getFilePresignedUrl, and capability-issuing for the same
       reason: it returns URLs that carry their own authorization for the lifetime
@@ -442,23 +446,31 @@ operations:
       bytes: the execution input and the step history, which name the document and
       the S3 location of its full state.
   listDocumentHistory:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
-    args: { objectKey: "__nonexistent__.pdf" }
+    # The key is replaced at run time with a document the harness seeds
+    # (seed_matrix_document in scripts/test_api_rbac.py): a Viewer or
+    # Reviewer is refused a key no document is tracked under, so a bogus key
+    # would make their cells measure that per-document rule instead of the
+    # group floor.
+    args: { objectKey: "__resolved-at-runtime__" }
     note: >-
       ANY_GROUP, with the same document scope and Test Studio rule as listDocumentVersions (IDP-0015). It returns the document's history entries, which carry review notes, field values before and after an edit, and who acted; every group whose scope covers the document may read them, as it may read the document's results and versions. A hidden Test Studio run document is refused.
   listDocumentVersions:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
-    args: { objectKey: "__nonexistent__.pdf" }
+    # The key is replaced at run time with a document the harness seeds
+    # (seed_matrix_document in scripts/test_api_rbac.py): a Viewer or
+    # Reviewer is refused a key no document is tracked under, so a bogus key
+    # would make their cells measure that per-document rule instead of the
+    # group floor.
+    args: { objectKey: "__resolved-at-runtime__" }
     note: >-
       ANY_GROUP. It shapes every run of one object key through the same
       _shape_version helper as getDocumentVersion (ANY_GROUP), so for EVERY run it
@@ -474,21 +486,29 @@ operations:
       Social Security Number), pay period dates". The object key is not prior
       knowledge either: listDocumentsDateShard hands one over.
   getDocumentVersion:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
-    args: { objectKey: "__nonexistent__.pdf", runId: "__x__" }
+    # The key is replaced at run time with a document the harness seeds
+    # (seed_matrix_document in scripts/test_api_rbac.py): a Viewer or
+    # Reviewer is refused a key no document is tracked under, so a bogus key
+    # would make their cells measure that per-document rule instead of the
+    # group floor.
+    args: { objectKey: "__resolved-at-runtime__", runId: "__x__" }
   compareDocumentVersions:
-    strict_refusal: unrecorded_object
     groups: ANY_GROUP
     kind: read
     scope_checked: true
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
-    args: { objectKey: "__nonexistent__.pdf", runIdA: "__a__", runIdB: "__b__" }
+    # The key is replaced at run time with a document the harness seeds
+    # (seed_matrix_document in scripts/test_api_rbac.py): a Viewer or
+    # Reviewer is refused a key no document is tracked under, so a bogus key
+    # would make their cells measure that per-document rule instead of the
+    # group floor.
+    args: { objectKey: "__resolved-at-runtime__", runIdA: "__a__", runIdB: "__b__" }
   lookupDocumentsByAttribute:
     groups: [Admin, Author, Viewer]
     kind: read

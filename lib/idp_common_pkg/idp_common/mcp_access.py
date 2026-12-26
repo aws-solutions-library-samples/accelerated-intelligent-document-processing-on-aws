@@ -660,6 +660,7 @@ def require_document_keys_not_withheld(
     ``item_of`` is :func:`document_keys_not_withheld`'s.
     """
     from idp_common import document_scope
+    from idp_common.api_adapter import ResourceAccessDenied
 
     keys = list(keys)
     if keys and len(
@@ -671,7 +672,9 @@ def require_document_keys_not_withheld(
             "Denied an MCP document read: the document was submitted by a Test "
             "Studio run, and the caller has no Test Studio role."
         )
-        raise PermissionError(document_scope.REFUSAL)
+        # The class document_scope raises for the scope rule beside it, so the two
+        # refusals of one MCP read cannot be told apart by their type.
+        raise ResourceAccessDenied(document_scope.REFUSAL)
 
 
 def require_profile_in_scope(caller: Caller, profile: Optional[str]) -> None:

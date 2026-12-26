@@ -26,7 +26,14 @@ The rule, which every helper below applies identically:
 
 Every refusal is a ``PermissionError`` with an ``Unauthorized`` prefix, which the
 dispatcher maps to HTTP 403, logged at WARNING with a "Denied" verb and no stack
-trace, per the API authorization rules.
+trace, per the API authorization rules. A refusal that decides about the object the
+caller named (out of scope, no profile recorded, no such document or test run, a
+Test Studio run's document) is ``idp_common.api_adapter.ResourceAccessDenied``, the
+subclass the dispatcher labels ``authzControl: "resource"``, and every such branch
+raises it, so the label does not say which rule refused. A refusal that is about the
+caller or the deployment instead (no verified identity, a scope that cannot be
+resolved, an operation a scoped caller cannot use at all) stays a bare
+``PermissionError``, labelled ``resolver``.
 
 :func:`assert_not_hidden_test_run_document` is the second, independent rule: a
 caller holding no group that has Test Studio (``testrun_documents``) is refused a
@@ -52,6 +59,7 @@ import logging
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional
 
 from idp_common import testrun_documents
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     SCOPE_CACHE_TTL_SECONDS,
@@ -191,7 +199,7 @@ def assert_profile_in_scope(
             "caller's allowedConfigVersions.",
             what,
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
 
 
 def refuse_if_scoped(scope: Optional[Iterable[str]], *, operation: str) -> None:
@@ -251,7 +259,7 @@ def assert_document_in_scope(
             "Denied a document operation: no tracked document has that key, so its "
             "configuration profile cannot be determined."
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
     assert_profile_in_scope(scope, version)
 
 
@@ -425,13 +433,13 @@ def assert_not_hidden_test_run_document(
             "the caller has no Test Studio role, so its answer must not say whether "
             "the key exists."
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
     if hides_test_run_document(groups, object_key, tracking_table=table, item=item):
         logger.warning(
             "Denied a document operation: the document was submitted by a Test "
             "Studio run, and the caller has no Test Studio role."
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
 
 
 def assert_test_runs_in_scope(
@@ -466,7 +474,7 @@ def assert_test_runs_in_scope(
             logger.warning(
                 "Denied a test-run operation: no such run for a scoped caller"
             )
-            raise PermissionError(REFUSAL)
+            raise ResourceAccessDenied(REFUSAL)
         assert_profile_in_scope(scope, config_version_of_item(item), what="test-run")
 
 

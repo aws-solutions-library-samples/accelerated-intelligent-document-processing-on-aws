@@ -6,8 +6,8 @@
 The handler builds its store at import, and the store's DynamoDB client resolves a
 region, so the suite supplies a region and placeholder credentials itself rather
 than relying on the caller's environment. It also asserts ``idp_common`` resolves
-from this checkout (#1094); placed in this directory because the Makefile runs the
-suite with ``cd <dir>``, which makes this directory the rootdir.
+from this checkout (#1094); placed in this directory because pytest loads
+a conftest for every test beneath it, whatever directory pytest is started from.
 """
 
 import os

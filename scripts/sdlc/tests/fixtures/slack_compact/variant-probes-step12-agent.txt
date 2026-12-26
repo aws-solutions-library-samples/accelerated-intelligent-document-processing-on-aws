@@ -1,0 +1,88 @@
+🔬 WEEKLY VARIANT-PROBE RUN — the deployment-variant probes ran beside the primary suite. This is not the nightly result.
+
+========================================================================
+CONSOLIDATED TEST SUMMARY
+========================================================================
+
+🧹 Startup sweeps (resources leaked by PRIOR runs)
+  ✅ Stale BDA blueprint sweep (enumerated, swept)
+  ✅ Stale Textract Insights sweep (enumerated, swept)
+  ✅ Stale apigw test VPC sweep (enumerated, swept)
+  ✅ Dead-run Terraform deployment sweep (enumerated, swept)
+  ✅ Dead-run Terraform-migration sweep (enumerated, swept)
+  ✅ Stale idp- stack sweep (enumerated, swept)
+  ✅ Stale idp- bucket sweep (enumerated, swept)
+  ✅ Leaked idp- IAM role sweep (enumerated, swept)
+  ✅ Orphaned idp- IAM policy sweep (enumerated, swept)
+  ✅ Dead-run retained KMS key sweep (enumerated, swept)
+  ✅ CI diagnostics expiry (enumerated, swept)
+  ✅ Recorded Lambda ENI sweep (enumerated, swept)
+
+📦 Build & Publish
+  ✅ Publish templates to S3
+
+🧪 Primary suite (shared stack idp-1226-052825)
+  ✅ Step 3: Default config
+  ✅ Step 4: Blueprint mode
+  ✅ Step 18: Textract Insights Blueprint mode
+  ✅ Step 19: Textract Insights OCR
+  ✅ Step 5: Rule validation
+  ✅ Step 6: Multi-document batch
+  ✅ Step 7: Test Studio
+  ✅ Step 8: Agentic extraction
+  ✅ Step 9: Single-doc discovery
+  ✅ Step 10: Multi-doc discovery
+  ✅ Step 11: test-compare
+  ✅ Step 13: Permission boundaries
+  ✅ Step 15: Config prefix mappings
+  ✅ Step 14: Pipeline hooks
+  ✅ Step 16: Quick Start bootstrap
+  ❌ Step 12: API RBAC — API RBAC test failed (static scan or dynamic authorization matrix) — see /tmp/api-test-results output in build log
+  ✅ Step 17: Malware gate
+
+🧹 Teardown (IAM pre-stack, boundary policy, retained KMS key)
+  ⏭️ Retained for inspection — idp-1226-052825-iam and its boundary policy are reaped with the retention marker
+
+🔬 Deployment-variant probes
+  ✅ APIGateway hosting (GLOBAL, no VPC)
+  ✅ WAF-enabled (IP allow-list, no VPC)
+  ✅ Own ECR repository (ExternalImageRepositoryUri)
+  ✅ ZAP DAST scan
+  ✅ Jobs API (VPC)
+  ✅ OCR projects off (no BDA or Textract Insights project)
+  ✅ Tenant isolation (Strict, no VPC)
+  ✅ PII tokenize and restore
+  ✅ APIGateway hosting (PRIVATE, VPC)
+
+🌙 UX review stack (idp-ux-nightly, updated in place — never part of the verdict)
+  ⏭️ Not updated — not a scheduled develop run
+
+💥 OVERALL: FAIL
+========================================================================
+
+ROOT CAUSE
+  Step 12's dynamic API-RBAC matrix produced 11 hard FAILs (`scripts/test_api_rbac.py` RESULT block, build.log:6703–6713), all of a single kind: an "allowed" role was refused by the resolver on an object the stack has no record of. Every failing cell is an operation the expectations file marks `strict_refusal: unrecorded_object` (getDocument, listDocumentHistory, listDocumentVersions, getDocumentVersion, compareDocumentVersions for Reviewer/Viewer; deleteDiscoveryJob for Author). The resolver refusals are correct and by-design — for getDocument the live Lambda logged `"Denied getDocument: no tracked document has that key, and the caller has no Test Studio role."` (the fail-closed branch at `ddb_direct.py:332-341`), and for deleteDiscoveryJob it logged `"Denied deleteDiscoveryJob: the caller did not start the job."` (the ownership branch). The harness HAS a mechanism to tolerate exactly these refusals (`unscoped_denial_skip` + `strict_refusal`), but it only arms that mechanism when `ctx["unscoped_denied"]` is set, i.e. on a Strict/tenant-isolation stack — and `idp-1226-052825` is an unrestricted stack, so the mechanism was disabled and the by-design refusals were scored as FAILs.
+
+EVIDENCE
+  - build.log:6703–6713 — the 11 FAILs, all `DENIED but allowed (403/Unauthorized/None, control=resolver)`; `control=resolver` = an unattributed resolver refusal, not the group floor (`test_api_rbac.py:2243-2258`).
+  - build.log:6721 — `1597 checks: 1516 passed, 11 failed … (17 hard fail)`; build.log:6728 `make: *** [Makefile:1415: api-test] Error 1`.
+  - Live dispatcher log `/aws/lambda/idp-1226-052825-http-api-dispatcher`, 2026-12-26T06:18:22.353Z and 06:18:22.427Z: two events `"Denied getDocument: no tracked document has that key, and the caller has no Test Studio role."` — the two refused callers (Reviewer, Viewer). Matches `ddb_direct.py:337-340`.
+  - Live dispatcher log, same window: `"Denied deleteDiscoveryJob: the caller did not start the job."` — the Author ownership refusal (`ddb_direct.py:468-479`).
+  - Expectations mark every failing op `strict_refusal: unrecorded_object` with `groups: ANY_GROUP` (reads) / `[Admin, Author]` (deleteDiscoveryJob): `scripts/api_rbac_expectations.yaml:204, 445, 455, 477, 485, 918`.
+  - getDocument driven with a nonexistent key `ObjectKey: "__nonexistent__.pdf"` (`api_rbac_expectations.yaml:210`); `_get_document` fails closed for a caller with no Test Studio role (Viewer/Reviewer) so a missing key is indistinguishable from a withheld test-run key (`ddb_direct.py:316-341, 374-378`).
+  - Harness gating: `unscoped_denial_skip` returns `None` (judge as a normal FAIL) when `reason = ctx.get("unscoped_denied")` is falsy; the `strict_refusal` SKIP only applies once `ctx["matrix_scope"]`/`unscoped_denied` is set (`test_api_rbac.py:2518-2525, 2531-2540`).
+  - Stack is unrestricted: `detect_unscoped_denial` reads TenantIsolationMode/GrantSource (`test_api_rbac.py:4036, 2409-2435`); the "NOTE: … an unscoped non-admin is refused every profile" banner (printed only when set, `test_api_rbac.py:4038-4042`) is ABSENT from build.log, and no "WARN: could not read the tenant mode" appears — so detection succeeded and returned None. The Strict stack is a different one (`idp-1226-055531-tenancy`, `TenantIsolationMode=Strict`, build.log:743).
+  - Step Functions failure list is empty (brief) — no document workflow errored; consistent with a pure authorization-matrix verdict, not a product-path break.
+
+PRODUCT REGRESSION OR CI/HARNESS ISSUE
+  CI/harness issue — the resolver refusals are the intended fail-closed/ownership/test-run-enumeration defenses (confirmed in live logs and code comments); the harness simply scores them as FAIL because its `strict_refusal` tolerance is gated on tenant-isolation mode and this stack is unrestricted.
+
+RECOMMENDED FIX
+  - In `scripts/test_api_rbac.py`, make the `strict_refusal: unrecorded_object` handling independent of `ctx["unscoped_denied"]`. The unrecorded-object/fail-closed refusal in `_get_document` (`ddb_direct.py:332-350`) and the ownership refusal in deleteDiscoveryJob fire on EVERY stack, not only Strict ones, so `unscoped_denial_skip` (`test_api_rbac.py:2518-2525`) should treat a resolver/unattributed refusal of a `strict_refusal`-declared op as SKIP (or as the expected outcome) regardless of tenant mode.
+  - Alternative (preferred long-term, matching the pattern the harness already uses for getStepFunctionExecution at `test_api_rbac.py:2555-2601` and getFileContents): drive these cells with a RECORDED, in-scope, non-test-run object so the group floor is what answers, instead of `"__nonexistent__.pdf"` (`api_rbac_expectations.yaml:210`). That keeps the cells measuring the group check rather than the fail-closed path.
+  - Do NOT change the resolver to admit Viewer/Reviewer on an unrecorded key — that would reintroduce the test-run-key enumeration leak the code at `ddb_direct.py:316-341` deliberately closes.
+
+CONFIDENCE
+  High for getDocument (Reviewer/Viewer) and deleteDiscoveryJob (Author): the live Lambda messages at 06:18:22 match the resolver source byte-for-byte, and the harness gating logic is explicit. Medium for the four version ops (listDocumentHistory/listDocumentVersions/getDocumentVersion/compareDocumentVersions) — their matrix pattern is identical (Admin/Annotator/Author=200, Reviewer/Viewer=403) and the expectations file documents them as sharing getDocument's Test Studio rule (`api_rbac_expectations.yaml:453, 464-466`), but I did not capture their individual refusal log lines (they route through a different handler per `index.py:319`, not the dispatcher branch I grepped). Pulling the refusal message for those four from the resolver Lambda that serves them would raise this to high.
+
+📦 Evidence bundle: s3://example-sdlc-bucket/ci-diagnostics/app-sdlc_<build-id>/idp-1226-052825/evidence.json
