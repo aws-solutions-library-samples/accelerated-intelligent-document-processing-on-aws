@@ -252,6 +252,43 @@ def test_a_cause_with_no_failed_row_is_still_said(cbd):
     assert "Cause: WebACL association was refused" in lines
 
 
+def _run_phase_statuses():
+    """The statuses the weekly drivers' Run.run_phase records, from its source,
+    so these tests cannot drift from what the drivers write."""
+    import inspect
+
+    import terraform_migration_test as tmt
+
+    return re.findall(r'status="([A-Z]+)"', inspect.getsource(tmt.Run.run_phase))
+
+
+PASSED, FAILED, ERRORED = _run_phase_statuses()
+
+
+def test_every_status_a_weekly_driver_writes_is_read():
+    """PASS counts as passed; FAIL and ERROR are failed phases."""
+    import terraform_migration_test as tmt
+
+    assert (PASSED, FAILED, ERRORED) == ("PASS", "FAIL", "ERROR")
+    text = tmt.summarise(
+        {
+            "status": "FAILED",
+            "leftovers": [],
+            "phases": [
+                {"phase": "deploy-old", "status": PASSED, "seconds": 60},
+                {"phase": "apply-new", "status": FAILED, "seconds": 60, "detail": "x"},
+                {"phase": "teardown", "status": ERRORED, "seconds": 6, "detail": "y"},
+            ],
+        }
+    )
+    assert slack_compact.compact_summary(text).lines == [
+        "Failed: apply-new — x",
+        "Failed: teardown — y",
+        "Ran 3 phases (1 passed)",
+        "Teardown: clean",
+    ]
+
+
 def test_a_weekly_driver_summary_gives_its_failed_phase_findings_and_leftovers(cbd):
     import terraform_migration_test as tmt
 
@@ -271,13 +308,13 @@ def test_a_weekly_driver_summary_gives_its_failed_phase_findings_and_leftovers(c
                 "findings": ["2 documents were lost in the migration"],
                 "leftovers": ["aws_s3_bucket.input"],
                 "phases": [
-                    {"phase": f"phase-{n}", "status": "passed", "seconds": 60}
+                    {"phase": f"phase-{n}", "status": PASSED, "seconds": 60}
                     for n in range(6)
                 ]
                 + [
                     {
                         "phase": "verify-documents",
-                        "status": "failed",
+                        "status": FAILED,
                         "seconds": 30,
                         "detail": "2 of 5 missing",
                     }
@@ -303,7 +340,7 @@ def test_a_weekly_upgrade_with_no_leftovers_says_the_teardown_was_clean():
             "region": "us-east-1",
             "findings": ["the extension stack did not update"],
             "leftovers": [],
-            "phases": [{"phase": "deploy-from", "status": "passed", "seconds": 60}],
+            "phases": [{"phase": "deploy-from", "status": PASSED, "seconds": 60}],
         }
     )
     assert slack_compact.compact_summary(text).lines == [
@@ -612,6 +649,23 @@ def test_a_cause_saying_this_is_not_the_is_kept(cbd):
         "Failed: Step 11 test-compare — This is not the product's fault: Step 7 "
         "held the test set."
     )
+
+
+def test_a_handoff_keeps_the_teardown_line(cbd, tmp_path):
+    """The note takes a failure line's room, never the counts or the teardown."""
+    probes = [{"probe": "waf", "success": False, "error": "no block"}]
+    summary = nightly_summary(
+        cbd,
+        failed=True,
+        probes=probes,
+        teardown={"findings": ["idp-ci-0101-iam still standing"]},
+    )
+    payload, _ = _post(tmp_path, summary, status="success", handoff=True)
+    lines = payload["summary"].splitlines()
+    assert lines[0] == "handed off"
+    assert lines[1].startswith("Failed: Step 11 test-compare")
+    assert lines[2].startswith("Ran ")
+    assert lines[3] == "Teardown: 1 left: idp-ci-0101-iam still standing"
 
 
 def test_a_handoff_on_a_failing_run_keeps_the_body_at_four_lines(cbd, tmp_path):

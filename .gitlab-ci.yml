@@ -1340,22 +1340,24 @@ integration_tests:
                   continue
               out.append(line if len(line) <= 200 else line[:199].rsplit(" ", 1)[0] + "…")
           return out[:keep]
+      # A handoff note leads: its words are what a reader most needs. The body
+      # makes room for it by its own priority (the counts and the teardown are
+      # kept), so the post stays at four body lines.
+      lead = []
+      if handed_off:
+          note = pathlib.Path("monitor_handoff.txt").read_text(errors="replace")
+          lead = first_lines(note, keep=1)
       try:
           sys.path.insert(0, "scripts/sdlc")
           import slack_compact
 
           compact = slack_compact.compact_summary(full)
-          lines, interim = compact.lines, compact.interim
+          lines, interim = compact.lines_for(4 - len(lead)), compact.interim
           took = slack_compact.duration(os.environ.get("CI_JOB_STARTED_AT", ""))
       except Exception as exc:  # noqa: BLE001 - the post must still go out
           print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
-          lines = first_lines(full)
-      if handed_off:
-          # The marker's own words lead: they are what a reader most needs. The
-          # body gives up its last line for them, so it stays at four.
-          note = pathlib.Path("monitor_handoff.txt").read_text(errors="replace")
-          lead = first_lines(note, keep=1)
-          lines = lead + lines[: 4 - len(lead)]
+          lines = first_lines(full, keep=3)
+      lines = lead + lines
       if not lines:
           lines = ["No deployment summary was produced; see the job log."]
       summary = "\n".join(lines)

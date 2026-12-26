@@ -69,9 +69,16 @@ _ROW = re.compile(r"^\s+(✅|❌|⚠️|⚠|⏭️|⏭|⚪|❓)\s+(.*)$")
 _SECTION = re.compile(r"^(🧹|📦|🧪|🔬|🌙)\s*(.*)$")
 _STACK_IN_TABLE = re.compile(r"\(shared stack (\S+?)\)")
 _STEP = re.compile(r"^(Step \d+[a-z]?):\s*")
-_PHASE = re.compile(r"^\s*([a-z][a-z-]*)\s+(?:[\d.]+ min|-)\s+(\S+)(?:\s+-\s+(.*))?$")
-_PHASE_PASS = frozenset({"passed", "ok", "done", "success", "succeeded", "completed"})
-_PHASE_UNRUN = frozenset({"skipped", "not-run"})
+#: A weekly driver's phase row, as its summarise() writes it:
+#: "  PASS       2.0 min  deploy-old  - detail". The drivers' Run.run_phase
+#: records PASS, FAIL or ERROR; the words are compared lowercased.
+_PHASE = re.compile(
+    r"^\s*([A-Za-z][A-Za-z-]*)\s+(?:[\d.]+ min|-)\s+(\S+)(?:\s+-\s+(.*))?$"
+)
+_PHASE_PASS = frozenset(
+    {"pass", "passed", "ok", "done", "success", "succeeded", "completed"}
+)
+_PHASE_UNRUN = frozenset({"skip", "skipped", "not-run", "stopped"})
 _PROBE_HEADING = re.compile(r"^--- Deployment-variant probe: (.+?) \(Step 4b\) ---$")
 _STATUS = re.compile(r"^📋[^:]*:\s*(.*)$")
 _FAILED_STATUS = re.compile(r"^(.*?)\bFAILED\b\s*(?:\(Terraform\)\s*)?[-—:]*\s*(.*)$")
@@ -124,7 +131,12 @@ def _count(n: int, noun: str) -> str:
 
 
 def _cause(text: str) -> str:
-    """The first sentence of a cause, without file citations or code quotes."""
+    """The first sentence of a cause, without file citations or code quotes.
+
+    A failure agent's text is redacted before it reaches the summary this reads
+    (failure_agent.redact_report, declared in scripts/tests/agent_capabilities.yaml),
+    so this only shortens it.
+    """
     flat = _CITATION.sub("", " ".join(text.split())).replace("`", "")
     return shorten(_SENTENCE_END.split(flat, maxsplit=1)[0], MAX_CAUSE)
 
@@ -158,8 +170,12 @@ class Compact:
 
     @property
     def lines(self) -> list[str]:
-        """The body: the first failure, the counts and the teardown always; the
-        second failure line and the notes as room allows."""
+        return self.lines_for(MAX_BODY_LINES)
+
+    def lines_for(self, limit: int) -> list[str]:
+        """The body in at most ``limit`` lines (three at least): the first
+        failure, the counts and the teardown always; the second failure line and
+        the notes as room allows."""
         first: list[str] = []
         more: list[str] = []
         for index, failure in enumerate(self.failures[:2]):
@@ -168,7 +184,7 @@ class Compact:
                 line = "Also failed: " + _named([f.name for f in self.failures[1:]])
             (first if index == 0 else more).append(shorten(line))
         tail = [x for x in (self.ran, self.teardown) if x]
-        room = max(MAX_BODY_LINES - len(first) - len(tail), 0)
+        room = max(limit - len(first) - len(tail), 0)
         middle = [*more, *(shorten(x) for x in self.notes)][:room]
         return [*first, *middle, *tail]
 
@@ -453,6 +469,7 @@ def _free_text(paras: list[list[str]]) -> tuple[Compact, list[str]]:
             phase = _PHASE.match(line)
             if phase:
                 state, name, detail = phase.groups()
+                state = state.lower()
                 if state in _PHASE_UNRUN:
                     unrun += 1
                     continue
