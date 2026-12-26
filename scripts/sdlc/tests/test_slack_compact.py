@@ -147,7 +147,7 @@ def test_a_failed_probe_and_a_warned_sweep_are_each_one_line(cbd):
     [
         (
             {"findings": ["idp-ci-0101-iam still standing"]},
-            "❌ Teardown: Teardown — idp-ci-0101-iam still standing",
+            "❌ Teardown: idp-ci-0101-iam still standing",
         ),
         ({"retained": True}, "⏭️ Teardown: Retained for inspection"),
     ],
@@ -432,8 +432,18 @@ def test_the_govcloud_post_is_one_line(tmp_path):
         {"deploy": "success", "test": "failed", "teardown": "failed"},
     )
     assert failed["summary"] == (
-        "❌ test failed. ⚠️ Teardown failed: a stack may be left standing."
+        "❌ test failed, teardown failed. ⚠️ Teardown failed: a stack may be left "
+        "standing."
     )
+    # A teardown with no result is not a pass, and the body says which phase it was.
+    (tmp_path / "skipped").mkdir()
+    skipped = _govcloud(
+        tmp_path / "skipped",
+        {"deploy": "success", "test": "success", "teardown": "success"},
+        teardown_result=False,
+    )
+    assert skipped["status"] == "GovCloud integration tests (FAIL)"
+    assert skipped["summary"] == "❌ teardown skipped."
 
 
 def test_the_compact_body_is_an_artifact_for_the_fallback():

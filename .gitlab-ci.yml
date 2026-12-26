@@ -1341,6 +1341,7 @@ integration_tests:
       except Exception as exc:  # noqa: BLE001 - the post must still go out
           print(f"⚠️ compact summary unavailable ({type(exc).__name__})", file=sys.stderr)
           summary = full[:1500]
+          stack = took = ""
       if not summary:
           summary = "(no deployment summary was produced — see the job log)"
       # Notes attached AFTER compaction, so nothing can push the handoff warning
@@ -1791,17 +1792,17 @@ govcloud_notification:
       teardown = statuses.get("teardown", "unavailable")
       not_ok = [
           f"{phase} {statuses.get(phase, 'unavailable')}"
-          for phase in phases[:2]
+          for phase in phases
           if statuses.get(phase) != "success"
       ]
       if passed:
           summary = "Deploy, test and teardown passed."
+      elif teardown in {"success", "skipped"}:
+          summary = f"❌ {', '.join(not_ok)}."
       else:
           summary = (
-              (f"❌ {', '.join(not_ok)}. " if not_ok else "")
-              + {"success": "Teardown done.", "skipped": "Nothing to tear down."}.get(
-                  teardown, f"⚠️ Teardown {teardown}: a stack may be left standing."
-              )
+              f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
+              "standing."
           )
       payload = {
           "status": f"GovCloud integration tests ({outcome})",

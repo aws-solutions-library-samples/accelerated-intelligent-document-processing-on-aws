@@ -26,9 +26,10 @@ DIGEST_MAX_BYTES = 512 * 1024
 SLACK_SUMMARY_CHARS = 2000
 #: Heads the Slack status line, so the post says what ran.
 SLACK_STATUS_LABEL = "🧭 UX STORIES"
-#: Each verdict's icon on its Slack line: passed (a permission check that held as the
-#: docs say is a pass too, and its words say which kind it is), missed the docs'
-#: expectation, did not finish, the harness failed, never started.
+#: Each verdict's icon: passed (a permission check that held as the docs say is a
+#: pass too), missed the docs' expectation, did not finish, the harness failed, never
+#: started. Only the flows that did not pass get a Slack line; passes, permission
+#: checks included, reach Slack as one count, and digest.md tells their kinds apart.
 SLACK_ICONS: dict[str, str] = {
     "done": "✅",
     "refused_as_expected": "✅",

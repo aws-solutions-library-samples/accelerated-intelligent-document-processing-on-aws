@@ -211,8 +211,10 @@ def _causes(paras: list[list[str]]) -> tuple[list[str], list[str]]:
                 continue
             if text.startswith("⚠️ Failed to generate"):
                 causes.append(text)
-    # The first few: the primary suite's (with the agent's kind line) and the
-    # first probes'. The rest is in the full summary.
+    # The first few: the primary suite's and the first probes'. One more than
+    # MAX_CAUSES, because the failure agent gives two lines for one cause (its
+    # first sentence and its regression-or-harness line). The rest is in the full
+    # summary.
     return [shorten(c) for c in causes[: MAX_CAUSES + 1]], evidence
 
 
@@ -244,6 +246,8 @@ def _table(paras: list[list[str]], start: int) -> tuple[Compact, int]:
             status = _ICONS[row.group(1)]
             label = row.group(2)
             if section.startswith("Teardown"):
+                # A teardown row may carry its own "Teardown — " lead.
+                label = re.sub(r"^Teardown\s*[—-]\s*", "", label)
                 if status == "failed":
                     counts["failed"] += 1
                     teardown.append(shorten(f"❌ Teardown: {label}"))
