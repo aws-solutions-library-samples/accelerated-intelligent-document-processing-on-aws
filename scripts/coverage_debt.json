@@ -420,6 +420,7 @@
         "idp_common/schema/pydantic_generator.py": 94.92,
         "idp_common/section_exclusion.py": 100.0,
         "idp_common/section_vectors/__init__.py": 92.03,
+        "idp_common/stack_traces.py": 89.06,
         "idp_common/stepfunctions_history.py": 100.0,
         "idp_common/stored_pages.py": 97.89,
         "idp_common/summarization/__init__.py": 100.0,
