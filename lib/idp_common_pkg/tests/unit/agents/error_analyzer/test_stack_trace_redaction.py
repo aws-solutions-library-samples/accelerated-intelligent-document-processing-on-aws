@@ -56,8 +56,7 @@ LAMBDA_CAUSE = json.dumps(
     }
 )
 EXECUTION_ARN = (
-    "arn:aws:states:us-east-1:111122223333:execution:"
-    "Stack-DocumentProcessingWorkflow:x"
+    "arn:aws:states:us-east-1:111122223333:execution:Stack-DocumentProcessingWorkflow:x"
 )
 
 ADMIN = {"cognito:groups": ["Admin"], "sub": "admin-sub"}
@@ -131,9 +130,7 @@ def _performance_issues(stack: ExitStack) -> Any:
         )
     )
     stack.enter_context(
-        patch(
-            f"{mod}.get_stack_log_groups", return_value=[{"name": "/Stack/lambda/F"}]
-        )
+        patch(f"{mod}.get_stack_log_groups", return_value=[{"name": "/Stack/lambda/F"}])
     )
     stack.enter_context(
         patch(f"{mod}.prioritize_performance_log_groups", side_effect=lambda g: g)
