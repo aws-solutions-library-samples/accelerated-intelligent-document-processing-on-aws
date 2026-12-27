@@ -15,7 +15,7 @@ from strands import tool
 
 from idp_common import deployment_env
 
-from ...common.caller_context import authorize_document
+from ...common.caller_context import authorize_document, withholds_stack_traces
 from ..config import (
     create_error_response,
     get_ea_param,
@@ -56,6 +56,7 @@ def _bounded_hours_back(requested: Any) -> int:
 
 
 @tool
+@withholds_stack_traces
 def analyze_document_trace(document_id: str) -> Dict[str, Any]:
     """
     Analyze document trace to identify performance issues and errors in processing workflow.

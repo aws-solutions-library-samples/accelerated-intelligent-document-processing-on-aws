@@ -27,7 +27,7 @@ from idp_common.stepfunctions_history import (
     to_chronological,
 )
 
-from ...common.caller_context import authorize_document
+from ...common.caller_context import authorize_document, withholds_stack_traces
 from ..config import get_ea_param
 from .lambda_tool import last_failed_attempt
 
@@ -43,6 +43,7 @@ _FAILURE_EVENTS = FAILURE_EVENTS
 
 
 @tool
+@withholds_stack_traces
 def analyze_workflow_execution(document_id: str = "") -> Dict[str, Any]:
     """
     Analyze Step Function workflow execution to identify failures and state transitions.

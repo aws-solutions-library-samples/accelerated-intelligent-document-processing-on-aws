@@ -557,7 +557,9 @@ another user saved; the revision history shows that as `-`.
 ### Running a chosen revision
 
 Uploading a document (`uploadDocument`, `uploadSampleDocument`) or reprocessing it
-(`reprocessDocument`) can name a `revision` of the profile it runs under. Choosing the
+(`reprocessDocument`) can name a `revision` of the profile it runs under, and a Test
+Studio run (`startTestRun`, and the draft-labeling run `generateDraftLabels` starts)
+can name a `configRevision`. Choosing the
 revision new output is produced from is the same decision as restoring that revision,
 so it follows the same rule for a caller who is not an Admin:
 
@@ -573,10 +575,13 @@ so it follows the same rule for a caller who is not an Admin:
 For a reprocess the rule applies to every profile the named revision would run on: a
 document's own profile, the profile the request names, or the active profile for a
 document that records none. A revision a prefix or attribute mapping assigns is the
-mapping's and is not checked. `ConfigurationManager.revision_run_refusal` is the one
-statement of the rule. Test Studio runs (`startTestRun`, `generateDraftLabels`) may
-still name any revision of a profile in the caller's scope, because their results stay
-in Test Studio and comparing revisions is what they are for.
+mapping's and is not checked. For a Test Studio run the rule applies to the run's
+profile, the one named or, with none named, the active profile: an Author compares
+any revisions of a profile they may write, and only an Admin runs an older revision
+of `default` or of a stack-managed profile. The test runner applies it to a run
+`startTestRun` starts and to one `generateDraftLabels` starts on the caller's behalf,
+and the refusal is a **403** before the run is recorded.
+`ConfigurationManager.revision_run_refusal` is the one statement of the rule.
 
 ### Matching Rules
 
@@ -1368,7 +1373,7 @@ enforcement itself is Layer 2.
 | `listDocumentHistory` | Any assigned group (`ANY_GROUP`), scope-checked: the same document scope and Test Studio run rule as `listDocumentVersions`. Returns the document's history entries newest first, review notes included, for every group whose scope covers the document; the `nextToken` is sealed to the caller, the document and the kind |
 | `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`) and the bucket allow-list, **plus** the read rule each allow-listed bucket declares in `READ_SCOPE_RULES` (`nested/api-resolvers/src/lambda/get_file_contents_resolver/index.py`). `document` (Input, Output and Evaluation Baseline buckets): the owning document's configuration profile must be within the caller's `allowedConfigVersions`, and Test Studio run documents are withheld as [Test Studio run documents](#test-studio-run-documents) describes. `profile-or-library` (Configuration bucket): a `config_revisions/<profile>/` key's profile must be within `allowedConfigVersions`, while `config_library/` and `samples/` are bundled content any group reads. `test-set` (Test Set bucket): Admins and Authors read every test set, an Annotator reads only the test sets in its `allowedTestSets` (none when it has no scope), and every other group reads none. `unpartitioned` (Working, Reporting and Discovery buckets): no per-user partition is declared, so the group floor and the allow-list are the whole control, and wiring one of these buckets to the resolver would make every object in it readable by any assigned group unless its rule is changed first. The template does not wire the Working, Reporting and Discovery buckets to the resolver, so the allow-list refuses every read of them (403). The `allowedConfigVersions` rules narrow a **scoped** caller only; a caller whose row sets none is deliberately unrestricted, which is every user until an Admin sets a scope, so in a default deployment any assigned group reads the Input, Output and Evaluation Baseline objects and the Configuration bucket's revision bodies, apart from Test Studio run documents, which a caller holding none of Admin, Author and Annotator cannot read. A document's review data in the Output bucket, and any copy of it in the Evaluation Baseline bucket (under `<ObjectKey>/review/`: its review status object, the drafts reviewers save and the copies a review keeps, and a workflow case's review result under `cases/<case>/<step>/review/`) is read only by Admin, Reviewer and Annotator, the groups `getReviewItem` admits, whatever the caller's scope. A bucket outside the allow-list, or an object outside a scoped caller's scope, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
 | `listDocumentsDateHour`, `listDocumentsDateShard` | Admin, Author, Annotator. Raw index rows carrying object keys, Test Studio run documents included, with nothing on the row to filter those on; also refused to any caller with a configuration scope |
-| `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top, and `getStepFunctionExecution` returns the stack traces of failed processing functions to an Admin only (every other group sees each failure's error type and message; the Error Analyzer agent, which troubleshoots a document from its execution history and its processing functions' logs, is not narrowed this way, since those logs carry the same tracebacks); the narrowings above other than the Admin-only stack traces stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
+| `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top, and `getStepFunctionExecution` returns the stack traces of failed processing functions to an Admin only (every other group sees each failure's error type and message, and the Error Analyzer agent's tools apply the same rule to the logs, execution history, records and traces they return; see [Agent tools answer as the caller](#agent-tools-answer-as-the-caller)); the narrowings above other than the Admin-only stack traces stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
 | `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
 | `getConfigVersions` | Admin, Author, Viewer, Reviewer, Annotator, filtered to the caller's `allowedConfigVersions`. A row is a profile's name, description, timestamps, BDA project and sync state and whether only an Admin writes it, never its configuration |
 | `getConfigVersion` | Admin, Author, Viewer, Reviewer, Annotator. A Reviewer or an Annotator receives only the profile's class names and descriptions, which the annotation class dropdown reads, never the rest of the configuration |
@@ -1815,6 +1820,17 @@ tool that reads only aggregate figures is open to every agent caller:
 | `fetch_recent_records`, `search_cloudwatch_logs` with no document, `search_performance_issues` | Admin, Author or Annotator, and no configuration scope: these return rows or log lines for every document of the stack, Test Studio runs' included, and cannot filter them | `listDocumentsDateHour`, `listDocumentsDateShard` |
 | `fetch_pipeline_configuration` | The named profile must be in the caller's scope; a scoped caller naming none is refused | `getConfigVersion` |
 | `analyze_system_performance` | Any agent caller: it returns this stack's aggregate trace counts, error and throttle rates and the names of its functions and state machines, and no document's content, record or log lines | none (aggregate figures only) |
+
+Stack traces follow `getStepFunctionExecution`'s rule: only an Admin is shown them.
+For every other caller, the tools in the first two rows remove every stack frame
+from what they return before the agent reads it: Python and Node.js frames in log
+lines (plain or inside a JSON log line), the `stackTrace` of a Lambda error payload
+and of a Step Functions cause built from one, and the `stack` of an X-Ray
+exception. The error type and message of every failure are kept, so the agent can
+still say why a document failed. The redaction is the one the API uses
+(`idp_common.stack_traces`). `fetch_pipeline_configuration` and
+`analyze_system_performance` return no log, execution or trace text, so nothing is
+removed from them.
 
 The claims come from the invoking transport only: `sendAgentChatMessage` and
 `submitAgentQuery` forward the groups, `email` and `sub` the dispatcher verified,

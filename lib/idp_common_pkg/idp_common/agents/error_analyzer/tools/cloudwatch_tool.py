@@ -27,7 +27,11 @@ from idp_common.monitoring.cloudwatch_logs_service import (
     search_stack_wide,
 )
 
-from ...common.caller_context import authorize_document, authorize_stack_wide_read
+from ...common.caller_context import (
+    authorize_document,
+    authorize_stack_wide_read,
+    withholds_stack_traces,
+)
 from ..config import create_error_response
 from .dynamodb_tool import fetch_document_record
 from .xray_tool import extract_lambda_request_ids
@@ -110,6 +114,7 @@ def _get_params() -> Dict[str, Any]:
 
 
 @tool
+@withholds_stack_traces
 def search_cloudwatch_logs(
     document_id: str = "",
     filter_pattern: str = "ERROR",
@@ -192,6 +197,7 @@ def search_cloudwatch_logs(
 
 
 @tool
+@withholds_stack_traces
 def search_performance_issues(
     issue_type: str = "performance",
     hours_back: Optional[int] = None,

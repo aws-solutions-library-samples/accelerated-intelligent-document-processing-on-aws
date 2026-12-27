@@ -25,7 +25,7 @@ from idp_common.stepfunctions_history import (
     to_chronological,
 )
 
-from ...common.caller_context import authorize_document
+from ...common.caller_context import authorize_document, withholds_stack_traces
 from ..config import create_error_response, get_ea_param
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,7 @@ _NEWEST_HISTORY_EVENTS = 100
 
 
 @tool
+@withholds_stack_traces
 def retrieve_document_context(document_id: str) -> Dict[str, Any]:
     """
     Retrieve comprehensive document processing context via Lambda lookup function.

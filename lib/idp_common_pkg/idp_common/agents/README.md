@@ -698,7 +698,20 @@ reads at most `MAX_TRACE_SUMMARY_PAGES` pages of trace summaries and returns
 `traces_truncated: true` when X-Ray still has more, and reports the windows it used
 (`hours_analyzed`, and the service map's own, which `xray_analysis_hours` bounds).
 
-A new tool that reads documents, logs or traces calls one of these before it reads.
+Stack traces are shown to an Admin only, as `getStepFunctionExecution` shows them.
+Every tool in the first two rows of the table carries `@withholds_stack_traces`
+(from `caller_context`, placed below `@tool`), which passes the tool's result
+through `idp_common.stack_traces.withhold_stack_traces` unless
+`caller_sees_stack_traces()` is true: an Admin, or `operator_scope`. That removes
+Python and Node.js frames from text (raw or JSON-escaped, as in a JSON log line),
+the `stackTrace` member of a Lambda error payload or a Step Functions cause, and the
+`stack` of an X-Ray exception, and keeps each failure's error type and message.
+`tests/unit/agents/error_analyzer/test_stack_trace_redaction.py` runs each of those
+tools as a Viewer, an Author and an Admin.
+
+A new tool that reads documents, logs or traces calls one of these before it reads,
+and carries `@withholds_stack_traces` when it returns log, execution, record or
+trace text.
 Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records
 an Admin for the suites that test what a tool does with data it may read, and
 `test_caller_limits.py` sets each caller it tests.

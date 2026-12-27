@@ -208,6 +208,11 @@ as the REST API operations returning the same data:
 - `analyze_system_performance` is available to every user of the agent. It
   returns this stack's aggregate trace counts, error and throttle rates and the
   names of its services, and no document's content, record or log lines.
+- Stack traces are shown to Admins only, as in the execution flow viewer. For
+  every other user, the tools that return logs, execution history, records or
+  traces remove each stack frame (source file, line number and function) before
+  the agent reads their result, and keep each failure's error type and message, so
+  the analysis still names the error and where in the workflow it happened.
 
 A refused tool returns an `Unauthorized` error to the agent, which reports it.
 See [Agent tools answer as the caller](rbac.md#agent-tools-answer-as-the-caller).

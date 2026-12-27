@@ -100,6 +100,9 @@ participants:
   orphan-sweep:
     name: Deleted-stack resource sweep (idp-cli remove-deleted-stack-resources)
     docs: docs/idp-cli.md
+  error-analyzer:
+    name: Error Analyzer agent
+    docs: docs/error-analyzer.md
 
 contracts:
   registry-lookup: >-
@@ -1352,3 +1355,31 @@ edges:
       - docs/idp-cli.md#remove-deleted-stack-resources
     tests:
       - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py
+
+  error-analyzer-follows-the-flow-viewers-stack-trace-rule:
+    between: [error-analyzer, processing-pipeline]
+    summary: >-
+      getStepFunctionExecution (the document's execution flow viewer) shows the
+      stack traces of failed processing functions to an Admin only, and the Error
+      Analyzer's tools, which read the same executions and the functions' logs,
+      apply the same rule to what they return. Both call
+      idp_common.stack_traces, so a change to which groups see frames, or to the
+      shapes of traceback it removes, changes both.
+    contract:
+      - kind: shared-rule
+        detail: idp_common.stack_traces (withhold_stack_traces, may_see_stack_traces)
+          decides what a caller who is not an Admin sees of a failure
+    sides:
+      error-analyzer:
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+        - lib/idp_common_pkg/idp_common/agents/error_analyzer/tools/**
+      processing-pipeline:
+        - lib/idp_common_pkg/idp_common/stack_traces.py
+        - nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver/index.py
+    docs:
+      - docs/rbac.md#agent-tools-answer-as-the-caller
+      - docs/error-analyzer.md
+    tests:
+      - lib/idp_common_pkg/tests/unit/test_stack_traces.py
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_stack_trace_redaction.py
+      - nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver/test_index.py

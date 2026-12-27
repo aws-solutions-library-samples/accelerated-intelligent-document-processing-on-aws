@@ -30,7 +30,13 @@ import ExtensionCloudFormationModal, { type ExtensionCloudFormationAction } from
 import { resolveFeatureDocsUrl } from './feature-docs-url';
 import { extensionDisplayName } from './catalog-translations';
 import { availableRegionsOf, installedHasUpdate, notInstalledViewOf, pageOffersUpdate } from './install-offer';
-import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
+import {
+  isUnverifiedGrant,
+  isVerifiedEntitlement,
+  licenseModeMismatchNote,
+  toEntitlementSource,
+  unverifiedReason,
+} from './entitlement-source';
 import {
   ActiveSubscriptionBanner,
   AwaitingAdminInstall,
@@ -376,7 +382,9 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     );
   }
 
-  const entitlementSource = entitlement?.source ?? 'none';
+  // Narrowed to the documented vocabulary: an unknown wire value reaches the
+  // extension as `none`, not as a source it was never told about.
+  const entitlementSource = toEntitlementSource(entitlement?.source);
   const context: FeatureHostContext = {
     featureId,
     installedVersion: installed.installedVersion,
@@ -476,8 +484,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       {!showSubscriptionNotice ? null : unverifiedGrant ? (
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
-          source={entitlementSource}
-          reason={unverifiedReason(entitlementSource, intl)}
+          // The banner shows the reported source verbatim, an undocumented one
+          // included; only the extension's context is narrowed.
+          source={entitlement?.source ?? 'none'}
+          reason={unverifiedReason(entitlement?.source, intl)}
           // Appended to the existing banner rather than added as another one —
           // the contradictory-banner stack is what the previous change removed.
           mismatchNote={licenseModeMismatchNote(entitlement, intl)}

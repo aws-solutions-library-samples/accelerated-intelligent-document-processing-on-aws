@@ -338,11 +338,12 @@ export interface FeatureContext {
    */
   uiAccessAllowed: boolean;
   /**
-   * How the host arrived at that state, passed through verbatim so an extension
-   * can tell a *verified* subscription from an assumed one. `auto` and
-   * `advisory` mean nothing was verified.
+   * How the host arrived at that state, so an extension can tell a *verified*
+   * subscription from an assumed one. `auto` and `advisory` mean nothing was
+   * verified. Always one of the documented sources: a wire value outside them
+   * is passed as `none` (`toEntitlementSource`).
    */
-  entitlementSource: FeatureEntitlement['source'];
+  entitlementSource: FeatureEntitlementSource;
   /**
    * True only when the host actually confirmed an entitlement against a
    * Marketplace API — i.e. ACTIVE from a real check, not `auto`/`advisory`.
