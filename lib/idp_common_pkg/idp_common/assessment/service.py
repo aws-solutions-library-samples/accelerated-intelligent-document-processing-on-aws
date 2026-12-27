@@ -1496,6 +1496,14 @@ class AssessmentService:
                         f"Received array with {len(assessment_data)} elements "
                         "instead of single object"
                     )
+            # Valid JSON that is not an object (a bare number, string or null, or
+            # a one-element array of one) carries no per-field assessment. It is
+            # an unparseable reply like any other, not an error that fails the
+            # section in _finalize_assessment.
+            if not isinstance(assessment_data, dict):
+                raise ValueError(
+                    f"Received {type(assessment_data).__name__} instead of an object"
+                )
         except Exception as e:
             # B4 — Salvage the VALIDATED PREFIX of a truncated response instead of
             # discarding the whole call. A truncated confidence body is well-formed

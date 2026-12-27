@@ -1,5 +1,6 @@
 ---
 title: "Feature Platform"
+description: "The framework for installable extensions (preview): catalog, installation and runtime behavior"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -39,6 +39,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # scripts/sdlc/tests/<this file> -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -96,8 +100,8 @@ UPDATE_ONLY_ROLE_ACTIONS = (
 # The repo's other template inspectors collapse intrinsics to None, which is
 # fine for "which properties are present" checks but useless here: the whole
 # point is to look at what Fn::If guards.
-class CfnLoader(yaml.SafeLoader):
-    """SafeLoader (never the unsafe yaml.Loader) plus CFN short-form tags.
+class CfnLoader(_YamlLoaderBase):
+    """A safe loader (never the unsafe yaml.Loader) plus CFN short-form tags.
 
     Kept local rather than taken from idp_sdk._core.cfn_yaml: the long-form
     normalization below is specific to this file's Fn::If evaluation, and these
@@ -124,7 +128,7 @@ _NO_VALUE = {"Ref": "AWS::NoValue"}
 
 
 def load_template(path: Path) -> dict:
-    # CfnLoader subclasses yaml.SafeLoader, so no Python-object construction is
+    # CfnLoader derives from a safe loader, so no Python-object construction is
     # possible; input is a developer-committed template from this repo. The
     # loader is driven directly rather than via `yaml.load(..., Loader=)` —
     # identical behaviour, minus the call shape scanners flag. See

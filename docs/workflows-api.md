@@ -1,5 +1,6 @@
 ---
 title: "Workflow API"
+description: "The Workflow API contract: every operation, its request and response, who may call it, and how it is reached"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

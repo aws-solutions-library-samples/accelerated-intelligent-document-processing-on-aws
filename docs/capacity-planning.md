@@ -1,5 +1,6 @@
 ---
 title: "Capacity Planning"
+description: "Performance optimization and resource scaling guidance"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

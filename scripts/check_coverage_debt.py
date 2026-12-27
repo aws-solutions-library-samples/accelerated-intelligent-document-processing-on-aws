@@ -442,6 +442,30 @@ def fanout_roots(tree: Tree) -> tuple[str, ...]:
     )
 
 
+def tree_test_dirs(tree: Tree) -> tuple[str, ...]:
+    """The directories whose tests one tree runs, repo-relative.
+
+    ``scripts/run_all_tests.py --ci`` leaves these to the coverage run. A tree with no
+    path argument runs what pytest collects from its ``cwd``.
+    """
+    if tree.fanout:
+        return fanout_roots(tree)
+    paths: list[str] = []
+    arguments = iter(tree.args)
+    for argument in arguments:
+        if argument == "-m":
+            next(arguments)  # the marker expression, not a path
+        elif argument.startswith("-"):
+            raise AssertionError(
+                f"tree {tree.name!r} passes {argument}, and tree_test_dirs does not "
+                "know whether the argument after it is a path. Teach it, or the package "
+                "job leaves out a suite that this tree does not run."
+            )
+        else:
+            paths.append(argument)
+    return tuple((Path(tree.cwd) / path).as_posix() for path in paths or ["."])
+
+
 #: Every tree with a coverage figure. Ordered largest-first so the slow ones start early
 #: when they are run in sequence.
 #:
@@ -1491,9 +1515,10 @@ def main() -> int:
         help=(
             "With --require-all-trees: do not require this tree here, because another "
             "job of the same CI run measures and ratchets it (repeatable). GitHub's "
-            "scripts_coverage job carries the scripts tree, so unit_tests passes "
-            "--measured-elsewhere scripts. That the other job really requires it is "
-            "asserted statically in scripts/tests/test_coverage_debt.py."
+            "unit_tests job carries the idp_common tree and scripts_coverage the scripts "
+            "tree, so coverage_trees passes --measured-elsewhere for both. That the "
+            "other job really requires it is asserted statically in "
+            "scripts/tests/test_coverage_debt.py."
         ),
     )
     args = parser.parse_args()

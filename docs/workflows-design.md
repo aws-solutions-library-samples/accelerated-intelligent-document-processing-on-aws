@@ -1,5 +1,6 @@
 ---
 title: "Workflows design"
+description: "The design decisions behind workflows, which run a business process as a case over document processing, DMN decisions and human judgment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

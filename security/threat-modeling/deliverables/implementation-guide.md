@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.7 |
-| **Last Updated** | 2026-12-22 |
-| **Applies to release** | v0.7.0 |
+| **Document Version** | 3.8 |
+| **Last Updated** | 2026-12-25 |
+| **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 
 ## 1. Overview
@@ -48,8 +48,8 @@ the specific threats they address.
 | Role | Group Name | Allowed Operations |
 |------|-----------|-------------------|
 | **Admin** | `{StackName}-Admin` | All operations including user management, KB management, BDA project config |
-| **Author** | `{StackName}-Author` | Edit existing configuration profiles other than `default` and stack-managed ones, document upload, processing, agent access, test studio |
-| **Reviewer** | `{StackName}-Reviewer` | Legacy document review (`claimReview`, `completeSectionReview`), view results |
+| **Author** | `{StackName}-Author` | Edit configuration profiles other than `default` and stack-managed ones, and create one under a name within their own `allowedConfigVersions`; never change the Admin-only settings (`hitl`, `malware_scanning`, `model_routing`, `preprocessing`, `postprocessing`, `value_protection`, a step's `postHook` list, or any setting naming a function or endpoint a step invokes); document upload, processing, agent access, test studio |
+| **Reviewer** | `{StackName}-Reviewer` | Legacy document review (`claimReview`, `completeSectionReview`), production review-queue work, view results |
 | **Annotator** | `{StackName}-Annotator` | Test-set annotation within `allowedTestSets`, and production **review-queue** items in the queues that list them as eligible (v0.6.13) |
 | **Viewer** | `{StackName}-Viewer` | Read-only access to results and dashboards |
 
@@ -112,7 +112,7 @@ the specific threats they address.
 |---------|---------------|
 | **Authentication** | `AuthType=AWS_IAM`; browser signs with SigV4 using Cognito Identity Pool credentials; `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on the chat function granted to `CognitoAuthorizedRole`. The browser also sends its Cognito ID token in `x-idp-id-token`, which the endpoint verifies (`idp_common.cognito_id_token`) before anything else; no valid token is a 401 |
 | **CORS** | `AllowCredentials: false`, SigV4 in headers, no cookies |
-| **Group authorization** | Enforced from the verified token's `cognito:groups` before the stream opens: Admin/Author/Viewer on `/chat/agent`, any assigned group on `/chat/document` |
+| **Group authorization** | Enforced from the verified token's `cognito:groups` before the stream opens: Admin/Author/Viewer on `/chat/agent`, any assigned group on `/chat/document`; a document turn is refused, before it is accepted, on a document the caller may not read (outside their profile scope, or a Test Studio run's document for a role without Test Studio), as on `sendChatDocumentMessage` |
 | **Session ownership** | Enforced: each session id is registered to its first user's `sub` in `ChatSessionOwnersTable`, and a request under another user's id is a 403; agent memory is keyed on the user and the session |
 | **Caller identity** | Taken only from the verified ID token (`sub`, `email`, `cognito:groups`); a `callerSub` in the request body is ignored (CHAT.T06) |
 | **Rate limiting** | Lambda concurrency only — **not** covered by API Gateway throttling or the WAF WebACL |
@@ -163,6 +163,7 @@ the specific threats they address.
 | **Read allow-list** | `getFilePresignedUrl`/`getFileContents` restrict the target to this stack's buckets (`_validate_bucket`), and fail closed if the allow-list is unset |
 | **Read key scope** | `getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls` match the requested **key** against the caller's scope for the two per-user-partitioned buckets — `allowedConfigVersions` against the profile in a `config_revisions/<profile>/` key, `allowedTestSets` against the test set in a `<test_set_id>/` key — in the one function all three fields call before any S3 call (`_validate_key_scope`, reached from `_parse_and_validate_one`) |
 | **Read document scope** | On the Input, Output and Evaluation Baseline buckets the same choke point resolves the **document** owning the key from the tracking table and matches its `ConfigVersion` against the caller's `allowedConfigVersions` (`document_scope`). Fail-closed on an unidentifiable key and on an unstamped document; on the batch field one refusal fails the whole request, so it is not a per-key authorization oracle |
+| **Role-limited objects** | The same choke point serves a document's review status object, reviewer drafts and a workflow case's review result only to Admins, Reviewers and Annotators, and refuses a Viewer or Reviewer an Input, Output or Evaluation Baseline object no tracked document owns with the refusal a Test Studio run's object gets; the reporting bucket is not among the buckets it reads |
 | **No browser read path** | The Identity Pool's `authenticated` role grants no S3 and no KMS, so there is no bucket the browser can read with the signed-in user's own credentials and every document byte goes through the three operations above (`scripts/tests/test_browser_s3_grants.py`) |
 
 > **Read-scoping residual (UI.T06).** The per-document check runs on the
@@ -186,7 +187,7 @@ the specific threats they address.
 Verified against `template.yaml` and the nested templates it deploys
 (`patterns/unified`, `nested/api-resolvers`, `nested/bedrockkb`,
 `nested/multi-doc-discovery`, `feature-platform/main-stack-extensions` and
-`nested/workflows`) at v0.7.0, by reading the templates; nothing here was measured
+`nested/workflows`) at v0.7.1, by reading the templates; nothing here was measured
 on a deployed stack. The stack creates its own KMS
 customer-managed key (`CustomerManagedEncryptionKey`) unless
 `CustomerManagedKmsKeyArn` (new stacks only) names an existing key, in which case
@@ -194,7 +195,8 @@ that key is used instead, and most data stores are bound to it.
 
 | Resource | Encryption |
 |----------|-----------|
-| S3 buckets | Every bucket uses the stack's KMS **customer-managed key** except `LoggingBucket`, which uses `AES256` because S3 requires that of a server access-log destination. `WebUIBucket` moved to the key in v0.7.0 (its deployer re-encrypts earlier assets in place), and Workflows no longer adds a bucket (`EngineArtifactBucket` was removed when the DMN engine became an image). Every bucket additionally carries a bucket policy denying any request where `aws:SecureTransport` is false. `scripts/tests/test_bucket_encryption.py` enforces this |
+| S3 buckets | Every bucket uses the stack's KMS **customer-managed key** except `LoggingBucket`, which uses `AES256` because S3 requires that of a server access-log destination. `WebUIBucket` moved to the key in v0.7.0 (its deployer re-encrypts earlier assets in place), and Workflows no longer adds a bucket (`EngineArtifactBucket` was removed when the DMN engine became an image). Every bucket additionally carries a bucket policy denying any request where `aws:SecureTransport` is false. `scripts/tests/test_bucket_encryption.py` enforces this. An existing reporting bucket given with `ReportingBucketName` is the operator's, encrypted as they set it; with `ReportingBucketKmsKeyArn` the functions that read or write it are granted that key through Amazon S3 only, and the key's own policy must also admit them |
+| S3 Vectors section index (v0.7.1) | With `SectionVectorSearch=ENABLED`, `SectionVectorBucket` (an `AWS::S3Vectors::VectorBucket`, not counted among the buckets above) is SSE-KMS with the stack key; it holds an embedding of each section's first page images, written only by the classification step (other roles hold read and delete for reprocessing, deletion and the daily expiry sweep), and is queried by the Analytics agent's section search within the caller's configuration-profile scope |
 | ECR image repository (v0.7.0) | `ImageRepository` is KMS-encrypted with the stack key, with immutable tags; with `ExternalImageRepositoryUri` the operator's repository and its encryption are outside the stack |
 | SQS queues and DLQs | All **20** (17 in `template.yaml`, one of them the malware-verdict DLQ created only when `MalwareScanning` is on, 2 in `nested/api-resolvers/template.yaml` — the bulk-review queue and its DLQ — and 1 in `patterns/unified/template.yaml`) set `KmsMasterKeyId` to the stack CMK — **not** SSE-SQS. None falls back to SSE-SQS |
 | DynamoDB tables | All 16 in the three templates (14 in `template.yaml`, including `HITLTable`, `NotificationsTable`, `ChatSessionOwnersTable` and `McpCredentialsTable`, and one in each nested template), and the three Workflows tables in `nested/workflows/template.yaml`, set `SSESpecification` with `SSEType: KMS` and the stack CMK — **not** the AWS-owned default key. Since v0.7.0 so does the feature platform's `InstalledFeaturesTable`, in its own nested stack, which the upgrade re-encrypts in place (it falls back to the AWS-managed key only when that nested stack is deployed on its own without a key) |
@@ -283,7 +285,8 @@ that key is used instead, and most data stores are bound to it.
 | Control | Implementation |
 |---------|---------------|
 | **Athena read-only** | IAM role with SELECT-only permissions on Glue catalog |
-| **AgentCore sandbox** | AWS-managed isolation (no credentials, no persistent storage; no public internet access; reaches Amazon S3 in the session's region and the instance metadata service, which lists no role) |
+| **AgentCore sandbox** | AWS-managed isolation (no credentials, no persistent storage; no public internet access; reaches Amazon S3 in the session's region and the instance metadata service, which lists no role). The agent's code is checked before it runs against the modules and functions analysis needs, and every call first installs a guard in the session's Python process that refuses processes, sockets and name resolution, native code, reads of `/proc`, `/sys` and `/dev`, and writes outside the working and temporary directories; code does not run if the guard cannot be installed, and the session is stopped when each agent invocation ends (AGT.T02) |
+| **Section search** | With `SectionVectorSearch=ENABLED`, `search_document_sections` returns only sections of documents the signed-in user may read (configuration-profile scope and the Test Studio rule) |
 | **Tool-level auth** | Each agent tool validates caller permissions |
 | **Audit logging** | All tool invocations logged with parameters and results |
 
@@ -296,6 +299,7 @@ that key is used instead, and most data stores are bound to it.
 | Control | Implementation |
 |---------|---------------|
 | **Invocation-only** | Pipeline roles hold `lambda:InvokeFunction` only on functions named `GENAIIDP-*` in this account and Region (HOOK.T09) |
+| **Who configures hooks** | A profile's `preprocessing`, `postprocessing`, step `postHook` lists, `model_lambda_hook_arn`, decision-model `endpoint` and other `*_arn` settings, with `hitl`, `malware_scanning`, `model_routing` and `value_protection`, are Admin-only on every save and revision restore; an Author's change to one is refused with 403 naming it. A web UI save that names a LambdaHook or `lambda`-backend decision model function outside `GENAIIDP-` is refused for every role, and a bare function name or `name:alias` must also start with `GENAIIDP-` |
 | **Separate IAM** | Hook Lambdas use customer-managed IAM roles (not platform roles) |
 | **Output validation** | Platform validates hook return value schema |
 | **Timeout handling** | Step Functions state timeout on hook invocation |
@@ -401,6 +405,8 @@ user who holds a workflow group may see every case.
 | **Upgrade pre-flight** | `ImageBootstrapPreflight` and `idp-cli upgrade check` refuse an update that another stack's import, a two-index table change or (for the CLI) an unsupported release would fail; `SUPPORTED_FROM` is 0.5.16 |
 | **Bounded upgrade shim** | `UpgradeNeutraliser` may change only the previous release's custom-resource functions of this stack's tree, identified by CloudFormation's tags, never their code; it undoes on rollback, and `idp-cli upgrade restore-shims` removes a leftover shim (SDK.T12) |
 | **Delete contract** | `idp_common.cfn.custom_resource` lets a handler's Delete act only when the stack is really removing the resource; renamed custom resources (`...G2`) keep what their successor adopted, and Terraform forgets them with `removed` blocks (SDK.T08) |
+| **Terraform state (v0.7.1)** | A new `idp-cli deploy --terraform` deployment keeps its state in the owner-checked, versioned, TLS-only S3 backend the CLI creates; local state, state migration backups and plan text are owner-only files (SDK.T06) |
+| **Scoped cleanup on delete (v0.7.1)** | `idp-cli delete --wait` removes Blueprint mode projects and blueprints, Lambda network interfaces, the Knowledge Base roles and the API Gateway logging role only where the stack's own records or exact names tie them to it, never by a name prefix, and `remove-deleted-stack-resources` recognises an IDP stack by its template Description |
 
 ## 8. Network Security
 
@@ -428,9 +434,13 @@ networks are the customer's, and the stack attaches to them):
 > **Residuals.** The chat streaming Function URL stays a public endpoint even when
 > its function is in the VPC (§8.1). Updating an existing `DeployInVPC=true` stack
 > moves functions into the VPC that need the endpoints of the features in use, or
-> `EgressSubnetIds` for the services no endpoint serves; deleting such a stack can
-> wait for Lambda to release network interfaces. Nothing here was exercised against
-> a deployed VPC stack in this review.
+> `EgressSubnetIds` for the services no endpoint serves. Deleting such a stack can
+> wait for Lambda to release network interfaces: `idp-cli delete --wait` deletes the
+> interfaces left `available` whose description names one of the stack's functions,
+> `remove-deleted-stack-resources` does the same for stacks already deleted, and the
+> Terraform module waits before deleting its VPC-attached functions' roles; a delete
+> from the CloudFormation console still leaves them. Nothing here was exercised
+> against a deployed VPC stack in this review.
 
 ## 9. Compliance Mapping
 
@@ -456,6 +466,8 @@ networks are the customer's, and the stack attaches to them):
 - [ ] Plan VPC configuration if network isolation is required: with `DeployInVPC=true` every function is in the VPC, so create the endpoints `scripts/vpc_endpoint_inventory.yaml` lists for the features in use (the image bootstrap's `ecr.api` and `cloudformation` among them), set `EgressSubnetIds` (and preferably `EgressSecurityGroupId`) if the Lambda subnets have no route to the internet, and choose `LambdaSecurityGroupEgressRule` for the endpoints stack
 - [ ] Restrict write access to the artifacts bucket, and to any repository named by `ExternalImageRepositoryUri`, to the identities that publish; publish with `iam-roles/publisher/IDP-Publisher-Role.yaml` or a role no broader, and never name another stack's own image repository (SDK.T11)
 - [ ] If the example deployment service role is used, redeploy it from this release before upgrading a stack with it (SDK.T05)
+- [ ] Restrict `ssm:PutParameter`, `ssm:DeleteParameter` and `ssm:LabelParameterVersion` on `parameter/idp/<StackName>/*` to the principals that deploy the host: extensions and, on a host that publishes the contract, `idp-cli` and the SDK take the deployment's resources from those parameters (FEAT.T08)
+- [ ] Decide who may be an Author: an Author can create profiles within their scope but not change hook, routing, review, malware or function settings, which stay with Admins
 - [ ] For a stack shared by several tenants: declare tenants, run `idp-cli tenancy audit`, restrict `s3:CreateAccessPoint` and `s3:PutAccessPointPolicy` to the access point deployer, then update with `TenantIsolationMode=Strict` and run `idp-cli tenancy verify` (TEN.T01, TEN.T02); choose `TenantGrantSource` and `RefreshTokenValidityHours` together if tenants are granted from outside the stack (TEN.T03)
 
 ### Post-Deployment

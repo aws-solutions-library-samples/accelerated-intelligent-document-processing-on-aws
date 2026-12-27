@@ -1,5 +1,6 @@
 ---
 title: "Testing"
+description: "Every test layer and tier in this repo, what it proves, and whether CI runs it"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -57,22 +58,26 @@ answer to "is my new suite actually being run?".
 
 ```bash
 make test                                   # everything, auto-discovered
+make test TEST_CPUS=4                       # the same, on at most 4 CPUs
+make test TEST_CPUS=1                       # one suite at a time, output shown live
 make test-list                              # which roots were discovered
 cd lib/idp_common_pkg && make test-unit     # one root, isolated
 make test-integration-all                   # only the integration-marked tests (needs AWS)
 ```
 
+`make test` runs several suites at once, by default on every CPU of the machine, and
+prints each suite's output as one block when that suite ends. `TEST_CPUS` sets how many
+CPUs the running suites share, and `make test-packages-cicd` reads it too.
+
 **`make test` itself runs in neither CI.** CI runs the same suites through three other
 targets — `make test-cicd -C lib/idp_common_pkg`, `make coverage-all-cicd`, which runs
-every suite a coverage tree measures, and `make test-packages-cicd` for the rest — and
-the last of those is a hand-enumerated recipe, so a suite that `make test`
-discovers but nobody adds to it runs locally and on no pull request. 22 registered
-roots holding 506 tests were in exactly that state, including the resolver suites
-covering the download allow-list and the discovery upload target.
-`scripts/tests/test_src_lambda_tests_in_ci.py` now closes that by deriving both
-sides — every directory holding a tracked `test_*.py`, against the paths the two
-recipes run pytest against plus the directories the coverage trees measure — so a root that is in neither is a test failure
-rather than a gap somebody finds by hand months later. A suite that genuinely cannot
+every suite a coverage tree measures, and `make test-packages-cicd` for the rest. The
+last of those runs `scripts/run_all_tests.py --ci`, which calculates its list as every
+registered suite that no coverage tree measures, so registering a suite is what puts it
+on a pull request.
+`scripts/tests/test_src_lambda_tests_in_ci.py` checks the result: every directory
+holding a tracked `test_*.py` must be in one of the three, and one that is in none is a
+test failure. A suite that genuinely cannot
 run in the shared gate goes in the excluded registry [below](#suites-make-test-does-not-run)
 with a reason.
 
@@ -111,6 +116,30 @@ change the environment every later module is imported under.
 the stripping wrapper itself by measurement: it builds an environment that supplies
 a region and credentials through every source, puts it through the wrapper, and
 requires that neither survives.
+
+**AWS sessions in one test process share the data botocore has parsed.** On its own,
+each new session lists every service's data directory and parses its JSON files again,
+which is most of the cost of creating a client in a test
+(`scripts/tests/shared_botocore_cache.py` has the measurement). The `conftest.py` at the
+repository root makes each session reuse what earlier ones parsed. Every session still
+has its own loader, credentials and region. Two things follow:
+
+- **A package with its own `pytest.ini` has to turn it on itself**, because pytest does
+  not load the root `conftest.py` for it. Copy `_share_botocore_cache`, and the line that
+  calls it, from the root file into that package's `conftest.py`.
+  `scripts/tests/test_shared_botocore_cache.py` fails and names the package until you do.
+- **Copy a parsed service model before you change it.** The object that
+  `Session.get_service_data` returns is the one every later session in the process uses.
+  When a test process ends, the same `conftest.py` compares the shared data with the
+  files it came from, and fails the run if a test changed it.
+
+botocore changes some of that data in place itself, and the check accepts those changes.
+The first time a client calls an S3 operation, botocore takes the bucket out of that
+operation's URL in the parsed model (`remove_bucket_from_url_paths_from_model` in
+`botocore/handlers.py`). It takes the account ID out of an S3 Control operation's host
+name in the same way, and it fills in an endpoint's defaults when it looks the endpoint
+up. Making any of these changes a second time has no effect, so a later session behaves
+as it would with fresh data.
 
 There is **no standing failure set** — **Expected standing failures: 0** on a
 correctly installed tree, and the enumerated list of accepted failures in
@@ -502,10 +531,10 @@ forever and block every merge.
 Three details are worth knowing about what it reads. Thirteen of the fifteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold eight jobs
-and one, the fifteen gates produce nine requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold nine jobs
+and one, the fifteen gates produce ten requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all nine have to be required
+contexts, so all ten have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic

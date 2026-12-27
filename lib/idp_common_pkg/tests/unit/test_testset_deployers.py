@@ -11,8 +11,11 @@ folder. The deployer's own row is told apart by its ``source``; it must still be
 refreshed on an update.
 """
 
+import copy
+import functools
 import importlib.util
 import os
+import pathlib
 import re
 import sys
 import types
@@ -61,35 +64,103 @@ DEPLOYERS = {
 _STUBBED_IMPORTS = ("huggingface_hub", "pypdf")
 
 
-def _load(directory):
-    """Import one deployer's index.py with its own sibling modules."""
-    lambda_dir = LAMBDA_ROOT / directory
+#: Module names a deployer directory may ship a copy of its own; each load binds
+#: to its own copy, and the name is restored to what it was afterwards.
+_PER_DEPLOYER_MODULES = ("log_sanitizer",)
+
+
+def _from_directory(module, directory):
+    path = getattr(module, "__file__", None)
+    return bool(path) and pathlib.Path(path).resolve().is_relative_to(directory)
+
+
+def _load(directory, root=LAMBDA_ROOT):
+    """Import one deployer's index.py with its own sibling modules.
+
+    What the load adds to ``sys.modules`` is removed afterwards only when it is a
+    stub or a module from the deployer's own directory. Everything else it
+    imported for the first time stays. ``patch.dict(sys.modules)`` used to undo
+    the whole load, and that removed numpy, which ``pyarrow`` imports: numpy's C
+    extension cannot be initialised twice in one process, so the next test to
+    import numpy failed with "cannot load module more than once per process",
+    and which test that was depended on the order the suite ran in.
+    """
+    lambda_dir = pathlib.Path(root, directory).resolve()
     stubs = {}
     for name in _STUBBED_IMPORTS:
         try:
             importlib.import_module(name)
         except ImportError:
             stubs[name] = MagicMock(name=name)
-    # Every deployer ships its own log_sanitizer; drop any copy a previous load
-    # cached so each module binds to its own.
-    with (
-        patch.dict(sys.modules, stubs),
-        patch.dict(os.environ),
-        patch.object(sys, "path", [str(lambda_dir), *sys.path]),
-    ):
-        for name in ("log_sanitizer",):
+    restore = {
+        name: sys.modules[name]
+        for name in (*stubs, *_PER_DEPLOYER_MODULES)
+        if name in sys.modules
+    }
+    before = set(sys.modules)
+    try:
+        with (
+            patch.dict(os.environ),
+            patch.object(sys, "path", [str(lambda_dir), *sys.path]),
+        ):
+            for name in _PER_DEPLOYER_MODULES:
+                sys.modules.pop(name, None)
+            sys.modules.update(stubs)
+            spec = importlib.util.spec_from_file_location(
+                f"deployer_{directory}", lambda_dir / "index.py"
+            )
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+    finally:
+        for name in set(sys.modules) - before:
+            if name in stubs or _from_directory(sys.modules[name], lambda_dir):
+                del sys.modules[name]
+        for name in (*stubs, *_PER_DEPLOYER_MODULES):
             sys.modules.pop(name, None)
-        spec = importlib.util.spec_from_file_location(
-            f"deployer_{directory}", lambda_dir / "index.py"
-        )
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        sys.modules.update(restore)
     return module
 
 
+def test_a_load_keeps_the_third_party_modules_it_imported(tmp_path, monkeypatch):
+    """A module the load imported for the first time from outside the deployer's
+    directory stays imported, and the deployer's own sibling module does not.
+
+    The third-party module here is a stand-in for numpy, which cannot be imported
+    a second time in one process once it is dropped from ``sys.modules``.
+    """
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "b71_third_party_probe.py").write_text("VALUE = 1\n")
+    deployer_dir = tmp_path / "lambda" / "probe_deployer"
+    deployer_dir.mkdir(parents=True)
+    (deployer_dir / "b71_sibling_probe.py").write_text("VALUE = 2\n")
+    (deployer_dir / "index.py").write_text(
+        "import b71_third_party_probe\nimport b71_sibling_probe\n"
+    )
+    monkeypatch.syspath_prepend(str(site))
+    try:
+        module = _load("probe_deployer", root=tmp_path / "lambda")
+        kept = sys.modules.get("b71_third_party_probe")
+        assert kept is not None and kept is module.b71_third_party_probe
+        assert "b71_sibling_probe" not in sys.modules
+    finally:
+        sys.modules.pop("b71_third_party_probe", None)
+        sys.modules.pop("b71_sibling_probe", None)
+
+
 def _tracking_table_definition():
-    """The parent template's TrackingTable keys and indexes, as create_table takes them."""
+    """The parent template's TrackingTable keys and indexes, as create_table takes them.
+
+    A copy of one parse per process: parsing ``template.yaml`` was most of the
+    cost of every test here, and create_table must not share nested lists between
+    tests.
+    """
+    return copy.deepcopy(_parsed_tracking_table_definition())
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_tracking_table_definition():
     props = load_cfn_yaml(REPO_ROOT / "template.yaml")["Resources"]["TrackingTable"][
         "Properties"
     ]
@@ -694,13 +765,26 @@ def _status_is(monkeypatch, status):
     return reads
 
 
+#: One row of the contract's table, the stack delete, stands for all of them. Each
+#: deployer passes neither ``destroy`` nor ``remove_created``, so ``run`` answers its
+#: Delete before it reads the stack status, and every row runs the same lines.
+#: ``reads == []`` below is what holds that for every row at once: a deployer that
+#: gained a Delete callback would read the status in each of them, including this
+#: one, where a callback that removes only on a rollback Delete would not otherwise
+#: be seen.
+DELETE_ROW = next(
+    row for row in cr_testing.DELETE_ROWS if row[2] is cr.DeleteKind.STACK_DELETE
+)
+
+
 @pytest.mark.unit
-@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
 @pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
-def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, row, adopted):
-    """The deployer's test set outlives the resource: no row of the contract's table
-    deletes its row or its files, and every Delete is answered SUCCESS."""
-    status, stack_id, _kind = row
+def test_a_delete_keeps_the_set(deployer, monkeypatch, adopted):
+    """The deployer's test set outlives the resource: a Delete removes neither its
+    row nor its files, and is answered SUCCESS. One row of the contract's table is
+    enough because ``custom_resource.run`` answers a Delete with no ``destroy`` and
+    no ``remove_created`` before it classifies it (see ``DELETE_ROW``)."""
+    status, stack_id, _kind = DELETE_ROW
     d = deployer
     d.module.create_testset_record("2.0", "from the stack", 1, *d.extra)
     d.s3.put_object(
@@ -719,19 +803,21 @@ def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, row, adopted
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
-def test_a_multi_set_delete_keeps_every_set(multi_set_deployer, monkeypatch, row):
-    status, stack_id, _kind = row
+def test_a_multi_set_delete_keeps_every_set(multi_set_deployer, monkeypatch):
+    status, stack_id, _kind = DELETE_ROW
     d = multi_set_deployer
     for test_set_id in d.ids:
         d.module.create_testset_record(test_set_id, "2.0", "from the stack", 1)
     before = [_multi_row(d, test_set_id) for test_set_id in d.ids]
-    _status_is(monkeypatch, status)
+    reads = _status_is(monkeypatch, status)
     d.module.handler(
         cr_testing.event("Delete", physical_id="p", stack_id=stack_id), None
     )
     assert d.responses == [(cr.SUCCESS, {})]
     assert [_multi_row(d, test_set_id) for test_set_id in d.ids] == before
+    # As for the single-set deployers: the status is not read, so no row of the
+    # contract's table can make it remove anything.
+    assert reads == []
 
 
 @pytest.mark.unit

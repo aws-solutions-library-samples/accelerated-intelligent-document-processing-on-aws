@@ -28,6 +28,10 @@ import pytest
 import terraform_no_cloudformation_test as nocfn
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -421,11 +425,11 @@ def test_the_ci_role_can_look_up_cloudtrail_events():
     """The driver's cloudtrail phase runs as the build. Read the grant from the
     template rather than trusting the comment beside it."""
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     # A policy behind an intrinsic (``!If``) loads as None and is skipped.
     statements = [
         s
@@ -541,11 +545,11 @@ def test_every_ecs_resource_of_the_runner_host_is_granted():
     """A new ECS resource type in the runner's template fails here rather than in
     the weekly run, an hour into a deploy."""
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    doc = yaml.load(RUNNER_HOST_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    doc = yaml.load(RUNNER_HOST_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     ecs = {
         logical: body
         for logical, body in doc["Resources"].items()

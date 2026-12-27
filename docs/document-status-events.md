@@ -1,5 +1,6 @@
 ---
 title: "Document Status Events"
+description: "The EventBridge event published after a document's final status is written"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

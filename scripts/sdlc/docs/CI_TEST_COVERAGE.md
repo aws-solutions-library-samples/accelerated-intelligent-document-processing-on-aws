@@ -115,7 +115,7 @@ browser runs in a language other than English.
 | `make check-ui-i18n-catalog` | `en.json` differs from a fresh extraction of the messages declared in `src/ui/src`; a translation catalog the UI build would reject (an argument, plural, select or tag that does not match the English, a malformed entry, an id `en.json` no longer has) | `make lint-cicd`: `static_checks` on GitLab, "Static Checks (lint, types, scans)" on GitHub |
 | `make check-ui-string-debt` | A UI file gains a user-facing string written straight into the code instead of a message, or a file not listed in `scripts/ui_string_debt.json` carries any | `make lint-cicd`, as above |
 | UI unit tests (vitest) | Screen tests that render in `fr-CA`, `ko` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
-| Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `unit_tests` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
+| Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `coverage_trees` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
 
 Three things are deliberately **not** gated, and nothing else covers them:
 
@@ -154,7 +154,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (the `idp_common_pkg` suite and its coverage ratchet), `coverage_trees` (`coverage-all-cicd` for every other coverage tree, and the ratchet for those trees), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
@@ -1334,30 +1334,39 @@ things were wrong and both are fixed, because neither fix subsumes the other:
 
 - **`test-packages-cicd` ran every one of its pytest invocations serial,
   single-process, on a 16-vCPU runner** — 25 minutes, with `scripts/tests` alone at
-  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The invocations
-  measured above 20s now run `-n auto`; the rest stay serial because a majority of
-  them finish in under a second, where xdist's worker startup makes a suite
-  *slower*.
-  `PYTEST_XDIST` in the `Makefile` carries the selection rule and how to re-derive
-  it — by timing in CI, not by counting tests, which is a poor proxy here.
+  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The target now runs
+  `scripts/run_all_tests.py --ci`, which runs several suites at once within
+  `TEST_CPUS` CPUs. Only the largest suites get xdist workers, because a majority of
+  the others finish in under a second, where xdist's worker startup makes a suite
+  *slower*. `LARGE_ROOTS` in that script carries the selection rule and how to
+  re-derive it — by timing, not by counting tests, which is a poor proxy here.
+  `package_tests` sets `TEST_CPUS` to its pod's CPU limit, because a pod sees every
+  CPU of its node.
 - **The lint half waited on the test half** for no reason — they share no inputs.
   Splitting the job means the stage costs its slowest member rather than the sum.
 
-`unit_tests` is now the critical path at ~11 min, and ⚠️ **more workers will not
-shorten it.** Profiled over the whole suite the slowest single test is 2.2s and
-the top 20 together are ~35s of a 10-minute run: the cost is ~10,000 × per-test
-fixture setup, spread flat, at 62% CPU on 14 cores. It is neither CPU-bound nor
-hostage to a few slow tests. Cutting it further means sharding it across several
-*jobs*, which needs a splitter plugin and a `coverage combine` before
-`make check-coverage-debt-cicd` can read a complete report — deliberately not done
-here, since the measured gain over the current shape is ~5 minutes.
+`unit_tests` runs the `idp_common` suite and ratchets that one tree
+(`--require-tree idp_common`); `coverage_trees` measures every other tree beside it
+and ratchets them (`--require-all-trees --measured-elsewhere idp_common`, plus
+`--measured-elsewhere scripts` on GitHub, where `scripts_coverage` measures that
+tree). They used to run one after the other in `unit_tests`, and neither reads the
+other's report, so the split costs one more environment setup and takes the shorter
+of the two off the critical path (#3077). `test_coverage_debt.py` asserts, for each
+CI, that every tree is required by exactly one job and measured by at most one.
 
-⚠️ **The coverage producer costs this job a second block of time, and that is the
-price of the gate reading more than one tree.** `make coverage-all-cicd` runs before
-the ratchet in the same job, because the reports pass between the two steps through
-the workspace — splitting them would need artifacts, which is the same obstacle as
-sharding above. The trees are measured concurrently and the wall clock is **not**
-their sum: it is the slowest tree plus scheduling, so the figure to know is which
+Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs the job has in the two
+jobs that run `-n auto`, `unit_tests` and `terraform_checks` (#3075). With
+psutil installed, xdist's `-n auto` counts physical cores: that started 2 workers on
+GitHub's 4-vCPU runners, and on GitLab the node's cores, more than the pod's CPU
+limit. Which tests dominate the `idp_common` suite moves as tests are added, so
+measure it rather than quoting a figure here: `make test-cicd -C lib/idp_common_pkg
+PYTEST_ARGS=--durations=50`, or the `time` attribute of each case in the
+`test-results.xml` the job keeps as an artifact.
+
+⚠️ **The coverage producer is the price of the gate reading more than one tree.**
+`make coverage-all-cicd` runs before the ratchet in the same job, because the
+reports pass between the two steps through the workspace. The trees are measured
+concurrently and the wall clock is **not** their sum: it is the slowest tree plus scheduling, so the figure to know is which
 tree that is, and it moves — re-measure rather than quoting one here. No tree
 declares `Tree.serial` any more; `scripts` did, on a belief about xdist and
 subprocesses that was measured down, and the Lambda handler fan-outs were tried with
@@ -1371,8 +1380,8 @@ replaces compared **one** of nine trees and exited 0 over the other eight, so th
 ~11 minutes it used to cost bought a gate that could not see a loss anywhere outside
 `lib/idp_common_pkg`.
 
-The split's cost, stated plainly: the Python environment is built in four jobs
-instead of one, so the pipeline **burns more runner minutes to finish in less
+The split's cost, stated plainly: the Python environment is built in every job
+instead of once, so the pipeline **burns more runner minutes to finish in less
 wall-clock time**. Each job installs only what it needs — only `unit_tests` gets
 away without Node, and `ui_tests` skips the Python packages — which keeps that bill
 down, but it is a real trade.
@@ -1429,10 +1438,10 @@ gate).
 
 GitHub can only require job-level contexts — never individual steps — so the
 mapping from gates to contexts is decided by how the jobs are arranged.
-Thirteen of the fifteen shared gates live in `developer-tests.yml` (eight jobs), the
+Thirteen of the fifteen shared gates live in `developer-tests.yml` (nine jobs), the
 SRT scan in `security-checks.yml` (one job), and the dependency audit in the
 path-filtered `dep-audit.yml`, whose context can never be required. That is how
-fifteen gates produce nine
+fifteen gates produce ten
 requireable contexts.
 
 Splitting `developer-tests.yml` into parallel jobs **improved** this. It used
@@ -1443,14 +1452,15 @@ mark names the part of the work that broke.
 
 ⚠️ **One consequence to act on if branch protection is ever enabled:** requiring
 only the lint context is now strictly weaker than requiring the old single job was,
-because the test suites are no longer inside it. All nine contexts below have to be
+because the test suites are no longer inside it. All ten contexts below have to be
 required. `scripts/tests/test_check_branch_protection.py`'s `MUST_BE_REQUIRED`
-names all nine for that reason.
+names all ten for that reason.
 
 | Check context | Workflow / job | Covers |
 |---|---|---|
 | `Lint, Type Check, and Static Scans` | `developer-tests.yml` / `developer_tests` | `lint-cicd`, `typecheck`, `api-test-static`, first-party dep check, service-role permissions |
-| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, `coverage-all-cicd` for every tree but `scripts`, `check-coverage-debt-cicd` with `--measured-elsewhere scripts` |
+| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, then `check-coverage-debt --require-tree idp_common` |
+| `Coverage (package and Lambda trees)` | `developer-tests.yml` / `coverage_trees` | `coverage-all-cicd` for every tree but `idp_common` and `scripts`, then `check-coverage-debt-cicd` with `--measured-elsewhere idp_common --measured-elsewhere scripts` |
 | `Package and Lambda Test Suites` | `developer-tests.yml` / `package_tests` | `test-packages-cicd` |
 | `Scripts Coverage (gate suites)` | `developer-tests.yml` / `scripts_coverage` | `coverage-all-cicd --only scripts`, then `check-coverage-debt --require-tree scripts` |
 | `UI Unit Tests` | `developer-tests.yml` / `ui_tests` | `npx vitest run` |
@@ -1556,12 +1566,54 @@ catches it.
 - **Somebody has to watch the nightly result.** A scheduled pipeline nobody reads
   is strictly worse than no pipeline, because it looks like coverage. Three
   channels carry it, and each has a different blind spot:
-  - **Slack** — the `integration_tests` job posts the result and the deploy
-    summary to the team channel, but only on the **scheduled** run. Needs the
-    masked `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
+  - **Slack** — the `integration_tests` job posts the result to the team
+    channel, but only on the **scheduled** run. Needs the masked
+    `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
     Three verdicts, not two: ✅ PASSED, ❌ FAILED, and **⚠️ UNVERIFIED** when the
     monitor handed off before the pipeline reached a terminal state — the job
     exits 0 in that case as well, so a green job is two different claims.
+
+    The post answers three questions and nothing else: did the run pass, if
+    not why, and briefly what ran (`scripts/sdlc/slack_compact.py`). `status` is
+    one line: the run's label, the verdict, the branch and commit, and how long
+    the job took; `job_url` is the link. `summary` is at most four lines, each
+    cut at a word, so the post fits by construction and nothing cuts it again:
+
+    ```text
+    🧱 NIGHTLY TERRAFORM RUN · ❌ FAILED · develop 6d586f5f · 61 min
+    Failed: Step 12 API RBAC — <the cause, in one sentence>
+    Ran 18 steps (17 passed) · 12 sweeps · skipped: variant probes
+    Teardown: clean
+    ```
+
+    - **`Failed:`** names a failed step, probe, sweep or phase, at most two lines
+      (a third failure onwards is named on the second line). The cause is the
+      first sentence of the failure agent's ROOT CAUSE when the summary has one,
+      cut to about 160 characters, and otherwise the failed row's own error.
+      Step 12 writes its failing matrix cells into that error
+      (`getDocument[Viewer], getDocument[Reviewer] +15 more (17 hard fail of
+      1597 checks)`, from `rbac_failure_detail` in `codebuild_deployment.py`).
+    - **`Ran`** counts the steps, probes and sweeps (or a weekly driver's
+      phases) and names only what was skipped. Nothing that passed is named.
+    - **`Teardown:`** says `clean`, `retained for inspection`, `not reached`, or
+      what was left behind, with a count of manual-destroy and kept-stack notes.
+      A passing run with a clean teardown leaves it out, so its post is the
+      status line and the `Ran` line.
+
+    A summary that is neither the consolidated table nor a weekly driver's
+    phases (a refused run, or a passing run whose summary was rebuilt from the
+    job log, which holds the narrative without the table) gives its status line
+    or its first lines. The whole summary, with the model's analysis and fix
+    guidance, stays in `deployment_summary.txt` (a job artifact), the S3 summary
+    and the failure email. The body the post sent is kept as
+    `slack_summary.txt`.
+
+    ⚠️ The four variables are a contract with the Slack workflow, and the
+    workflow's message template decides where `commit` and `job_url` appear.
+    `status` already carries the commit, so a template that also prints
+    `{{commit}}` shows it twice. The template lives in Slack, not in this
+    repository; the shape above needs only `{{status}}`, `{{job_url}}` and
+    `{{summary}}`.
 
     ⚠️ A post from `integration_tests` describes the deploy and nothing else.
     `deployment_validation` and `integration_tests` declare `needs: []`, so a red
@@ -1577,9 +1629,13 @@ catches it.
       causes. With none it stays quiet, so a green nightly gets one message.
       When the API cannot be read it posts **⚠️ OTHER CHECKS NOT READ**, so the
       deploy's post never stands unchallenged as the run's verdict.
-    - **Summary present, post failed:** it sends the summary as
-      **⚠️ RESULT NOT DELIVERED**, with any other failed jobs ahead of it so the
-      body cap trims the summary rather than them.
+    - **Summary present, post failed:** it sends the compact body the deploy's
+      post tried to send (`slack_summary.txt`, or the summary itself when that
+      file is absent, the same body built from the summary) as **⚠️ RESULT NOT
+      DELIVERED**, with any other failed jobs ahead of it. The compact body is
+      never cut: when the two do not fit, the other jobs' causes shrink to their
+      names. Only if the module cannot be imported is a raw summary sent, and
+      trimmed instead of the other jobs.
     - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
       there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
       SUMMARY** when `integration_tests` itself failed, since a stack may have
@@ -1588,7 +1644,11 @@ catches it.
     The causes come from the GitLab API (with `GITLAB_REVIEW_TOKEN`, which
     already reaches every job): the decisive lines of each failed job's log,
     meaning the dep-audit `GATING` block, pytest's `FAILED` lines and tally,
-    `make: ***`, or else the end of the script output. Without the token, or if
+    `make: ***`, or else the end of the script output, at most five lines per
+    job, each cut at a word (`slack_compact.shorten`, from the artifact
+    `integration_tests` leaves; only where that job left none, as on the
+    no-summary post, is a line cut where the limit falls), with the job's own
+    link for the rest. Without the token, or if
     the API cannot be read, the no-summary post falls back to the pipeline link
     and says why. The job declares **no `needs`** on purpose (GitLab skips a job
     whose needed job was skipped, which would bring the silence back) and posts
@@ -1742,7 +1802,7 @@ imported. A change to the reviewer takes effect once merged.
 configuration.** The argv carries `--restricted` and `--safe-mode`;
 `scripts/tests/test_ai_mr_review_session_scope.py` measures both properties on the
 pinned CLI against a scripted model on loopback (no Bedrock call), and skips where
-no CLI at the pinned version is installed. In CI it runs in GitLab `unit_tests` and
+no CLI at the pinned version is installed. In CI it runs in GitLab `coverage_trees` and
 GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
 probe below; it is not required there, so it skips rather than fails if the CLI is
 missing. The measured
@@ -1765,7 +1825,7 @@ It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
 measures what the argv admits and refuses against a scripted model. GitLab
-`unit_tests` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
+`coverage_trees` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
 suites, install the pinned CLI and set `FAILURE_AGENT_REQUIRE_CLI=1`, which makes the
 test fail instead of skip when the CLI is missing or is not the pinned version; so a
 flag the pinned CLI rejects, or a rule that stops refusing, is a red build. Elsewhere
@@ -2143,7 +2203,7 @@ the first time a pipeline holds such a job, and creates no deployment for a
 ⚠️ **What an unscoped variable exposes.** A variable at the default scope, All (`*`),
 reaches every job of every pipeline in the project, and an MR pipeline holds other
 jobs that run `npm ci` in `src/ui` with their whole environment: `static_checks`,
-`unit_tests`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
+`coverage_trees`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
 therefore puts the persona's password in front of every lifecycle script of every UI
 dependency in each of them, on every MR, which no wrapper in the two UX jobs can do
 anything about. A job's own `variables:` cannot take it away either, because project
@@ -2320,24 +2380,29 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   result and never counted as a regression: `digest.md` lists it under **Offered
   (unproven)**, so on its own it cannot make the night's status `❌`. A re-run that
   disagreed makes it unstable instead, in `digest.md` and on Slack alike.
-- **The Slack post.** It reads like the integration build's own: `status` is the night's
-  outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
+- **The Slack post.** It reads like the integration build's own: `status` is one line,
+  `🧭 UX STORIES · ` and then the night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
   regressions only, `⚠️ harness problem` for a harness error or an unclean audit, `⚠️ 11
   of 13 passed` when a flow did not pass and none is a confirmed regression, `⏭️ not
   run`). Once no night has been compared for four nights in a row, tonight included and
   a night with no readable digest counted as not compared, the tally says so instead of
   carrying a ✅: `⚠️ 13 of 13 passed, not compared for 4 nights`. A regression or a
   harness problem still comes first. And `summary` names develop's commit and the review
-  stack's version, then lists every flow under its catalogue title and persona with one
-  icon per outcome: confirmed regressions first, then the other flows that did not pass,
-  each saying why, then the offered (unproven) ones, marked ❔, then the passes, with
-  their steps. A night that could not be compared says why in words on a line of its
-  own, and keeps its ✅ when every story passed and the run of uncompared nights is
-  shorter than four. It closes with what tonight was compared with, how many offered
-  (unproven) results it left out of the regressions, the night's hesitations and dead
-  ends, and its spend against the night's cap. The summary is plain text, because the
+  stack's version, then lists each flow that did not pass under its catalogue title and
+  persona with one icon per outcome: confirmed regressions first, then the others, each
+  saying why, then the offered (unproven) ones, marked ❔. The passes are one count,
+  `✅ 11 passed`, given only beside a failure, since on a night with none the status
+  already counts them. `digest.md` lists the flows that did not pass and every flow's
+  steps, and, under **Permission checks that held**, each permission check that passed
+  (one whose re-run disagreed is listed under Unstable instead), with whom the task was
+  kept from and the `docs/rbac.md` row it was held to; Slack carries only their count. A night that could
+  not be compared says why in words on a line of its own, and keeps its ✅ when every
+  story passed and the run of uncompared nights is shorter than four. It closes with
+  what tonight was compared with, how many offered (unproven) results it left out of the
+  regressions, the night's hesitations and dead ends, and its spend against the night's
+  cap, one line each with no blank lines. The summary is plain text, because the
   workflow shows Slack's `<url|label>`, `*` and backticks as typed, and stays within
-  2,000 characters by folding passes into "and N more passed" before any failure is cut.
+  2,000 characters by cutting the failure list to "and N more did not pass".
   Every value is a closed one, a count, fixed text or a catalogue title reduced to
   letters, digits and plain punctuation, so nothing in it can mention a channel or carry
   a link but the job's own `job_url`.
@@ -2487,16 +2552,16 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 - **The Slack post** (`scripts/sdlc/edge_sweep_slack.py`) goes out from the
   scheduled `develop` pipeline only, never from Run pipeline or a local run, and
   only with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set; otherwise the log says why nothing
-  was posted. `status` is the night's high findings (`⚠️ 4 high findings`,
-  `✅ no high findings`), led by `⚠️ stopped after 5 of 8:` and the reason when the
-  run reviewed fewer edges than it planned. `summary` names the range, says in one
-  sentence what a review checks, then lists each high finding as its connection
+  was posted. `status` is one line: `🔎 EDGE SWEEP · `, the night's high findings
+  (`⚠️ 4 high findings`, `✅ no high findings`), led by `⚠️ stopped after 5 of 8:`
+  and the reason when the run reviewed fewer edges than it planned, and how long the
+  run took. `summary` names the range, then lists each high finding as its connection
   (the edge's participants, by the map's names and the extensions' display names)
   and the first sentence of the finding, saying whether it was found tonight, was
   reviewed again tonight after an earlier finding, or is still open from an earlier
   night's review. Medium and low findings are counted, and it closes with what the
   night covered (connections touched, reviewed, still open, missed and why),
-  whether that was complete, how long it took, and its spend against the night's
+  whether that was complete, and its spend against the night's
   cap. The severity comes from each finding's `**<kind> · <severity>**` tag, which
   the skill fixes. The review texts are the ones the report keeps, and everything
   a review or the map wrote is reduced to letters, digits and plain punctuation,

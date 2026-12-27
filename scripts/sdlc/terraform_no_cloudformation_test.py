@@ -1634,7 +1634,9 @@ class Run(tut.Run):
             )
             if code != 0:
                 raise PhaseFailed(
-                    f"idp-cli process --dir exited {code}; see logs/cli-process.log"
+                    f"idp-cli process --dir exited {code}; see logs/cli-process.log; "
+                    "last lines:\n"
+                    + tmt.log_tail(self.work / "logs" / "cli-process.log")
                 )
             self.idp_cli(
                 "status",
@@ -1673,7 +1675,8 @@ class Run(tut.Run):
             problems.append(
                 f"idp-cli status --document-id {document_id} reports "
                 f"{status or 'no status'} (exit {code}), not one of "
-                f"{', '.join(CLI_PROCESSED_STATUSES)}; see logs/cli-status.log"
+                f"{', '.join(CLI_PROCESSED_STATUSES)}; see logs/cli-status.log; "
+                "last lines:\n" + tmt.log_tail(self.work / "logs" / "cli-status.log")
             )
         if problems:
             raise PhaseFailed("; ".join(problems))

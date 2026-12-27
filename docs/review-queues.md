@@ -1,5 +1,6 @@
 ---
 title: "Review Queues"
+description: "System-wide review queues: creating queues, assigning work to Annotators, review outcomes, the review status contract"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

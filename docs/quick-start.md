@@ -1,6 +1,7 @@
 
 ---
 title: "Quick Start"
+description: "Cold-start configuration authoring for new deployments (chat widget + `idp-cli bootstrap`)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

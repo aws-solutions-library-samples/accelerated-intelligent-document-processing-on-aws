@@ -73,6 +73,10 @@ import cloudformation_reachable
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_ROLE = (
     REPO_ROOT
@@ -82,7 +86,7 @@ SERVICE_ROLE = (
 )
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """Load CloudFormation YAML, keeping short-form intrinsics as inert data."""
 
 

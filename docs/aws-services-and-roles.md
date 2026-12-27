@@ -1,5 +1,6 @@
 ---
 title: "AWS Services and IAM Role Requirements for GenAI IDP Accelerator"
+description: "AWS services used and IAM role requirements"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

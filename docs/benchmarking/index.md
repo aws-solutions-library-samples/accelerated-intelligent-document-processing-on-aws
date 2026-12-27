@@ -1,5 +1,6 @@
 ---
 title: "Benchmarking Guide"
+description: "The repeatable benchmark harness across document sizes and configuration options, and how to read its results"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -50,6 +50,7 @@ at run time, a cleared call's model, goes through :func:`regional_default`
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import subprocess
 from pathlib import Path
@@ -58,6 +59,7 @@ import pytest
 
 from idp_common import regional_models
 from idp_common.discovery import regional_defaults
+from tests.unit._source_scan import may_name
 
 _REPO = Path(__file__).resolve().parents[4]
 
@@ -92,7 +94,8 @@ def _in_scope(path: str) -> bool:
     return parts[0] in ("nested", "patterns") and len(parts) > 2 and parts[2] == "src"
 
 
-def _modules() -> list[str]:
+@functools.cache
+def _modules() -> tuple[str, ...]:
     tracked = subprocess.run(
         ["git", "ls-files", *_ROOTS],
         cwd=_REPO,
@@ -100,7 +103,7 @@ def _modules() -> list[str]:
         text=True,
         check=True,
     ).stdout.split()
-    return sorted(p for p in tracked if _in_scope(p))
+    return tuple(sorted(p for p in tracked if _in_scope(p)))
 
 
 def _is_model_literal(node: ast.AST) -> bool:
@@ -156,6 +159,9 @@ def _walk_values(expr: ast.AST):
 
 
 def _findings(path: str, source: str) -> list[str]:
+    # Every file is parsed, unlike the two call scans below: what this reads is the
+    # value of a string constant, and ``"us." "anthropic.x"`` or an escape parses to
+    # a model id that the text does not contain, so no text check is sound here.
     tree = ast.parse(source)
     if path.startswith(_AGENTS):
         nodes = [n for n in ast.walk(tree) if _is_model_literal(n)]
@@ -278,6 +284,9 @@ def _resolve(arg: ast.expr) -> str | None:
 
 
 def _translation_calls(path: str, source: str) -> list[tuple[str, str | None]]:
+    # A call names the function, so a file that does not cannot hold one.
+    if not may_name(source, ("regional_default",)):
+        return []
     return [
         (f"{path}:{node.lineno}", _resolve(node.args[0]))
         for node in ast.walk(ast.parse(source))
@@ -322,6 +331,9 @@ def test_the_registration_check_tells_the_two_apart(source, registered):
 
 
 def _shipped_calls(path: str, source: str) -> list[tuple[str, ast.expr]]:
+    # A call names the function, so a file that does not cannot hold one.
+    if not may_name(source, ("regional_shipped_model",)):
+        return []
     return [
         (f"{path}:{node.lineno}", node.args[0])
         for node in ast.walk(ast.parse(source))

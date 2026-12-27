@@ -1550,7 +1550,8 @@ entries:
       request when one named document is outside the scope, and status for a batch
       counts only the documents inside it. For a Viewer or Reviewer, scoped or not,
       a document a Test Studio run submitted is withheld as getDocument withholds
-      it: a named one is refused, both tools leave it out of a batch, and a batch
+      it: a named one is refused, as is a named key no document is tracked under,
+      both tools leave it out of a batch, and a batch
       holding nothing else is answered as one that does not exist. status for named
       documents echoes the ids the caller passed (document_ids), outside the
       provenance envelope, as reprocess's results carry them.

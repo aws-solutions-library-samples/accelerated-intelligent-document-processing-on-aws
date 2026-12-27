@@ -1704,6 +1704,7 @@ class ConfigOperation:
             mode=mode,
             cleanup_deleted_count=0 if cleanup else None,
             cleanup_failed_count=0 if cleanup else None,
+            refused=True,
             error=error,
         )
 
@@ -1755,7 +1756,8 @@ class ConfigOperation:
         Returns:
             ConfigSyncBdaResult with sync status and details. ``success`` is False,
             and nothing is read from or written to a project, when the profile does
-            not exist or none is named and none is active, in every direction.
+            not exist or none is named and none is active, in every direction;
+            ``refused`` is True then, and only then.
         """
         config_version = resolve_config_profile(config_profile, config_version)
 

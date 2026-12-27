@@ -29,7 +29,7 @@ lambda_client = boto3.client("lambda")
 # Get environment variables
 AGENT_TABLE = os.environ.get("AGENT_TABLE")
 AGENT_PROCESSOR_FUNCTION = os.environ.get("AGENT_PROCESSOR_FUNCTION")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 _QUICK_START_AGENT_ID = "Quick-Start-Agent"
 
 

@@ -1,5 +1,6 @@
 ---
 title: "PII Anonymization"
+description: "Experimental PII redaction as a preprocessing hook"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

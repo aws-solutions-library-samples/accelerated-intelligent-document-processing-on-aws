@@ -243,8 +243,27 @@ def _name(call: ast.Call) -> str:
     return func.id if isinstance(func, ast.Name) else ""
 
 
+def _is_hint_command(node: ast.AST) -> bool:
+    """`hints.command(...)`, which escapes the command it returns unless it is
+    called with `markup=` something other than the literal True."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "command"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "hints"
+        and all(
+            k.arg != "markup"
+            or (isinstance(k.value, ast.Constant) and k.value.value is True)
+            for k in node.keywords
+        )
+    )
+
+
 def _is_escape(node: ast.AST) -> bool:
-    return isinstance(node, ast.Call) and _name(node) == "escape"
+    return (isinstance(node, ast.Call) and _name(node) == "escape") or _is_hint_command(
+        node
+    )
 
 
 def _is_number(value: ast.FormattedValue) -> bool:
@@ -579,6 +598,21 @@ def test_every_value_interpolated_into_markup_is_escaped(module):
         ('HINT = "x"\nconsole.print(f"[b]{HINT}[/b]")', False),
         ('a, b = escape(x), escape(y)\nconsole.print(f"[b]{a} {b}[/b]")', False),
         ('a, b = escape(x), y\nconsole.print(f"[b]{a} {b}[/b]")', True),
+        # hints.command escapes the command it builds, unless told not to.
+        (
+            "console.print(f\"[cyan]{hints.command('status', stack_name=s)}[/cyan]\")",
+            False,
+        ),
+        (
+            'c = hints.command("status", region=r)\nconsole.print(f"[cyan]{c}[/cyan]")',
+            False,
+        ),
+        (
+            'c = hints.command("status", region=r, markup=False)\n'
+            'console.print(f"[cyan]{c}[/cyan]")',
+            True,
+        ),
+        ('console.print(f"[cyan]{other.command(x)}[/cyan]")', True),
         (
             'c, m = ("g", "ok") if ok else ("r", "no")\nemit(f"[{c}]{m}[/{c}]")',
             False,

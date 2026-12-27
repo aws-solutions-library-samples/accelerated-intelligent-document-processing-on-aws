@@ -1,5 +1,6 @@
 ---
 title: "How Document Processing Works"
+description: "The five problem sets that take a stack of documents to a database, and how to measure them"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

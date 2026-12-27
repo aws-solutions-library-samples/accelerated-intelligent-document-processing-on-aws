@@ -170,24 +170,67 @@ def create_orchestrator_agent(
                                     result = event["result"]
                                     response_text = str(result)
 
-                                    # Extract JSON from markdown code blocks if present
+                                    import json
+
                                     from ..common.response_utils import (
+                                        RESULT_FORMAT_AGENT_IDS,
+                                        RESULT_FORMAT_EVENT,
                                         extract_json_from_markdown,
+                                        find_agent_response_json,
                                     )
 
-                                    cleaned_response = extract_json_from_markdown(
-                                        response_text
+                                    # For an agent told the result format, the
+                                    # result object wherever it is in the reply,
+                                    # so a sentence before it or a code fence
+                                    # around it does not hide it; another agent's
+                                    # prose may quote a format example, which must
+                                    # not replace its answer. With no valid
+                                    # result object, a reply that starts with a
+                                    # code fence or a brace and parses as JSON is
+                                    # handed on as that JSON, as
+                                    # parse_agent_response does, and any other
+                                    # reply as it is: the fence pattern matches
+                                    # every fence, so taking its body from any
+                                    # reply would hand on only the first code
+                                    # block of a prose answer.
+                                    found = (
+                                        find_agent_response_json(response_text)
+                                        if aid in RESULT_FORMAT_AGENT_IDS
+                                        else None
                                     )
+                                    cleaned_response = response_text
+                                    stripped = response_text.strip()
+                                    if found is not None:
+                                        cleaned_response = json.dumps(
+                                            found, ensure_ascii=False
+                                        )
+                                    elif stripped.startswith(("{", "```")):
+                                        extracted = extract_json_from_markdown(stripped)
+                                        try:
+                                            json.loads(extracted)
+                                            cleaned_response = extracted
+                                        except json.JSONDecodeError:
+                                            pass
 
-                                    # Check if this is structured data (table/plot)
-                                    try:
-                                        import json
-
-                                        parsed = json.loads(cleaned_response)
-                                        response_type = parsed.get("responseType")
-
-                                        if response_type in ["table", "plotData"]:
-                                            # Yield a special event to signal structured data
+                                    if found is not None:
+                                        # Tells Agent Chat that this turn holds a
+                                        # result from an agent told the result
+                                        # format. Only then does the chat search
+                                        # the final reply for a result object,
+                                        # so a format example another agent's
+                                        # prose quotes stays text. Not streamed.
+                                        response_type = found.get("responseType")
+                                        yield {
+                                            RESULT_FORMAT_EVENT: True,
+                                            "agent_id": aid,
+                                            "responseType": response_type,
+                                        }
+                                        # A table or chart: Agent Chat shows a
+                                        # placeholder until the final reply. Under
+                                        # the same gate as the event above, so the
+                                        # placeholder never announces a result the
+                                        # chat will not render.
+                                        if response_type in ("table", "plotData"):
                                             yield {
                                                 "structured_data_detected": True,
                                                 "responseType": response_type,
@@ -195,13 +238,6 @@ def create_orchestrator_agent(
                                             logger.info(
                                                 f"Sub-agent {aid} returning {response_type} data"
                                             )
-                                    except (
-                                        json.JSONDecodeError,
-                                        AttributeError,
-                                        TypeError,
-                                    ):
-                                        # Not JSON or doesn't have responseType - continue normally
-                                        pass
 
                                     if session_gate is not None:
                                         # Flags the session before the result
@@ -311,15 +347,10 @@ def create_orchestrator_agent(
 6. **Process** the responses and format your final answer appropriately
 
 # Agent Response Format
-Specialized agents return JSON responses in this structure:
-```json
-{{
-  "responseType": "text" | "table" | "plotData",
-  "content": "...",        // For text responses
-  "tableData": {{...}},    // For table responses  
-  "plotData": {{...}}      // For plot responses
-}}
-```
+Specialized agents return a JSON object whose `responseType` is "text", "table" or "plotData", with these fields:
+- Text: `{{"responseType": "text", "content": "..."}}`
+- Table: `{{"responseType": "table", "headers": [{{"id": "...", "label": "...", "sortable": true}}], "rows": [{{"id": "...", "data": {{...}}}}]}}`
+- Chart: `{{"responseType": "plotData", "data": {{"labels": [...], "datasets": [{{"label": "...", "data": [...]}}]}}, "options": {{...}}, "type": "bar"}}`, where `data` is Chart.js data holding the `datasets` list, and `options` and `type` are its Chart.js options and chart type
 
 # How to Format Your Final Response
 
@@ -346,8 +377,8 @@ When an agent returns structured data:
 - The UI will handle rendering
 
 Example:
-- Agent returns: `{{"responseType": "table", "tableData": {{...}}}}`
-- You respond: `{{"responseType": "table", "tableData": {{...}}}}`
+- Agent returns: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
+- You respond: `{{"responseType": "table", "headers": [...], "rows": [...]}}`
 
 # Agent Selection Guidelines
 - Match the query to the agent whose description and sample queries are most relevant

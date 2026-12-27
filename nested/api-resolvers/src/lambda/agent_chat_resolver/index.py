@@ -64,7 +64,7 @@ CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
 # Who each session id belongs to (keyed by sessionId). See chat_session_owner.py.
 CHAT_SESSION_OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE")
 AGENT_CHAT_PROCESSOR_FUNCTION = os.environ.get("AGENT_CHAT_PROCESSOR_FUNCTION")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 # Agent Chat is available to Admin/Author/Viewer. This deployment declares FIVE
 # Cognito groups (Admin, Annotator, Author, Reviewer, Viewer — see the

@@ -41,6 +41,7 @@ export interface PolledChatMessage {
   sessionId?: string | null;
   messageType?: string | null;
   toolMetadata?: unknown;
+  resultFormat?: boolean | null;
 }
 
 /**

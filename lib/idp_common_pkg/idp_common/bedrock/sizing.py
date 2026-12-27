@@ -775,3 +775,189 @@ def compute_sizing_plan(
         overrides or "none",
     )
     return plan
+
+
+# --- The correction pass's room (#2876) ---------------------------------------
+# The correction pass after a sharded Advanced extraction sends one prompt holding
+# the whole section's OCR text, the class schema, the merged result, its empty
+# paths and the merge's conflicts, and lets the agent open a few page images. The
+# prompt is measured before the call, so the question is only whether it fits.
+#
+# The room is NOT ``window x (1 - buffer) - the model's output cap``. That is what
+# the shard plan subtracts, where it is harmless; here it leaves a 200K Claude
+# with 128K output (Sonnet 5, Sonnet 4.6) 140,000 - 128,000 = 12,000 tokens before
+# the images, and the pass skipped every section a default deployment shards.
+# Bedrock does not draw ``maxTokens`` from the input window (Sonnet 5 accepted a
+# 191,352-token prompt with maxTokens 128,000, and Sonnet 4.6 159,506, us-west-2,
+# 2026-12-25), so the output only takes room as conversation growth: what the
+# agent submits re-enters the next request. That is reserved as the corrections
+# the pass can plausibly return, not the model's cap; the request still asks for
+# the full cap, so a longer answer is not cut off.
+#
+# Two limits, the tighter wins:
+#
+# - buffered: the estimated prompt + the expected output + the images at their
+#   real per-family cost (:func:`image_window_tokens`) + the agent's own overhead
+#   stay within ``window x (1 - context_buffer)``, the same margin the shard plan
+#   keeps;
+# - window: the same sum with the prompt counted at
+#   :data:`_TEXT_UNDERCOUNT_FACTOR` times its chars/4 estimate stays within the
+#   window itself. This is the one that binds on a 200K model, and it is what
+#   keeps a request inside the window on text that counts far above chars/4.
+#
+# A model with no limits row is sized with the fallback limits
+# (:func:`_resolve_limits`), so it is bounded too.
+
+#: How many times its chars/4 estimate the correction prompt can really be.
+#: Measured on Claude Sonnet 5 in us-west-2 on 2026-12-25: the correction prompts
+#: of four ExtractBench Pro sections (17,000 to 65,000 tokens by chars/4) counted
+#: 1.07x to 1.56x their estimate, and the OCR text of
+#: ``samples/lending_package-long.pdf`` (dense numeric statements, the worst text
+#: measured) 2.09x; Sonnet 4.6 counted that text at 1.61x. The figure sits above
+#: every one of them. Text that counts higher still can overflow, and is refused by
+#: Bedrock before it is billed; the pass then fails and the merge is kept.
+_TEXT_UNDERCOUNT_FACTOR = 2.2
+#: The answer a correction pass gives regardless of how much it lists. Sonnet 5
+#: reasons before it submits, and over six ExtractBench Pro sections its turns
+#: added up to 7,989 to 31,836 output tokens (us-west-2, 2026-12-25), for 0 to 29
+#: applied corrections: the reasoning, not the corrections, sets the size. Every
+#: turn is sent back as input in the agent's next request, which is why the
+#: answer is booked in the window at all. The pass's largest request measured
+#: 85,262 tokens, on a 16,767-token prompt that opened six pages and took five
+#: turns.
+_CORRECTION_OUTPUT_BASE_TOKENS = 32_000
+#: Output per correctable target (an empty path or a merge conflict) on top of
+#: the base: a path, a value and a reason, for the share of them it fills.
+_CORRECTION_OUTPUT_TOKENS_PER_TARGET = 25
+#: The agent's own input beyond the prompt: the system prompts and the tool
+#: specifications sent with every request. Measured at 3,808 on Sonnet 5.
+_CORRECTION_AGENT_OVERHEAD_TOKENS = 6_000
+
+
+@dataclass
+class CorrectionPassRoom:
+    """Whether one correction-pass prompt fits its model, and the figures."""
+
+    model_id: str
+    resolved: bool
+    max_input_tokens: int
+    max_output_tokens: int
+    context_buffer: float
+    prompt_tokens: int
+    output_reserve_tokens: int
+    image_tokens: int
+    agent_overhead_tokens: int
+    #: The largest prompt, in chars/4 tokens, either limit allows.
+    room_tokens: int
+    #: Which limit set ``room_tokens``: "window" or "buffered".
+    binding: str
+
+    @property
+    def fits(self) -> bool:
+        return self.prompt_tokens <= self.room_tokens
+
+    def describe(self) -> str:
+        """One line for the log and the section's ``correction_pass.reason``."""
+        limits = "" if self.resolved else " (no limits row: fallback limits)"
+        return (
+            f"its prompt (~{self.prompt_tokens:,} tokens by chars/4) does not fit "
+            f"{self.model_id}{limits}: a {self.max_input_tokens:,}-token window "
+            f"leaves room for ~{max(0, self.room_tokens):,} after "
+            f"{self.image_tokens:,} for page images, {self.output_reserve_tokens:,} "
+            f"for its answer and {self.agent_overhead_tokens:,} for the agent, with "
+            f"the prompt counted at {_TEXT_UNDERCOUNT_FACTOR}x its estimate"
+            if self.binding == "window"
+            else (
+                f"its prompt (~{self.prompt_tokens:,} tokens by chars/4) does not "
+                f"fit {self.model_id}{limits}: {1 - self.context_buffer:.0%} of a "
+                f"{self.max_input_tokens:,}-token window leaves room for "
+                f"~{max(0, self.room_tokens):,} after {self.image_tokens:,} for page "
+                f"images, {self.output_reserve_tokens:,} for its answer and "
+                f"{self.agent_overhead_tokens:,} for the agent"
+            )
+        )
+
+
+def correction_output_reserve(model_id: str | None, targets: int) -> int:
+    """Output tokens to book for a correction pass with ``targets`` to correct.
+
+    ``targets`` is the number of empty paths and conflicts the prompt lists. The
+    figure is never above the model's output cap. For a model with no limits row
+    that cap is the fallback 8,000, below the measured reasoning base, so such a
+    model books less for its answer than a listed one. Its images are still priced
+    by its own family's rule (a new Claude id with no row gets the Anthropic rule),
+    so what keeps it inside its window is that the sizing assumes the fallback
+    window of 180,000 input tokens. That is smaller than most current models'
+    windows but not all of them: Amazon Nova Micro's is 128,000, so a model like it
+    reached through an id that names no model (an application inference profile
+    ARN) is sized above its real window, and only the 8,000-token output cap and
+    the context buffer bound its request.
+    """
+    _, max_out, _ = _resolve_limits(model_id)
+    expected = (
+        _CORRECTION_OUTPUT_BASE_TOKENS
+        + max(0, int(targets)) * _CORRECTION_OUTPUT_TOKENS_PER_TARGET
+    )
+    return min(max_out, expected)
+
+
+def correction_pass_room(
+    *,
+    model_id: str | None,
+    prompt_tokens: int,
+    targets: int,
+    images: int,
+    context_buffer: float = 0.30,
+) -> CorrectionPassRoom:
+    """Size one correction-pass request (see the comment above the constants).
+
+    ``prompt_tokens`` is the prompt's chars/4 estimate, ``targets`` the number of
+    empty paths and conflicts it lists and ``images`` the most page images the
+    agent may open. Logs the calculation at INFO.
+    """
+    buffer = min(max(float(context_buffer), 0.0), 0.95)
+    max_in, max_out, resolved = _resolve_limits(model_id)
+    output_reserve = correction_output_reserve(model_id, targets)
+    image_tokens = image_window_tokens(model_id, images)
+    overhead = _CORRECTION_AGENT_OVERHEAD_TOKENS
+    fixed = output_reserve + image_tokens + overhead
+    buffered = int(max_in * (1.0 - buffer)) - fixed
+    window = int((max_in - fixed) / _TEXT_UNDERCOUNT_FACTOR)
+    room, binding = (window, "window") if window <= buffered else (buffered, "buffered")
+    plan = CorrectionPassRoom(
+        model_id=model_id or "(unknown)",
+        resolved=resolved,
+        max_input_tokens=max_in,
+        max_output_tokens=max_out,
+        context_buffer=buffer,
+        prompt_tokens=int(prompt_tokens),
+        output_reserve_tokens=output_reserve,
+        image_tokens=image_tokens,
+        agent_overhead_tokens=overhead,
+        room_tokens=room,
+        binding=binding,
+    )
+    logger.info(
+        "Correction pass sizing: model=%s resolved=%s window=%d output_cap=%d "
+        "buffer=%.2f | prompt=%d(chars/4) targets=%d output_reserve=%d "
+        "images=%d(%dimg) agent_overhead=%d | buffered_room=%d window_room=%d"
+        "(x%.1f) -> room=%d (%s) fits=%s",
+        plan.model_id,
+        resolved,
+        max_in,
+        max_out,
+        buffer,
+        plan.prompt_tokens,
+        targets,
+        output_reserve,
+        image_tokens,
+        images,
+        overhead,
+        buffered,
+        window,
+        _TEXT_UNDERCOUNT_FACTOR,
+        room,
+        binding,
+        plan.fits,
+    )
+    return plan

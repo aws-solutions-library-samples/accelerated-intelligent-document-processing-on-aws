@@ -1,5 +1,6 @@
 ---
 title: "Schema Enforcement"
+description: "Make the extraction reply match the document schema: Bedrock structured outputs or a forced tool call"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

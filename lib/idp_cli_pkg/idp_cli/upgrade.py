@@ -19,6 +19,8 @@ import click
 from rich.console import Console
 from rich.markup import escape
 
+from . import hints
+
 console = Console()
 
 #: ``idp_cli.cli._deploy_terraform``, set by :func:`configure` when the CLI is
@@ -83,6 +85,15 @@ def preflight(
     return plan
 
 
+def _extension_args(*extension_ids: str) -> List[str]:
+    """``--extension <id>`` for each id, for an `upgrade reapply-extensions` hint."""
+    return [part for eid in extension_ids for part in ("--extension", str(eid))]
+
+
+#: The command that applies extensions again after a host update.
+REAPPLY = "upgrade reapply-extensions"
+
+
 def print_host_value_plan(
     plan: Any, emit: Callable[[str], None], allow_stale: bool = False
 ) -> None:
@@ -99,6 +110,7 @@ def host_value_preflight(
     parameters: Optional[dict] = None,
     allow_stale: bool = False,
     will_reapply: bool = True,
+    region: Optional[str] = None,
 ) -> Tuple[Any, bool]:
     """The host-value pre-flight ``idp-cli deploy`` runs before updating a host.
 
@@ -118,21 +130,23 @@ def host_value_preflight(
             parameters=parameters,
         )
     except Exception as error:  # noqa: BLE001 - a prediction, not the update
+        reapply = hints.command(REAPPLY, stack_name=stack_name, region=region)
         emit(
             f"[yellow]⚠ The host-value pre-flight could not run ({escape(str(error))}). "
-            "After the update, run `idp-cli upgrade reapply-extensions --stack-name "
-            f"{escape(stack_name)}`, which finds any extension left with an old value."
-            "[/yellow]"
+            f"After the update, run `{reapply}`, which finds any extension left with "
+            "an old value.[/yellow]"
         )
         return None, True
     if not will_reapply:
         for affected in plan.affected:
             if not affected.problem:
+                reapply_text = hints.command(
+                    REAPPLY, stack_name=stack_name, region=region, markup=False
+                )
                 affected.problem = (
                     "this deploy does not wait for the update, so it cannot re-apply "
-                    "it afterwards; pass --wait, or run `idp-cli upgrade "
-                    f"reapply-extensions --stack-name {stack_name}` once the update "
-                    "completes"
+                    f"it afterwards; pass --wait, or run `{reapply_text}` once the "
+                    "update completes"
                 )
     print_host_value_plan(plan, emit, allow_stale=allow_stale)
     if plan.hard_refusals:
@@ -156,7 +170,11 @@ def host_value_preflight(
 
 
 def reapply_after_update(
-    client: Any, stack_name: str, plan: Any, emit: Callable[[str], None]
+    client: Any,
+    stack_name: str,
+    plan: Any,
+    emit: Callable[[str], None],
+    region: Optional[str] = None,
 ) -> bool:
     """After a host update, re-apply each extension a changed value affects.
 
@@ -168,15 +186,18 @@ def reapply_after_update(
         results = client.upgrade.reapply_extensions(stack_name=stack_name, plan=plan)
     except Exception as error:  # noqa: BLE001 - reported, with the command to retry
         emit(
-            f"[red]✗ The re-apply could not run ({escape(str(error))}). Run `idp-cli "
-            f"upgrade reapply-extensions --stack-name {escape(stack_name)}`.[/red]"
+            f"[red]✗ The re-apply could not run ({escape(str(error))}). Run "
+            f"`{hints.command(REAPPLY, stack_name=stack_name, region=region)}`.[/red]"
         )
         return False
-    return print_reapply_results(results, stack_name, emit)
+    return print_reapply_results(results, stack_name, emit, region=region)
 
 
 def print_reapply_results(
-    results: List[Any], stack_name: str, emit: Callable[[str], None]
+    results: List[Any],
+    stack_name: str,
+    emit: Callable[[str], None],
+    region: Optional[str] = None,
 ) -> bool:
     if not results:
         emit("[green]✓ No host value an installed extension reads changed.[/green]")
@@ -189,16 +210,25 @@ def print_reapply_results(
         emit(f"[{colour}]{mark} {escape(result.text())}[/{colour}]")
     failed = [r for r in results if not r.ok]
     if failed:
-        named = " ".join(f"--extension {r.feature_id}" for r in failed)
+        reapply = hints.command(
+            REAPPLY,
+            *_extension_args(*(r.feature_id for r in failed)),
+            stack_name=stack_name,
+            region=region,
+        )
         emit(
             f"[red]✗ {len(failed)} extension(s) still hold the old values. Fix the "
-            "cause above, then run `idp-cli upgrade reapply-extensions --stack-name "
-            f"{escape(stack_name)} {escape(named)}`.[/red]"
+            f"cause above, then run `{reapply}`.[/red]"
         )
     return not failed
 
 
-def after_update(client: Any, stack_name: str, emit: Callable[[str], None]) -> None:
+def after_update(
+    client: Any,
+    stack_name: str,
+    emit: Callable[[str], None],
+    region: Optional[str] = None,
+) -> None:
     """After an update, report any function still carrying the shim."""
     try:
         left = client.upgrade.shimmed_functions(stack_name=stack_name)
@@ -211,7 +241,11 @@ def after_update(client: Any, stack_name: str, emit: Callable[[str], None]) -> N
         emit(
             f"[red]✗ {len(left)} functions still carry the upgrade shim: "
             + escape(", ".join(f.name for f in left))
-            + f". Run `idp-cli upgrade restore-shims --stack-name {escape(stack_name)}`.[/red]"
+            + ". Run `"
+            + hints.command(
+                "upgrade restore-shims", stack_name=stack_name, region=region
+            )
+            + "`.[/red]"
         )
     else:
         emit("[green]✓ No function of the stack carries the upgrade shim.[/green]")
@@ -356,16 +390,17 @@ def check(
             template_url,
             console.print,
             allow_stale=allow_stale_extensions,
+            region=region,
         )
         ok = ok and proceed
     else:
-        ok = _print_stale(client, stack_name) and ok
+        ok = _print_stale(client, stack_name, region) and ok
     if not ok:
         sys.exit(1)
     console.print("[green]✓ Nothing refuses this update.[/green]")
 
 
-def _print_stale(client: Any, stack_name: str) -> bool:
+def _print_stale(client: Any, stack_name: str, region: Optional[str] = None) -> bool:
     """Report extensions already holding an old host value; False if any does."""
     try:
         stale = client.upgrade.stale_extensions(stack_name=stack_name)
@@ -379,17 +414,17 @@ def _print_stale(client: Any, stack_name: str) -> bool:
         if names:
             console.print(
                 f"[red]✗ {escape(extension.feature_id)} ({escape(extension.stack_name)}) "
-                f"holds an old value of {escape(', '.join(names))}. Run `idp-cli "
-                f"upgrade reapply-extensions --stack-name {escape(stack_name)}`.[/red]"
+                f"holds an old value of {escape(', '.join(names))}. Run "
+                f"`{hints.command(REAPPLY, stack_name=stack_name, region=region)}`.[/red]"
             )
         if unknown:
             console.print(
                 f"[yellow]⚠ {escape(extension.feature_id)}: whether its value of "
                 f"{escape(', '.join(unknown))} is current is not known: its stack's "
                 "last update rolled back, or Parameter Store's history no longer "
-                "holds the value it read. Apply it again to be sure: `idp-cli upgrade "
-                f"reapply-extensions --stack-name {escape(stack_name)} --extension "
-                f"{escape(extension.feature_id)}`.[/yellow]"
+                "holds the value it read. Apply it again to be sure: "
+                f"`{hints.command(REAPPLY, *_extension_args(extension.feature_id), stack_name=stack_name, region=region)}`."
+                "[/yellow]"
             )
     return not any(names for _, names, _ in stale)
 
@@ -447,7 +482,7 @@ def reapply_extensions(
         stale=not extension_ids,
         switch_to_ssm=not keep_exports,
     )
-    if not print_reapply_results(results, stack_name, console.print):
+    if not print_reapply_results(results, stack_name, console.print, region=region):
         sys.exit(1)
 
 

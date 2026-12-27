@@ -1,5 +1,6 @@
 ---
 title: "API Gateway Hosting Guide"
+description: "Serve the full Web UI from the existing API Gateway REST API (S3 proxy), within a VPC when combined with `ApiGatewayVisibility=PRIVATE` (alternative to CloudFront)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

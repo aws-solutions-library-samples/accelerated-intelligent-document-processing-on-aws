@@ -95,8 +95,9 @@ class GetResultsTool(IDPTool):
                         config_version_of=rows.config_version_of,
                     )
                 if withholds:
-                    # A Test Studio run's document, refused as getDocument refuses
-                    # it to a caller with no Test Studio role.
+                    # A Test Studio run's document, and a key no document is
+                    # tracked under, refused as getDocument refuses them to a
+                    # caller with no Test Studio role.
                     mcp_access.require_document_keys_not_withheld(
                         caller,
                         [document_id_from_ref(document_id)],

@@ -145,7 +145,7 @@ def set_sink(sink) -> None:  # noqa: ANN001
 # streaming and standalone functions have that env var set, so it alone would not
 # distinguish the two paths.
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE") or ""
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 def _persist_chat_messages(session_id: str, prompt: str, assistant_text: str) -> None:

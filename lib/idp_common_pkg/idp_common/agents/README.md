@@ -875,6 +875,71 @@ Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a
 change that renames one of them updates the prompt in the same change.
 
+### A result is found wherever it is in the reply
+
+The agents are told to reply with the result JSON alone (`responseType` `text`,
+`table` or `plotData`, as `common/config.py`'s `load_result_format_description`
+defines it), and sometimes write a sentence before it, put it in a code fence or
+add a remark after it. `common/response_utils.py`'s `find_agent_response_json`
+returns the last JSON object in the reply that `is_valid_agent_response` accepts
+(the type's fields are present: a string `content`, `headers` and `rows` lists, or
+a `data` object with `datasets`), ignoring the prose around it. It only parses,
+with the standard JSON decoder, and nothing in the reply is evaluated.
+
+Only a reply from an agent told to reply with the result format alone is searched:
+the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
+answers in prose, and a result-format example it quotes, such as the Code
+Intelligence agent explaining how this repository formats a table, is part of its
+answer. The orchestrator's own reply on the Document Analytics page is not searched
+either, because it writes a text answer as prose, which can relay such an example.
+Its prompt tells it to pass a table or chart through as the raw JSON, which the
+default path parses, so a multi-agent selection shows a table or chart when the
+orchestrator does that. An orchestrator reply that puts a sentence before the JSON
+is still shown as text, as before; searching it for table and chart objects only
+would let a table example quoted in a prose answer replace that answer.
+`test_response_utils.py` derives `RESULT_FORMAT_AGENT_IDS` from the agents' code, so
+an agent that starts loading the format fails there until it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+Document Analytics and Troubleshoot jobs use, returns the object found; with none,
+or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
+and any other reply is a text response holding the whole reply. The orchestrator's
+sub-agent tool does the same for each sub-agent's result, so an Analytics table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
+prose answer holding a code block is handed on whole.
+
+Agent Chat chooses the result object in the reply it receives with the same
+object-selection rule: `src/ui/src/utils/agent-response-json.ts` is a TypeScript
+copy of `find_agent_response_json` and `is_valid_agent_response`. It finds the `}`
+that closes each candidate with string values skipped, so a `{` or `}` inside a
+header, a cell or a chart label is part of that string, parses the candidate with
+`JSON.parse`, and takes the last valid result. The final reply is the
+orchestrator's and reaches the chat with no agent id, so the server applies the
+`RESULT_FORMAT_AGENT_IDS` gate for it: the orchestrator's sub-agent tool yields
+`RESULT_FORMAT_EVENT` when one of those agents returned a valid result object, and
+`agent_chat_processor` records that as `resultFormat` on the final streamed message
+and on the stored reply, which `getChatMessages` returns for the polling path and a
+reopened session. The chat searches a reply only when `resultFormat` is true, so a
+Code Intelligence answer quoting the format's example table stays text; a reply
+stored before the mark was recorded has no `resultFormat` and is searched, as it
+always was. A turn that calls the Analytics agent and another agent is searched
+whole. `structured_data_detected`, which makes the chat show a placeholder until a
+table or chart arrives, is yielded under the same gate, so a bare JSON table from
+another agent is handed on as its JSON but announced as nothing and shown as text. The two are measured against one fixture
+table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
+the recorded reply above: the vitest suite beside it checks the copy and
+`scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change
+to the rule goes into both, with its cases added to the table. The parsers differ in
+two ways no result type depends on, and which the table cannot show because each
+side parses the expected values with its own parser: Python's decoder accepts `NaN`
+and `Infinity` and `JSON.parse` does not, and an integer beyond 2^53 decodes exactly
+in Python and is rounded by `JSON.parse`.
+
+The orchestrator's prompt describes each result type in the shape it is passed on
+in: a text answer's `content`, a table's `headers` and `rows`, and a chart's
+Chart.js `data` (with its `datasets`), `options` and `type`.
+`tests/unit/agents/orchestrator/test_orchestrator_result_shape_prompt.py` checks
+that, and that every example in `load_result_format_description` is a valid result
+and its schema block names only the fields those examples use.
+
 ### A system prompt names only tools its agent registers
 
 An agent's system prompt is the model's only guide to choosing among its tools,

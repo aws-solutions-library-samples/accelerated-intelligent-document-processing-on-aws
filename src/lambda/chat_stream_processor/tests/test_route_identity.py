@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
 import time
 import types
@@ -637,3 +638,43 @@ def test_an_overlong_ui_language_is_refused_by_the_request_model(env, model):
     assert request_model(prompt="hi").locale == ""
     with pytest.raises(ValidationError):
         request_model(prompt="hi", locale="x" * 36)
+
+
+# --- what the agent route streams -------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mark", [True, False])
+def test_the_agent_route_streams_the_result_format_mark_on_the_final_message(
+    env, monkeypatch, mark
+):
+    # The processor passes `result_format` on the final message only; the browser
+    # reads it as `resultFormat` and searches the reply for a table or chart only
+    # when it is true (see test_result_format_flag.py).
+    sinks = []
+    monkeypatch.setattr(env.agent, "set_sink", sinks.append)
+
+    def _answer(event, _context):
+        sink = sinks[0]
+        sink(session_id=event["sessionId"], content="x", method="assistant_stream")
+        sink(
+            session_id=event["sessionId"],
+            content="the answer",
+            method="assistant_final_response",
+            is_processing=False,
+            tool_metadata=None,
+            result_format=mark,
+        )
+
+    monkeypatch.setattr(env.agent, "handler", _answer)
+    request = _Request(_as(A))
+    payload = env.app.AgentChatRequest(prompt="hi", sessionId="s-rf")
+    frames = _drain(_run(env.app.chat_agent(request, payload)))
+
+    events = [
+        json.loads(f.removeprefix("data: "))
+        for f in (f if isinstance(f, str) else f.decode() for f in frames)
+    ]
+    by_type = {e["messageType"]: e for e in events}
+    assert by_type["assistant_final_response"]["resultFormat"] is mark
+    assert "resultFormat" not in by_type["assistant_stream"]

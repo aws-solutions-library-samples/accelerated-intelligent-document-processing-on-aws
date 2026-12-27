@@ -112,11 +112,16 @@ capabilities:
       document as one section or every page as its own section, and
       document_shape.pageOrder can classify pages in the order of their printed page
       numbers. Packet granularity needs a long-context model and window_pages on long
-      packets; the default classification model is Amazon Nova 2 Lite.
+      packets; the default classification model is Amazon Nova 2 Lite. A packet call's
+      packet.schema_enforcement (none by default, which sends the request unchanged)
+      can send the segments schema as a forced tool (tool) or, on Claude models, as
+      Bedrock structured outputs (native); where the chosen mode cannot apply the call
+      runs as with none and logs why.
     evidence:
       - docs/classification.md#how-the-classification-settings-are-organised
       - docs/classification.md#choosing-granularity-modality-and-strategy
       - docs/classification.md#limitations-of-packet-level-classification
+      - docs/classification.md#schema-enforcement-for-packet-calls
       - docs/classification.md#section-classification-by-embeddings
       - docs/classification.md#page-order
       - docs/decision-models.md
@@ -129,6 +134,7 @@ capabilities:
       - classification.split_then_classify.section_classification.method
       - classification.document_shape.sectionSplitting
       - classification.document_shape.pageOrder
+      - classification.combined.packet.schema_enforcement
     related:
       - capability:few-shot-examples
       - capability:fine-tuning
@@ -176,14 +182,32 @@ capabilities:
       and 131 pages, where that document then failed at summarization. The docs label
       it preview; it costs about twice simple mode on real-world forms, is cheaper than
       simple from about 800 rows, and needs a model that reliably emits tool use (not
-      OpenAI GPT-5.x and not Amazon Nova Lite).
+      OpenAI GPT-5.x and not Amazon Nova Lite). From 0.7.1 a section whose OCR text is
+      within extraction.agentic.single_agent_token_limit (default 12,000 tokens, 0 turns
+      it off) and at most single_agent_page_limit pages (default 30) goes to one agent
+      instead of shards, which changes how existing configurations extract such
+      sections; on the 26-document ExtractBench Pro sample this raised accuracy on the
+      affected sections on Claude Sonnet 5 and 5.5, while a much larger limit lost
+      documents to the Lambda time limit. A list can name the field that identifies a
+      row (x-aws-idp-row-key), so rows several shards extracted for one record are
+      merged. The opt-in correction pass (extraction.agentic.correction_pass.enabled,
+      off by default) has one more agent read a sharded section's whole text and fill
+      or correct the merged result; a prototype on two runs of that sample with Claude
+      Sonnet 5.5 raised mean cell accuracy on its 24 multi-shard documents by 12.6 and
+      19.1 points, for 42 to 53% more Bedrock cost and a median of about 75 seconds
+      more per document, measured on one model only.
     evidence:
       - docs/extraction-and-confidence.md#1-extraction-configuration
+      - docs/extraction-and-confidence.md#scalable-extraction-for-large-documents-sharding
       - docs/extraction-scaling-guide.md#advanced-mode-limits-are-cost-and-downstream-steps-not-completeness
       - lib/idp_common_pkg/idp_common/extraction/README.md
     status: preview
     modes: [pipeline]
-    configuration: [extraction.mode, extraction.agentic.table_parsing.enabled]
+    configuration:
+      - extraction.mode
+      - extraction.agentic.table_parsing.enabled
+      - extraction.agentic.single_agent_token_limit
+      - extraction.agentic.correction_pass.enabled
     related:
       - limitation:simple-extraction-row-limit
       - limitation:simple-extraction-page-limit
@@ -343,10 +367,13 @@ capabilities:
       routing rules can test on the next run. A queue can carry a versioned
       questionnaire whose answers are saved as the item's result and reach later
       pipeline hooks and review/status.json. Each document keeps a durable History of
-      its uploads, runs, reviews and field edits. A newly created stack turns
+      its uploads, runs, reviews and field edits. A document's review status, review
+      drafts and a workflow case's review result are served only to Admins, Reviewers
+      and Annotators. A newly created stack turns
       hitl.enabled on in the profiles it creates, so unattended processing on a new
       stack must turn it off.
     evidence:
+      - docs/rbac.md
       - docs/human-review.md
       - docs/human-review.md#review-history
       - docs/review-queues.md#review-results
@@ -375,10 +402,14 @@ capabilities:
       cluster, filtering clusters smaller than discovery.multi_document.min_cluster_size
       (2 by default) as noise. In Blueprint mode the
       result can also create BDA blueprints. It accepts PDF and image files only (.pdf,
-      .png, .jpg, .jpeg, .tiff, .tif, and .webp for collection discovery).
+      .png, .jpg, .jpeg, .tiff, .tif, and .webp for collection discovery). Every
+      discovery input is read only by the user who uploaded it, so a script must upload
+      documents through the discovery API before analysing them, and an Author sees and
+      deletes only the discovery jobs they started.
     evidence:
       - docs/discovery.md
       - docs/discovery.md#multi-document-collection-discovery
+      - docs/rbac.md#known-limitations
       - src/ui/src/components/common/constants.ts
     modes: [bda, pipeline]
     configuration: [discovery.without_ground_truth.model_id, discovery.multi_document]
@@ -418,9 +449,16 @@ capabilities:
       profiles stay as their owners saved them. Profiles are also the access-control
       unit: a user's scope limits them to documents processed under the matching
       profiles. Profiles are managed in the web UI, the CLI and the SDK, without
-      redeploying.
+      redeploying. An Admin may create any profile; an Author only under a name their
+      own scope already covers (any new name with no scope, except under Strict tenant
+      isolation or external tenant grants; a matching name with a pattern scope; none
+      with exact names only). Settings that decide review routing,
+      hooks, malware-scan policy, value protection and the functions a step invokes
+      are Admin-only, and an Author's save that changes one is refused.
     evidence:
       - docs/configuration-profiles.md#overview
+      - docs/configuration-profiles.md#who-can-create-a-profile
+      - docs/rbac.md#routing-rules-and-other-admin-only-settings
       - docs/configuration.md
       - docs/rbac.md
     related:
@@ -492,19 +530,28 @@ capabilities:
       evaluation, and the workflow's execution flow. It also edits configuration
       profiles and the document schema, previews the prompts a step will send, holds
       review queues, an Inbox, document analytics, knowledge-base query and chat. Its
-      language menu switches between English and French (Canada); every catalog entry
-      is translated, but text not yet in the catalog, mostly on admin, configuration,
-      Capacity Planning and Test Studio screens, stays English. It is
+      language menu offers English, French (Canada) and, from 0.7.1, Korean. French
+      (Canada) translates every catalog entry; in 0.7.1 the Korean catalog translates
+      about 72% of the messages, so the rest, including the configuration editor's
+      settings and much of Test Studio and User Management, show in English, and in
+      every language text not yet in the catalog, mostly on admin, configuration and
+      Test Studio screens, stays English, as do exports and document data. It is
       served through CloudFront by default or through API Gateway for VPC-only hosting,
       and a headless deployment omits it. The same bundle, built once when the release
-      is published, serves both hosting modes and reads the stack's settings from
-      runtime-config.json at load time; chat.enabled false in a profile turns the
-      document chat panel off.
+      is published, serves both hosting modes, ships the Monaco code editor itself
+      under a content security policy that allows scripts and stylesheets from its own
+      origin only, and reads the stack's settings from runtime-config.json at load
+      time; chat.enabled false in a profile turns the document chat panel off.
+      Admin-only configuration settings are shown read-only to other roles.
     evidence:
       - docs/web-ui.md#features
       - docs/web-ui.md#runtime-configuration-runtime-configjson
       - docs/web-ui.md#turning-chat-off
       - docs/web-ui.md#interface-language
+      - src/ui/src/i18n/README.md
+      - CHANGELOG.md
+      - docs/deployment-private-network.md#monaco-editor-served-with-the-web-ui
+      - docs/rbac.md#routing-rules-and-other-admin-only-settings
       - docs/apigateway-hosting.md
       - docs/rbac.md
     related:
@@ -528,12 +575,20 @@ capabilities:
       With the Test Set Generator extension installed it can also generate labelled
       synthetic test sets. Adding a zip to an existing test set skips the documents
       the set already holds; a document is replaced by removing it and adding it
-      again.
+      again. A run can be pinned to a published version of the labels, from the run
+      form or with idp-cli process --test-set-version (test_set_version in the SDK),
+      so runs stay comparable after labels change. Annotators can add and remove list
+      items and add fields the extraction left out, within the class schema's list
+      sizes, and the server refuses labels that newly break the schema's list sizes or
+      required fields.
     evidence:
       - docs/test-studio.md
       - docs/test-studio.md#pre-deployed-test-sets
       - docs/test-studio.md#choosing-which-test-sets-a-stack-deploys
       - docs/test-studio.md#adding-documents-to-existing-test-sets
+      - docs/test-studio.md#run-pinning
+      - docs/test-studio.md#adding-and-removing-list-items-and-fields
+      - docs/measure-tune-remeasure.md
       - docs/creating-custom-test-sets.md
     tags: [preset:realkie-fcc-verified, preset:ocr-benchmark, preset:docsplit, preset:fake-w2]
     related:
@@ -571,10 +626,18 @@ capabilities:
       conversation and stores conversations in the customer's account. The Code
       Intelligence agent uses a third-party service and is opt-in; the default model
       is Claude Haiku 4.5. Chat with Document, a separate feature configured under
-      chat, answers questions about one document.
+      chat, answers questions about one document. With the web UI in French (Canada)
+      or Korean, Quick Start, Agent Chat, the document chat, the Analytics agent and
+      the Error Analyzer answer in that language, while the queries they run, the
+      values they return and the Code Intelligence and external MCP agents stay as
+      they are. The Analytics agent's Python runs in a Code Interpreter session with
+      processes, network access and native code refused and only listed analysis
+      modules allowed, and its code does not run if that guard cannot be installed.
     evidence:
       - docs/agent-companion-chat.md
       - docs/agent-companion-chat.md#code-intelligence-and-third-party-services
+      - docs/agent-analysis.md#in-french-canada-or-korean
+      - docs/agent-analysis.md#what-the-agents-code-can-do-in-a-session
       - docs/code-intelligence.md
       - docs/custom-MCP-agent.md
     configuration: [agents.chat_companion.model_id]
@@ -641,11 +704,19 @@ capabilities:
       templates, images and web UI from source, processes batches of documents from a
       directory or a CSV or JSON manifest with live progress, downloads results,
       manages configuration profiles and baselines, runs evaluations, Test Studio
-      comparisons, discovery, tenancy checks, load tests and Agent Companion Chat. It
+      comparisons, discovery, tenancy checks, load tests and Agent Companion Chat.
+      idp-cli upgrade check --terraform-dir checks a Terraform upgrade without applying
+      it (through idp-cli deploy --terraform --terraform-plan-only). For a deployment
+      that publishes its values in Parameter Store, the processing, status, results,
+      configuration, Test Studio, review, chat and tenancy commands find it there with
+      no CloudFormation permission, while deploy, delete, upgrade and the MCP commands
+      still need CloudFormation. It
       is installed from the repository checkout, not from PyPI, because its package
       names on PyPI belong to unrelated parties.
     evidence:
       - docs/idp-cli.md
+      - docs/idp-cli.md#how-idp-cli-finds-a-deployment
+      - docs/terraform.md#checking-an-upgrade-before-it-runs
       - lib/idp_cli_pkg/idp_cli/cli.py
       - lib/idp_cli_pkg/idp_cli/upgrade.py
       - docs/dependency-confusion.md
@@ -699,10 +770,15 @@ capabilities:
       and page usage per step) and the extracted section data as Parquet in S3,
       catalogued as AWS Glue tables and queryable with Amazon Athena. Section tables
       are created per document class automatically, and scheduled rollup tables answer
-      cost and volume questions over wide time ranges. The analytics agent and the MCP
-      search tool query the same data.
+      cost and volume questions over wide time ranges. A class whose name holds one of
+      the characters / \ : * ? " < > | or ~, or whose table name another class already
+      uses, gets a table of its own with a 12-hex-digit suffix. Deleting a Test Studio
+      run deletes its rows. The analytics agent and the MCP search tool query the same
+      data.
     evidence:
       - docs/reporting-database.md
+      - docs/reporting-database.md#object-and-table-names
+      - docs/test-studio.md#deleting-test-runs
       - docs/reporting-sql-layer.md
     related:
       - capability:cost-reporting
@@ -892,14 +968,44 @@ capabilities:
       the DocumentKnowledgeBase stack parameter, on (Create) by default, needs access
       to the embedding model (default Titan Text Embeddings V2) and is removed in
       headless deployments; the private-network runbook requires DocumentKnowledgeBase
-      DISABLED.
+      DISABLED. For a user limited to some configuration profiles, an answer citing a
+      document outside that scope is withheld; the check reads the citations, so a
+      passage the model used without citing it is not seen.
     evidence:
       - docs/knowledge-base.md
       - docs/knowledge-base.md#configuration
+      - docs/rbac.md#scope-enforcement-points
       - template.yaml
     related:
       - deployment:headless
       - deployment:private-network
+
+  - id: section-search
+    title: Section search by what the pages show (Analytics agent)
+    description: >-
+      With stack parameter SectionVectorSearch set to ENABLED and
+      classification.section_vectors.enabled on a configuration profile, classification
+      embeds each section's first page images (one page by default) with Cohere Embed
+      v4 and stores the vector in an Amazon S3 Vectors index of the stack's own,
+      encrypted with the stack's key. The Analytics agent can then find sections by
+      what their pages show, limited to the documents the signed-in user may read.
+      Vectors are replaced on reprocessing and removed when the document is deleted or
+      expires, and only documents processed after the profile setting is turned on are
+      stored. It is off by default, works in Pipeline mode only, and the GovCloud and
+      headless templates leave it out.
+    evidence:
+      - docs/section-search.md
+      - docs/section-search.md#who-sees-what
+      - docs/section-search.md#deletion-and-expiry
+      - docs/section-search.md#limits
+    since: 0.7.1
+    modes: [pipeline]
+    configuration: [classification.section_vectors.enabled]
+    related:
+      - capability:agent-companion-chat
+      - capability:classification
+      - deployment:headless
+      - deployment:govcloud
 
   - id: language-support
     title: Documents in languages other than English

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.8 |
-| **Last Updated** | 2026-12-22 |
-| **Applies to release** | v0.7.0 |
+| **Document Version** | 3.9 |
+| **Last Updated** | 2026-12-25 |
+| **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 | **Total Threats Identified** | 141 |
 
@@ -418,11 +418,14 @@ effort-to-value:
    from it; publish with `iam-roles/publisher` or a role no broader. Restrict
    `ssm:PutParameter` on `parameter/idp/<StackName>/*` to the principals that deploy
    the host, because installed extensions take the host's identity from those values
+   and `idp-cli` and the SDK locate the deployment's state machine, queue, tables and
+   functions from them
 13. **Extension Terraform runner (FEAT.T07)**: leave `EnableExtensionTerraformRunner`
    off unless an Admin needs to install from the web UI on a Terraform host; when on,
    set the host's `PermissionsBoundaryArn`, because the runner's fallback boundary
-   allows data access to the host's buckets and tables, and the S3 and HTTP API name
-   patterns its role writes reach beyond this host
+   allows data access to the host's buckets and tables, the S3 and HTTP API name
+   patterns its role writes reach beyond this host, and its role may write the
+   account's CloudWatch Logs resource policy
 14. **Data residency of the model choice (PM.T11)**: deny `global.` inference
    profiles at the account level where residency matters, and review the account's
    Bedrock data-retention mode before enabling a model that requires one

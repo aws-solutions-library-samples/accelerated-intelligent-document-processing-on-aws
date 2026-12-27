@@ -1,5 +1,6 @@
 ---
 title: "v0.6.18 → v0.7.0 Migration"
+description: "Every function a container image built at publish: the upgrade order with extensions, the pre-flight refusals and their remedies, publishing from source, the deployment service role, and Terraform"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

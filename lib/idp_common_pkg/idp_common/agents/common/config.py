@@ -199,9 +199,12 @@ The output of your analysis should be formatted as a JSON object with a `respons
 ```schema.graphql
 type AnalyticsResponse @aws_cognito_user_pools @aws_iam {
   responseType: String!  # "text", "table", "plotData"
-  content: String        # Text response if applicable
-  tableData: AWSJSON     # For table responses
-  plotData: AWSJSON      # For interactive plot data
+  content: String        # For text responses
+  headers: AWSJSON       # For table responses: the column objects
+  rows: AWSJSON          # For table responses: the row objects
+  data: AWSJSON          # For plot responses: Chart.js data with labels and datasets
+  options: AWSJSON       # For plot responses: Chart.js options
+  type: String           # For plot responses: the Chart.js chart type
 }
 ```
 

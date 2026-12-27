@@ -1,5 +1,6 @@
 ---
 title: "Error Analyzer (Troubleshooting Tool) - PREVIEW"
+description: "AI-powered error diagnosis"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "GenAI IDP Accelerator Cost Considerations"
+description: "Framework for estimating solution costs"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

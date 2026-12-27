@@ -360,6 +360,45 @@ class TestTheSweeperBackfill:
         assert _keys(page) == ["late.pdf"]
 
 
+class TestTheBackfillStopsAtEitherLimit:
+    """A run stops at its page limit or at its deadline, whichever comes first."""
+
+    def test_a_run_stops_at_its_page_limit_with_time_to_spare(
+        self, service, monkeypatch
+    ):
+        monkeypatch.setattr(sweeper_module, "BACKFILL_PAGE", 4)
+        monkeypatch.setattr(sweeper_module, "BACKFILL_MAX_PAGES", 1)
+        for i in range(10):
+            _seed_legacy(service, f"b{i:02}.pdf", "profile-b")
+        sweeper = _sweeper(service)
+        far = int(time.time() * 1000) + 600_000
+        per_run = []
+        for _ in range(20):
+            report = SweepReport()
+            sweeper._backfill_profile_index(report, far)
+            per_run.append(report.profile_index_backfilled)
+            if _all_ready(service):
+                break
+
+        # One page of four per run, whichever queue it falls in, until all ten
+        # items have their key.
+        assert max(per_run) == 4
+        assert sum(per_run) == 10
+
+    def test_a_run_past_its_deadline_reads_nothing_with_pages_to_spare(
+        self, service, monkeypatch
+    ):
+        monkeypatch.setattr(sweeper_module, "BACKFILL_PAGE", 4)
+        for i in range(10):
+            _seed_legacy(service, f"b{i:02}.pdf", "profile-b")
+        report = SweepReport()
+
+        _sweeper(service)._backfill_profile_index(report, 0)  # deadline already past
+
+        assert report.profile_index_backfilled == 0
+        assert not _all_ready(service)
+
+
 class TestAReadyQueueIsReadAgain:
     """After a rollback to a release without the index, items arrive without the
     key in a queue already marked ready; the sweeper finds them and the mark goes."""

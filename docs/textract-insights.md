@@ -1,5 +1,6 @@
 ---
 title: "Amazon Textract Insights"
+description: "the other Blueprint mode service, chosen with `blueprint_service: textract-insights`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

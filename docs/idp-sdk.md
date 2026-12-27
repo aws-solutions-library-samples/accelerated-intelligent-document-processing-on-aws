@@ -1,5 +1,6 @@
 ---
 title: "IDP SDK Documentation"
+description: "Python SDK for programmatic access"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -1973,12 +1974,12 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources).
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources). When a Region's stack listing fails part-way, nothing whose ownership depends on that Region is removed: each such resource is reported in its type's `errors`, and the Region itself in the `errors` of a `stack_discovery` key, so `has_errors` is set even when no deleted stack was found. Global resources (CloudFront, IAM policies, S3 buckets) are removed only when every enabled Region was listed in full, or when `regions` limits the scan; then the enabled Regions it left out are named in `stack_discovery`'s `warnings` as not checked. The `AWSLogDeliveryWrite20150319` logs resource policy loses only the entries attributed to deleted IDP stacks.
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)
 - `auto_approve` (bool, optional): Auto-approve all deletions (default: False)
-- `regions` (list[str], optional): AWS regions to check (default: the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`)
+- `regions` (list[str], optional): AWS regions to check for stacks (default: every Region enabled for the account, from `ec2:DescribeRegions`; if that call fails, the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`, and no global resource is removed)
 - `profile` (str, optional): AWS profile name (default: None)
 
 **Returns:** `OrphanedResourceCleanupResult` with `results` (dict), `has_errors`, and `has_disabled`
@@ -2684,7 +2685,12 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to sync (default: active profile)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, and `error`
+**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, `refused`, and `error`
+
+`refused` is `True` when the call was refused before it read or wrote anything: the
+named configuration profile does not exist, or none was named and none is active. Nothing
+changed then. A failure after the sync started has `refused` `False`, because by then it
+may already have deleted blueprints.
 
 `processed_classes` names every document class the sync processed — the ones that
 succeeded and the ones that failed alike, so its length is `classes_synced +

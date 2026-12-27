@@ -1,5 +1,6 @@
 ---
 title: "Get Started"
+description: "From an empty account to processing your own documents in production, step by step"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

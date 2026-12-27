@@ -1963,12 +1963,12 @@ const ConfigBuilder = ({
     // Special handling for fields with default values
     let displayValue = value;
 
-    // Handle attributeType field default - just for display, actual update handled by useEffect
+    // Show attributeType as "simple" when unset. Display only: the stored value is not changed
     if (key === 'attributeType' && (value === undefined || value === null || value === '')) {
       displayValue = 'simple';
     }
 
-    // Handle boolean fields with default values - just for display, actual update handled by useEffect
+    // Show a boolean field's schema default when unset. Display only: the stored value is not changed
     if (property.type === 'boolean' && property.default !== undefined && (value === undefined || value === null)) {
       displayValue = property.default;
     }

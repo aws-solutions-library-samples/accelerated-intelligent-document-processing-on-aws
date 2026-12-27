@@ -1,5 +1,6 @@
 ---
 title: "Auto Optimizer (Beta)"
+description: "Agentic optimization of a document processing configuration"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

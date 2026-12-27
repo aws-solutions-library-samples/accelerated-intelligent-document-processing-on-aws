@@ -74,9 +74,20 @@ class _SizeLimitedTable:
         self.updates.append(kwargs["UpdateExpression"])
         before = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)
         response = self._table.update_item(**kwargs)
-        after = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)["Item"]
+        # The item an update leaves is in its own response when it asked for
+        # ALL_NEW, as the service's writes do; reading it again cost a copy of an
+        # item near the ceiling on every write.
+        if kwargs.get("ReturnValues") == "ALL_NEW":
+            after = response["Attributes"]
+        else:
+            after = self._table.get_item(Key=kwargs["Key"], ConsistentRead=True)["Item"]
         if _item_size(after) > self.limit:
-            self._table.put_item(Item=before["Item"])
+            # A refused update leaves the item as it was, and an update that would
+            # have created the item leaves no item at all.
+            if "Item" in before:
+                self._table.put_item(Item=before["Item"])
+            else:
+                self._table.delete_item(Key=kwargs["Key"])
             raise ClientError(
                 {"Error": {"Code": "ValidationException", "Message": SIZE_REFUSAL}},
                 "UpdateItem",
@@ -176,6 +187,38 @@ def _assert_every_page_kept(item, count=PAGES):
     pages = stored_pages(item)
     assert [int(p["Id"]) for p in pages] == list(range(1, count + 1))
     assert all(p["Class"] for p in pages)
+
+
+def test_an_all_new_response_is_the_item_a_read_returns(service, table):
+    """The premise of ``_SizeLimitedTable`` sizing an ALL_NEW update from its
+    response: moto returns the whole item, keys included, as a read does. Without
+    the keys the size would be under-counted by more than the margins here."""
+    document, _extracted = _classified(service)
+    response = table.update_item(
+        Key=ITEM_KEY,
+        UpdateExpression="SET ObjectStatus = :s",
+        ExpressionAttributeValues={":s": "RUNNING"},
+        ReturnValues="ALL_NEW",
+    )
+    read = table.get_item(Key=ITEM_KEY, ConsistentRead=True)["Item"]
+    assert response["Attributes"] == read
+    assert _item_size(response["Attributes"]) == _item_size(read)
+
+
+@pytest.mark.parametrize("return_values", ["ALL_NEW", "NONE"])
+def test_a_refused_first_write_leaves_no_item(limited, table, return_values):
+    """An update that would create the item over the ceiling is refused the way
+    DynamoDB refuses it, and leaves no item, as there was none to restore."""
+    with pytest.raises(ClientError) as refused:
+        limited.update_item(
+            Key=ITEM_KEY,
+            UpdateExpression="SET Payload = :p",
+            ExpressionAttributeValues={":p": "x" * (ITEM_LIMIT + 1)},
+            ReturnValues=return_values,
+        )
+    assert refused.value.response["Error"]["Code"] == "ValidationException"
+    assert refused.value.response["Error"]["Message"] == SIZE_REFUSAL
+    assert "Item" not in table.get_item(Key=ITEM_KEY, ConsistentRead=True)
 
 
 class TestTheLastSectionWrite:

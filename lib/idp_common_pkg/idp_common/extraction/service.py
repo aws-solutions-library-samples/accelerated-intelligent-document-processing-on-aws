@@ -8739,7 +8739,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # post-merge reconcile guarantees explainability_info[field][i] lines up
         # with inference_result[field][i] for every list field.
         merged_assessment = self._reconcile_assessment_to_data(
-            merged_assessment, extracted_fields
+            merged_assessment,
+            extracted_fields,
+            class_schema=self._class_schema or None,
         )
 
         # Robustness: INTEGRATED confidence comes inline from the extraction
@@ -9094,6 +9096,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     max_escalation_rounds=confidence_cfg.max_escalation_rounds,
                     deadline_epoch=grounding_deadline(self._assessment_deadline_epoch),
                     model_id=confidence_cfg.model,
+                    # The schema the authoritative reconcile above uses, so the
+                    # recovery slices expect the same row columns it does.
+                    class_schema=self._class_schema or None,
                 )
             )
             retry_metering = utils.merge_metering_data(
@@ -10176,7 +10181,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
     @staticmethod
     def _reconcile_assessment_to_data(
-        assessment: dict[str, Any], extraction_results: dict[str, Any]
+        assessment: dict[str, Any],
+        extraction_results: dict[str, Any],
+        class_schema: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Force per-field assessment to index-align with the extracted data.
 
@@ -10187,7 +10194,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         """
         from idp_common.assessment.batching import reconcile_assessment_to_data
 
-        return reconcile_assessment_to_data(assessment, extraction_results)
+        return reconcile_assessment_to_data(
+            assessment, extraction_results, class_schema=class_schema
+        )
 
     def _assess_results_batched(
         self,
@@ -10484,29 +10493,38 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             merged=extracted_fields,
             conflicts=conflicts,
         )
-        from idp_common.bedrock.model_utils import (
-            get_model_max_input_tokens,
-            get_model_max_output_tokens,
-        )
-        from idp_common.bedrock.sizing import image_reserve_tokens
+        from idp_common.bedrock.sizing import correction_pass_room
 
-        try:
-            window = get_model_max_input_tokens(model)
-            room = (
-                int(window * (1.0 - self.config.extraction.context_buffer))
-                - get_model_max_output_tokens(model)
-                - image_reserve_tokens(cp.MAX_PAGE_IMAGES)
-            )
-        except Exception as e:  # noqa: BLE001 - an unknown model is not sized
-            logger.debug("Could not size the correction pass for %s: %s", model, e)
-            room = None
+        # Sized for what the pass needs (#3161): the expected answer rather than
+        # the model's output cap, the page images at their real cost, the prompt
+        # at the most it can really count, and a model with no limits row on the
+        # fallback limits.
         size = cp.prompt_tokens(prompt)
-        if room is not None and size > room:
-            outcome.reason = (
-                f"its prompt (~{size:,} tokens) does not fit what {model}'s context "
-                f"window leaves (~{max(0, room):,} tokens)"
+        try:
+            fit = correction_pass_room(
+                model_id=model,
+                prompt_tokens=size,
+                targets=cp.correction_targets(extracted_fields, conflicts),
+                images=cp.MAX_PAGE_IMAGES,
+                context_buffer=self.config.extraction.context_buffer,
             )
-            logger.info("Correction pass skipped: %s", outcome.reason)
+        except Exception as e:  # noqa: BLE001 - the pass never fails the section
+            # A prompt that cannot be sized is not sent.
+            outcome.reason = (
+                f"it could not be sized ({type(e).__name__}: {str(e)[:200]})"
+            )
+            logger.warning(
+                "Correction pass skipped, the merge is kept: %s", outcome.reason
+            )
+            return extracted_fields, None
+        if not fit.fits:
+            outcome.reason = fit.describe()
+            logger.warning(
+                "Correction pass skipped, the merge is kept: %s. A model with a "
+                "larger window in extraction.agentic.correction_pass.model_id "
+                "would hold it.",
+                outcome.reason,
+            )
             return extracted_fields, None
 
         agent_config = self.config.model_copy(deep=True)

@@ -1,5 +1,6 @@
 ---
 title: "Custom MCP Agent Integration"
+description: "Integrating external MCP servers for custom tools and capabilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

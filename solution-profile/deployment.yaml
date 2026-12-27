@@ -11,7 +11,8 @@ options:
       review the stack parameters and create the stack from the published template,
       with no local build. The parameters choose the configuration preset, optional
       features (knowledge base, MCP server, malware scanning, multi-tenant strict
-      mode, VPC placement, web UI hosting) and the admin email, which receives a
+      mode, VPC placement, web UI hosting, Cognito's emails sent through the
+      customer's Amazon SES identity) and the admin email, which receives a
       temporary password for the web UI and a separate alerts-subscription email that
       must be confirmed before any alarm is delivered. Every Lambda function is an
       arm64 container image built when the release is published, and the stack
@@ -35,6 +36,7 @@ options:
     evidence:
       - docs/deployment.md#option-1-one-click-cloudformation-console-deployment-recommended-for-first-time-users
       - docs/customer-managed-kms-key.md
+      - docs/deployment.md#sending-cognitos-emails-through-amazon-ses
       - docs/deployment.md#how-the-stack-gets-its-images
       - docs/migration-v0618-to-v070.md#upgrade-order
       - docs/monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role
@@ -85,8 +87,8 @@ options:
     description: >-
       A template transform (idp-cli deploy --headless) deploys the whole processing
       backend without the web UI, its REST API, Cognito, the CloudFront-facing WAF,
-      the agents and chat, human review, the knowledge base and the web-UI-dependent
-      parts of Discovery. Documents are submitted by S3 upload, idp-cli, the SDK or
+      the agents and chat, human review, the knowledge base, section search and the
+      web-UI-dependent parts of Discovery. Documents are submitted by S3 upload, idp-cli, the SDK or
       the optional Jobs REST API (EnableJobsApi, which needs DeployInVPC and is
       required in GovCloud). It suits API-only integrations and
       environments whose policy rules out Cognito, CloudFront or a UI; in a commercial
@@ -95,6 +97,7 @@ options:
     evidence:
       - docs/headless-deployment.md
       - docs/headless-deployment.md#what-gets-removed-in-headless-mode
+      - docs/section-search.md
       - docs/govcloud-batch-api.md
     status: ga
     regions: [us-west-2, us-east-1, eu-central-1, ca-central-1, us-gov-west-1, us-gov-east-1]
@@ -182,8 +185,9 @@ options:
       Terraform 1.7+ or OpenTofu 1.10+ configuration or with idp-cli deploy --terraform.
       The docs label it experimental: the full stack has been applied, re-planned with
       no changes and destroyed with both tools in a development account, the headless
-      module is applied by each release's validation, and the GovCloud module has been
-      applied once, in a commercial Region rather than in GovCloud.
+      module is published with every release and applied by each release's validation
+      (an upgrade of it from the previous release is not tested yet), and the GovCloud
+      module has been applied once, in a commercial Region rather than in GovCloud.
       Differences include that a failed apply is not rolled back and physical resource
       names differ. Every resource is a hashicorp/aws resource with no Cloud Control
       call, so with the read-only label stack turned off the deployment makes no
@@ -192,15 +196,22 @@ options:
       modules of their own (idp-feature-cli deploy --terraform, or the configuration
       the web UI generates), and with EnableExtensionTerraformRunner=true an Admin can
       run the install from the web UI in an ECS Fargate task in the account.
-      idp-cli deploy --terraform can keep the state in a locked S3 bucket,
-      tag every resource, and pin a published module version from the versions
-      index, and an upgrade keeps the parameter values the deployment has.
+      From 0.7.1 idp-cli deploy --terraform keeps a new deployment's state in an
+      encrypted, versioned, locked S3 bucket by default (--terraform-state local keeps
+      it in the directory, and a directory an earlier deploy used keeps its backend),
+      so the identity running it needs the state bucket permissions. It can tag every
+      resource and pin a published module version from the versions index, an upgrade
+      keeps the parameter values the deployment has, and --terraform-plan-only (or
+      idp-cli upgrade check --terraform-dir) runs every check of an upgrade and writes
+      the plan without applying it.
     evidence:
       - docs/terraform.md
       - docs/terraform.md#getting-the-module
       - docs/terraform.md#keeping-the-state-in-s3
       - docs/terraform.md#the-versions-index
       - docs/terraform.md#upgrading
+      - docs/terraform.md#checking-an-upgrade-before-it-runs
+      - docs/terraform.md#how-this-is-verified
       - docs/terraform.md#what-still-uses-cloudformation
       - docs/terraform.md#differences-from-cloudformation-and-current-limitations
       - docs/feature-platform.md#extensions-on-a-terraform-host
@@ -244,8 +255,8 @@ prerequisites:
       must be callable from the stack's Region before documents are processed. The
       shipped defaults call Amazon Nova 2 Lite, Nova Lite and Nova Pro, Claude Sonnet 5,
       Claude Opus 4.8, Claude Opus 4.6, Claude Sonnet 4.6 and Claude Haiku 4.5, with
-      Cohere Embed v4 for multi-document discovery and Titan Text Embeddings V2 for the
-      knowledge base. This item's model tags give each one's base model id, which is
+      Cohere Embed v4 for multi-document discovery and for section search when it is
+      enabled, and Titan Text Embeddings V2 for the knowledge base. This item's model tags give each one's base model id, which is
       what a model-availability check takes. The configuration calls most of them
       through us. or global. cross-Region inference profiles. It calls Claude Sonnet 5
       both as is and in its 1M-token context variant, and Opus 4.8 and Opus 4.6 only in
@@ -263,6 +274,7 @@ prerequisites:
       - docs/eu-region-model-support.md
       - docs/canada-region-model-support.md
       - docs/knowledge-base.md#configuration
+      - docs/section-search.md
     tags:
       - "model:amazon.nova-2-lite-v1:0"
       - "model:amazon.nova-lite-v1:0"
@@ -417,12 +429,14 @@ aws_services:
     service: Amazon S3 Vectors
     service_prefix: s3vectors
     required: feature
-    needed_by: [capability:knowledge-base]
+    needed_by: [capability:knowledge-base, capability:section-search]
     alternative: >-
-      Set KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, or DocumentKnowledgeBase=DISABLED.
-      The knowledge base is on by default and S3 Vectors is its default vector store.
+      Set KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, or DocumentKnowledgeBase=DISABLED,
+      and keep SectionVectorSearch at its default, DISABLED. The knowledge base is on by
+      default and S3 Vectors is its default vector store; section search, when enabled,
+      creates an S3 Vectors bucket and index of its own.
     if_blocked: deploy
-    evidence: [nested/bedrockkb/template.yaml, template.yaml]
+    evidence: [nested/bedrockkb/template.yaml, template.yaml, docs/section-search.md]
   - id: dynamodb
     service: Amazon DynamoDB
     service_prefix: dynamodb
@@ -600,6 +614,16 @@ aws_services:
     alternative: None. All web UI and API sign-in goes through the user pool; an external SAML or OIDC provider federates into it.
     if_blocked: deploy
     evidence: [template.yaml, docs/rbac.md]
+  - id: ses
+    service: Amazon Simple Email Service
+    service_prefix: ses
+    required: feature
+    needed_by: [capability:web-ui]
+    alternative: >-
+      Leave CognitoEmailSesIdentityArn empty (the default), which keeps Cognito's own
+      email for invitations, verification and password resets. Cognito sends through
+      the identity with its own service-linked role; the stack grants no SES action.
+    evidence: [template.yaml, docs/deployment.md#sending-cognitos-emails-through-amazon-ses]
   - id: cognito-identity-pools
     service: Amazon Cognito (identity pools)
     service_prefix: cognito-identity
@@ -762,10 +786,10 @@ live_commands:
     effect: delete
     evidence: [docs/idp-cli.md#delete, docs/idp-cli.md#remove-deleted-stack-resources]
   - id: cli-delete-data
-    pattern: '\bidp-cli\s+(delete-documents|config-delete)\b'
-    description: Delete documents and their results, or a configuration profile
+    pattern: '\bidp-cli\s+(delete-documents|config-delete|clean-test-run-reporting)\b'
+    description: Delete documents and their results, a configuration profile (and its own Blueprint mode project), or the reporting rows of deleted Test Studio runs (clean-test-run-reporting deletes only with --apply)
     effect: delete
-    evidence: [docs/idp-cli.md#delete-documents, docs/idp-cli.md#config-delete]
+    evidence: [docs/idp-cli.md#delete-documents, docs/idp-cli.md#config-delete, docs/idp-cli.md#clean-test-run-reporting]
   - id: cli-process
     pattern: '\bidp-cli\s+(process|run-inference|reprocess|rerun-inference|load-test|fit-check)\b'
     description: Upload documents and run them through the workflow (including a Test Studio test set with --test-set, and load tests)
@@ -797,10 +821,10 @@ live_commands:
     effect: update
     evidence: [docs/migration-v0618-to-v070.md#after-a-failed-upgrade, docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value, docs/terraform.md#upgrading-from-a-module-that-used-awscc, docs/idp-cli.md#terraform-rewrite-dependencies, lib/idp_cli_pkg/idp_cli/upgrade.py]
   - id: cli-read
-    pattern: '\bidp-cli\s+(status|list-batches|list-versions|download-results|config-download|config-list|config-revisions|test-result|test-compare|upgrade\s+check)\b'
-    description: Read status, results, configuration or test results from a deployed stack, or run the upgrade pre-flight (upgrade check creates and deletes a change set when given a template, and changes nothing in the stack)
+    pattern: '\bidp-cli\s+(status|list-batches|list-versions|download-results|document-history|config-download|config-list|config-revisions|test-result|test-compare|upgrade\s+check)\b'
+    description: Read status, results, document history, configuration or test results from a deployed stack, or run the upgrade pre-flight (upgrade check creates and deletes a change set when given a template, and changes nothing in the stack; with --terraform-dir it runs a plan-only Terraform deploy, which puts back any state change its plan needed and creates no state bucket or lock table)
     effect: read
-    evidence: [docs/idp-cli.md#status, docs/idp-cli.md#download-results, docs/idp-cli.md#test-result, docs/migration-v0618-to-v070.md#check-the-upgrade-first]
+    evidence: [docs/idp-cli.md#status, docs/idp-cli.md#download-results, docs/idp-cli.md#document-history, docs/idp-cli.md#test-result, docs/migration-v0618-to-v070.md#check-the-upgrade-first, docs/terraform.md#checking-an-upgrade-before-it-runs]
   - id: cli-generate-manifest-remote
     pattern: '\bidp-cli\s+generate-manifest\b.*--(stack-name|s3-uri|test-set)\b'
     description: Build a manifest by reading an S3 prefix or a stack's test set

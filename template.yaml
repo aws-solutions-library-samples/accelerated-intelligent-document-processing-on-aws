@@ -4684,7 +4684,7 @@ Resources:
         CalculateCapacityResolverFunctionArn: !GetAtt CalculateCapacityResolverFunction.Arn
         VersionCheckResolverFunctionArn: !GetAtt VersionCheckResolverFunction.Arn
 
-        # Feature-platform UI-field resolver ARNs. The 6 UI-facing feature
+        # Feature-platform UI-field resolver ARNs. The UI-facing feature
         # fields route through this HTTP API dispatcher; their resolver Lambdas
         # live in the FeaturePlatformStack nested stack, so the ARNs flow
         # FeaturePlatformStack Outputs -> here -> dispatcher FIELD_FUNCTION_MAP.
@@ -4748,7 +4748,7 @@ Resources:
   # bucket declared in config_library/extensions-marketplace.yaml.
 
   # Ordering note: APIRESOLVERSTACK now consumes FeaturePlatformStack's resolver
-  # function ARNs (the 6 UI fields) via !GetAtt FeaturePlatformStack.Outputs.*,
+  # function ARNs (the UI-facing feature fields) via !GetAtt FeaturePlatformStack.Outputs.*,
   # which makes APIRESOLVERSTACK implicitly depend on FeaturePlatformStack. The old
   # explicit "FeaturePlatformStack DependsOn APIRESOLVERSTACK" was for attaching
   # GraphQL resolvers to the main schema; with the GraphQL API gone it is removed (and

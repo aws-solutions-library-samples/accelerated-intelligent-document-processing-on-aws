@@ -111,7 +111,7 @@ _DONE = object()
 #: the SigV4 signature the Function URL itself checks.
 ID_TOKEN_HEADER = "x-idp-id-token"  # nosec B105 - HTTP header name, not a credential
 
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 # --- request schemas ---------------------------------------------------------
@@ -520,9 +520,11 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
         method: str,
         is_processing: bool = True,
         tool_metadata=None,
+        result_format=None,
     ) -> None:
         # Mirror the AppSync subscription payload shape (onAgentChatMessageUpdate):
-        # the UI reads role/content/method (messageType)/isProcessing/toolMetadata.
+        # the UI reads role/content/method (messageType)/isProcessing/toolMetadata,
+        # and resultFormat on the final message (see stream_agent_response).
         payload = {
             "sessionId": session_id,
             "role": "assistant",
@@ -534,6 +536,8 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
         }
         if tool_metadata:
             payload["toolMetadata"] = tool_metadata
+        if result_format is not None:
+            payload["resultFormat"] = bool(result_format)
         q.put(sse(payload))
 
     def _produce() -> None:

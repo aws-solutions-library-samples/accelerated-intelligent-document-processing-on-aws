@@ -1,5 +1,6 @@
 ---
 title: "VPC Secured Mode Guide"
+description: "Running the solution in a VPC-secured environment for network isolation"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

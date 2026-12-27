@@ -38,6 +38,10 @@ from botocore.stub import Stubber
 from test_iam_trust_policy_partitions import load_template
 from test_stale_bucket_reaper import _as_list, _runs_as_role, _statements_for_role
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
@@ -479,7 +483,7 @@ def test_the_only_product_crawler_is_the_idp_stacks_own():
     extension, say) is not, unless the path that deletes that stack stops its
     crawlers: this fails so that the author decides."""
 
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     Loader.add_multi_constructor("!", lambda loader, suffix, node: None)

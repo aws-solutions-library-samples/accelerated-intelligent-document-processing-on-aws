@@ -1,5 +1,6 @@
 ---
 title: "GenAIIDP Deployment Guide"
+description: "Build, publish, deploy, and test instructions"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

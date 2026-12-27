@@ -33,10 +33,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import gate_premises
 import idp_common_carriers
 import pytest
 import yaml
-from repo_files import tracked_paths
+from repo_files import files_by_directory, tracked_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FUNCTION_TYPES = {"AWS::Serverless::Function", "AWS::Lambda::Function"}
@@ -49,21 +50,6 @@ CODE_SIGNALS = re.compile(
     r"config_scope|resolve_allowed_config_versions|config\.tenants|"
     r"TENANT_ISOLATION_MODE|is_strict_isolation"
 )
-
-
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
-
-
-def _tag_to_python(loader, tag_suffix, node):
-    if isinstance(node, yaml.ScalarNode):
-        return {f"Fn::{tag_suffix}": loader.construct_scalar(node)}
-    if isinstance(node, yaml.SequenceNode):
-        return {f"Fn::{tag_suffix}": loader.construct_sequence(node, deep=True)}
-    return {f"Fn::{tag_suffix}": loader.construct_mapping(node, deep=True)}
-
-
-_CfnLoader.add_multi_constructor("!", _tag_to_python)
 
 
 def _templates() -> list[Path]:
@@ -79,7 +65,7 @@ def _templates() -> list[Path]:
 
 
 def _load(path: Path) -> dict:
-    return yaml.load(path.read_text(), Loader=_CfnLoader) or {}
+    return gate_premises.load_template(path.relative_to(REPO_ROOT).as_posix())
 
 
 def _env(body: dict) -> dict:
@@ -103,7 +89,7 @@ def _code_dir(template: Path, body: dict) -> Path | None:
     return path if path.is_dir() else None
 
 
-_TRACKED_PY = tracked_paths(REPO_ROOT, "*.py")
+_PY_BY_DIRECTORY = files_by_directory(tracked_paths(REPO_ROOT, "*.py"))
 
 
 def _tracked_python(directory: Path) -> list[Path]:
@@ -114,8 +100,7 @@ def _tracked_python(directory: Path) -> list[Path]:
     generator's does), and reading it would make this gate's verdict depend on
     what was last built on the machine running it rather than on the tree.
     """
-    root = directory.resolve()
-    return [p for p in _TRACKED_PY if p == root or root in p.parents]
+    return _PY_BY_DIRECTORY.get(directory.resolve(), [])
 
 
 def _code_references_isolation(directory: Path) -> bool:

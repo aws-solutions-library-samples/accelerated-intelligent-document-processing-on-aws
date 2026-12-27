@@ -79,6 +79,8 @@ from moto import mock_aws  # noqa: E402
 import idp_common.evaluation.curve_store as curve_store  # noqa: E402
 import idp_common.review_queues.testset_labels  # noqa: E402,F401 — the label writer the resolver calls
 import idp_common.testset_scope as testset_scope  # noqa: E402
+from idp_common import document_scope  # noqa: E402
+from idp_common.api_adapter import ResourceAccessDenied  # noqa: E402
 
 MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -754,19 +756,19 @@ def test_a_reviewer_is_refused_a_test_set_document_on_every_operation(
     mod, table, field_name, arguments, caplog
 ):
     """Test-set documents are worked by Annotators. A Reviewer-only caller is
-    refused on every route before the operation runs, with a `PermissionError`
-    (403) and a WARNING "Forbidden" line."""
+    refused on every route before the operation runs, with the refusal an
+    out-of-scope document gets, attributed to the document (`ResourceAccessDenied`,
+    403), and a WARNING "Denied" line."""
     put_doc(table, TestSetId="ts-1", HITLReviewOwner="")
     with (
         patch.object(mod, _REVIEW_WORKERS[field_name]) as worker,
         caplog.at_level("WARNING"),
     ):
-        with pytest.raises(
-            PermissionError, match="^Unauthorized: test-set documents are worked by"
-        ):
+        with pytest.raises(ResourceAccessDenied) as refused:
             mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
+    assert str(refused.value) == document_scope.REFUSAL
     worker.assert_not_called()
-    assert "Forbidden: reviewer" in caplog.text
+    assert "Denied a document operation" in caplog.text
 
 
 #: A Test Studio run's document carrying no ``TestSetId``: marked by its
@@ -790,11 +792,42 @@ def test_a_reviewer_is_refused_a_run_document_without_a_test_set_id(
         put_doc(table, HITLReviewOwner="")
         table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
     with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
-        with pytest.raises(
-            PermissionError, match="^Unauthorized: test-set documents are worked by"
-        ):
+        with pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"):
             mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
     worker.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("under_a_run", [True, False], ids=["run-folder", "elsewhere"])
+@pytest.mark.parametrize(
+    "field_name,arguments", _REVIEW_OPERATIONS, ids=[f for f, _ in _REVIEW_OPERATIONS]
+)
+def test_a_reviewer_gets_one_answer_for_a_key_naming_no_document(
+    mod, table, field_name, arguments, under_a_run
+):
+    """A key no document is tracked under is refused to a Reviewer as a withheld
+    document is, whether or not it sits under a test run's folder, so the answer
+    does not say which runs exist. `OBJECT_KEY` is under `run-7/`; the run's record
+    exists only in the run-folder case."""
+    if under_a_run:
+        table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+    with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
+        with pytest.raises(ResourceAccessDenied) as refused:
+            mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
+    assert str(refused.value) == document_scope.REFUSAL
+    worker.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_reviewer_is_refused_a_queued_run_document_before_the_queue_guard(mod, table):
+    """The refusal comes before the queue guard, whose own message would say that
+    the withheld document exists."""
+    put_doc(table, TestSetId="ts-1", HITLStatus="in_review")
+    with pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"):
+        mod.handler(
+            event("claimReview", ["Reviewer"], arguments={"objectKey": OBJECT_KEY}),
+            None,
+        )
 
 
 @pytest.mark.unit
@@ -2241,12 +2274,13 @@ def test_the_handler_routes_each_field_name_to_its_operation(mod, field_name, ta
 
 
 @pytest.mark.unit
-def test_release_is_told_whether_the_caller_is_an_admin(mod):
+def test_release_is_told_whether_the_caller_is_an_admin(mod, table):
     """`is_admin` is derived from the group claim, not from a client argument.
 
     A caller able to assert its own admin status could release any reviewer's
     document.
     """
+    put_doc(table)
     with patch.object(mod, "release_review", return_value={}) as release:
         mod.handler(
             event("releaseReview", ["Admin"], arguments={"objectKey": OBJECT_KEY}), None

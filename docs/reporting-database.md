@@ -1,5 +1,6 @@
 ---
 title: "Reporting Database"
+description: "Analytics database for evaluation metrics and metering data"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

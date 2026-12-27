@@ -1,5 +1,6 @@
 ---
 title: "Feature Platform — Developer Guide"
+description: "How to build an extension and add it to the catalog"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

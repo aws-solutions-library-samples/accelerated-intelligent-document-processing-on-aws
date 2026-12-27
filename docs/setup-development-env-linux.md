@@ -1,5 +1,6 @@
 ---
 title: "Development Environment Setup Guide on Linux"
+description: "Development environment setup for Linux"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

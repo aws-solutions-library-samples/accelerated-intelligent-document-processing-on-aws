@@ -1,5 +1,6 @@
 ---
 title: "AWS Context"
+description: "Connecting the reporting database to AWS Context, for principals entitled to the whole database"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

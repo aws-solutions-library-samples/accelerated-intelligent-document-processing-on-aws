@@ -49,6 +49,10 @@ import pytest
 import yaml
 from botocore.exceptions import ClientError
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -73,7 +77,7 @@ RULE_PROPERTIES_BEFORE_THE_PARAMETER = {
 }
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     pass
 
 
@@ -92,7 +96,7 @@ _CfnLoader.add_multi_constructor("!", _intrinsic)
 
 @pytest.fixture(scope="module")
 def template() -> dict[str, Any]:
-    return yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)  # noqa: S506 - SafeLoader subclass
+    return yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)  # noqa: S506 - safe-loader subclass
 
 
 def _references(node: Any, name: str, path: str = "") -> list[str]:

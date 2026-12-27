@@ -995,6 +995,62 @@ def attention_key(items: List[Dict[str, Any]]) -> str:
     return hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:16]
 
 
+#: Longest line, and most characters, of the Slack post.
+SLACK_LINE_CHARS = 220
+SLACK_TEXT_CHARS = 1500
+
+
+def _one_line(text: str, limit: int = SLACK_LINE_CHARS) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def slack_text(items: List[Dict[str, Any]], note: str) -> str:
+    """The Slack post: a header line, then one line per item a person must act on.
+
+    ``markdown`` is the plan's full form, for the job log and the pull request,
+    with each proposed allowlist entry written out. In a chat message those
+    blocks were most of the post, so here an item says only that an entry is
+    proposed, and the run (``note`` carries its link) holds the rest.
+    """
+    verbs = {"review": "merge", "human": "decide"}
+    acting = [it for it in items if it["class"] in verbs]
+    counts = [
+        f"{sum(1 for it in acting if it['class'] == klass)} to {verb}"
+        for klass, verb in verbs.items()
+        if any(it["class"] == klass for it in acting)
+    ]
+    head = "Dependency steward needs a person"
+    head += f": {', '.join(counts)}." if counts else "."
+    lines = [_one_line(f"{head} {note}".strip())]
+    for it in acting:
+        ids = list(it.get("ids") or [])
+        shown = ", ".join(ids[:2]) + (f" +{len(ids) - 2}" if len(ids) > 2 else "")
+        target = f" -> {it['to']}" if it.get("to") else ""
+        where = f" in {it['lockfile']}" if it.get("lockfile") else ""
+        reason = f": {it['reason']}" if it.get("reason") else ""
+        proposed = (
+            " (allowlist entry proposed in the run log)"
+            if it.get("allowlist_proposal")
+            else ""
+        )
+        lines.append(
+            _one_line(
+                f"• {verbs[it['class']]}: {it['ecosystem']}:{it['package']} "
+                f"{it['from']}{target}{where}, {it.get('severity') or 'unrated'}"
+                f"{f' {shown}' if shown else ''}{reason}{proposed}"
+            )
+        )
+    kept: List[str] = []
+    for index, line in enumerate(lines):
+        more = f"… {len(lines) - index} more in the run log"
+        if len("\n".join([*kept, line, more])) > SLACK_TEXT_CHARS:
+            kept.append(more)
+            break
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def notify(text: str, webhook: str) -> None:
     body = json.dumps({"text": text}).encode("utf-8")
     req = urllib.request.Request(
@@ -1470,13 +1526,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1 if left else 0
     if args.cmd == "notify":
         webhook = os.environ.get("DEP_STEWARD_SLACK_WEBHOOK_URL", "")
-        parts = [f"Dependency steward needs a person. {args.note}".strip()]
+        items = []
         if args.plan and Path(args.plan).is_file():
             items = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-            parts.append(
-                markdown([it for it in items if it["class"] in ("review", "human")])
-            )
-        text = "\n".join(parts)[:3000]
+        text = slack_text(items, args.note)
         if not webhook:
             print("DEP_STEWARD_SLACK_WEBHOOK_URL is not set; not posting:\n" + text)
             return 0

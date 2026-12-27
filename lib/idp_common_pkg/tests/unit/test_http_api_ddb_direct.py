@@ -18,6 +18,7 @@ import pytest
 from moto import mock_aws
 
 from idp_common import page_tokens
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.api_arguments import encode_page_token
 
 pytestmark = pytest.mark.unit
@@ -441,23 +442,27 @@ def test_a_scoped_author_cannot_delete_a_job_outside_scope_or_not_theirs(
     mod, ddb = ddb_env
     table = _seed_discovery_rows(ddb)
     before = table.get_item(Key={"jobId": job_id}).get("Item")
-    with pytest.raises(PermissionError) as excinfo:
+    # ResourceAccessDenied, on every branch alike: the dispatcher labels it a
+    # per-object refusal, and one label for all four says nothing about which
+    # branch answered.
+    with pytest.raises(ResourceAccessDenied) as excinfo:
         mod.dispatch("deleteDiscoveryJob", _author({"jobId": job_id}))
     assert str(excinfo.value) == mod.document_scope.REFUSAL
     assert table.get_item(Key={"jobId": job_id}).get("Item") == before
 
 
-@pytest.mark.parametrize("job_id", ["other", "unstamped", "theirs"])
+@pytest.mark.parametrize("job_id", ["other", "unstamped", "theirs", "never-existed"])
 def test_an_unscoped_author_cannot_delete_another_users_job(ddb_env, job_id):
     mod, ddb = ddb_env
     table = _seed_discovery_rows(ddb)
-    with pytest.raises(PermissionError) as excinfo:
+    with pytest.raises(ResourceAccessDenied) as excinfo:
         mod.dispatch(
             "deleteDiscoveryJob",
             _author({"jobId": job_id}, username="user@example.com"),
         )
     assert str(excinfo.value) == mod.document_scope.REFUSAL
-    assert "Item" in table.get_item(Key={"jobId": job_id})
+    if job_id != "never-existed":
+        assert "Item" in table.get_item(Key={"jobId": job_id})
 
 
 def test_a_scoped_author_deletes_their_own_job_in_scope(ddb_env):
@@ -465,6 +470,39 @@ def test_a_scoped_author_deletes_their_own_job_in_scope(ddb_env):
     table = _seed_discovery_rows(ddb)
     assert mod.dispatch("deleteDiscoveryJob", _author({"jobId": "mine"})) is True
     assert "Item" not in table.get_item(Key={"jobId": "mine"})
+
+
+def test_a_running_job_the_author_started_clears_authorization_and_is_kept(ddb_env):
+    """The live RBAC matrix drives deleteDiscoveryJob with such a job.
+
+    scripts/test_api_rbac.py (seed_discovery_job) seeds a running job the matrix
+    Author started, so that both admitted roles pass every authorization check and
+    are then refused as running (400), and the Admin call, which comes first,
+    cannot delete the row before the Author's call reads it.
+    """
+    from datetime import datetime, timezone
+
+    mod, ddb = ddb_env
+    table = ddb.Table("DiscoveryTable")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    table.put_item(
+        Item={
+            "jobId": "running",
+            "status": "IN_PROGRESS",
+            "createdBy": AUTHOR_SUB,
+            "version": "default",
+            "createdAt": now,
+            "updatedAt": now,
+        }
+    )
+    for event in (
+        _ev({"jobId": "running"}),
+        _author({"jobId": "running"}, username="user@example.com"),
+    ):
+        with pytest.raises(ValueError) as excinfo:
+            mod.dispatch("deleteDiscoveryJob", event)
+        assert str(excinfo.value) == mod.DISCOVERY_JOB_RUNNING_REFUSAL
+    assert "Item" in table.get_item(Key={"jobId": "running"})
 
 
 def test_an_admin_deletes_any_job(ddb_env):
@@ -936,6 +974,33 @@ def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
         )
         is None
     )
+
+
+def test_every_get_document_refusal_is_a_per_object_one_alike(ddb_env):
+    """Each way getDocument refuses a key is a decision about that key, so each is
+    ``ResourceAccessDenied`` (labelled ``authzControl: "resource"``) with one
+    message: the label and the text say nothing about which rule refused."""
+    mod, ddb = ddb_env
+    _put_doc(ddb, "g.pdf", "globex-w2")
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": "doc#run-a/inv.pdf", "SK": "none", "TestSetId": "set-1"}
+    )
+    cases = [
+        # Out of the scoped caller's profile scope.
+        ("g.pdf", _scoped),
+        # No document is tracked under the key, for a scoped caller.
+        ("missing.pdf", _scoped),
+        # No document is tracked under the key, for a caller without Test Studio.
+        ("missing.pdf", lambda a: _ev(a, groups=("Viewer",))),
+        # A Test Studio run's document, for a caller without Test Studio.
+        ("run-a/inv.pdf", lambda a: _ev(a, groups=("Reviewer",))),
+    ]
+    answers = set()
+    for key, event in cases:
+        with pytest.raises(ResourceAccessDenied) as refused:
+            mod.dispatch("getDocument", event({"ObjectKey": key}))
+        answers.add(str(refused.value))
+    assert answers == {"Unauthorized: you are not permitted to act on that document."}
 
 
 def test_an_authors_jobs_are_found_past_a_page_of_other_users_jobs(ddb_env):

@@ -32,6 +32,10 @@ import yaml
 from botocore import xform_name
 from botocore.session import get_session
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "iam-roles" / "publisher" / "IDP-Publisher-Role.yaml"
 SDK = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk"
@@ -190,7 +194,7 @@ def code_actions() -> set[str]:
     return actions
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     pass
 
 
@@ -206,7 +210,7 @@ _Loader.add_multi_constructor("!", _intrinsic)
 
 
 def statements() -> list[dict]:
-    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     document = template["Resources"]["PublisherPolicy"]["Properties"]["PolicyDocument"]
     found: list[dict] = []
 
@@ -294,7 +298,7 @@ def test_every_publish_module_exists():
 
 
 def _builder_role_actions() -> set[str]:
-    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     role = template["Resources"]["RemoteBuilderRole"]["Properties"]
     actions: set[str] = set()
 
@@ -341,7 +345,7 @@ def test_the_templates_builder_role_grants_what_the_builder_would_grant_itself()
 
 
 def test_the_templates_builder_role_is_named_and_trusted_as_the_builder_expects():
-    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     role = template["Resources"]["RemoteBuilderRole"]["Properties"]
     # No fixed name: CloudFormation generates one, so the role can never be the
     # "<name>-<region>" role the builder creates and manages when it is not told
@@ -438,7 +442,7 @@ def test_the_templates_builder_role_grants_the_builders_own_resources():
     every Region and every Region's bucket of the basename."""
     builder = _builder()
     key = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/k"
-    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     role = template["Resources"]["RemoteBuilderRole"]["Properties"]
     granted = _by_sid(role["Policies"])
     expected = _by_sid([builder.logs_policy()["Statement"]]) | _by_sid(
@@ -471,7 +475,7 @@ def test_the_publisher_policy_names_the_builders_own_resources():
     from idp_sdk._core.remote_arm64_builder import DEFAULT_NAME, STAGING_PREFIX
 
     builder = _builder()
-    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     assert template["Parameters"]["RemoteArm64BuilderName"]["Default"] == DEFAULT_NAME
     granted = _by_sid(
         template["Resources"]["PublisherPolicy"]["Properties"]["PolicyDocument"]

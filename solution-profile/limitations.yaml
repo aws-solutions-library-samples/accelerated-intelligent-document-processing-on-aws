@@ -307,16 +307,19 @@ limitations:
   - id: upgrade-paths
     title: In-place upgrades start at 0.5.16, and from 0.6.13 or earlier take two updates
     description: >-
-      A stack upgrades to 0.7.0 in place from 0.6.14 or any later release with one
-      stack update, and from 0.5.16 through 0.6.13 with two, first to 0.6.16, because
+      A stack upgrades to 0.7.0 or 0.7.1 in place from 0.6.14 or any later release
+      with one stack update, and from 0.5.16 through 0.6.13 with two, first to 0.6.16, because
       the tracking table would otherwise gain two indexes in one update, which
       DynamoDB refuses; idp-cli upgrade check, idp-cli deploy and the stack's own
       preflight refuse that update before it changes anything. With extensions
       installed, each extension is updated before the main stack, and a stack of the
       customer's own that imports one of the changing main-stack exports must drop
       the import first. An upgrade replaces every function, so automation that names
-      a function, a Lambda layer or a renamed custom resource must be updated.
+      a function, a Lambda layer or a renamed custom resource must be updated. With
+      the 0.7.1 idp-cli, a Terraform deployment on 0.6.15 or 0.6.16 upgrades directly
+      with idp-cli deploy --terraform instead of through 0.6.18.
     evidence:
+      - docs/terraform.md#upgrading-to-the-release-whose-functions-are-container-images
       - docs/migration-v0618-to-v070.md#upgrade-order
       - docs/migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates
       - docs/migration-v0618-to-v070.md#what-changes-name-or-value
@@ -378,12 +381,14 @@ limitations:
       available there. In every GovCloud variant the BDA OCR backend is
       unavailable (Textract is the default). In the govcloud variant multi-document
       discovery fails at its embedding step for lack of a multimodal embedding model
-      as checked on 2026-07-17; the headless variant removes multi-document discovery. Model defaults come from the GovCloud preset, which pins Nova
+      as checked on 2026-07-17; the headless variant removes multi-document discovery. The
+      govcloud variant leaves section search out, for lack of a multimodal embedding model. Model defaults come from the GovCloud preset, which pins Nova
       and Claude Sonnet 4.5 GovCloud ids.
     evidence:
       - docs/govcloud-deployment.md#not-available-in-govcloud-all-deploy-modes
       - docs/govcloud-deployment.md#models-in-the-govcloud-preset
       - docs/govcloud-architecture.md#govcloud-capability-gaps-all-deploy-modes
+      - docs/section-search.md
       - config_library/unified/lending-package-sample-govcloud
     impact: medium
     detect_with:
@@ -397,13 +402,14 @@ limitations:
     description: >-
       The headless deployment keeps the processing backend but removes the web
       UI, Cognito, WAF, agent chat, human-in-the-loop review, the document
-      knowledge base, discovery and the feature platform. Documents are submitted
+      knowledge base, discovery, section search and the feature platform. Documents are submitted
       by S3 upload, the CLI, the SDK or the optional jobs REST API, and results are
       read from the Output bucket or Athena.
     evidence:
       - docs/govcloud-architecture.md#headless-limitations-and-workarounds
       - docs/govcloud-architecture.md#what---headless-removes
       - docs/headless-deployment.md
+      - docs/section-search.md
     impact: medium
     detect_with:
       - question:review-needs
@@ -483,14 +489,20 @@ limitations:
     title: Some surfaces are not scoped by configuration profile
     description: >-
       Users restricted to particular configuration profiles are not restricted
-      everywhere: Knowledge Base queries and the agent chat's Athena analytics do
-      not filter by profile, fine-tuning jobs are global, and discovery uploads are
-      a shared workspace. A principal that writes directly to the Input bucket
-      chooses its own profile, so profile mapping is a routing policy rather than
-      an ingest boundary. Those gaps matter when one stack serves several
-      business units or tenants.
+      everywhere. Fine-tuning jobs are not scoped by profile, so a scoped Author sees
+      every job (and deletes only the ones they started). Discovery uploads are bound
+      to their uploader rather than to a profile. A Knowledge Base answer is withheld
+      when it cites a document outside the user's scope, but a passage the model used
+      without citing it is not seen. The Analytics agent's queries return only the
+      caller's rows, but some tables that cannot be limited are refused instead, and
+      a scope that allows default also reads the rows of documents recorded with no
+      profile. A principal that
+      writes directly to the Input bucket chooses its own profile, so profile mapping
+      is a routing policy rather than an ingest boundary. Those gaps matter when one
+      stack serves several business units or tenants.
     evidence:
       - docs/rbac.md#known-limitations
+      - docs/rbac.md#scope-enforcement-points
     impact: medium
     detect_with:
       - question:multi-tenant

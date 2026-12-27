@@ -257,7 +257,11 @@ def _crhelper_handlers() -> list[str]:
         path = REPO / rel
         if not path.is_file():
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        # Parsing every Python file in the repository is slow, and almost none can match.
+        if "crhelper" not in text:
+            continue
+        tree = ast.parse(text)
         if any(
             isinstance(n, ast.ImportFrom) and n.module == "crhelper"
             for n in ast.walk(tree)

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.10 |
-| **Last Updated** | 2026-12-22 |
-| **Applies to release** | v0.7.0 |
+| **Document Version** | 3.11 |
+| **Last Updated** | 2026-12-25 |
+| **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 
 > **v3.0 update.** All UI flows were rewritten: AppSync GraphQL + subscriptions
@@ -26,9 +26,11 @@
 > outbound interface (§2.6), the MCP server (§4.4), the Terraform deployment
 > route (§5.3), the Workflows preview (`nested/workflows`, `EnableWorkflows=true`;
 > §5.4), extension installs on a Terraform host and the extension Terraform
-> runner (`feature-platform/main-stack-extensions`, §5.5), and host values in
+> runner (`feature-platform/main-stack-extensions`, §5.5), host values in
 > Parameter Store across host updates (`idp_feature_sdk.host_values`,
-> `idp_sdk._core.host_value_drift`; §5.6). In-flight fixes are cited by issue
+> `idp_sdk._core.host_value_drift`; §5.6), the client values `idp-cli` and the SDK
+> read from the same path (`idp_sdk._core.stack_info`; §5, §5.6), section search
+> (§2.2, §4.2) and the section Distributed Maps for large documents (§2.2). In-flight fixes are cited by issue
 > number and marked **pending**; nothing marked pending is a control today.
 
 ## 1. Overview
@@ -201,8 +203,35 @@ this stack. A refused or failed call fails the section; it is never converted in
 an LLM call, so a decision model that is down is an availability failure rather
 than a silent change of model.
 
+**Section vectors (v0.7.1).** With `SectionVectorSearch=ENABLED` and
+`classification.section_vectors.enabled` on the profile, the classification
+function sends each section's first page images to Cohere Embed v4 on Bedrock and
+writes the vectors, with the document key, its profile and page ids as metadata,
+to the stack's S3 Vectors index (on the stack key). A reprocess replaces only the
+keys the previous run wrote, the document delete path removes them, and a daily
+sweep removes those of documents past their tracking row's expiry. The Analytics
+agent reads them (§4.2).
+
+**Few-shot example images** are read only from the Configuration bucket (v0.7.1):
+an example image path in another bucket, a whole-bucket path or a local path
+outside `ROOT_DIR` is skipped with a warning, so a profile cannot direct a
+processing function to read another bucket its role can reach.
+
+**Large documents (v0.7.1).** A document of more than 30 sections runs its
+extraction and assessment loop (`ProcessSectionsDistributed`) and its
+policy-rule-validation loop (`ValidatePolicyRulesBySectionDistributed`) as
+Distributed Maps: each section is a child execution of the same state machine,
+started with the document execution's ARN and input, and the section results are
+written to the working bucket under `map_results/` and read back by the assembly
+step. The child carries the same post-extraction hook (`PostChildExtractionHook`),
+with the same terminal routing for `onError: fail` (HOOK.T07). The state machine's
+role starts executions of itself only (the grant the shard Map already used), and
+the multipart-upload actions it holds for the result objects name the
+`map_results/` prefix only. A document of 30 sections or
+fewer keeps the inline loops.
+
 **Trust boundary crossings**:
-- TB3→TB4: Lambda sends document text to Textract and Bedrock (Anthropic/Nova **or** OpenAI via mantle)
+- TB3→TB4: Lambda sends document text to Textract and Bedrock (Anthropic/Nova **or** OpenAI via mantle), and, for section search, page images to the embedding model
 - TB3→TB6: page images to a decision model, when configured
 
 ### 2.3 Blueprint Mode Processing (Bedrock Data Automation or Textract Insights)
@@ -229,7 +258,11 @@ profile's Amazon Textract Insights project and reads its result the same way. Wh
 the job outlasts `BDACallbackTimeoutSeconds`, `DescribeDataAutomationTimeoutStep`
 asks the service for the job's status with read-only grants and fails the document
 naming the service's error. A profile that selects Blueprint mode with no linked
-project runs in Pipeline mode and records a warning on the document.
+project runs in Pipeline mode and records a warning on the document when it has
+Pipeline-mode prompts to fall back to; one without them fails before OCR with
+`BlueprintProjectNotLinkedError` (v0.7.1). A blueprint sync or cleanup refuses a
+profile name that does not exist, and the orphaned-blueprint cleanup deletes only
+blueprints of a project the configuration table records as the stack's own (BDA.T03).
 
 **Trust boundary crossings**:
 - TB3→TB4: Lambda provides S3 URI to the blueprint service, which reads the document directly from S3
@@ -312,7 +345,9 @@ sequenceDiagram
 > `BulkReviewWorkerFunction` from `BulkReviewJobQueue`; with **Resubmit for
 > downstream processing** (on by default) a skipped document is sent back through
 > `DocumentQueue`, so summarization, evaluation and the post-processing hook run on
-> results no one reviewed.
+> results no one reviewed. The worker reads the requester's groups before each page
+> and stops the job (`role_revoked`) once they no longer hold the role it was
+> submitted with (v0.7.1).
 
 ### 2.5 Document Version Snapshot
 
@@ -370,7 +405,8 @@ sequenceDiagram
 - `status.json` carries the review result, reason, reviewer's email and review
   note (which may hold personal data), any questionnaire results, and the routing
   reason (which can hold extracted values). It is readable through the scope-checked
-  object reads by any caller whose scope covers the document. Skip review publishes
+  object reads by an Admin, Reviewer or Annotator whose scope covers the document,
+  and refused to an Author or Viewer, as are reviewers' saved drafts (v0.7.1). Skip review publishes
   it as `not_reviewed`; withdrawal deletes it. The Output bucket's EventBridge
   configuration has no per-prefix filter, so every object key in that bucket reaches
   the account's default bus, where with `EnableWorkflows=true` the workflows stack
@@ -492,7 +528,7 @@ sequenceDiagram
     Lambda-->>Browser: Confirmation
 ```
 
-**Security note**: Writing `default` or a stack-managed profile is Admin-only on every route, and an Author creates a profile only under a name their own scope already covers (an unscoped Author any new name, a scoped Author a name one of their patterns matches), so a create widens no one's access; the profile a copy reads (`copyOf`) is scope-checked too. Configuration includes model IDs, prompts, extraction schemas, and processing parameters. Malicious configuration could influence all subsequent document processing (PM.T06). On this flow the config-version scope lookup **fails closed**: a missing IAM grant, an unwired UsersTable or a claims set carrying no `email` all refuse the request rather than reading as "this caller has no restriction". An *empty page* — no UsersTable row for the caller — still means unrestricted, which is the opt-in-scoping default. One shared implementation is used by every REST consumer, with `scripts/tests/test_scope_lookup_fail_closed.py` gating key provenance and failure handling across the class; AUTH.T07 records what that gate does not cover, including the one module it discovers and suppresses.
+**Security note**: Writing `default` or a stack-managed profile is Admin-only on every route, and an Author creates a profile only under a name their own scope already covers (an unscoped Author any new name, a scoped Author a name one of their patterns matches), so a create widens no one's access; the profile a copy reads (`copyOf`) is scope-checked too. Within a profile an Author may edit, the settings that decide what a step invokes or which safety policy applies are Admin-only (v0.7.1): a non-Admin save or revision restore that changes the `routing`, `hitl`, `malware_scanning`, `model_routing`, `preprocessing`, `postprocessing` or `value_protection` section, a step's `postHook` list, or any field naming a function or resource a step invokes (`model_lambda_hook_arn`, a decision model's `endpoint`, any other `arn` or `*_arn`) is refused with 403 naming the settings (`idp_common.config.admin_settings`, from which the served schema also marks them read-only), while a copy keeps what it copied. A web UI save that sets or changes a LambdaHook or `lambda` decision-model function to a name without the `GENAIIDP-` prefix is refused for an Admin too, and a bare LambdaHook name or `name:alias` must carry the prefix as a full ARN already had to. `setActiveVersion` refuses the names the configuration table reserves for its own records. Configuration includes model IDs, prompts, extraction schemas, and processing parameters. Malicious configuration could influence all subsequent document processing (PM.T06). On this flow the config-version scope lookup **fails closed**: a missing IAM grant, an unwired UsersTable or a claims set carrying no `email` all refuse the request rather than reading as "this caller has no restriction". An *empty page* — no UsersTable row for the caller — still means unrestricted, which is the opt-in-scoping default. One shared implementation is used by every REST consumer, with `scripts/tests/test_scope_lookup_fail_closed.py` gating key provenance and failure handling across the class; AUTH.T07 records what that gate does not cover, including the one module it discovers and suppresses.
 
 ### 3.4 Document Upload Flow (UI)
 
@@ -510,6 +546,14 @@ sequenceDiagram
     Lambda-->>Browser: Presigned URL
     Browser->>S3: Direct upload via presigned URL (HTTPS)
 ```
+
+**Security note**: `uploadDocument` and `uploadSampleDocument` check the caller's
+scope on the profile the upload will resolve to (AUTH.T07). Since v0.7.1 they also
+refuse a profile or revision that does not exist, an upload over an existing
+document while it is in a review queue or outside the caller's scope, and a revision
+other than the profile's published one unless the caller could restore that
+revision (an Author for a profile they can edit, an Admin for `default` or a
+stack-managed profile); reprocessing applies the same revision rule.
 
 ### 3.5 Web UI Hosting Modes
 
@@ -652,6 +696,17 @@ the profile's `GENAIIDP-*` function rather than to Bedrock. While the active pro
 is hook-only (`model_routing.require_lambda_hook`) the agent chat is refused, with
 HTTP 503 when the setting cannot be read (HOOK.T11).
 
+Since v0.7.1 both transports refuse a Chat-with-Document turn on a document the
+caller may not read before the turn is accepted, with the 403 `getDocument` gives
+(outside their configuration-profile scope, or a Test Studio run's document for a
+role without Test Studio, and for a Viewer or Reviewer a key no document is tracked
+under), and the processor checks again. On the REST route a `sendChatDocumentMessage` carrying a processor method
+(`assistant_*`) and a user identity is refused unless the owner registry already
+records that user as the session's owner, and never creates an owner record. Both
+routes take an optional `locale`, which only selects the language of the agents'
+prompts and is ignored unless it exactly matches one of the UI's translated
+languages.
+
 **(b) Non-streaming transport — REST resolver (fallback; GovCloud without streaming)**
 
 ```mermaid
@@ -698,7 +753,7 @@ sequenceDiagram
     Analytics-->>Lambda: Analysis result
 ```
 
-**Security note**: Natural language → SQL translation creates SQL injection risk; the Analytics agent's queries return only rows in the signed-in user's configuration scope, and a query that cannot be limited is refused (AGT.T05). AgentCore code execution is sandboxed but executes AI-generated code.
+**Security note**: Natural language → SQL translation creates SQL injection risk; the Analytics agent's queries return only rows in the signed-in user's configuration scope, and a query that cannot be limited is refused (AGT.T05); for a role without Test Studio they also leave out rows whose key's first folder has a Test Studio run id's shape, which covers a run since deleted (v0.7.1). The agent's Python runs in an AgentCore Code Interpreter session and executes AI-generated code: before it runs, a check on its text limits it to listed modules and literal file names in the working directory, and every call first installs a guard in the session's Python process that refuses processes, sockets and name resolution, native code, reads of `/proc`, `/sys` and `/dev`, and writes outside the working and temporary directories; code does not run if the guard cannot be installed, and the session is stopped when the answer ends (AGT.T02). With section search on, the agent's `search_document_sections` tool queries the stack's S3 Vectors index filtered to the caller's literal profile names, checks every hit against its tracking row's profile and the Test Studio rule, drops a hit it refuses or whose document no longer exists, and refuses a turn with no recorded caller. Both dialogs that call `submitAgentQuery` may pass a `locale`, which the orchestrator passes to the Analytics and Error Analyzer agents only.
 
 ### 4.3 External MCP Agents (outbound, from chat)
 
@@ -756,7 +811,10 @@ sequenceDiagram
   filtered by scope, `search` Admin, Author or Viewer and only for an unscoped
   caller, `review_results` Admin only and only for an unscoped caller. Annotator
   reaches no tool. `process` from an S3 location reads with the handler's own role,
-  so it is limited to unscoped callers.
+  so it is limited to unscoped callers. For a Viewer or Reviewer `get_results` and
+  `status` leave out or refuse a Test Studio run's documents; `reprocess` returns
+  the documents it queued, and `status` by `document_ids` refuses the whole request
+  when one named document is one the caller may not read (v0.7.1).
 - Service credentials are created, narrowed, rotated with overlap and revoked by an
   Admin on the MCP Configuration page (`mcp_credential_manager`, Admin-only
   operations); each has its own Cognito app client, its secret is shown once and
@@ -797,6 +855,8 @@ sequenceDiagram
 ```
 
 **Security note**: The SDK and CLI act with the operator's own AWS credentials. They call AWS APIs directly and invoke API resolver Lambdas directly with an event carrying no `identity`, which those resolvers treat as an IAM-authorized service call, so the Cognito group and configuration-scope checks for signed-in users do not apply and IAM is the control (SDK.T01, SDK.T02). The agents in `idp-cli chat` and the SDK chat run as the operator. Only commands that must act as a user, such as `idp-cli tenancy verify`, sign in through Cognito.
+
+**How the SDK finds the deployment (v0.7.1).** `idp-cli` and the SDK's `StackInfo` read the host's client values under `/idp/<StackName>/` (§5.6) with `ssm:GetParameters` when every value a command needs is published there, and otherwise read the stack through CloudFormation, whole, never a mix of the two. So for those commands the Parameter Store values decide which state machine, queue, tables and functions the operator's credentials act on. The test runner is found with `DescribeStackResource` on the API resolver stack rather than by listing the account's functions. The SDK binds each stack's table, bucket, Region, retention period and External MCP Agents secret per call (`idp_common.deployment_env`) instead of setting them in the process environment, so one process working with two stacks cannot have a call read or write the other's.
 
 ### 5.1 Jobs API Flow (machine-to-machine, `EnableJobsApi=true`)
 
@@ -890,7 +950,16 @@ release's `images/` prefix and its own stack. Registration is a direct invoke of
 `-apply-feature-config-preset`) by fixed name; an `unregisterFeature` naming an
 older version than the registered one deletes nothing. On an upgrade the
 extension's own neutraliser, ordered last, keeps the replaced release's custom
-resources from unregistering it.
+resources from unregistering it. An extension's backend HTTP API logs one line per
+request, never a body, to a log group of its own on the host's key (v0.7.1).
+
+**Marketplace simulator (optional, v0.7.1).** With
+`FeaturePlatformSimulatorControlEndpoint` and
+`FeaturePlatformSimulatorControlFunctionArn` set, the Feature Platform resolver
+SigV4-signs its Unsubscribe call to that `AWS_IAM` function URL, holding
+`lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on that one function only, and
+`idp-feature-cli` signs its simulator calls for the endpoint the host publishes.
+Left empty, the default, the calls stay unsigned as before.
 
 See [FEAT.T01–T04 and FEAT.T06](../feature-threats/feature-platform.md); host values
 are §5.6 and FEAT.T08.
@@ -925,9 +994,14 @@ sequenceDiagram
 **Security-relevant characteristics**:
 - The state, and the `idp-cli` working directory around it, holds every setting
   and every resource attribute, including the Cognito app client secrets and the
-  MCP client secrets' `SecretString`, in clear. Without a configured backend it
-  stays on the operator's disk, and losing it loses Terraform's only record of the
-  deployment.
+  MCP client secrets' `SecretString`, in clear. Since v0.7.1 a new `idp-cli`
+  deployment keeps it in an S3 bucket `idp-cli` creates or checks (versioned,
+  public access blocked, TLS-only, SSE-S3, with a DynamoDB lock table), so read
+  access to that bucket is read access to those secrets; a directory an earlier
+  deploy used keeps its backend, and with `--terraform-state local` the state stays
+  on the operator's disk, where losing it loses Terraform's only record of the
+  deployment. `--terraform-plan-only` runs every check and writes the plan as text
+  without applying.
 - There is no CloudFormation service role and no rollback: calls are made with the
   credentials Terraform runs with, and a failed apply leaves what it created.
 - The module checksum check in `idp-cli` covers the bytes `idp-cli` reads, against
@@ -946,12 +1020,14 @@ sequenceDiagram
   (`--terraform-no-label`, or `enable_cfn_stack_label = false`) the deployment
   makes no CloudFormation call. `idp-cli` and the SDK still address it by
   `--stack-name` for the commands that work on documents, through the client
-  values the host publishes under `/idp/<host>/` (contract revisions 2 and 3),
+  values the host publishes under `/idp/<host>/` (contract revisions 2, 3 and 7),
   which a caller reads with `ssm:GetParameters` and no `cloudformation:`
   permission; revision 3 adds the values the configuration, Test Studio, chat,
   attributes and tenancy commands read (function names and ARNs of the API
-  resolver stack, the web API URL, table names and three stack parameters, none
-  of them secret). The commands that work on the stack itself still need it.
+  resolver stack, the web API URL, table names and three stack parameters), and
+  revision 7 the stack's `DataRetentionInDays`, which the SDK's chat uses for the
+  expiry of the memory it writes; none of them is secret. The commands that work on
+  the stack itself still need it.
 - The host publishes `/idp/<host>/HostDeploymentTool = terraform` beside its host
   values, and its extensions install as Terraform modules (§5.5).
 
@@ -1074,13 +1150,23 @@ sequenceDiagram
   pointer, checksum and zip share a bucket.
 - On the operator route `terraform init` checks the checksum in the module source;
   `idp-feature-cli deploy --terraform` downloads and checks the zip itself. State is
-  local or in the operator's S3 backend (`--terraform-state`), and holds the
-  extension's resource attributes.
+  local, in the operator's S3 backend, or, with `--terraform-state runner` (v0.7.1),
+  in the runner's state bucket the host publishes as
+  `ExtensionTerraformStateBucketName`, where the install also tags the resources,
+  puts the runner's permissions boundary (`ExtensionTerraformPermissionsBoundaryArn`)
+  on their roles and records the module as the runner does, so either route can
+  update or uninstall what the other installed; it refuses when both places hold a
+  state. The state holds the extension's resource attributes. On a host that
+  publishes `LoggingBucketName` (revision 4) an extension module sends its
+  custom-resource bridge bucket's access logs there.
 - On the runner route the task role is the principal that creates the extension's
   roles and functions (FEAT.T07): writes need the runner tag or a
   `<host>-feature-*` name, CloudFormation-tagged resources are denied, every role
   it creates carries the extension role boundary, and it may assume no role. Its S3
-  bucket and HTTP API patterns are wider than this host, and code it installs runs
+  bucket and HTTP API patterns are wider than this host, and since v0.7.1 it holds
+  `logs:PutResourcePolicy` on `*`, which API Gateway requires to turn on an
+  extension API's access logging and which can change the account's CloudWatch Logs
+  resource policies, and code it installs runs
   with the boundary's data access. State is one object per extension in a
   retained, versioned bucket on the host's key, TLS-only, with access logging.
   The run's log (Admin-only) names the extension's resources and the host values it
@@ -1107,7 +1193,7 @@ sequenceDiagram
     participant CLI as idp-cli deploy / upgrade check / reapply-extensions
     participant UI as Web UI Update link
 
-    HostDeploy->>SSM: Write each host value (String), ContractVersion, HostDeploymentTool
+    HostDeploy->>SSM: Write each host and client value (String), ContractVersion, ContractRevision, HostDeploymentTool
     ExtCfn->>SSM: resolve:ssm at create/update only (value then kept)
     ExtTf->>SSM: Read at every plan
     CLI->>HostDeploy: Change set (or saved Terraform plan) of the host update
@@ -1130,7 +1216,18 @@ sequenceDiagram
   parameter holds now (FEAT.T08).
 - An extension's grants on host resources are built from these values, so a value
   decides which bucket, table, pool or client the extension is granted and uses.
-- None of the values is a secret; each is a plain String mirroring an export.
+  Revision 4 adds `LoggingBucketName` and revision 6 `ReportingBucketKmsKeyArn`
+  (the reporting bucket's key, so an extension can grant itself that key) and
+  `TrackingIndexBackfillStateMachineArn`.
+- The same path holds **client values** that `idp-cli` and the SDK read to
+  address the deployment (§5): the processing state machine, the lookup function,
+  the document queue URL, the review table, the API resolver stack's functions, the
+  simulator control endpoint when set (revision 5) and `DataRetentionInDays`
+  (revision 7), all named by `ContractRevision` (7 in v0.7.1). So a writer of
+  `/idp/<host>/*` also decides which resources those commands act on with the
+  operator's credentials (FEAT.T08).
+- None of the values is a secret; each is a plain String. A host value mirrors an
+  export; a client value has none.
 
 **Trust boundary crossings**: TB3→TB6 (host identity to extension stacks);
 TB7→TB3 (host update and re-apply by the operator). See FEAT.T03, FEAT.T08.
@@ -1152,6 +1249,29 @@ sequenceDiagram
     Athena->>S3: Read Parquet data
     Athena-->>Agent: Query results
 ```
+
+**Security-relevant characteristics** (v0.7.1):
+- Each document and each class writes reporting data of its own: file names are
+  derived from the document key without collisions and a write never replaces a file
+  holding another document's rows, and a class whose table name another class's
+  prefix already uses gets a table of its own, so one document's or class's rows can
+  no longer overwrite or be read as another's. A data set the reporting step does
+  not save is logged and counted (`ReportingDataNotSaved`).
+- With an existing reporting bucket encrypted with its own key
+  (`ReportingBucketName`, `ReportingBucketKmsKeyArn`), the functions that read or
+  write the bucket (the reporting function, the four functions that run the
+  Analytics agent, the Test Results resolver and the Delete Tests resolver) hold
+  `kms:Decrypt` and `kms:GenerateDataKey` on that key through Amazon S3 only, and the
+  crawler `kms:Decrypt`; the key's own policy must also admit them. The rule
+  validation policy classification function no longer holds reporting-bucket access,
+  and the file-read resolver no longer reads the bucket.
+- Deleting a Test Studio run deletes the reporting objects the reporting step wrote
+  for the run's documents, in the background once the run's record is gone; the
+  Delete Tests resolver's role gains list, read and delete on the reporting bucket
+  for that.
+- The reporting database has no per-user scoping; the Analytics agent's queries are
+  limited to the caller's rows (AGT.T05), and a connection a customer makes to it
+  from outside the stack is for principals entitled to the whole database.
 
 ## 7. Knowledge Base Data Flow
 
@@ -1177,8 +1297,18 @@ sequenceDiagram
 The processing pipeline does not query the Knowledge Base; users do, through
 `queryKnowledgeBase`. Under `TenantIsolationMode=Strict` or an external
 `TenantGrantSource` that operation is Admin-only (TEN.T01), and while the active
-profile is hook-only it is refused. The scheduled sync embeds with the stack's
-`KnowledgeBaseEmbeddingModel`, which no profile setting governs. See KB.T01–KB.T04.
+profile is hook-only it is refused. For a caller with `allowedConfigVersions` an
+answer that cites a document outside that scope, with no profile recorded or no
+longer tracked is withheld, as one citing a Test Studio run document is for a
+caller without Test Studio, and a citation that cannot be checked withholds the
+answer (v0.7.1). The scheduled sync embeds with the stack's
+`KnowledgeBaseEmbeddingModel`, which no profile setting governs. With OpenSearch
+Serverless the collection's data access policy is the template's alone, naming the
+knowledge base's service role and the index function's role, and that role holds
+`aoss:APIAccessAll` on the stack's own collection only and no control-plane grant
+(KB.T03). Deleting the deployment removes the ingestion schedule before the data
+source, and `idp-cli delete` disables the schedules and stops running ingestion
+jobs first. See KB.T01–KB.T04.
 
 ## 8. Lambda Hook Data Flows
 
@@ -1268,10 +1398,10 @@ sequenceDiagram
 | **Chat streaming (SSE)** | TB1 | TB3→TB4 | Medium | SigV4 on a public Function URL plus a verified Cognito ID token; group checks, session ownership and document-chat scope enforced from it (CHAT.T03, CHAT.T06); not covered by the WAF. Under `Strict` or an external `TenantGrantSource` the UI does not use it |
 | **Malware verdict** (optional) | GuardDuty | TB3 | Low (verdict only) | EventBridge rule filtered to the Input bucket; unknown verdicts refuse unless both the config and the stack ceiling allow unscannable files (PM.T09) |
 | **Review-queue work** | TB1 | TB3 | High (production document data, reviewer edits) | Group floor (`Admin`, `Reviewer`, `Annotator`; supervision `Admin`); per-item eligibility and profile scope, fail closed, with listings filtered by each item's own profile (HITL.T01); holder-only conditional writes (HITL.T02) |
-| **Bulk review** | TB1 | TB3 | High (finishes reviews no one checked) | `Admin`/`Reviewer`; per-document profile scope, by-profile requests refused outside it; required reason and dry run; Reviewers see and cancel only their own jobs |
+| **Bulk review** | TB1 | TB3 | High (finishes reviews no one checked) | `Admin`/`Reviewer`; per-document profile scope, by-profile requests refused outside it; required reason and dry run; Reviewers see and cancel only their own jobs; a job stops once its requester loses the role it runs with |
 | **Review finalize** | TB3 | TB3 | High | Server-built `DocumentQueue` message; token-named execution; `postRuleValidation`, and `postExtraction` for re-extracted sections, run in both executions (HOOK.T04) |
 | **Inbox** | TB3 | TB1 | Low-Medium (queue, profile, file and user names) | Partition from verified claims; no posting operation; in-app links only; sanitized rendering; group-addressed announcements reach whole groups (HITL.T03) |
-| **Review status object and Output-bucket events** | TB3 | TB3 (account bus) | Medium (reviewer email, review note, questionnaire answers; object keys on the bus) | `status.json` readable through the scope-checked object reads; every Output-bucket event reaches the default bus, consumed in the stack only by the workflows stack when enabled (HITL.T03) |
+| **Review status object and Output-bucket events** | TB3 | TB3 (account bus) | Medium (reviewer email, review note, questionnaire answers; object keys on the bus) | `status.json` readable through the scope-checked object reads by Admins, Reviewers and Annotators only; every Output-bucket event reaches the default bus, consumed in the stack only by the workflows stack when enabled (HITL.T03) |
 | **Document status events** | TB3 | TB3 (account bus) | Medium (document keys, terminal status, the execution's error name and up to 8,192 characters of its cause, which can quote internal failure detail) | Published by the workflow tracker only after the final status write; its role may put only `idp.workflow-tracker` events on the default bus; any rule in the account can match them and the stack consumes none. The same exposure shape as the Output-bucket events in HITL.T03's third channel, with a different payload: readers are principals of the deployment's own account |
 | Chat messages (REST path) | TB1 | TB3→TB4 | Medium-High | Group check + `ownerSub` ownership check |
 | **Jobs API submission** | TB1 | TB3 | High | Separate Cognito pool, OAuth scopes, PRIVATE endpoint + VPCe resource policy (JOB.T01) |
@@ -1280,6 +1410,8 @@ sequenceDiagram
 | **Extension install (Terraform, operator)** | TB7 | TB3, TB6 | High (state holds resource attributes) | Operator's credentials; module from the catalog, `?checksum=sha256` and the CLI's own check; state local or in the operator's backend (FEAT.T03) |
 | **Extension Terraform runner** (`EnableExtensionTerraformRunner=true`) | TB1 → TB7 | TB3, TB6 | Restricted (creates IAM roles and functions) | Admin-only start, one run per extension; catalog-bound module checked by function and task; runner tag or name scope on writes, CloudFormation-tagged resources denied, extension role boundary on every created role, no `sts:AssumeRole*`; bucket and HTTP API patterns wider than the host; installed code has the boundary's data access (FEAT.T07) |
 | **Host values** (`/idp/<host>/*`) | TB3 | TB6 | Medium (decides which host resources an extension is granted) | Written only by the host's deployment; plain Strings; append-only names; drift check, refusal and re-apply in `idp-cli`; Admin acknowledgement before the UI's Update link; integrity rests on who can write the parameters (FEAT.T08) |
+| **Client values** (`/idp/<host>/*`, v0.7.1) | TB3 | Operator (`idp-cli`, SDK) | Medium (decides which state machine, queue, tables and functions a command acts on) | Written only by the host's deployment; used only when every value a command needs is published, otherwise the stack is read through CloudFormation; integrity rests on who can write the parameters (FEAT.T08) |
+| **Section search** (`SectionVectorSearch=ENABLED`, v0.7.1) | TB3 | TB4 (embedding), TB5 (index) | Medium-High (embeddings of page images, document keys) | Stack's own S3 Vectors index on the stack key, each grant naming that index; agent tool filtered to the caller's profile scope and the Test Studio rule, every hit re-checked against its tracking row; vectors deleted with the document and swept after expiry |
 | **Preprocessing / PII hook** | TB3 | TB6→TB4 | High (un-redacted document) | Fail-closed `onError: fail` (terminal here, as at every other hook point — HOOK.T07, closed by issue #919); re-entrancy guard; detection call still sees raw PII (PII.T01) |
 | MCP tool calls (External MCP agents in chat) | TB3 | TB6→External | Variable (depends on tool) | Off unless enabled per conversation; not offered once Analytics or Error Analyzer results are in it; IAM; the external service is the customer's responsibility |
 | **MCP server tool calls** (`EnableMCP=true`) | TB1 | TB2→TB3 | High (document results to an external client and its model) | Cognito access token from an allow-listed app client; interceptor resolves the principal's role and scope and refuses or filters tools; HMAC-signed caller block verified by the handler; per-document scope in every tool; `provenance` label on document text (MCP.T01–T06) |
@@ -1288,10 +1420,10 @@ sequenceDiagram
 | Lambda hooks | TB3 | TB6 | High (full processing results) | IAM, invocation-only permissions; a pipeline hook's returned document held to the run's identity (HOOK.T01) |
 | **LambdaHook inference** | TB3 | TB6 | High (document text, page images, chat turns, agent conversations) | `GENAIIDP-*` invoke grant with `lambda:FunctionName` condition and API-resolver Deny on every function that runs a hookable step; staged content under `temp/lambdahook/`, expired after a day; v2 replies must echo the version; hook-only profiles checked on save and at routes, not in IAM (HOOK.T09, HOOK.T11) |
 | Analytics queries | TB3 | TB5 | High (aggregated processing data) | IAM; the account's `primary` Athena workgroup; agent queries limited to the caller's rows (AGT.T05) |
-| KB retrieval | TB1 | TB3→TB4/TB5 | Medium (processed document chunks) | Group floor on `queryKnowledgeBase`, conversation bound to its owner; Admin-only under `Strict` or an external grant source; IAM, encryption |
+| KB retrieval | TB1 | TB3→TB4/TB5 | Medium (processed document chunks) | Group floor on `queryKnowledgeBase`, conversation bound to its owner; answers citing a document outside a scoped caller's profiles, or a Test Studio run document for a role without Test Studio, withheld, failing closed; Admin-only under `Strict` or an external grant source; IAM, encryption |
 | SDK/CLI calls | Operator | TB3 | High | The operator's IAM credentials; no Cognito group or profile scope |
-| **Terraform deployment and state** | TB7 | TB3, and the operator's disk or backend | Restricted (state holds every setting and client secret in clear) | Deploying credentials or an assumed role; `PermissionsBoundaryArn` on every created role; owner-only working files; stateful-replacement refusal in `idp-cli`; module checksum checked by `idp-cli` only; backend protection is the operator's |
-| Configuration | TB1 | TB3 | Medium (prompts, schemas) | Auth, schema validation, config-version scope |
+| **Terraform deployment and state** | TB7 | TB3, and the operator's disk or backend | Restricted (state holds every setting and client secret in clear) | Deploying credentials or an assumed role; `PermissionsBoundaryArn` on every created role; owner-only working files; stateful-replacement refusal in `idp-cli`; module checksum checked by `idp-cli` only; a new `idp-cli` deployment's state in a versioned, TLS-only, public-access-blocked S3 bucket with a lock table, whose readers read every secret in it; protection of a backend the operator wrote is the operator's |
+| Configuration | TB1 | TB3 | Medium (prompts, schemas) | Auth, schema validation, config-version scope; review, hook, malware, model-routing, value-protection and invoked-function settings Admin-only; LambdaHook and decision-model function names checked for the `GENAIIDP-` prefix on a web UI save |
 | **Presigned object reads** | TB3 | TB1 | High (any document object) | Bucket allow-list, plus key scoping for the two per-user-partitioned buckets (`allowedConfigVersions` on `config_revisions/`, `allowedTestSets` on the Test Set bucket), plus document scoping on the Input/Output buckets (the owning document's `ConfigVersion` against `allowedConfigVersions`). The browser's Identity Pool role grants no S3, so there is no path around them. **No ownership axis** — the profile check narrows a scoped caller only (UI.T06) |
 | **Configuration revision bodies** | TB3 | TB1 | High (prompts, few-shot examples, every profile's history) | `config_revisions/<profile>/<nnnnnn>.json.gz` in the Configuration bucket. Read only through `getConfigProfileRevision` or `getFileContents`/`getFilePresignedUrl`, both of which match the profile against the caller's `allowedConfigVersions` and fail closed; the bucket is not on the browser's Identity Pool role, so there is no direct-S3 path |
 | **Tenant grant (IdP claim or API push)** | External IdP / entitlement system | TB3 (UsersTable) | High (decides a user's tenant) | Linked provider and fresh sign-in only; exactly one tenant or none; failure fails the sign-in or the call; Admin edits refused (TEN.T03, TEN.T04) |

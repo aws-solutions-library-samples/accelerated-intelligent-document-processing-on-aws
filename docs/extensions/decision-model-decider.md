@@ -1,5 +1,6 @@
 ---
 title: "Decision Model: Strands Decider"
+description: "Builds and deploys a decision model for section classification and extraction confidence"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

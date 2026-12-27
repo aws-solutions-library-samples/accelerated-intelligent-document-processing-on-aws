@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import functools
 import json
 import sys
 import time
@@ -87,6 +88,7 @@ from idp_common.timeout_budget import (
     CONFIDENCE_READ_TIMEOUT_SECONDS,
     LAMBDA_MAX_TIMEOUT_SECONDS,
 )
+from tests.unit._source_scan import may_name
 from tests.unit._transport_errors import transport_error, transport_error_classes
 
 BEDROCK_SOURCE_DIR = Path(client_mod.__file__).parent
@@ -97,7 +99,8 @@ _READ_TIMEOUT = ReadTimeoutError(endpoint_url="https://bedrock.local")
 IDP_COMMON_ROOT = Path(client_mod.__file__).resolve().parents[1]
 
 
-def _ladder_sources() -> list[Path]:
+@functools.cache
+def _ladder_sources() -> tuple[Path, ...]:
     """Every module in ``idp_common`` that participates in the budget machinery.
 
     ⚠️ **Membership is "mentions one of the two gate names", and the earlier version
@@ -122,7 +125,16 @@ def _ladder_sources() -> list[Path]:
         if "clamp_sleep_to_budgets" in text or "attempt_cannot_finish" in text:
             found.append(path)
     assert found, "no ladder modules found — the derivation is broken, not the code"
-    return found
+    return tuple(found)
+
+
+@functools.cache
+def _ladder_tree(path: Path) -> ast.Module:
+    """The parsed ladder module, shared by every closure in this process.
+
+    Nothing here changes a tree: every reader walks it.
+    """
+    return ast.parse(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +692,7 @@ def _sleep_sites() -> list[tuple[str, int, list[ast.stmt], ast.Call, str]]:
     """
     sites: list[tuple[str, int, list[ast.stmt], ast.Call, str]] = []
     for path in _ladder_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _ladder_tree(path)
         enclosing = _enclosing_functions(tree)
         for _owner, block in _statement_blocks(tree):
             for stmt in block:
@@ -722,7 +734,7 @@ def _function_bodies() -> dict[str, ast.AST]:
     """Every function in the ladder modules, by name. Names are unique enough here."""
     bodies: dict[str, ast.AST] = {}
     for path in _ladder_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _ladder_tree(path)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 bodies[node.name] = node
@@ -782,7 +794,7 @@ def _function_node(
     for path in _ladder_sources():
         if path.name != filename:
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in ast.walk(_ladder_tree(path)):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             if node.lineno <= lineno <= (node.end_lineno or node.lineno):
@@ -836,7 +848,7 @@ def _guard_sites() -> list[tuple[str, int, ast.If, list[ast.stmt]]]:
     """Every ``if attempt_cannot_finish(...)``, with the block it sits in."""
     sites: list[tuple[str, int, ast.If, list[ast.stmt]]] = []
     for path in _ladder_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _ladder_tree(path)
         for _owner, block in _statement_blocks(tree):
             for node in block:
                 if isinstance(node, ast.If) and _is_call_to(
@@ -998,8 +1010,7 @@ def test_every_sleep_in_a_ladder_module_is_one_this_test_can_see():
     silently stop covering a module.
     """
     for path in _ladder_sources():
-        text = path.read_text(encoding="utf-8")
-        tree = ast.parse(text)
+        tree = _ladder_tree(path)
         calls = _sleep_calls(tree)
         collected = [
             lineno for name, lineno, _b, _c, _f in _sleep_sites() if name == path.name
@@ -1029,7 +1040,7 @@ def test_the_unclamped_backoff_has_exactly_one_caller():
     """
     callers: list[str] = []
     for path in _ladder_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = _ladder_tree(path)
         # Every callable form, not only ``def``: an ``async def`` or a lambda calling
         # the unclamped helper used to pass this unnoticed.
         for node in ast.walk(tree):
@@ -1174,9 +1185,7 @@ def test_the_attempt_timer_is_bound_before_the_try_that_reads_it():
     # ladder is covered by construction rather than by a reviewer noticing.
     functions_needing_it: list[str] = []
     nodes = [
-        node
-        for path in _ladder_sources()
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        node for path in _ladder_sources() for node in ast.walk(_ladder_tree(path))
     ]
     for node in nodes:
         if not isinstance(node, ast.FunctionDef):
@@ -2191,7 +2200,12 @@ def test_every_sleeping_bedrock_caller_is_enforced_or_registered():
     covered = {path.name for path in _ladder_sources()}
     universe: dict[str, str] = {}
     for path in sorted(IDP_COMMON_ROOT.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        # A member calls both a sleep and an invocation by name, so a file that does
+        # not name both cannot hold one, and almost none does.
+        if not (may_name(text, ("sleep",)) and may_name(text, invocations)):
+            continue
+        tree = ast.parse(text)
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

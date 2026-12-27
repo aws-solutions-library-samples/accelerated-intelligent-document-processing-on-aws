@@ -138,17 +138,7 @@ def test_english_sub_agents_are_built_as_before(monkeypatch, kwargs):
 def _analytics_prompt(**kwargs) -> str:
     from idp_common.agents.analytics.agent import create_analytics_agent
 
-    with (
-        patch(
-            "idp_common.agents.analytics.config.load_python_plot_generation_examples",
-            return_value="",
-        ),
-        patch(
-            "idp_common.agents.common.config.load_result_format_description",
-            return_value="",
-        ),
-        patch("idp_common.agents.analytics.agent.strands.Agent") as agent,
-    ):
+    with patch("idp_common.agents.analytics.agent.strands.Agent") as agent:
         create_analytics_agent(
             {
                 "aws_region": "us-east-1",
