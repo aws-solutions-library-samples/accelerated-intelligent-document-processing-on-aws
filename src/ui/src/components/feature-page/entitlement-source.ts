@@ -47,6 +47,33 @@ type Source = FeatureEntitlement['source'];
  */
 const CHECKED_SOURCES: ReadonlySet<Source> = new Set<FeatureEntitlementSource>(['marketplace-live']);
 
+/**
+ * Every source the host documents, keyed by the vocabulary type so that a value
+ * added to `FeatureEntitlementSource` must be added here too or the build fails.
+ */
+const DOCUMENTED_SOURCES: Readonly<Record<FeatureEntitlementSource, true>> = {
+  'marketplace-live': true,
+  simulated: true,
+  advisory: true,
+  auto: true,
+  oss: true,
+  none: true,
+};
+
+const isEntitlementSource = (value: string): value is FeatureEntitlementSource =>
+  Object.prototype.hasOwnProperty.call(DOCUMENTED_SOURCES, value);
+
+/**
+ * The wire `source` as the documented vocabulary an extension's context carries.
+ *
+ * The schema field is a plain `String`, so a server value outside the vocabulary
+ * would otherwise reach an extension as a source it was never told about. Such a
+ * value, and a missing one, become `none`: no subscription the host can vouch for.
+ */
+export function toEntitlementSource(value: Source | null | undefined): FeatureEntitlementSource {
+  return typeof value === 'string' && isEntitlementSource(value) ? value : 'none';
+}
+
 export function isVerifiedEntitlement(state: FeatureEntitlementState | undefined, source: Source | undefined): boolean {
   return state === 'ACTIVE' && !!source && CHECKED_SOURCES.has(source);
 }

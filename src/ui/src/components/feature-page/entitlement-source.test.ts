@@ -8,10 +8,28 @@ import {
   isVerifiedEntitlement,
   licenseModeMismatchNote,
   sourceDisplayLabel,
+  toEntitlementSource,
   unverifiedReason,
 } from './entitlement-source';
 import type { FeatureEntitlement } from '../../types/feature-platform';
 import { type FeatureEntitlementSource } from '../../types/feature-platform';
+
+describe('toEntitlementSource', () => {
+  const documented: FeatureEntitlementSource[] = ['marketplace-live', 'simulated', 'advisory', 'auto', 'oss', 'none'];
+
+  it.each(documented)('passes the documented source %s through unchanged', (source) => {
+    expect(toEntitlementSource(source)).toBe(source);
+  });
+
+  it.each(['marketplace', 'MARKETPLACE-LIVE', '', 'toString', '__proto__'])('maps the unknown value %j to none', (value) => {
+    expect(toEntitlementSource(value)).toBe('none');
+  });
+
+  it('maps a missing source to none', () => {
+    expect(toEntitlementSource(undefined)).toBe('none');
+    expect(toEntitlementSource(null)).toBe('none');
+  });
+});
 
 describe('isVerifiedEntitlement', () => {
   it('is true only for ACTIVE from the real buyer-side check', () => {

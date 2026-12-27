@@ -771,6 +771,9 @@ deployment:
 | `auto` | Subscription checks are switched **off** stack-wide | ✗ |
 | `none` | No `productCode` registered — state is `NONE`, access denied | ✗ |
 
+`entitlementSource` is always one of these six values. A value the host's API
+returns that is not in the table reaches your extension as `none`.
+
 There is no separate source for "pre-release": a `Limited`-visibility Marketplace
 listing is still a real listing and reports `marketplace-live`. `simulated` means a
 simulator, i.e. development.
