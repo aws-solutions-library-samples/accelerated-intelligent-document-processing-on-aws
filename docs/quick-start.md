@@ -178,9 +178,9 @@ Quick Start answers in the language the web UI is in (see
 settings and extensions as that language shows them. In French (Canada), for
 example, it points to **Configuration › Afficher/modifier la configuration**, to
 **Studio de test › Jeux de tests** for a generated test set, and to the
-**Générateur de jeux de tests** extension. Where the Korean UI still shows a label in
-English, such as the configuration editor's section headings, Quick Start uses the
-English label too. Names that come from your work, such as profile, document class,
+**Générateur de jeux de tests** extension. Where the UI still shows a label in English
+because its text is not yet in the message catalog, Quick Start uses the English
+label too. Names that come from your work, such as profile, document class,
 field and sample names, are kept as they are. If you ask it to use another
 language, it does.
 
