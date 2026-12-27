@@ -1641,7 +1641,7 @@ be able to discard the team's annotation work.
 The Test Studio supports running tests with specific Configuration Profiles and
 revisions:
 - **Profile selection**: Choose from available Configuration Profiles (e.g., `default`, `Production`, `lending`)
-- **Revision selection**: Pin an exact revision of that profile, or leave it on **Current**. The picker appears only when the profile has revision history.
+- **Revision selection**: Pin an exact revision of that profile, or leave it on **Current**. The picker appears only when the profile has revision history. A revision other than the current one follows the rule for restoring it: an Author may pin any revision of a profile they can edit, and only an Admin may pin an older revision of `default` or of a stack-managed profile. The same rule applies to a draft-labeling run ([Running a chosen revision](rbac.md#running-a-chosen-revision)).
 - **Tracking**: Each run records both the profile and the pinned revision, shown in the run list, results, comparison view, and exports
 - **Comparison**: Compare two runs of the *same* profile at different revisions — this is how you tell "the prompt change helped" from "the ground truth moved", because each run also pins the test-set version it scored against
 - **Retention**: A revision pinned by a run is exempt from revision pruning, so later saves never push it out of the profile's history, but its body still expires `DataRetentionInDays` after the revision was cut, like every revision's ([Retention](configuration-profiles.md#retention))

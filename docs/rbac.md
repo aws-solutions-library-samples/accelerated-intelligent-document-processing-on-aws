@@ -557,7 +557,9 @@ another user saved; the revision history shows that as `-`.
 ### Running a chosen revision
 
 Uploading a document (`uploadDocument`, `uploadSampleDocument`) or reprocessing it
-(`reprocessDocument`) can name a `revision` of the profile it runs under. Choosing the
+(`reprocessDocument`) can name a `revision` of the profile it runs under, and a Test
+Studio run (`startTestRun`, and the draft-labeling run `generateDraftLabels` starts)
+can name a `configRevision`. Choosing the
 revision new output is produced from is the same decision as restoring that revision,
 so it follows the same rule for a caller who is not an Admin:
 
@@ -573,10 +575,13 @@ so it follows the same rule for a caller who is not an Admin:
 For a reprocess the rule applies to every profile the named revision would run on: a
 document's own profile, the profile the request names, or the active profile for a
 document that records none. A revision a prefix or attribute mapping assigns is the
-mapping's and is not checked. `ConfigurationManager.revision_run_refusal` is the one
-statement of the rule. Test Studio runs (`startTestRun`, `generateDraftLabels`) may
-still name any revision of a profile in the caller's scope, because their results stay
-in Test Studio and comparing revisions is what they are for.
+mapping's and is not checked. For a Test Studio run the rule applies to the run's
+profile, the one named or, with none named, the active profile: an Author compares
+any revisions of a profile they may write, and only an Admin runs an older revision
+of `default` or of a stack-managed profile. The test runner applies it to a run
+`startTestRun` starts and to one `generateDraftLabels` starts on the caller's behalf,
+and the refusal is a **403** before the run is recorded.
+`ConfigurationManager.revision_run_refusal` is the one statement of the rule.
 
 ### Matching Rules
 
