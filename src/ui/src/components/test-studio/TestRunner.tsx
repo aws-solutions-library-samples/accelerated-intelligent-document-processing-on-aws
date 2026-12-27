@@ -10,6 +10,8 @@ import { startTestRun, getTestSets, getTestSetVersions } from '../../graphql/gen
 import handlePrint from './PrintUtils';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { testSetVersionOptions, CURRENT_LABELS, NO_STORED_LABELS, type TestSetVersionOption } from './testSetVersionOptions';
 
@@ -353,6 +355,7 @@ const TestRunner = ({
   const [loading, setLoading] = useState(false);
 
   const { versions, loading: _versionsLoading, getVersionOptions } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
 
   // Set default to active version (or first scoped version) when versions are loaded
   React.useEffect(() => {
@@ -609,6 +612,14 @@ const TestRunner = ({
           onChange={setSelectedRevision}
           description={intl.formatMessage(messages.revisionDescription)}
           disabled={loading}
+          // Another revision of a profile the user may not write is Admin-only to
+          // run (ConfigurationManager.revision_run_refusal), so it is not offered.
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         <FormField

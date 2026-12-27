@@ -62,6 +62,28 @@ def test_python_frames_in_a_json_log_line_are_removed_and_it_stays_json():
     assert parsed["exception"].endswith("ValueError: bad page")
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        'boom\n  File "/var/task/index.py", line 42, in handler',
+        'boom\n  File "/var/task/index.py", line 42, in handler\n    x = f("a")',
+        "boom\n    at handler (/var/task/index.js:10:5)",
+    ],
+)
+def test_a_frame_that_ends_a_json_string_leaves_the_members_after_it(exception):
+    line = json.dumps({"exception": exception, "requestId": "abc"})
+    out = withhold_stack_traces(line)
+    assert "/var/task" not in out
+    parsed = json.loads(out)
+    assert parsed["requestId"] == "abc"
+    assert parsed["exception"].startswith("boom")
+
+
+def test_a_frame_in_plain_text_loses_its_whole_source_line():
+    out = withhold_stack_traces(PY_TRACE)
+    assert 'bad page")' not in out and "process(event)" not in out
+
+
 def test_node_frames_are_removed():
     out = withhold_stack_traces(NODE_TRACE)
     assert "/var/task" not in out and "node:internal" not in out

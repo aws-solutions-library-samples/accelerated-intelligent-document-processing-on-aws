@@ -484,8 +484,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
       {!showSubscriptionNotice ? null : unverifiedGrant ? (
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
-          source={entitlementSource}
-          reason={unverifiedReason(entitlementSource, intl)}
+          // The banner shows the reported source verbatim, an undocumented one
+          // included; only the extension's context is narrowed.
+          source={entitlement?.source ?? 'none'}
+          reason={unverifiedReason(entitlement?.source, intl)}
           // Appended to the existing banner rather than added as another one —
           // the contradictory-banner stack is what the previous change removed.
           mismatchNote={licenseModeMismatchNote(entitlement, intl)}

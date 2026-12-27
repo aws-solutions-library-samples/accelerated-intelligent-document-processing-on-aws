@@ -175,9 +175,10 @@ def _require_revision_may_run(event, config_table, profile, revision):
     revision to an Author only for a profile they may write, and another revision of
     ``default`` or of a stack-managed profile to an Admin only. The caller is the
     request's ``identity``, or for a run the Test Studio resolver starts on a user's
-    behalf (``generateDraftLabels``, ``reextractTestSetDocument``) the ``onBehalfOf``
-    claims; a direct (IAM) invocation with neither is not checked, as it is not
-    scoped. Called after ``_require_profile_in_scope``, which has already refused a
+    behalf (``generateDraftLabels``) the ``onBehalfOf`` claims; a direct (IAM)
+    invocation with neither is not checked, as it is not scoped. The run
+    ``reextractTestSetDocument`` starts names no revision, so it is never refused
+    here. Called after ``_require_profile_in_scope``, which has already refused a
     malformed ``onBehalfOf``.
     """
     if revision is None or not profile:
@@ -204,7 +205,8 @@ def _require_revision_may_run(event, config_table, profile, revision):
     )
     if refusal:
         logger.warning(
-            "Denied startTestRun: revision %s of profile %r is Admin-only to run",
+            "Denied a %s run: revision %s of profile %r is Admin-only to run",
+            "draft-labeling" if event.get("onBehalfOf") else "startTestRun",
             revision,
             profile,
         )

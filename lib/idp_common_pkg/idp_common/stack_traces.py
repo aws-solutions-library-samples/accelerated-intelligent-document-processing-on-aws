@@ -42,18 +42,32 @@ STACK_TRACE_KEY = "stackTrace"
 
 # A line break, raw or JSON-escaped (a log line that is itself JSON).
 _NL = r"(?:\n|\\n)"
-# Text up to the end of the line, raw or JSON-escaped: anything but a line break,
-# with any escape other than ``\n`` taken as part of the line.
-_REST = r"(?:[^\n\\]|\\(?!n))*"
-#: One Python frame: ``File "<path>", line <n>, in <name>``, the source line after it
-#: and Python 3.11's caret line, in raw or JSON-escaped text.
-_PYTHON_FRAME = re.compile(
-    rf"(?P<nl>{_NL}|^)[ \t]*File \\?\"[^\"\n]*?\\?\", line \d+(?:, in {_REST})?"
-    rf"(?:{_NL}[ \t]{{2,}}(?![ \t]*File \\?\"){_REST})?"
-    rf"(?:{_NL}[ \t]+[~^][~^ ]*(?=\\n|\n|$))?"
+
+
+def _python_frame(nl: str, quote: str, path: str, rest: str) -> str:
+    """One Python frame: ``File "<path>", line <n>, in <name>``, the source line after
+    it and Python 3.11's caret line. ``nl`` is a line break, ``quote`` a quote,
+    ``path`` a quoted path's characters and ``rest`` the rest of a line, each in the
+    form the text spells them."""
+    return (
+        rf"(?P<nl>{nl}|^)[ \t]*File {quote}{path}{quote}, line \d+(?:, in {rest})?"
+        rf"(?:{nl}[ \t]{{2,}}(?![ \t]*File {quote}){rest})?"
+        rf"(?:{nl}[ \t]+[~^][~^ ]*(?={nl}|$|\"))?"
+    )
+
+
+#: A frame in plain text: a line ends at a line break.
+_RAW_PYTHON_FRAME = re.compile(_python_frame(r"\n", '"', r"[^\n\"]*", r"[^\n]*"))
+#: A frame inside a JSON string (a JSON log line): a line ends at an escaped line
+#: break, and the string, so the frame too, ends at the first quote that is not
+#: escaped. Any other escape is part of the line.
+_ESCAPED_PYTHON_FRAME = re.compile(
+    _python_frame(r"\\n", r"\\\"", r"(?:[^\"\\]|\\[^n\"])*", r"(?:[^\"\\]|\\[^n])*")
 )
-#: One Node.js frame: ``at <name> (<path>:<line>:<col>)``.
-_NODE_FRAME = re.compile(rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\]*?:\d+:\d+\)?(?={_NL}|$)")
+#: One Node.js frame: ``at <name> (<path>:<line>:<col>)``, in either form.
+_NODE_FRAME = re.compile(
+    rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?:\d+:\d+\)?(?={_NL}|$|\")"
+)
 _SENTINEL = "\x00"
 _SENTINEL_RUN = re.compile(rf"(?P<nl>{_NL}|^){_SENTINEL}(?:{_NL}?{_SENTINEL})*")
 
@@ -69,8 +83,9 @@ def _without_frames(text: str) -> str:
     ``<Type>: <message>`` line are kept."""
     if "File " not in text and " at " not in text:
         return text
-    marked = _PYTHON_FRAME.sub(lambda m: m.group("nl") + _SENTINEL, text)
-    marked = _NODE_FRAME.sub(lambda m: m.group("nl") + _SENTINEL, marked)
+    marked = text
+    for frame in (_ESCAPED_PYTHON_FRAME, _RAW_PYTHON_FRAME, _NODE_FRAME):
+        marked = frame.sub(lambda m: m.group("nl") + _SENTINEL, marked)
     if _SENTINEL not in marked:
         return text
     return _SENTINEL_RUN.sub(

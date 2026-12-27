@@ -3,8 +3,8 @@
 """
 A Test Studio run follows the revision rule upload and reprocess follow.
 
-``startTestRun`` and the runs the Test Studio resolver starts on a user's behalf
-(``generateDraftLabels``, ``reextractTestSetDocument``) apply
+``startTestRun`` and the draft-labeling run the Test Studio resolver starts on a
+user's behalf (``generateDraftLabels``) apply
 ``ConfigurationManager.revision_run_refusal`` to the ``configRevision`` a caller who
 is not an Admin names: the published revision is open, another revision only of a
 profile the caller may write, and another revision of ``default`` or of a
@@ -88,7 +88,7 @@ def _event(profile, revision, *, groups=("Author",), route="identity"):
     if route == "identity":
         event["identity"] = {"claims": claims}
     elif route == "onBehalfOf":
-        # generateDraftLabels and reextractTestSetDocument start a run this way.
+        # generateDraftLabels starts a run this way.
         run_input["draftLabeling"] = True
         event["onBehalfOf"] = {"claims": claims, "exemptProfile": profile}
     return event
