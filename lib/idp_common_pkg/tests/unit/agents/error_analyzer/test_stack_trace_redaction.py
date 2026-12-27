@@ -60,7 +60,7 @@ EXECUTION_ARN = (
 )
 
 ADMIN = {"cognito:groups": ["Admin"], "sub": "admin-sub"}
-NON_ADMINS = {
+OTHER_ROLES = {
     "Viewer": {"cognito:groups": ["Viewer"], "sub": "viewer-sub"},
     "Author": {"cognito:groups": ["Author"], "sub": "author-sub"},
 }
@@ -305,10 +305,10 @@ def _run(case: Callable[[ExitStack], Any], claims: Dict[str, Any]) -> str:
         return json.dumps(case(stack), default=str)
 
 
-@pytest.mark.parametrize("role", sorted(NON_ADMINS))
+@pytest.mark.parametrize("role", sorted(OTHER_ROLES))
 @pytest.mark.parametrize("name,case,error", CASES, ids=[c[0] for c in CASES])
 def test_a_non_admin_gets_the_error_and_no_frames(name, case, error, role):
-    text = _run(case, NON_ADMINS[role])
+    text = _run(case, OTHER_ROLES[role])
     for path in FRAME_PATHS:
         assert path not in text, f"{name} showed a {role} the frame {path}"
     assert "line 42" not in text
