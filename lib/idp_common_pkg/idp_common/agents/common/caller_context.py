@@ -41,14 +41,25 @@ fails if any other file does.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+    TypeVar,
+)
 
-from idp_common import deployment_env, document_scope, testrun_documents
+from idp_common import deployment_env, document_scope, stack_traces, testrun_documents
 from idp_common.config_scope import normalize_scope
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT, ITEM_TYPE_TEST_RUN
 
@@ -236,6 +247,45 @@ def authorize_stack_wide_read(operation: str) -> None:
             f"available to the {', '.join(STACK_WIDE_READ_GROUPS)} groups only."
         )
     document_scope.refuse_if_scoped(_current_config_scope(record), operation=operation)
+
+
+def caller_sees_stack_traces() -> bool:
+    """Whether the recorded caller is shown the stack traces of the processing
+    functions: an Admin, or the operator of this process. ``False`` when no caller
+    was recorded."""
+    record = _CALLER.get()
+    if record is None:
+        return False
+    if record.operator:
+        return True
+    return stack_traces.may_see_stack_traces(
+        document_scope.caller_groups(record.claims)
+    )
+
+
+_Tool = TypeVar("_Tool", bound=Callable[..., Any])
+
+
+def withholds_stack_traces(function: _Tool) -> _Tool:
+    """Apply ``getStepFunctionExecution``'s stack-trace rule to a tool's result.
+
+    For a caller who is not an Admin, every stack frame and traceback member is
+    removed from the result (:func:`idp_common.stack_traces.withhold_stack_traces`),
+    so a tool that returns log lines, execution history or trace data shows that
+    caller what the flow viewer shows them: the error type and message of every
+    failure, without the source files, line numbers and libraries of the frames.
+    Put it below ``@tool``, so the tool's signature and description are the
+    function's own.
+    """
+
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = function(*args, **kwargs)
+        if caller_sees_stack_traces():
+            return result
+        return stack_traces.withhold_stack_traces(result)
+
+    return wrapper  # type: ignore[return-value]
 
 
 def authorize_profile(config_version: Optional[str]) -> None:

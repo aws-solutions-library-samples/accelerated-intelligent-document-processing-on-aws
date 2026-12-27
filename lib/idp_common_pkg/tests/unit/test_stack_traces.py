@@ -1,0 +1,107 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""``idp_common.stack_traces`` keeps every failure's error type and message and
+removes the frames of every traceback shape the processing functions leave."""
+
+import json
+
+import pytest
+
+from idp_common.stack_traces import (
+    FRAMES_WITHHELD,
+    may_see_stack_traces,
+    withhold_stack_traces,
+)
+
+pytestmark = pytest.mark.unit
+
+PY_TRACE = (
+    "Traceback (most recent call last):\n"
+    '  File "/var/task/index.py", line 42, in handler\n'
+    "    result = process(event)\n"
+    "             ^^^^^^^^^^^^^^\n"
+    '  File "/opt/python/idp_common/x.py", line 7, in process\n'
+    '    raise ValueError("bad page")\n'
+    "ValueError: bad page"
+)
+NODE_TRACE = (
+    "TypeError: bad page\n"
+    "    at handler (/var/task/index.js:10:5)\n"
+    "    at process (node:internal/process:3:1)"
+)
+LAMBDA_PAYLOAD = {
+    "errorMessage": "bad page",
+    "errorType": "ValueError",
+    "requestId": "r-1",
+    "stackTrace": ['  File "/var/task/index.py", line 42, in handler\n    x()\n'],
+}
+
+
+def _assert_no_frames(text: str) -> None:
+    assert "/var/task" not in text
+    assert "/opt/python" not in text
+    assert "line 42" not in text
+    assert "stackTrace" not in text
+
+
+def test_python_frames_in_text_are_removed_and_the_error_kept():
+    out = withhold_stack_traces("[ERROR] ValueError: bad page\n" + PY_TRACE)
+    _assert_no_frames(out)
+    assert out.count(FRAMES_WITHHELD) == 1
+    assert "Traceback (most recent call last):" in out
+    assert out.endswith("ValueError: bad page")
+
+
+def test_python_frames_in_a_json_log_line_are_removed_and_it_stays_json():
+    line = json.dumps({"level": "ERROR", "message": "failed", "exception": PY_TRACE})
+    out = withhold_stack_traces(line)
+    _assert_no_frames(out)
+    parsed = json.loads(out)
+    assert parsed["message"] == "failed"
+    assert parsed["exception"].endswith("ValueError: bad page")
+
+
+def test_node_frames_are_removed():
+    out = withhold_stack_traces(NODE_TRACE)
+    assert "/var/task" not in out and "node:internal" not in out
+    assert out.startswith("TypeError: bad page")
+
+
+def test_a_lambda_error_payload_and_a_cause_built_from_one_lose_the_trace():
+    out = withhold_stack_traces(
+        {"payload": LAMBDA_PAYLOAD, "cause": json.dumps(LAMBDA_PAYLOAD)}
+    )
+    _assert_no_frames(json.dumps(out))
+    assert out["payload"]["errorMessage"] == "bad page"
+    assert json.loads(out["cause"])["errorType"] == "ValueError"
+
+
+def test_a_truncated_lambda_payload_keeps_the_message_before_the_trace():
+    out = withhold_stack_traces(json.dumps(LAMBDA_PAYLOAD)[:120])
+    _assert_no_frames(out)
+    assert "bad page" in out and "ValueError" in out
+
+
+def test_an_xray_exception_loses_its_stack():
+    exc = {
+        "id": "e1",
+        "message": "bad page",
+        "type": "ValueError",
+        "stack": [{"path": "/var/task/index.py", "line": 42, "label": "handler"}],
+    }
+    out = withhold_stack_traces([exc])
+    assert out == [{"id": "e1", "message": "bad page", "type": "ValueError"}]
+
+
+def test_values_without_a_trace_are_unchanged():
+    value = {"a": 1, "b": [None, 2.5, "plain error"], "c": ("x",), "stack": [1]}
+    assert withhold_stack_traces(value) == value
+
+
+@pytest.mark.parametrize(
+    "groups,shown",
+    [(["Admin"], True), (["Author", "Admin"], True), (["Author"], False), ([], False)],
+)
+def test_only_an_admin_sees_stack_traces(groups, shown):
+    assert may_see_stack_traces(groups) is shown

@@ -15,13 +15,18 @@ from strands import tool
 from idp_common import deployment_env
 from idp_common.stored_pages import expand_stored_item
 
-from ...common.caller_context import authorize_document, authorize_stack_wide_read
+from ...common.caller_context import (
+    authorize_document,
+    authorize_stack_wide_read,
+    withholds_stack_traces,
+)
 from ..config import create_error_response, create_response, decimal_to_float
 
 logger = logging.getLogger(__name__)
 
 
 @tool
+@withholds_stack_traces
 def fetch_document_record(object_key: str) -> Dict[str, Any]:
     """
     Retrieve complete document record with all metadata from tracking table.
@@ -121,6 +126,7 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
 
 
 @tool
+@withholds_stack_traces
 def fetch_recent_records(
     date: str = "", hours_back: int = 24, limit: int = 100
 ) -> Dict[str, Any]:

@@ -669,7 +669,12 @@ entries:
       rule of listDocumentsDateHour: Admin, Author or Annotator, and no scope
       (authorize_stack_wide_read). analyze_system_performance applies no caller
       check: it returns this stack's trace counts, error and throttle rates and
-      service-map node names to any caller, recorded or not.
+      service-map node names to any caller, recorded or not. For a caller who is
+      not an Admin, every tool above except fetch_pipeline_configuration and
+      analyze_system_performance passes its result through the stack-trace
+      redaction getStepFunctionExecution applies (withholds_stack_traces), so log
+      lines, execution history, records and traces reach the model with each
+      failure's error type and message and without stack frames.
       fetch_pipeline_configuration holds a profile to
       the caller's scope as getConfigVersion does. A document's trace id comes from
       this stack's tracking row only, never an annotation query, which matches every
@@ -702,6 +707,8 @@ entries:
          limits: tracking_and_logs}
       - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_profile,
          limits: configuration_profiles}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::withholds_stack_traces,
+         limits: tracking_and_logs}
       - {symbol: lib/idp_common_pkg/idp_common/agents/error_analyzer/tools/xray_tool.py::_belongs_to_stack,
          limits: tracking_and_logs}
       - {symbol: lib/idp_common_pkg/idp_common/monitoring/cloudwatch_logs_service.py::_names_document,
@@ -718,6 +725,7 @@ entries:
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_scoped_caller_reads_only_their_profiles_documents
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentScopedReadsStopBeforeAnyAwsCall::test_refused_without_calling_lambda_xray_or_logs
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestReadsAcrossEveryDocument::test_refused_to_a_viewer_and_to_a_scoped_caller
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_stack_trace_redaction.py::test_a_non_admin_gets_the_error_and_no_frames
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestNamedProfile::test_a_scoped_caller_is_refused_another_profile
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::test_the_caller_reaches_a_tool_run_by_the_strands_executor
       - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_xray_tool.py::TestServiceMapIsThisStacksOwn::test_other_applications_nodes_are_left_out
