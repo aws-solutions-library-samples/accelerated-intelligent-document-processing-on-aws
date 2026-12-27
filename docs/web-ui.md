@@ -1313,8 +1313,7 @@ once more.
 - the text that is not yet in the UI's message catalog on the admin, configuration and Test
   Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
   item's edit page and on a test set's queue page in Review Studio. The configuration editor's
-  settings, help text and options are translated in French (Canada) and show their English in
-  Korean until they are translated; a setting the UI does not know, such as one an extension
+  settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page, and the error shown when the grouping cannot be saved on the document page
@@ -1349,9 +1348,8 @@ once more.
 - in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
   Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
   that names a button, menu item or tab in a sentence names it as the screen shows it: in
-  Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
-  the control itself is still English, such as the configuration page's **Processing
-  Settings** tab;
+  Korean for a translated control (**페이지 그룹화 편집**, **저장**), and in English for a control
+  whose text is not yet in the message catalog;
 - extensions that do not translate their own text, and the name and description of an extension
   whose catalog entry has no translation for the chosen language. The extension catalog and the
   side navigation list each extension under the name and description in its catalog entry, in

@@ -594,11 +594,11 @@ questions:
         refs: [capability:web-ui]
       - when: Korean
         then: >-
-          Korean is offered from 0.7.1 with partial coverage: in that release its
-          catalog translates about 72% of the UI's messages, so screens such as the
-          configuration editor's settings, Test Studio's results and User Management
-          show partly in English. Show the users the screens they will work in before
-          relying on it. See docs/web-ui.md#interface-language.
+          Korean is offered from 0.7.1 and translates every message in the UI's
+          catalog, as French (Canada) does. Text not yet in the catalog, mostly on
+          admin, configuration and Test Studio screens, stays English, and Job, Jobs,
+          Task and Tasks stay English by choice. Show the users the screens they will
+          work in before relying on it. See docs/web-ui.md#interface-language.
         refs: [capability:web-ui]
       - when: any other language
         then: >-

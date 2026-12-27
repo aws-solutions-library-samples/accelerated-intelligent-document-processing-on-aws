@@ -531,10 +531,8 @@ capabilities:
       profiles and the document schema, previews the prompts a step will send, holds
       review queues, an Inbox, document analytics, knowledge-base query and chat. Its
       language menu offers English, French (Canada) and, from 0.7.1, Korean. French
-      (Canada) translates every catalog entry; in 0.7.1 the Korean catalog translates
-      about 72% of the messages, so the rest, including the configuration editor's
-      settings and much of Test Studio and User Management, show in English, and in
-      every language text not yet in the catalog, mostly on admin, configuration and
+      (Canada) and Korean each translate every catalog entry, and in every language
+      text not yet in the catalog, mostly on admin, configuration and
       Test Studio screens, stays English, as do exports and document data. It is
       served through CloudFront by default or through API Gateway for VPC-only hosting,
       and a headless deployment omits it. The same bundle, built once when the release

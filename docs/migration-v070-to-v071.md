@@ -643,8 +643,8 @@ The full contract is in
 ## Changes you may notice with nothing to do
 
 - **The web UI is also in Korean.** A browser whose first language is Korean opens in
-  Korean, and the language menu changes it. In this release part of the UI shows its
-  English in Korean. See [Interface language](./web-ui.md#interface-language).
+  Korean, and the language menu changes it. Text not yet in the UI's message catalog
+  stays English in every language. See [Interface language](./web-ui.md#interface-language).
 - **The chat agents, Document Analytics and the Troubleshoot dialog answer in the web
   UI's language** when it is French (Canada) or Korean. API callers that send no
   language get the same answers as before.
