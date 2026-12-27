@@ -206,7 +206,7 @@ def _require_revision_may_run(event, config_table, profile, revision):
     if refusal:
         logger.warning(
             "Denied a %s run: revision %s of profile %r is Admin-only to run",
-            "draft-labeling" if event.get("onBehalfOf") else "startTestRun",
+            "draft-labeling" if identity is None else "startTestRun",
             revision,
             profile,
         )

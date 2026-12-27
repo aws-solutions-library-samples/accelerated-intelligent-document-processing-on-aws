@@ -94,6 +94,23 @@ def _without_frames(text: str) -> str:
     )
 
 
+def _is_xray_stack(stack: Any, owner: dict) -> bool:
+    """Whether ``stack``, a member of ``owner``, is an X-Ray exception's frames.
+
+    Recognised by its own shape, a list of frames carrying a ``path``, ``line`` or
+    ``label``, or by its owner having an exception's ``message`` or ``type``. Neither
+    alone is required: X-Ray leaves out a ``message`` the exception had none for.
+    """
+    if not isinstance(stack, list):
+        return False
+    if "message" in owner or "type" in owner:
+        return True
+    return any(
+        isinstance(frame, dict) and bool({"path", "line", "label"} & frame.keys())
+        for frame in stack
+    )
+
+
 def _without_stack_trace_members(value: Any) -> Any:
     """``value`` with every traceback removed, at any depth, including inside a string
     member that is itself JSON (a ``Cause`` is one)."""
@@ -101,7 +118,7 @@ def _without_stack_trace_members(value: Any) -> Any:
         # A Node.js error payload names its traceback `trace`; an X-Ray exception
         # names it `stack`.
         error_payload = "errorMessage" in value
-        exception = "message" in value and isinstance(value.get("stack"), list)
+        exception = _is_xray_stack(value.get("stack"), value)
         return {
             key: _without_stack_trace_members(member)
             for key, member in value.items()

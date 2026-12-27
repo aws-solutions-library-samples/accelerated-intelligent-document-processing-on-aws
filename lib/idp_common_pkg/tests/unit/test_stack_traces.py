@@ -116,6 +116,18 @@ def test_an_xray_exception_loses_its_stack():
     assert out == [{"id": "e1", "message": "bad page", "type": "ValueError"}]
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        {"id": "e1", "type": "NullPointerException"},
+        {"id": "e1"},
+    ],
+)
+def test_an_xray_exception_without_a_message_loses_its_stack(exc):
+    frames = [{"path": "/var/task/index.py", "line": 42, "label": "handler"}]
+    assert withhold_stack_traces([{**exc, "stack": frames}]) == [exc]
+
+
 def test_values_without_a_trace_are_unchanged():
     value = {"a": 1, "b": [None, 2.5, "plain error"], "c": ("x",), "stack": [1]}
     assert withhold_stack_traces(value) == value
