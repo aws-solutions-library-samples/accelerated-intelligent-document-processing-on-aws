@@ -35,6 +35,7 @@ import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { testRunsCsv } from './TestResultsList.export';
+import { headerWidth } from './headerWidths';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
@@ -956,28 +957,28 @@ const TestResultsList = ({
             header: intl.formatMessage(column('testRunId')),
             cell: getTestRunIdCell,
             sortingField: 'testRunId',
-            width: 300,
+            width: headerWidth(intl.formatMessage(column('testRunId')), 300),
           },
           {
             id: 'testSetName',
             header: intl.formatMessage(column('testSetName')),
             cell: getTestSetNameCell,
             sortingField: 'testSetName',
-            width: 150,
+            width: headerWidth(intl.formatMessage(column('testSetName')), 150),
           },
           {
             id: 'filesCount',
             header: intl.formatMessage(column('filesCount')),
             cell: (item) => item.filesCount,
             sortingField: 'filesCount',
-            width: 100,
+            width: headerWidth(intl.formatMessage(column('filesCount')), 100),
           },
           {
             id: 'configVersion',
             header: intl.formatMessage(column('configVersion')),
             cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
             sortingField: 'configVersion',
-            width: 150,
+            width: headerWidth(intl.formatMessage(column('configVersion')), 150),
           },
           {
             id: 'status',
@@ -992,24 +993,26 @@ const TestResultsList = ({
               intl.locale,
               (item) => item.status ?? '',
             ),
-            width: 200,
+            width: headerWidth(intl.formatMessage(column('status')), 200),
           },
           {
             id: 'context',
             header: intl.formatMessage(column('context')),
             cell: getContextCell,
             sortingField: 'context',
-            width: 200,
+            width: headerWidth(intl.formatMessage(column('context')), 200),
           },
           {
             id: 'createdAt',
             header: intl.formatMessage(column('createdAt')),
+            width: headerWidth(intl.formatMessage(column('createdAt')), 120),
             cell: (item) => formatDateTime(new Date(item.createdAt)),
             sortingField: 'createdAt',
           },
           {
             id: 'completedAt',
             header: intl.formatMessage(column('completedAt')),
+            width: headerWidth(intl.formatMessage(column('completedAt')), 120),
             cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
             sortingField: 'completedAt',
           },
