@@ -144,8 +144,17 @@ def test_a_frame_shaped_line_inside_json_does_not_take_the_members_after_it():
     assert out["Status"] == "X" and out["Error"] == "States.TaskFailed"
 
 
-def test_a_line_that_merely_mentions_a_file_is_kept():
-    text = 'Could not read File "a.pdf" from the input bucket'
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Could not read File "a.pdf" from the input bucket',
+        'File "/tmp/input.pdf" is not a valid PDF',
+        'Upload rejected\nFile "a.pdf" could not be parsed',
+        json.dumps({"error": 'File "a.pdf" could not be parsed'}),
+    ],
+    ids=["mid-line", "line-initial", "last-line", "json"],
+)
+def test_a_line_that_merely_mentions_a_file_is_kept(text):
     assert withhold_stack_traces(text) == text
 
 

@@ -75,11 +75,19 @@ _TRUNCATION_TAIL = r"(?P<tail>\.\.\. ?\[truncated\])?"
 #: closing quote and ``, line <n>`` (or ``:<line>:<col>``), do not match: a log line
 #: truncated inside a frame. Its path is withheld like a whole frame's. A Node.js frame
 #: is taken to be one once it has reached its path, an opening parenthesis or a slash.
+#: What may follow a cut frame's path: nothing (the quote never closed), or its
+#: closing quote and a prefix of ``, line <n>``. A line that only begins with
+#: ``File "`` and goes on to say something else is not a frame.
+_CUT_AFTER_PATH = r"(?:,(?: (?:l(?:i(?:n(?:e(?: \d*)?)?)?)?)?)?)?"
 _CUT_FRAMES = (
     re.compile(
-        rf"(?P<nl>\\n|^)[ \t]*File \\\"(?:[^\"\\]|\\[^n])*?\\?{_TRUNCATION_TAIL}\Z"
+        rf"(?P<nl>\\n|^)[ \t]*File \\\"(?:[^\"\\]|\\[^n\"])*?"
+        rf"(?:\\\"{_CUT_AFTER_PATH})?\\?{_TRUNCATION_TAIL}\Z"
     ),
-    re.compile(rf"(?P<nl>\n|^)[ \t]*File \"[^\n]*?{_TRUNCATION_TAIL}\Z"),
+    re.compile(
+        rf"(?P<nl>\n|^)[ \t]*File \"[^\n\"]*?(?:\"{_CUT_AFTER_PATH})?"
+        rf"{_TRUNCATION_TAIL}\Z"
+    ),
     re.compile(
         rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?[(/][^\n\\\"]*?{_TRUNCATION_TAIL}\Z"
     ),
