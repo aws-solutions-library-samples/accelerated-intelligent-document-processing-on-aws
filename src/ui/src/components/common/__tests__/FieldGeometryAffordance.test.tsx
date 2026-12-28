@@ -208,15 +208,29 @@ describe('a section that can only partly be shown on the page', () => {
     expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
   });
 
-  it('leaves out the value count when nothing in the section has a box', () => {
-    // With no assessment data the coverage line reads 0 of 10 and every value
-    // lacks a box for one reason shared by the section, which the rows state.
-    // Counting the six values there would read as six values that each failed
-    // to be placed on the page.
+  it('leaves out the value count when no assessment data was recorded', () => {
+    // With no explainability_info at all the coverage line reads 0 of 10, and
+    // each valued row says the assessment step skipped it. Counting the six
+    // values there would read as six values that each failed to be placed on
+    // the page, when nothing was ever looked for.
     renderSection({ explainabilityInfo: null });
 
     expect(screen.getByText(/^0 of 10 fields have a bounding box$/)).toBeInTheDocument();
     expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
+  });
+
+  it('leaves out the value count when the section has no box anywhere', async () => {
+    // Assessment data recorded, but no box in the whole section: each valued row
+    // gives the reason shared by the section rather than one of its own.
+    renderSection({
+      value: { A: 'ACME', B: '42' },
+      explainabilityInfo: [{ A: { confidence: 0.9 }, B: { confidence: 0.9 } }],
+    });
+
+    expect(screen.getByText(/^0 of 2 fields have a bounding box$/)).toBeInTheDocument();
+    expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Why A has no bounding box/i }));
+    expect(screen.getByText('No field in this section has a bounding box.')).toBeInTheDocument();
   });
 
   it('keeps the value count when the section has a box, even if no displayed field does', async () => {
@@ -245,8 +259,10 @@ describe('a section that can only partly be shown on the page', () => {
   });
 
   it('leaves out the value count when every field has a box', () => {
+    // Every field carries a value, since a field with none has nothing to locate.
+    const everyFieldValued = Object.fromEntries(Object.keys(INFERENCE_RESULT).map((k) => [k, 'v']));
     const everyFieldBoxed = [Object.fromEntries(Object.keys(INFERENCE_RESULT).map((k) => [k, { confidence: 0.9, geometry: box() }]))];
-    renderSection({ explainabilityInfo: everyFieldBoxed });
+    renderSection({ value: everyFieldValued, explainabilityInfo: everyFieldBoxed });
 
     expect(screen.getByText(/^10 of 10 fields have a bounding box$/)).toBeInTheDocument();
     expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
