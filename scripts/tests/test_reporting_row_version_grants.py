@@ -73,7 +73,11 @@ def _row_folders() -> Set[str]:
             )
             and isinstance(node.value, ast.Tuple)
         ):
-            return {e.value for e in node.value.elts if isinstance(e, ast.Constant)}
+            return {
+                e.value
+                for e in node.value.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            }
     raise AssertionError("REPORTING_ROW_FOLDERS is not a tuple in document_objects.py")
 
 
