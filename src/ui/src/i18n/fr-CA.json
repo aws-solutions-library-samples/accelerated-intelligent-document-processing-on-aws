@@ -16084,7 +16084,7 @@
     "sourceHash": "92f13faefc670d67"
   },
   "helpPanel.documentDetails.barButtons": {
-    "message": "<b>Rafraîchissez</b> la page, <b>dépannez</b> ce qui s’est mal passé et <b>modifiez</b> les valeurs extraites du document.",
+    "message": "<b>Actualiser</b> recharge la page, <b>Dépanner</b> trouve ce qui s’est mal passé et <b>Modifier</b> permet de modifier les valeurs extraites du document.",
     "sourceHash": "f431a0bd2cbe4490"
   },
   "helpPanel.documentDetails.barMoreActions": {
