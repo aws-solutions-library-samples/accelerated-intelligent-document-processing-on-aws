@@ -1385,7 +1385,7 @@ class Api:
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
         from ..decision_tables.kie import EngineRefusal
-        from .dmn_guard import check_models
+        from .dmn_guard import ModelNotIdentified, check_models, engine_identity
 
         models = args.get("models")
         if (
@@ -1396,9 +1396,27 @@ class Api:
             )
         ):
             raise BadRequest("models must map model names to DMN XML text")
+        # The key of the model to evaluate. The engine would otherwise take the first
+        # model it compiled, which need not be the one the caller is editing.
+        model_key = args.get("modelName")
+        if model_key is None:
+            if len(models) > 1:
+                raise BadRequest(
+                    "modelName is required when models holds more than one model: "
+                    "name the key of the model to evaluate"
+                )
+            model_key = next(iter(models))
+        elif not isinstance(model_key, str) or model_key not in models:
+            raise BadRequest("modelName must be one of the keys of models")
         findings = check_models(models)
         if findings:
             raise ModelRefused("; ".join(f.message for f in findings))
+        try:
+            namespace, engine_name = engine_identity(models, model_key)
+        except ModelNotIdentified as error:
+            raise ModelRefused(
+                f"DMN model {model_key!r}: {error.code}: {error}"
+            ) from error
         context = args.get("context") or {}
         if not isinstance(context, Mapping):
             raise BadRequest("context must be an object")
@@ -1412,7 +1430,13 @@ class Api:
                 "evaluateDecision is not available on this stack yet"
             )
         try:
-            evaluation = self.evaluate(models, _decimals(context), decisions=decisions)
+            evaluation = self.evaluate(
+                models,
+                _decimals(context),
+                decisions=decisions,
+                namespace=namespace,
+                model_name=engine_name,
+            )
         except EngineRefusal as error:
             raise ModelRefused(str(error)) from error
         return {

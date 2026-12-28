@@ -506,10 +506,19 @@ nothing.
 
 ```json
 {"input": {"models": {"claim-assessment": "<definitions …>"},
+           "modelName": "claim-assessment",
            "decisions": ["Payable amount"],
            "context": {"Billed amount": "640.00", "Deductible remaining": "100.00",
                        "Reimbursement rate": "90", "Limit remaining": "15000.00"}}}
 ```
+
+`modelName` is the key in `models` of the model to evaluate. It may be left out when
+`models` holds one model, and is required when it holds more, so that a model another
+one imports is never evaluated in its place. The engine is sent the namespace and name
+on that model's `<definitions>` element rather than the key, as a decision step's is. A
+`modelName` that is not a key of `models` answers `BadRequest`, and a model with no
+definitions name, or two models with the same namespace and definitions name, answer
+`ModelRefused` with `dmn.NO_MODEL_NAME` or `dmn.DUPLICATE_MODEL_NAME`.
 
 Every decimal string in the context (`"640.00"`, at any depth) becomes a FEEL number,
 whatever the input's type, so text that looks like a number (a ZIP code) arrives as a
