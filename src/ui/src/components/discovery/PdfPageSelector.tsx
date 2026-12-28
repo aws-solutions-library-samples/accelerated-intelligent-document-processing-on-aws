@@ -16,6 +16,8 @@ import { colorBackgroundCellShaded, colorBorderDividerDefault } from '@cloudscap
 import { Box, Button, SpaceBetween, Input, StatusIndicator } from '@cloudscape-design/components';
 import { FormattedMessage, defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
+import { getErrorMessage } from '../../utils/errorUtils';
+
 // Color palette for page range highlighting. Hardcoded on purpose: each range needs an
 // identity colour with a translucent fill of the same hue, and no design token has that role.
 const RANGE_COLORS = [
@@ -151,7 +153,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [numPages, setNumPages] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ cause: unknown } | null>(null);
 
   // Load PDF and render thumbnails when file changes
   useEffect(() => {
@@ -222,7 +224,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
       } catch (err) {
         if (!cancelled) {
           console.error('Error rendering PDF thumbnails:', err);
-          setLoadError((err as Error).message);
+          setLoadError({ cause: err });
         }
       } finally {
         if (!cancelled) {
@@ -297,7 +299,9 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
 
       {loadError && (
         <Box padding="s">
-          <StatusIndicator type="error">{intl.formatMessage(messages.loadFailed, { message: loadError })}</StatusIndicator>
+          <StatusIndicator type="error">
+            {intl.formatMessage(messages.loadFailed, { message: getErrorMessage(loadError.cause, intl) })}
+          </StatusIndicator>
         </Box>
       )}
 
