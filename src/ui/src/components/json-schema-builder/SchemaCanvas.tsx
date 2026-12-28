@@ -47,6 +47,8 @@ const messages = defineMessages<{
   noneDefined: { readonly kind: string };
   addFirst: { readonly kind: string };
   dragInstructions: { readonly kind: string };
+  roleDescription: { readonly kind: string };
+  dragHandleLabel: { readonly kind: string; readonly name: string };
   dragStart: { readonly kind: string; readonly name: string; readonly position: number; readonly total: number };
   dragOver: { readonly kind: string; readonly name: string; readonly position: number; readonly total: number };
   dragOverNowhere: { readonly kind: string; readonly name: string };
@@ -172,6 +174,19 @@ const messages = defineMessages<{
     description:
       'Button shown in the middle column of the schema builder when the selected class is empty. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab.',
   },
+  roleDescription: {
+    id: 'schemaBuilder.canvas.roleDescription',
+    defaultMessage: '{kind, select, rule {sortable rule} other {sortable attribute}}',
+    description:
+      "What a screen reader calls the drag handle of an attribute or rule in the schema builder list (its role description), said with the handle's label. Lowercase, like a role name. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab.",
+  },
+  dragHandleLabel: {
+    id: 'schemaBuilder.canvas.dragHandleLabel',
+    defaultMessage:
+      '{kind, select, rule {Reorder rule {name}. Press space to pick it up, the arrow keys to move it and space to drop it.} other {Reorder attribute {name}. Press space to pick it up, the arrow keys to move it and space to drop it.}}',
+    description:
+      'Accessible name, for screen readers, of the drag handle of an attribute or rule in the schema builder list. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab; {name} is the attribute or rule name, shown as stored.',
+  },
   dragInstructions: {
     id: 'schemaBuilder.canvas.dragInstructions',
     defaultMessage:
@@ -271,6 +286,8 @@ interface SortableAttributeItemProps {
   availableClasses?: AvailableClass[];
   /** Whether the rule may hold values from one document (Policy Schema only). */
   specificity?: SpecificityFlag;
+  /** What the list holds: rules on the Policy Schema tab, attributes otherwise. */
+  kind: 'attribute' | 'rule';
 }
 
 interface SelectedClass {
@@ -310,6 +327,7 @@ const SortableAttributeItem = ({
   onNavigateToAttribute,
   availableClasses,
   specificity = 'none',
+  kind,
 }: SortableAttributeItemProps) => {
   const intl = useIntl();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -317,6 +335,8 @@ const SortableAttributeItem = ({
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
     id,
     disabled: readOnly,
+    // dnd-kit's own role description is the English 'sortable'.
+    attributes: { roleDescription: intl.formatMessage(messages.roleDescription, { kind }) },
   });
 
   const style = {
@@ -515,7 +535,12 @@ const SortableAttributeItem = ({
             <Box>
               <SpaceBetween direction="horizontal" size="s" alignItems="center">
                 {!readOnly && (
-                  <span style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }} {...attributes} {...listeners}>
+                  <span
+                    style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }}
+                    {...attributes}
+                    {...listeners}
+                    aria-label={intl.formatMessage(messages.dragHandleLabel, { kind, name })}
+                  >
                     <Icon name="drag-indicator" />
                   </span>
                 )}
@@ -722,6 +747,7 @@ const SchemaCanvas = ({
                   onNavigateToClass={onNavigateToClass}
                   onNavigateToAttribute={onNavigateToAttribute}
                   availableClasses={availableClasses}
+                  kind={kind}
                   specificity={
                     isRuleSchema
                       ? specificityFlag(

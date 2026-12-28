@@ -126,6 +126,7 @@ const messages = defineMessages<{
   movePage: { readonly id: number };
   movePageWithSelection: { readonly id: number; readonly others: number };
   drag: { readonly id: number };
+  roleDescription: NoMessageValues;
   dragWithSelection: { readonly id: number; readonly others: number };
   selectPage: { readonly id: number };
   viewFullPage: NoMessageValues;
@@ -176,6 +177,12 @@ const messages = defineMessages<{
     defaultMessage: 'Page {id}, drag to reorder it or move it to another section',
     description:
       "Label, for screen readers, of a page's thumbnail on the Edit Page Grouping board, which is dragged to move the page. {id} is the page's number.",
+  },
+  roleDescription: {
+    id: 'common.pageGrouping.roleDescription',
+    defaultMessage: 'draggable page',
+    description:
+      "What a screen reader calls a page's thumbnail on the Edit Page Grouping board, the handle a page is dragged by (its role description), said with the page's label. Lowercase, like a role name.",
   },
   dragWithSelection: {
     id: 'common.pageGrouping.dragWithSelection',
@@ -646,6 +653,8 @@ const PageCard = ({
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `page-${page.id}`,
     data: { pageId: page.id, fromSectionId: sectionId },
+    // dnd-kit's own role description is the English 'draggable'.
+    attributes: { roleDescription: intl.formatMessage(messages.roleDescription) },
   });
   // Also a drop target, which is what gives a drop an insert *position* rather than only a
   // destination section — within a column and across columns alike.

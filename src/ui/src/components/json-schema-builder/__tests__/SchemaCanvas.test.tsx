@@ -122,6 +122,24 @@ describe('SchemaCanvas in English', () => {
 describe('SchemaCanvas drag and drop screen reader text in English', () => {
   const key = (el: HTMLElement, code: string) => fireEvent.keyDown(el, { key: code === 'Space' ? ' ' : code, code });
 
+  it('names each handle and its role, not dnd-kit\'s "sortable", for attributes and for rules', () => {
+    const { unmount } = renderCanvas();
+    for (const name of NAMES) {
+      const handle = dragHandle(name);
+      expect(handle.getAttribute('aria-roledescription')).toBe('sortable attribute');
+      expect(handle.getAttribute('aria-label')).toBe(
+        `Reorder attribute ${name}. Press space to pick it up, the arrow keys to move it and space to drop it.`,
+      );
+    }
+    unmount();
+    renderCanvas({ isRuleSchema: true });
+    const rule = dragHandle('Alpha');
+    expect(rule.getAttribute('aria-roledescription')).toBe('sortable rule');
+    expect(rule.getAttribute('aria-label')).toBe(
+      'Reorder rule Alpha. Press space to pick it up, the arrow keys to move it and space to drop it.',
+    );
+  });
+
   it('says how to pick up an attribute', () => {
     renderCanvas();
     const handle = dragHandle('Alpha');

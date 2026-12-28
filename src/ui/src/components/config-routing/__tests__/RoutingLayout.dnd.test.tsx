@@ -14,7 +14,7 @@ import { IntlProvider } from 'react-intl';
 import { I18n } from 'aws-amplify/utils';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
-import { markedCatalog } from '../../../test-utils/markedCatalog';
+import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 const listReviewQueues = vi.fn();
@@ -99,6 +99,13 @@ const stopListening: Array<() => void> = [];
 const key = (element: HTMLElement, code: string) => act(() => void fireEvent.keyDown(element, { code, key: code }));
 
 describe('the routing rules table drag text, in English', () => {
+  it('names the handle\'s role in the UI language, not dnd-kit\'s "sortable"', async () => {
+    render(<IntlProvider locale="en">{tab}</IntlProvider>);
+    await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
+    for (const id of ['first-rule', 'second-rule', 'third-rule'])
+      expect(handle(id).getAttribute('aria-roledescription')).toBe('sortable routing rule');
+  });
+
   it('reads the instructions on the handle and names the rule by its id, never by an internal id', async () => {
     render(<IntlProvider locale="en">{tab}</IntlProvider>);
     await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
@@ -138,6 +145,15 @@ describe('the routing rules table drag text under fr-CA', () => {
     await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
     const first = await screen.findByRole('button', { name: /^⟦Reorder routing rule ⟧first-rule/ });
     await waitFor(() => expect(instructionsOf(first)).toMatch(/^⟦To pick up a routing rule/));
+    expect(first.getAttribute('aria-roledescription')).toBe('⟦sortable routing rule⟧');
+    // Every rule's handle: its name and its role description come from the catalog; the rule id is data.
+    for (const ruleHandle of screen.getAllByRole('button', { name: /^⟦Reorder routing rule ⟧/ }))
+      expect(
+        textOutsideCatalog(ruleHandle, {
+          allowed: ['first-rule', 'second-rule', 'third-rule'],
+          attributes: ['aria-label', 'aria-roledescription'],
+        }),
+      ).toEqual([]);
     const heard = listen();
     first.focus();
     key(first, 'Space');

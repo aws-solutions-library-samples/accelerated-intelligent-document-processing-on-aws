@@ -73,7 +73,7 @@ describe('SchemaCanvas under fr-CA', () => {
     await screen.findByText(/⟦Attributes \(⟧5⟦\)⟧/);
     for (const button of screen.getAllByRole('button', { name: /⟦Expand details⟧/ })) fireEvent.click(button);
     await screen.findByText(/⟦Conditional:⟧/);
-    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label', 'aria-roledescription'] })).toEqual([]);
     expect(screen.getByText(/2⟦ schemas⟧/)).toBeInTheDocument();
     expect(screen.getAllByText('⟦required⟧').length).toBeGreaterThan(0);
   });
@@ -86,11 +86,34 @@ describe('SchemaCanvas under fr-CA', () => {
       FR_CA,
     );
     await screen.findByText(/⟦No rules defined yet.⟧/);
-    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label', 'aria-roledescription'] })).toEqual([]);
     unmount();
     const none = renderWithIntl(<SchemaCanvas {...props({ selectedClass: null })} />, FR_CA);
     await screen.findByText('⟦No Class Selected⟧');
     expect(textOutsideCatalog(none.container, { allowed: ALLOWED })).toEqual([]);
+  });
+
+  it('names each drag handle and its role from the catalog, on both tabs', async () => {
+    const { unmount } = renderWithIntl(<SchemaCanvas {...props()} />, FR_CA);
+    await screen.findByText(/⟦Attributes \(⟧5⟦\)⟧/);
+    const alpha = dragHandle('Alpha');
+    expect(alpha.getAttribute('aria-roledescription')).toBe('⟦sortable attribute⟧');
+    expect(alpha.getAttribute('aria-label')).toBe(
+      '⟦Reorder attribute ⟧Alpha⟦. Press space to pick it up, the arrow keys to move it and space to drop it.⟧',
+    );
+    unmount();
+    renderWithIntl(
+      <SchemaCanvas
+        {...props({ isRuleSchema: true, selectedClass: { name: 'Rules', attributes: { properties: { Cond: { type: 'string' } } } } })}
+      />,
+      FR_CA,
+    );
+    await screen.findByText(/⟦Rules \(⟧1⟦\)⟧/);
+    const rule = dragHandle('Cond');
+    expect(rule.getAttribute('aria-roledescription')).toBe('⟦sortable rule⟧');
+    expect(rule.getAttribute('aria-label')).toBe(
+      '⟦Reorder rule ⟧Cond⟦. Press space to pick it up, the arrow keys to move it and space to drop it.⟧',
+    );
   });
 
   it('reads the drag and drop instructions and announcements from the catalog', async () => {
@@ -108,7 +131,7 @@ describe('SchemaCanvas under fr-CA', () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape', code: 'Escape' });
     await waitFor(() => expect(heard().some((t) => t.startsWith('⟦Move cancelled. Attribute ⟧Alpha'))).toBe(true));
     // Everything dnd-kit renders inline: its hidden instructions and its live region.
-    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label', 'aria-roledescription'] })).toEqual([]);
     for (const text of heard())
       expect(
         textOutsideCatalog(document.createRange().createContextualFragment(`<p>${text}</p>`).firstElementChild!, { allowed: ALLOWED }),

@@ -112,6 +112,7 @@ const messages = defineMessages<{
   queuesError: NoMessageValues;
   reorderColumn: NoMessageValues;
   reorderAria: { readonly id: string };
+  roleDescription: NoMessageValues;
   positionColumn: NoMessageValues;
   idColumn: NoMessageValues;
   builtIn: NoMessageValues;
@@ -259,6 +260,12 @@ const messages = defineMessages<{
     id: 'routing.layout.reorderColumn',
     defaultMessage: 'Reorder',
     description: 'Accessible header of the column of drag handles that reorder routing rules.',
+  },
+  roleDescription: {
+    id: 'routing.layout.roleDescription',
+    defaultMessage: 'sortable routing rule',
+    description:
+      "What a screen reader calls the drag handle of a routing rule on the Routing Rules tab (its role description), said with the handle's label. Lowercase, like a role name.",
   },
   reorderAria: {
     id: 'routing.layout.reorderAria',
@@ -534,7 +541,12 @@ const dragMessages = defineMessages<{
 
 /** The handle a routing rule is dragged by; also the element the keyboard sensor listens on. */
 const DragHandle = ({ sortableId, label }: { sortableId: string; label: string }): React.JSX.Element => {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: sortableId });
+  const intl = useIntl();
+  // dnd-kit's own role description is the English 'sortable'.
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id: sortableId,
+    attributes: { roleDescription: intl.formatMessage(messages.roleDescription) },
+  });
   return (
     <span
       ref={setNodeRef}

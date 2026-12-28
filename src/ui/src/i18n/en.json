@@ -1535,6 +1535,10 @@
     "defaultMessage": "Page {id}",
     "description": "A page on the Edit Page Grouping board: its thumbnail's alternative text, the label under it while it is dragged alone, and the title and image text of its full-size view. {id} is the page's number."
   },
+  "common.pageGrouping.roleDescription": {
+    "defaultMessage": "draggable page",
+    "description": "What a screen reader calls a page's thumbnail on the Edit Page Grouping board, the handle a page is dragged by (its role description), said with the page's label. Lowercase, like a role name."
+  },
   "common.pageGrouping.sectionHeader": {
     "defaultMessage": "Section {id}",
     "description": "Heading of a section's column on the Edit Page Grouping board. {id} is the section's number."
@@ -22587,6 +22591,10 @@
     "defaultMessage": "The table has every built-in routing rule.",
     "description": "Why the Restore built-in routing rules menu item is disabled."
   },
+  "routing.layout.roleDescription": {
+    "defaultMessage": "sortable routing rule",
+    "description": "What a screen reader calls the drag handle of a routing rule on the Routing Rules tab (its role description), said with the handle's label. Lowercase, like a role name."
+  },
   "routing.layout.ruleLimit": {
     "defaultMessage": "A table has at most {max, number} routing rules.",
     "description": "Why a routing rule cannot be added or duplicated. {max} is the largest number of routing rules."
@@ -23523,6 +23531,10 @@
     "defaultMessage": "{kind, select, rule {Dropped rule {name} where it was. It stays at position {position} of {total}.} other {Dropped attribute {name} where it was. It stays at position {position} of {total}.}}",
     "description": "Screen reader announcement when an attribute or rule is dropped back on its own place in the schema builder list, so nothing moves. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its place and the list length, counted from 1."
   },
+  "schemaBuilder.canvas.dragHandleLabel": {
+    "defaultMessage": "{kind, select, rule {Reorder rule {name}. Press space to pick it up, the arrow keys to move it and space to drop it.} other {Reorder attribute {name}. Press space to pick it up, the arrow keys to move it and space to drop it.}}",
+    "description": "Accessible name, for screen readers, of the drag handle of an attribute or rule in the schema builder list. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab; {name} is the attribute or rule name, shown as stored."
+  },
   "schemaBuilder.canvas.dragInstructions": {
     "defaultMessage": "{kind, select, rule {To pick up a rule, press the space bar or Enter. While dragging, use the up and down arrow keys to move the rule in the list. Press the space bar or Enter again to drop it in its new position, or press Escape to cancel.} other {To pick up an attribute, press the space bar or Enter. While dragging, use the up and down arrow keys to move the attribute in the list. Press the space bar or Enter again to drop it in its new position, or press Escape to cancel.}}",
     "description": "Screen reader instructions read when the drag handle of an attribute or rule in the schema builder list receives focus. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
@@ -23574,6 +23586,10 @@
   "schemaBuilder.canvas.remove": {
     "defaultMessage": "Remove {name}",
     "description": "Screen reader label of the close button that removes an attribute or rule from the schema builder list. {name} is the attribute or rule name, shown as stored."
+  },
+  "schemaBuilder.canvas.roleDescription": {
+    "defaultMessage": "{kind, select, rule {sortable rule} other {sortable attribute}}",
+    "description": "What a screen reader calls the drag handle of an attribute or rule in the schema builder list (its role description), said with the handle's label. Lowercase, like a role name. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
   },
   "schemaBuilder.canvas.schemaCount": {
     "defaultMessage": "{count, plural, one {# schema} other {# schemas}}",

@@ -16,7 +16,7 @@ import { IntlProvider } from 'react-intl';
 import { I18n } from 'aws-amplify/utils';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
-import { markedCatalog } from '../../../test-utils/markedCatalog';
+import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 
@@ -81,6 +81,11 @@ const thumb = (id: number): HTMLElement => screen.getByRole('button', { name: ne
  * nothing at once, which a keyboard pick-up never is.
  */
 describe('the page board drag text, in English', () => {
+  it('names the thumbnail\'s role in the UI language, not dnd-kit\'s "draggable"', () => {
+    render(<IntlProvider locale="en">{editor}</IntlProvider>);
+    for (const id of [1, 2, 3, 4]) expect(thumb(id).getAttribute('aria-roledescription')).toBe('draggable page');
+  });
+
   it('reads the instructions on the thumbnail', () => {
     render(<IntlProvider locale="en">{editor}</IntlProvider>);
     expect(instructionsOf(thumb(1))).toBe(
@@ -123,6 +128,10 @@ describe('the page board drag text under fr-CA', () => {
     renderWithIntl(editor, { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() });
     const one = await screen.findByRole('button', { name: /^⟦Page ⟧1⟦, drag/ });
     await waitFor(() => expect(instructionsOf(one)).toMatch(/^⟦To pick up a page/));
+    expect(one.getAttribute('aria-roledescription')).toBe('⟦draggable page⟧');
+    // Every thumbnail handle: its name and its role description come from the catalog.
+    for (const handle of screen.getAllByRole('button', { name: /^⟦Page ⟧\d⟦, drag/ }))
+      expect(textOutsideCatalog(handle, { attributes: ['aria-label', 'aria-roledescription'] })).toEqual([]);
     const heard = listen();
     one.focus();
     key(one, 'Space');
