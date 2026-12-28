@@ -2,16 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  defineMessages,
-  FormattedMessage,
-  useIntl,
-  type IntlShape,
-  type MessageDescriptor,
-  type MessageTag,
-  type NoMessageValues,
-  type TypedMessageDescriptor,
-} from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -34,6 +25,7 @@ import yaml from 'js-yaml';
 import usePricing from '../../hooks/use-pricing';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getJsonValidationError } from '../common/utilities';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import useUserRole from '../../hooks/use-user-role';
 import { defaultUnitPriceLookup, hasPricingCustomizations, pricesDiffer } from './pricing-customizations';
 import { findInvalidPrices, parsePrice } from './price-format';
@@ -478,82 +470,6 @@ const messages = defineMessages<{
  */
 const YAML_CONVERT_FAILED = '\u0000yaml-convert-failed';
 
-const unitMessages = defineMessages<{
-  inputTokens: NoMessageValues;
-  outputTokens: NoMessageValues;
-  cacheReadInputTokens: NoMessageValues;
-  cacheWriteInputTokens: NoMessageValues;
-  pages: NoMessageValues;
-  requests: NoMessageValues;
-  gbSeconds: NoMessageValues;
-  documents: NoMessageValues;
-}>({
-  inputTokens: {
-    id: 'pricing.units.inputTokens',
-    defaultMessage: 'inputTokens',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: tokens sent to a model. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  outputTokens: {
-    id: 'pricing.units.outputTokens',
-    defaultMessage: 'outputTokens',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: tokens a model produced. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  cacheReadInputTokens: {
-    id: 'pricing.units.cacheReadInputTokens',
-    defaultMessage: 'cacheReadInputTokens',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: input tokens read from the prompt cache. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  cacheWriteInputTokens: {
-    id: 'pricing.units.cacheWriteInputTokens',
-    defaultMessage: 'cacheWriteInputTokens',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: input tokens written to the prompt cache. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  pages: {
-    id: 'pricing.units.pages',
-    defaultMessage: 'pages',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: pages of a document. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  requests: {
-    id: 'pricing.units.requests',
-    defaultMessage: 'requests',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: service requests. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  gbSeconds: {
-    id: 'pricing.units.gbSeconds',
-    defaultMessage: 'gb_seconds',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: gigabyte-seconds of compute. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-  documents: {
-    id: 'pricing.units.documents',
-    defaultMessage: 'documents',
-    description:
-      'Name of a pricing unit in the Unit column of the Pricing page: whole documents. English shows the stored value; a translation may spell it out. The stored value does not change.',
-  },
-});
-
-/** The label of each stored unit code. A code not listed shows as stored. */
-const UNIT_MESSAGES: Record<string, TypedMessageDescriptor<NoMessageValues>> = {
-  inputTokens: unitMessages.inputTokens,
-  outputTokens: unitMessages.outputTokens,
-  cacheReadInputTokens: unitMessages.cacheReadInputTokens,
-  cacheWriteInputTokens: unitMessages.cacheWriteInputTokens,
-  pages: unitMessages.pages,
-  requests: unitMessages.requests,
-  gb_seconds: unitMessages.gbSeconds,
-  documents: unitMessages.documents,
-};
-
-// Own keys only: a unit name is the user's, and `constructor` would otherwise read an inherited member.
-const unitLabel = (intl: IntlShape, code: string): string =>
-  Object.hasOwn(UNIT_MESSAGES, code) ? intl.formatMessage(UNIT_MESSAGES[code]) : code;
-
 /**
  * A message the page keeps as data and turns into text while it renders, so it follows a
  * language switch. A message formatted when the click happened would stay in the old language.
@@ -997,7 +913,7 @@ const PricingLayout = (): React.JSX.Element => {
           {
             id: 'unit',
             header: intl.formatMessage(messages.colUnit),
-            cell: (item) => <span>{unitLabel(intl, item.unitName)}</span>,
+            cell: (item) => <span>{pricingUnitLabel(item.unitName, intl)}</span>,
             width: 180,
           },
           {
@@ -1398,7 +1314,7 @@ const PricingLayout = (): React.JSX.Element => {
                   <li key={index}>
                     {intl.formatMessage(messages.invalidPriceItem, {
                       apiName: p.apiName,
-                      unitName: unitLabel(intl, p.unitName),
+                      unitName: pricingUnitLabel(p.unitName, intl),
                       price: String(p.price ?? ''),
                     })}
                   </li>

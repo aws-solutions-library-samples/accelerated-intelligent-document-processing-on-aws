@@ -22727,38 +22727,6 @@
     "defaultMessage": "Learn more",
     "description": "Heading of the list of documentation links at the bottom of the Pricing help panel. An external-link icon follows it."
   },
-  "pricing.units.cacheReadInputTokens": {
-    "defaultMessage": "cacheReadInputTokens",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: input tokens read from the prompt cache. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.cacheWriteInputTokens": {
-    "defaultMessage": "cacheWriteInputTokens",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: input tokens written to the prompt cache. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.documents": {
-    "defaultMessage": "documents",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: whole documents. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.gbSeconds": {
-    "defaultMessage": "gb_seconds",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: gigabyte-seconds of compute. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.inputTokens": {
-    "defaultMessage": "inputTokens",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: tokens sent to a model. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.outputTokens": {
-    "defaultMessage": "outputTokens",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: tokens a model produced. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.pages": {
-    "defaultMessage": "pages",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: pages of a document. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
-  "pricing.units.requests": {
-    "defaultMessage": "requests",
-    "description": "Name of a pricing unit in the Unit column of the Pricing page: service requests. English shows the stored value; a translation may spell it out. The stored value does not change."
-  },
   "questionnaire.answer.no": {
     "defaultMessage": "No",
     "description": "The No answer of a yes/no question."

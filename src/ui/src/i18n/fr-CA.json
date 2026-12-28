@@ -22719,38 +22719,6 @@
     "message": "En savoir plus",
     "sourceHash": "1445799c033a2d17"
   },
-  "pricing.units.cacheReadInputTokens": {
-    "message": "Jetons d’entrée lus dans le cache (cacheReadInputTokens)",
-    "sourceHash": "7c07bdeeda1a2747"
-  },
-  "pricing.units.cacheWriteInputTokens": {
-    "message": "Jetons d’entrée écrits dans le cache (cacheWriteInputTokens)",
-    "sourceHash": "870be7908208d089"
-  },
-  "pricing.units.documents": {
-    "message": "Documents",
-    "sourceHash": "9b16b44d0e0a5cac"
-  },
-  "pricing.units.gbSeconds": {
-    "message": "Gigaoctets-secondes (gb_seconds)",
-    "sourceHash": "8c88eb3249840fcd"
-  },
-  "pricing.units.inputTokens": {
-    "message": "Jetons d’entrée (inputTokens)",
-    "sourceHash": "b37b389678e981c8"
-  },
-  "pricing.units.outputTokens": {
-    "message": "Jetons de sortie (outputTokens)",
-    "sourceHash": "4a5aade914fd5121"
-  },
-  "pricing.units.pages": {
-    "message": "Pages",
-    "sourceHash": "bfa062de040f55a1"
-  },
-  "pricing.units.requests": {
-    "message": "Requêtes (requests)",
-    "sourceHash": "ec72420df5dfbdce"
-  },
   "questionnaire.answer.no": {
     "message": "Non",
     "sourceHash": "1ea442a134b2a184"

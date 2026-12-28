@@ -124,6 +124,18 @@ describe('Pricing page, fr-CA', () => {
     expect(textOutsideCatalog(container, { allowed: [...DATA, 'api'], attributes: ['aria-label'] })).toEqual([]);
   });
 
+  it("names the units with PR 1's shared pricing unit labels, as the Estimated Cost table does", async () => {
+    setHook();
+    // Ruling (22): one set of unit keys for every screen, PR 1's common.pricingUnit.*.
+    const shared = { ...markedCatalog(), 'common.pricingUnit.inputTokens': 'jetons d’entrée (shared)' };
+    const { container } = renderWithIntl(<PricingLayout />, { ...fr, messages: shared });
+    await screen.findByText(/⟦Pricing Configuration⟧/);
+    createWrapper(container)
+      .findAllExpandableSections()
+      .forEach((s) => fireEvent.click(s.findHeader().getElement()));
+    expect(await screen.findByText('jetons d’entrée (shared)')).toBeInTheDocument();
+  });
+
   it('shows the Add, Restore and Export dialogs from the catalog', async () => {
     setHook();
     const { container } = renderWithIntl(<PricingLayout />, fr);
