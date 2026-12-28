@@ -413,10 +413,11 @@ def test_discovery_delegates_to_the_shared_translation():
     )
 
 
-#: Feature handlers that cannot import ``idp_common`` -> (the constant holding the
-#: US model, the constant holding its Region rows). The data generator's API
-#: function is packaged from its own directory with no layer, and the PII hook
-#: deliberately carries no ``idp_common`` dependency (``hook/requirements.txt``).
+#: Feature handlers that keep their own copy of a model row -> (the constant holding
+#: the US model, the constant holding its Region rows). The data generator's API
+#: function installs only ``idp_common[core]`` and keeps the row as a copy, and the
+#: PII hook deliberately carries no ``idp_common`` dependency
+#: (``hook/requirements.txt``).
 FEATURE_COPIES = {
     "feature-platform/idp-data-generator/feature-api/handler.py": (
         "_DEFAULT_SUGGEST_MODEL_ID",
