@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common import deployment_env
 from idp_common.ddb_numbers import coerce_int
 
 logger = logging.getLogger(__name__)
@@ -316,7 +317,9 @@ class DynamoDBMessageLogger:
                 indefinitely.
         """
         self.table_name = table_name
-        self.dynamodb = boto3.resource("dynamodb")
+        self.dynamodb = boto3.resource(
+            "dynamodb", region_name=deployment_env.bound_region()
+        )
         self.table = self.dynamodb.Table(table_name)
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
 

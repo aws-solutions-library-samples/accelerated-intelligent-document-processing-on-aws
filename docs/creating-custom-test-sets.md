@@ -1,5 +1,6 @@
 ---
 title: "Creating Custom Test Sets with Ground Truth"
+description: "End-to-end workflow for building a test set with ground truth from scratch"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

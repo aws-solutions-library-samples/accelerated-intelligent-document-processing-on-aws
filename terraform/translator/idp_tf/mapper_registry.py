@@ -38,6 +38,7 @@ def family_modules() -> list[Any]:
         aws_mappers_data,
         aws_mappers_identity,
         aws_mappers_messaging,
+        aws_mappers_s3vectors,
         aws_mappers_storage,
     )
 
@@ -49,6 +50,7 @@ def family_modules() -> list[Any]:
         aws_mappers_data,
         aws_mappers_identity,
         aws_mappers_messaging,
+        aws_mappers_s3vectors,
     ]
 
 

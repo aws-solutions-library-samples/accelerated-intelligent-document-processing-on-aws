@@ -19,6 +19,7 @@ from textwrap import dedent
 import boto3
 
 from idp_feature_sdk.pack import PackPublisher
+from idp_feature_sdk.publisher import FeaturePublisher
 
 # NOTE: these drive a real `sam build`/`sam package`; the shared conftest
 # autouse fixture skips them when the SAM CLI is absent (e.g. the offline CI
@@ -196,18 +197,26 @@ def test_explicit_prefix_propagates_to_layout_and_wrapper(
 
 
 def test_public_makes_wrapper_and_feature_artifacts_readable(
-    demo_feature_project: Path, feature_bucket: str, monkeypatch
+    demo_feature_project: Path,
+    feature_bucket: str,
+    monkeypatch,
+    public_read,
+    public_acl,
 ) -> None:
-    """--public must tag the WRAPPER and the feature artifacts public-read —
-    mirroring `publish`. Regression guard for the bug where the wrapper was
-    uploaded with no ACL and the public-read policy only covered the unused
-    `packs/*` prefix, so cross-account / Quick-Create deploys 403'd."""
+    """--public must make the WRAPPER and the feature artifacts readable without
+    credentials, through the bucket policy's grant on the extension's prefix and
+    with no object ACL, which buckets with S3's default Object Ownership refuse
+    (#2980). Regression guard, too, for the wrapper being left unreadable while
+    the feature artifacts were public, so Quick-Create deploys 403'd."""
     _make_pack(demo_feature_project)
 
-    # The 4b sanity check does a real anonymous HTTPS HEAD on the wrapper URL,
-    # which isn't reachable under moto — stub it; we assert the ACLs directly.
+    # Both anonymous checks need a real unsigned request, which moto does not
+    # evaluate against bucket policies; the policy is asserted directly.
     monkeypatch.setattr(
         PackPublisher, "_assert_publicly_readable", lambda self, url: None
+    )
+    monkeypatch.setattr(
+        FeaturePublisher, "_verify_anonymous_read", lambda self, *a: None
     )
 
     PackPublisher(demo_feature_project).publish(
@@ -219,11 +228,13 @@ def test_public_makes_wrapper_and_feature_artifacts_readable(
     )
 
     s3 = boto3.client("s3", region_name="us-east-1")
-    # The wrapper (the Quick-Create target) is public-read.
-    assert _acl_is_public(s3, feature_bucket, f"{_BASE}/deploy.yaml")
-    # The feature artifacts the deploy reads in place are public-read too.
-    assert _acl_is_public(s3, feature_bucket, f"{_BASE}/template.yaml")
-    assert _acl_is_public(s3, feature_bucket, f"{_BASE}/{_VERSION}/ui-bundle.js")
+    for key in (
+        f"{_BASE}/deploy.yaml",
+        f"{_BASE}/template.yaml",
+        f"{_BASE}/{_VERSION}/ui-bundle.js",
+    ):
+        assert public_read(s3, feature_bucket, key), key
+        assert not public_acl(s3, feature_bucket, key), key
 
 
 def test_wrapper_version_token_is_baked(

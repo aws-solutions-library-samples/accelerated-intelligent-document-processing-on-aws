@@ -354,6 +354,35 @@ def test_an_unavailable_decision_model_gets_its_own_remedy():
     assert "AccessDeniedException" in (issue.root_cause or "")
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_request_too_large_in_bytes_is_not_told_to_use_a_larger_window(
+    wired, monkeypatch, wrapped
+):
+    """#2601: the request-size guard's refusal is a limit on bytes, so the
+    larger-context-window remedy would send the operator to a model that is
+    refused the same way. Found on the cause chain, as a retry wrapper leaves it."""
+    from idp_common.utils.bedrock_utils import RequestImagePayloadTooLarge
+
+    refusal = RequestImagePayloadTooLarge(
+        "This request's images come to 30,000,000 bytes base64-encoded",
+        encoded_bytes=30_000_000,
+        max_encoded_bytes=25_000_000,
+        images=60,
+    )
+    error: BaseException = refusal
+    if wrapped:
+        error = RuntimeError("confidence batch failed")
+        error.__cause__ = refusal
+    result = _invoke_with_failure(monkeypatch, error)
+
+    document = Document.from_dict(result["document"])
+    assert document.status != Status.FAILED
+    (issue,) = document.sections[0].processing_issues
+    assert "larger context window does not help" in issue.message
+    assert "use a confidence model with a larger" not in issue.message
+    assert "extraction.confidence.image.target_width" in issue.message
+
+
 def test_the_report_line_rewritten_after_a_degrade_is_the_one_extraction_renders():
     """The degrade path rewrites the Confidence line of a report it did not
     render. This pins that line's format to the real renderer, so a change there

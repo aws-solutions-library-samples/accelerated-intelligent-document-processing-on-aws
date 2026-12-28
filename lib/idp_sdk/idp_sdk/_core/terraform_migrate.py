@@ -745,6 +745,13 @@ class LifecycleRules:
     ``bucket`` resolves to, or ``bucket_name`` the literal bucket name it resolves
     to through a variable; both are None when the expression could not be
     resolved, and then ``bucket_expr`` says what it was.
+
+    ``expiry`` and ``noncurrent`` hold one ``(days expression, key prefix)`` per
+    expiring rule. The prefix is the one the rule's filter names, and ``""`` when
+    the rule covers the whole bucket: it has no filter, an empty one, or one whose
+    only conditions are tags or object sizes (which narrow it, so reading the rule
+    as covering every object under its prefix can only report more), or a prefix
+    that is not a literal string.
     """
 
     resource: str  # display address, module-relative
@@ -752,8 +759,8 @@ class LifecycleRules:
     bucket_expr: str
     target: Optional[str] = None
     bucket_name: Optional[str] = None
-    expiry: List[str] = field(default_factory=list)
-    noncurrent: List[str] = field(default_factory=list)
+    expiry: List[Tuple[str, str]] = field(default_factory=list)
+    noncurrent: List[Tuple[str, str]] = field(default_factory=list)
     unreadable: List[str] = field(default_factory=list)
 
 
@@ -764,6 +771,56 @@ _LIFECYCLE = re.compile(
 _BUCKET_REF = re.compile(r"aws_s3_bucket\.([A-Za-z0-9_-]+)(?:\[0\])?\.(?:id|bucket)")
 _EXPIRATION = re.compile(r"(?<![A-Za-z_])expiration \{(.*?)\}", re.S)
 _NONCURRENT = re.compile(r"noncurrent_version_expiration \{(.*?)\}", re.S)
+_PREFIX = re.compile(r'^\s*prefix\s*=\s*"((?:[^"\\$%]|\\.)*)"\s*$', re.M)
+
+
+def _nested_blocks(text: str, name: str) -> List[str]:
+    """The bodies of every top-level ``<name> { ... }`` block in ``text``,
+    matching braces (an HCL string holding a brace is not expected here)."""
+    out: List[str] = []
+    depth = 0
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif depth == 0:
+            m = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*\{{").match(text, i)
+            if m:
+                start = m.end()
+                level = 1
+                j = start
+                while j < len(text) and level:
+                    if text[j] == "{":
+                        level += 1
+                    elif text[j] == "}":
+                        level -= 1
+                    j += 1
+                out.append(text[start : j - 1])
+                i = j
+                continue
+        i += 1
+    return out
+
+
+def _rule_prefix(rule: str) -> str:
+    """The key prefix a lifecycle ``rule`` block is scoped to, ``""`` for the
+    whole bucket. A rule names its prefix in its ``filter`` (directly or inside
+    ``and``) or, in the deprecated form, on the rule itself; no other attribute of a
+    rule is called ``prefix``. Fail-safe: anything but exactly one literal prefix
+    reads as the whole bucket, which can only make the check stricter."""
+    lines = re.findall(r"^\s*prefix\s*=.*$", rule, re.M)
+    if len(lines) != 1:
+        return ""
+    m = _PREFIX.match(lines[0])
+    if not m:
+        return ""
+    try:
+        return json.loads(f'"{m.group(1)}"')
+    except ValueError:  # an HCL escape JSON does not share: whole bucket
+        return ""
 
 
 @dataclass
@@ -909,26 +966,30 @@ class ModuleSource:
                             rule.target = root_ref.group(1)
                 if re.search(r'^\s*dynamic "', body, re.M):
                     rule.unreadable.append("a `dynamic` block")
-                for e in _EXPIRATION.finditer(body):
-                    d = re.search(r"^\s*days\s*=\s*(.+?)\s*$", e.group(1), re.M)
-                    if d:
-                        rule.expiry.append(d.group(1))
-                    else:
-                        rule.unreadable.append(
-                            "an `expiration` block with no `days` (a `date`, or "
-                            "`expired_object_delete_marker`)"
+                for block in _nested_blocks(body, "rule") or [body]:
+                    key_prefix = _rule_prefix(block)
+                    for e in _EXPIRATION.finditer(block):
+                        d = re.search(r"^\s*days\s*=\s*(.+?)\s*$", e.group(1), re.M)
+                        if d:
+                            rule.expiry.append((d.group(1), key_prefix))
+                        else:
+                            rule.unreadable.append(
+                                "an `expiration` block with no `days` (a `date`, "
+                                "or `expired_object_delete_marker`)"
+                            )
+                    for e in _NONCURRENT.finditer(block):
+                        d = re.search(
+                            r"^\s*noncurrent_days\s*=\s*(.+?)\s*$",
+                            e.group(1),
+                            re.M,
                         )
-                for e in _NONCURRENT.finditer(body):
-                    d = re.search(
-                        r"^\s*noncurrent_days\s*=\s*(.+?)\s*$", e.group(1), re.M
-                    )
-                    if d:
-                        rule.noncurrent.append(d.group(1))
-                    else:
-                        rule.unreadable.append(
-                            "a `noncurrent_version_expiration` block with no "
-                            "`noncurrent_days`"
-                        )
+                        if d:
+                            rule.noncurrent.append((d.group(1), key_prefix))
+                        else:
+                            rule.unreadable.append(
+                                "a `noncurrent_version_expiration` block with no "
+                                "`noncurrent_days`"
+                            )
                 out.append(rule)
         return out
 
@@ -1371,6 +1432,16 @@ def build_plan(
                 "written."
             )
 
+        if MCP_MODULE in inst.modules and inst.type in MCP_ONLY_TYPES:
+            refusals.append(
+                f"{inst.address}: part of upstream's MCP integration, which has to be "
+                "removed from the old deployment before `plan`: run `idp-cli "
+                "terraform migrate-from-genai-idp-terraform remove-mcp "
+                "--old-terraform-dir <old directory>`, save the old state again, and "
+                "run `plan` with EnableMCP=true (docs/terraform-migration.md, MCP). "
+                "Nothing was written."
+            )
+            continue
         if _is_bucket_setting(inst.type):
             parent = a.get(BUCKET_SETTING_ATTR)
             if not parent:
@@ -1710,9 +1781,13 @@ def _root_variable(module: ModuleSource, expr: str, scope: str) -> Optional[str]
     return None
 
 
-def oldest_object(s3, bucket: str) -> Optional[datetime]:
+def oldest_object(s3, bucket: str, prefix: str = "") -> Optional[datetime]:
+    """The ``LastModified`` of the oldest current object in ``bucket`` whose key
+    starts with ``prefix``."""
     oldest: Optional[datetime] = None
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+    for page in s3.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket, Prefix=prefix
+    ):
         for obj in page.get("Contents", []) or []:
             lm = obj["LastModified"]
             if oldest is None or lm < oldest:
@@ -1720,7 +1795,7 @@ def oldest_object(s3, bucket: str) -> Optional[datetime]:
     return oldest
 
 
-def oldest_noncurrent(s3, bucket: str) -> Optional[datetime]:
+def oldest_noncurrent(s3, bucket: str, prefix: str = "") -> Optional[datetime]:
     """When the longest-noncurrent object version in ``bucket`` became noncurrent.
 
     S3 counts ``noncurrent_days`` from the moment a version stops being current,
@@ -1730,7 +1805,9 @@ def oldest_noncurrent(s3, bucket: str) -> Optional[datetime]:
     """
     # (LastModified, IsLatest, is a version rather than a delete marker)
     by_key: Dict[str, List[Tuple[datetime, bool, bool]]] = {}
-    for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket):
+    for page in s3.get_paginator("list_object_versions").paginate(
+        Bucket=bucket, Prefix=prefix
+    ):
         for v in page.get("Versions", []) or []:
             by_key.setdefault(v["Key"], []).append(
                 (v["LastModified"], bool(v.get("IsLatest")), True)
@@ -1752,8 +1829,9 @@ def oldest_noncurrent(s3, bucket: str) -> Optional[datetime]:
 
 #: Said in every check-retention result, so a pass is not read as more than it is.
 RETENTION_LIMITS = (
-    "Rule filters (prefix, tags, object size) are not read: every rule is treated "
-    "as covering the whole bucket, so a finding may be stricter than the rule.",
+    "Rule filters on tags and object size are not read: a rule is checked against "
+    "every object under its prefix (the whole bucket when it names none), so a "
+    "finding may be stricter than the rule.",
     "`newer_noncurrent_versions` is not read: noncurrent versions are treated as "
     "expiring after `noncurrent_days` however many newer ones there are.",
     "Storage-class transitions and `abort_incomplete_multipart_upload` are not "
@@ -1821,8 +1899,8 @@ def check_retention(
             if (b["resource"] and r.target == b["resource"])
             or r.bucket_name == b["bucket"]
         ]
-        expiry_exprs = [(e, r) for r in mine for e in r.expiry]
-        noncurrent_exprs = [(e, r) for r in mine for e in r.noncurrent]
+        expiry_exprs = [(e, pfx, r) for r in mine for e, pfx in r.expiry]
+        noncurrent_exprs = [(e, pfx, r) for r in mine for e, pfx in r.noncurrent]
         unresolved: List[str] = []
         for r in mine:
             unresolved += [f"{r.resource}: {u}" for u in r.unreadable]
@@ -1831,78 +1909,105 @@ def check_retention(
                 f"aws_s3_bucket.{b['resource']}: an inline `lifecycle_rule`"
             )
 
-        def days(exprs: List[Tuple[str, LifecycleRules]]) -> List[int]:
+        def days(
+            exprs: List[Tuple[str, str, LifecycleRules]],
+        ) -> List[Tuple[int, str, Optional[str]]]:
+            """(days, key prefix, root variable) per rule it can evaluate."""
             out = []
-            for e, r in exprs:
+            for e, pfx, r in exprs:
                 d = resolve_days(e, values, module, r.scope)
                 if d is None:
                     unresolved.append(f"{r.resource}: `{e}`")
                 else:
-                    out.append(d)
+                    out.append((d, pfx, _root_variable(module, e, r.scope)))
             return out
 
         expiry_days = days(expiry_exprs)
         noncurrent_days = days(noncurrent_exprs)
-        expiry = min(expiry_days) if expiry_days else None
-        noncurrent = min(noncurrent_days) if noncurrent_days else None
         variables = sorted(
             {
                 v
-                for e, r in expiry_exprs + noncurrent_exprs
+                for e, _, r in expiry_exprs + noncurrent_exprs
                 for v in [_root_variable(module, e, r.scope)]
                 if v
             }
         )
-        checked: List[str] = []
-        age = _age_days(now, oldest_object(s3, b["bucket"]))
-        checked.append(
-            "current objects (ListObjectsV2): "
-            + ("none" if age is None else f"oldest is {age} days old")
-        )
         status = s3.get_bucket_versioning(Bucket=b["bucket"]).get("Status")
-        noncurrent_age: Optional[int] = None
-        if status in ("Enabled", "Suspended"):
-            noncurrent_age = _age_days(now, oldest_noncurrent(s3, b["bucket"]))
-            checked.append(
-                f"noncurrent versions (versioning {status}, ListObjectVersions): "
-                + (
-                    "none"
-                    if noncurrent_age is None
-                    else f"the oldest became noncurrent {noncurrent_age} days ago"
-                )
-            )
-        else:
-            checked.append(
-                "noncurrent versions: none, the bucket has never been versioned"
-            )
-
+        versioned = status in ("Enabled", "Suspended")
+        # A rule scoped to a key prefix expires only the objects under it, so each
+        # prefix is checked against the objects under it; "" is the whole bucket,
+        # which every rule's objects are part of.
+        prefixes = sorted({pfx for _, pfx, _ in expiry_days + noncurrent_days} | {""})
+        checked: List[str] = []
         problems: List[str] = []
-        how = (
-            "raise " + " or ".join(variables) + " (as its CloudFormation parameter "
-            "in --parameters, then run `plan` again) to at least {age}"
-            if variables
-            else "the rule's period is fixed in the module, so copy the objects you "
-            "need elsewhere first"
-        )
-        if expiry is not None and age is not None and age > expiry:
-            problems.append(
-                f"{kind} {b['bucket']}: its oldest object is {age} days old and the "
-                f"module expires objects after {expiry} days, so the first apply would "
-                f"start deleting it. To keep them, {how.format(age=age)}; or pass "
-                f"--accept-expiry {kind}."
+        scoped: List[Dict[str, Any]] = []
+        whole: Dict[str, Any] = {}
+        for pfx in prefixes:
+            where = f" under `{pfx}`" if pfx else ""
+            exp = [(d, v) for d, p_, v in expiry_days if p_ == pfx]
+            nonc = [(d, v) for d, p_, v in noncurrent_days if p_ == pfx]
+            expiry = min(d for d, _ in exp) if exp else None
+            noncurrent = min(d for d, _ in nonc) if nonc else None
+            age = _age_days(now, oldest_object(s3, b["bucket"], pfx))
+            checked.append(
+                f"current objects{where} (ListObjectsV2): "
+                + ("none" if age is None else f"oldest is {age} days old")
             )
-        if (
-            noncurrent is not None
-            and noncurrent_age is not None
-            and (noncurrent_age > noncurrent)
-        ):
-            problems.append(
-                f"{kind} {b['bucket']}: a noncurrent object version has been "
-                f"noncurrent for {noncurrent_age} days and the module expires "
-                f"noncurrent versions after {noncurrent} days, so the first apply "
-                f"would start deleting old versions. To keep them, "
-                f"{how.format(age=noncurrent_age)}; or pass --accept-expiry {kind}."
+            noncurrent_age: Optional[int] = None
+            if versioned:
+                noncurrent_age = _age_days(now, oldest_noncurrent(s3, b["bucket"], pfx))
+                checked.append(
+                    f"noncurrent versions{where} (versioning {status}, "
+                    "ListObjectVersions): "
+                    + (
+                        "none"
+                        if noncurrent_age is None
+                        else f"the oldest became noncurrent {noncurrent_age} days ago"
+                    )
+                )
+            elif not pfx:
+                checked.append(
+                    "noncurrent versions: none, the bucket has never been versioned"
+                )
+            group_vars = sorted({v for _, v in exp + nonc if v})
+            how = (
+                "raise " + " or ".join(group_vars) + " (as its CloudFormation "
+                "parameter in --parameters, then run `plan` again) to at least {age}"
+                if group_vars
+                else "the rule's period is fixed in the module, so copy the objects "
+                "you need elsewhere first"
             )
+            if expiry is not None and age is not None and age > expiry:
+                problems.append(
+                    f"{kind} {b['bucket']}: its oldest object{where} is {age} days "
+                    f"old and the module expires objects{where} after {expiry} days, "
+                    f"so the first apply would start deleting it. To keep them, "
+                    f"{how.format(age=age)}; or pass --accept-expiry {kind}."
+                )
+            if (
+                noncurrent is not None
+                and noncurrent_age is not None
+                and (noncurrent_age > noncurrent)
+            ):
+                problems.append(
+                    f"{kind} {b['bucket']}: a noncurrent object version{where} has "
+                    f"been noncurrent for {noncurrent_age} days and the module "
+                    f"expires noncurrent versions{where} after {noncurrent} days, so "
+                    f"the first apply would start deleting old versions. To keep "
+                    f"them, {how.format(age=noncurrent_age)}; or pass "
+                    f"--accept-expiry {kind}."
+                )
+            entry = {
+                "prefix": pfx,
+                "expiryDays": expiry,
+                "oldestObjectAgeDays": age,
+                "noncurrentExpiryDays": noncurrent,
+                "oldestNoncurrentAgeDays": noncurrent_age,
+            }
+            if pfx:
+                scoped.append(entry)
+            else:
+                whole = entry
         if unresolved:
             problems.append(
                 f"{kind} {b['bucket']}: the module's lifecycle rules include "
@@ -1914,11 +2019,13 @@ def check_retention(
         row: Dict[str, Any] = {
             "kind": kind,
             "bucket": b["bucket"],
-            "expiryDays": expiry,
-            "oldestObjectAgeDays": age,
-            "noncurrentExpiryDays": noncurrent,
+            # The whole-bucket rules; prefixRules holds each prefix-scoped one.
+            "expiryDays": whole["expiryDays"],
+            "oldestObjectAgeDays": whole["oldestObjectAgeDays"],
+            "noncurrentExpiryDays": whole["noncurrentExpiryDays"],
             "versioning": status or "never enabled",
-            "oldestNoncurrentAgeDays": noncurrent_age,
+            "oldestNoncurrentAgeDays": whole["oldestNoncurrentAgeDays"],
+            "prefixRules": scoped,
             "unresolved": unresolved,
             "variables": variables,
             "checked": checked,
@@ -3169,6 +3276,137 @@ def check_destroy_plan(
         "recordedDeletions": len(covered),
         "recordedNotInDestroyPlan": not_in_destroy,
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase: remove-mcp (before `plan`)
+# ---------------------------------------------------------------------------
+
+#: The module call upstream's MCP integration lives in, at any depth.
+MCP_MODULE = "mcp_integration"
+#: The OAuth resource server upstream's MCP integration puts in the user pool. The
+#: new deployment creates one with the same identifier, and Cognito refuses a
+#: second, so the old one must be gone before the adoption keeps the pool.
+MCP_RESOURCE_SERVER = "idp-mcp-connector"
+#: Types a targeted destroy of the MCP integration may delete inside that module
+#: beyond RECREATE_SAFE_TYPES: the gateway's one-resource CloudFormation stack and
+#: the resource server, both of which the new deployment replaces with its own.
+MCP_ONLY_TYPES = frozenset({"aws_cloudformation_stack", "aws_cognito_resource_server"})
+#: Types that carry document processing while the old deployment still runs (the
+#: MCP step runs before the freeze): a targeted destroy reaching one outside the
+#: MCP module could drop work in flight, so it is refused even though the
+#: migration recreates the type later. Upstream's MCP integration has none among
+#: its dependents.
+MCP_IN_FLIGHT_TYPES = frozenset(
+    {
+        "aws_sqs_queue",
+        "aws_sqs_queue_policy",
+        "aws_sfn_state_machine",
+        "aws_lambda_event_source_mapping",
+        "aws_cloudwatch_event_rule",
+        "aws_cloudwatch_event_target",
+    }
+)
+#: Upstream's stack holds one custom resource, the AgentCore gateway, whose id is
+#: the stack's output of this name.
+MCP_GATEWAY_OUTPUT = "GatewayId"
+
+
+def mcp_modules(state: Dict[str, Any]) -> List[str]:
+    """The address of every ``module.mcp_integration`` instance in the old state
+    that holds a managed resource, for example
+    ``module.genai_idp_accelerator.module.mcp_integration[0]``."""
+    out = set()
+    for res in state.get("resources") or []:
+        module = res.get("module") or ""
+        if res.get("mode") != "managed" or not module:
+            continue
+        segments = list(_MODULE_SEGMENT.finditer(module))
+        for i, segment in enumerate(segments):
+            if segment.group(1) == MCP_MODULE:
+                out.add(".".join(m.group(0) for m in segments[: i + 1]))
+    return sorted(out)
+
+
+@dataclass
+class McpParts:
+    """What the old state records of the MCP integration, read before it is
+    destroyed so the result can be checked afterwards."""
+
+    gateway_ids: List[str] = field(default_factory=list)
+    stacks: int = 0  # gateway stacks found, recorded output or not
+    stack_arns: List[str] = field(default_factory=list)
+    resource_servers: List[Tuple[str, str]] = field(default_factory=list)  # pool, id
+
+
+def mcp_parts(state: Dict[str, Any], modules: Iterable[str]) -> McpParts:
+    prefixes = tuple(m + "." for m in modules)
+    parts = McpParts()
+    for res in state.get("resources") or []:
+        if res.get("mode") != "managed":
+            continue
+        if not ((res.get("module") or "") + ".").startswith(prefixes):
+            continue
+        for inst in res.get("instances") or []:
+            a = inst.get("attributes") or {}
+            if res["type"] == "aws_cloudformation_stack":
+                parts.stacks += 1
+                if a.get("id"):
+                    parts.stack_arns.append(str(a["id"]))
+                gateway = (a.get("outputs") or {}).get(MCP_GATEWAY_OUTPUT)
+                if gateway:
+                    parts.gateway_ids.append(str(gateway))
+            elif res["type"] == "aws_cognito_resource_server":
+                if a.get("user_pool_id") and a.get("identifier"):
+                    parts.resource_servers.append(
+                        (str(a["user_pool_id"]), str(a["identifier"]))
+                    )
+    return parts
+
+
+def mcp_destroy_problems(
+    plan: Dict[str, Any], modules: Iterable[str]
+) -> Tuple[List[str], List[str], List[str]]:
+    """(problems, deleted addresses, deleted addresses outside the MCP modules) of
+    ``terraform show -json`` of a targeted destroy plan of ``modules``.
+
+    A targeted destroy also destroys whatever depends on its target, so the plan is
+    allowed to delete, anywhere, only types this command recreates anyway
+    (:data:`RECREATE_SAFE_TYPES`), and inside an MCP module also the gateway stack
+    and the resource server. Anything else is a problem, as is any action but a
+    delete, and a plan that deletes nothing."""
+    prefixes = tuple(m + "." for m in modules)
+    problems: List[str] = []
+    deleted: List[str] = []
+    outside: List[str] = []
+    for rc in plan.get("resource_changes") or []:
+        actions = (rc.get("change") or {}).get("actions") or []
+        if actions == ["no-op"] or rc.get("mode") == "data":
+            continue
+        address, tf_type = rc.get("address", ""), rc.get("type", "")
+        if actions != ["delete"]:
+            problems.append(f"{address}: {'/'.join(actions)}, not a delete")
+            continue
+        deleted.append(address)
+        inside = address.startswith(prefixes)
+        if not inside:
+            outside.append(address)
+        if not inside and tf_type in MCP_IN_FLIGHT_TYPES:
+            problems.append(
+                f"{address}: the destroy would delete a {tf_type} outside the MCP "
+                "module while the old deployment is still processing documents, "
+                "which could drop work in flight"
+            )
+            continue
+        if tf_type in RECREATE_SAFE_TYPES or (inside and tf_type in MCP_ONLY_TYPES):
+            continue
+        problems.append(
+            f"{address}: the destroy would delete a {tf_type}, which this command "
+            "does not know to be safe to destroy before the migration"
+        )
+    if not deleted and not problems:
+        problems.append("the targeted destroy deletes nothing")
+    return problems, deleted, outside
 
 
 def timestamp() -> str:

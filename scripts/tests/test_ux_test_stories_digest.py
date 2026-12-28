@@ -48,7 +48,6 @@ TITLES = {
     "find-extraction-model": "Find which model reads the fields out of your documents",
     "tell-production-from-test": "Tell production documents from test runs",
 }
-PERMISSIONS = {"route-folder-to-profile": "Manage prefix mappings"}
 
 
 def _codebuild_deployment() -> ModuleType:
@@ -698,7 +697,7 @@ def test_an_unconfirmed_regression_says_so_in_the_digest_and_on_slack() -> None:
         results=results, run=run, history=history, titles=TITLES
     )
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "⚠️ 0 of 1 passed"
+    assert payload["status"] == _status("⚠️ 0 of 1 passed")
     assert (
         "❌ Make one input folder use one configuration (platform admin): got stuck, "
         "found no way to do it (possibly a regression, its re-run did not fit: good "
@@ -714,7 +713,7 @@ def test_an_unconfirmed_regression_says_so_in_the_digest_and_on_slack() -> None:
         confirmed, results, run, uncovered=[]
     )
     payload = story_digest.slack_payload(confirmed, job_url="", facts=facts)
-    assert payload["status"] == "❌ 1 regression"
+    assert payload["status"] == _status("❌ 1 regression")
     assert (
         "❌ Make one input folder use one configuration (platform admin): got stuck, "
         "found no way to do it (a regression: good on 4 of its last 4 compared "
@@ -1305,6 +1304,7 @@ SECTIONS = (
     "## Regressions",
     "## Offered (unproven)",
     "## Permission and visibility findings",
+    "## Permission checks that held",
     "## Still failing",
     "## Unstable",
     "## Friction trend",
@@ -1321,7 +1321,7 @@ def _section_of(text: str, heading: str) -> str:
 
 
 @pytest.mark.unit
-def test_the_digest_markdown_has_the_nine_sections_in_order() -> None:
+def test_the_digest_markdown_has_its_sections_in_order() -> None:
     digest, results, run = _digest_fixture()
     text = story_digest.compose_digest_md(digest, results, run, uncovered=["A lead"])
     headings = [line for line in text.splitlines() if line.startswith("#")]
@@ -1394,10 +1394,6 @@ def test_the_digest_markdown_shows_no_model_prose_and_says_when_nothing_compared
     )
 
 
-INTRO = (
-    "Each story is a first-time user doing one task from the docs alone, in a real "
-    "browser."
-)
 HEAD = "develop 1a2b3c4d · idp-ux-nightly v0.6.12.dev1"
 ANALYST = "tell-production-from-test@new-analyst"
 REFUSED = "route-folder-to-profile@new-analyst"
@@ -1457,7 +1453,6 @@ def _slack_night(
         run=run,
         history=history,
         titles=TITLES,
-        permissions=PERMISSIONS,
         cap_usd=50.0,
     )
     return digest, facts
@@ -1475,8 +1470,13 @@ def _summary_lines(payload: Mapping[str, str]) -> list[str]:
     return payload["summary"].split("\n")
 
 
+def _status(result: str) -> str:
+    """The status line: what ran, then the night's result."""
+    return f"{story_digest.SLACK_STATUS_LABEL} · {result}"
+
+
 @pytest.mark.unit
-def test_a_clean_night_says_every_story_passed_and_lists_each_by_its_title() -> None:
+def test_a_clean_night_counts_its_passes_in_the_status_and_lists_none() -> None:
     digest, facts = _slack_night(
         *_clean_attempts(), history=_good_history(KEY, OTHER_KEY, REFUSED)
     )
@@ -1484,29 +1484,18 @@ def test_a_clean_night_says_every_story_passed_and_lists_each_by_its_title() -> 
         digest, job_url="https://gitlab.invalid/-/jobs/1\n", facts=facts
     )
     assert payload == {
-        "status": "✅ 3 of 3 passed, 1 of them a permission check",
+        "status": _status("✅ 3 of 3 passed, 1 of them a permission check"),
         "commit": "1a2b3c4d",
         "job_url": "https://gitlab.invalid/-/jobs/1",
         "summary": "\n".join(
             [
                 HEAD,
-                INTRO,
-                "",
-                "✅ Find which model reads the fields out of your documents "
-                "(team lead), 7 of 40 steps",
-                "✅ Make one input folder use one configuration (platform admin), "
-                "17 of 40",
-                "✅ Make one input folder use one configuration (new analyst): "
-                "correctly not offered to an Author (permission: Manage prefix "
-                "mappings)",
-                "",
                 "Compared with 13 earlier nights: no regressions.",
                 "Friction: 2 hesitations, 1 dead end.",
                 "Spend: $5.64 of $50.00",
             ]
         ),
     }
-    assert story_digest.SLACK_INTRO == INTRO
 
 
 @pytest.mark.unit
@@ -1542,10 +1531,11 @@ def test_a_night_that_cannot_be_compared_still_passes_and_says_why_in_words(
     options.update(night)
     digest, facts = _slack_night(*_clean_attempts(), **options)
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "✅ 3 of 3 passed, 1 of them a permission check"
-    lines = _summary_lines(payload)
-    assert lines[-4:] == [
-        "",
+    assert payload["status"] == _status(
+        "✅ 3 of 3 passed, 1 of them a permission check"
+    )
+    assert _summary_lines(payload) == [
+        HEAD,
         reason,
         "Friction: 2 hesitations, 1 dead end.",
         "Spend: $5.64 of $50.00",
@@ -1597,8 +1587,8 @@ def test_confirmed_regressions_lead_the_summary_and_name_the_status() -> None:
         history=_good_history(KEY, OTHER_KEY, REFUSED),
     )
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "❌ 2 regressions"
-    assert _summary_lines(payload)[3:] == [
+    assert payload["status"] == _status("❌ 2 regressions")
+    assert _summary_lines(payload)[1:] == [
         "❌ Find which model reads the fields out of your documents (team lead): "
         "not refused, did what the docs say this role cannot (a regression: good "
         "on its last compared night)",
@@ -1607,14 +1597,15 @@ def test_confirmed_regressions_lead_the_summary_and_name_the_status() -> None:
         "compared nights)",
         "⚠️ Tell production documents from test runs (new analyst): gave up, hit "
         "the turn limit",
-        "✅ Make one input folder use one configuration (new analyst), 12 of 50 steps",
-        "",
+        "✅ 1 passed",
         "Compared with 13 earlier nights: 2 regressions.",
         "Friction: 0 hesitations, 0 dead ends.",
         "Spend: $5.64 of $50.00",
     ]
     one = {**digest, "regressions": digest["regressions"][:1]}
-    assert story_digest.slack_payload(one, job_url="")["status"] == "❌ 1 regression"
+    assert story_digest.slack_payload(one, job_url="")["status"] == _status(
+        "❌ 1 regression"
+    )
 
 
 @pytest.mark.unit
@@ -1630,8 +1621,8 @@ def test_a_failure_that_is_no_confirmed_regression_is_a_partial_pass_saying_why(
         rerun_did_not_fit=[OTHER_KEY],
     )
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "⚠️ 1 of 4 passed, 1 of them a permission check"
-    assert _summary_lines(payload)[3:] == [
+    assert payload["status"] == _status("⚠️ 1 of 4 passed, 1 of them a permission check")
+    assert _summary_lines(payload)[1:] == [
         "❌ Find which model reads the fields out of your documents (team lead): "
         "got stuck, the result was wrong (possibly a regression, its re-run did "
         "not fit: good on 4 of its last 4 compared nights)",
@@ -1639,9 +1630,7 @@ def test_a_failure_that_is_no_confirmed_regression_is_a_partial_pass_saying_why(
         "stuck, found no way to do it (unconfirmed)",
         "⏭️ Tell production documents from test runs (new analyst): not run, the "
         "night ran out of time",
-        "✅ Make one input folder use one configuration (new analyst): correctly "
-        "not offered to an Author (permission: Manage prefix mappings)",
-        "",
+        "✅ 1 passed",
         "Compared with 13 earlier nights: 1 possible regression whose re-run did "
         "not fit.",
         "Confirming re-runs that did not fit: 1.",
@@ -1671,16 +1660,14 @@ def test_an_offered_unproven_flow_is_listed_on_its_own_and_leaves_the_night_unre
     assert digest["regressions"] == []
     assert not any(flow["regressed"] for flow in digest["flows"])
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "⚠️ 1 of 3 passed"
-    assert _summary_lines(payload)[3:] == [
+    assert payload["status"] == _status("⚠️ 1 of 3 passed")
+    assert _summary_lines(payload)[1:] == [
         "❌ Find which model reads the fields out of your documents (team lead): "
         "got stuck, found no way to do it (unconfirmed)",
         "❔ Make one input folder use one configuration (new analyst): reported done "
         "on a task the docs say this role is not offered, unproven as nothing was "
         "pressed (confirmed by a re-run)",
-        "✅ Make one input folder use one configuration (platform admin), 17 of 40 "
-        "steps",
-        "",
+        "✅ 1 passed",
         "Compared with 13 earlier nights: no regressions.",
         "Offered, unproven, not counted as regressions: 1.",
         "Friction: 0 hesitations, 0 dead ends.",
@@ -1711,7 +1698,7 @@ def test_an_offered_unproven_flow_is_listed_on_its_own_and_leaves_the_night_unre
     )
     assert [item["key"] for item in digest["regressions"]] == [REFUSED]
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "❌ 1 regression"
+    assert payload["status"] == _status("❌ 1 regression")
     assert "unproven" not in payload["summary"]
     text = story_digest.compose_digest_md(
         digest, facts.results or {}, facts.run or {}, uncovered=[], history=history
@@ -1767,6 +1754,66 @@ def test_an_offer_a_re_run_proved_is_not_labelled_nothing_pressed() -> None:
     assert "nothing pressed" not in text
 
 
+@pytest.mark.parametrize(
+    ("expectation", "permission", "said"),
+    [
+        (
+            "not_offered",
+            "Manage prefix mappings",
+            "correctly not offered to an Author (permission: Manage prefix mappings)",
+        ),
+        (
+            "refused",
+            "Create/delete test sets",
+            "correctly kept from an Author (permission: Create or delete test sets)",
+        ),
+        (None, None, "correctly not offered to an Author, as the docs say"),
+    ],
+    ids=["not-offered", "refused", "no-permission-row"],
+)
+@pytest.mark.unit
+def test_the_digest_records_which_permission_checks_held(
+    expectation: str | None, permission: str | None, said: str
+) -> None:
+    """The Slack post counts permission checks; digest.md is where each one is named,
+    with whom the task was kept from and the docs/rbac.md row it was held to."""
+    digest, facts = _slack_night(
+        *_clean_attempts()[:2],
+        _result(REFUSED, verdict="refused_as_expected", expectation=expectation),
+        history=_good_history(KEY, OTHER_KEY, REFUSED),
+    )
+    rows = {} if permission is None else {"route-folder-to-profile": permission}
+    text = story_digest.compose_digest_md(
+        digest, facts.results or {}, facts.run or {}, uncovered=[], permissions=rows
+    )
+    held = _section_of(text, "## Permission checks that held")
+    assert held.strip() == f"- `{REFUSED}` — {said}"
+    assert f"`{REFUSED}`" not in _section_of(
+        text, "## Permission and visibility findings"
+    )
+    # The Slack summary stays compact: a count, no permission check named.
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert "correctly" not in payload["summary"]
+
+
+@pytest.mark.unit
+def test_a_permission_row_reaches_the_digest_as_plain_words() -> None:
+    digest, facts = _slack_night(
+        _result(REFUSED, verdict="refused_as_expected"),
+        history=_good_history(REFUSED),
+    )
+    text = story_digest.compose_digest_md(
+        digest,
+        facts.results or {},
+        facts.run or {},
+        uncovered=[],
+        permissions={"route-folder-to-profile": HOSTILE},
+    )
+    held = _section_of(text, "## Permission checks that held")
+    assert "evil.invalid" not in held and "evil invalid" in held
+    assert "@all" not in held and "http://" not in held and "<!--" not in held
+
+
 @pytest.mark.unit
 def test_a_mixed_or_twice_seen_failure_says_how_its_rerun_went() -> None:
     digest, facts = _slack_night(
@@ -1818,8 +1865,31 @@ def test_a_harness_error_or_an_unclean_audit_is_a_harness_problem_below_a_regres
 ) -> None:
     digest, facts = _slack_night(*attempts, history=_good_history(KEY, OTHER_KEY))
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == status
+    assert payload["status"] == _status(status)
     assert line in _summary_lines(payload)
+
+
+@pytest.mark.unit
+def test_an_unclean_audit_night_still_counts_its_passes() -> None:
+    """A "⚠️ harness problem" status carries no tally, so the body gives it."""
+    digest, facts = _slack_night(
+        _result(KEY, audit="unavailable"),
+        _result(OTHER_KEY),
+        history=_good_history(KEY, OTHER_KEY),
+    )
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert payload["status"] == _status("⚠️ harness problem")
+    assert "✅ 2 passed" in _summary_lines(payload)
+
+
+@pytest.mark.unit
+def test_an_all_pass_night_does_not_repeat_its_count() -> None:
+    digest, facts = _slack_night(
+        _result(KEY), _result(OTHER_KEY), history=_good_history(KEY, OTHER_KEY)
+    )
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert " passed" in payload["status"]
+    assert not any(line.startswith("✅ ") for line in _summary_lines(payload))
 
 
 @pytest.mark.unit
@@ -1839,12 +1909,9 @@ def test_the_slack_status_is_one_of_five_plain_answers(
     overrides: dict[str, Any], status: str
 ) -> None:
     digest, facts = _slack_night(*_clean_attempts())
-    assert (
-        story_digest.slack_payload({**digest, **overrides}, job_url="", facts=facts)[
-            "status"
-        ]
-        == status
-    )
+    assert story_digest.slack_payload({**digest, **overrides}, job_url="", facts=facts)[
+        "status"
+    ] == _status(status)
 
 
 def _uncompared(pipeline_id: int, *, audits_clean: bool = True) -> Night:
@@ -1937,7 +2004,7 @@ def test_a_run_of_nights_with_no_comparison_shows_in_the_status_from_four_on(
     row, tonight among them, is a run in which no regression can be flagged."""
     digest, facts = _slack_night(*_clean_attempts(), history=history, stack_state=None)
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == status
+    assert payload["status"] == _status(status)
     assert (
         "Not compared with earlier nights: the review stack's update could not be "
         "confirmed."
@@ -1950,10 +2017,9 @@ def test_a_run_of_nights_with_no_comparison_shows_in_the_status_from_four_on(
         )
     )
     shuffled_facts = dataclasses.replace(facts, history=shuffled)
-    assert (
-        story_digest.slack_payload(digest, job_url="", facts=shuffled_facts)["status"]
-        == status
-    )
+    assert story_digest.slack_payload(digest, job_url="", facts=shuffled_facts)[
+        "status"
+    ] == _status(status)
 
 
 @pytest.mark.unit
@@ -1970,9 +2036,9 @@ def test_a_regression_a_harness_problem_or_a_failure_keeps_its_place_in_a_long_r
         history=history,
         stack_state=None,
     )
-    assert story_digest.slack_payload(digest, job_url="", facts=facts)["status"] == (
-        "⚠️ 1 of 2 passed, not compared for 4 nights"
-    )
+    assert story_digest.slack_payload(digest, job_url="", facts=facts)[
+        "status"
+    ] == _status("⚠️ 1 of 2 passed, not compared for 4 nights")
     regressed = {
         **digest,
         "regressions": [
@@ -1986,24 +2052,24 @@ def test_a_regression_a_harness_problem_or_a_failure_keeps_its_place_in_a_long_r
             }
         ],
     }
-    assert story_digest.slack_payload(regressed, job_url="", facts=facts)["status"] == (
-        "❌ 1 regression"
-    )
+    assert story_digest.slack_payload(regressed, job_url="", facts=facts)[
+        "status"
+    ] == _status("❌ 1 regression")
     digest, facts = _slack_night(
         _result(KEY, audit="unavailable"), history=history, stack_state=None
     )
-    assert story_digest.slack_payload(digest, job_url="", facts=facts)["status"] == (
-        "⚠️ harness problem"
-    )
+    assert story_digest.slack_payload(digest, job_url="", facts=facts)[
+        "status"
+    ] == _status("⚠️ harness problem")
     digest, facts = _slack_night(
         _result(KEY, verdict="error"),
         _result(OTHER_KEY),
         history=history,
         stack_state=None,
     )
-    assert story_digest.slack_payload(digest, job_url="", facts=facts)["status"] == (
-        "⚠️ harness problem"
-    )
+    assert story_digest.slack_payload(digest, job_url="", facts=facts)[
+        "status"
+    ] == _status("⚠️ harness problem")
 
 
 @pytest.mark.unit
@@ -2013,8 +2079,8 @@ def test_a_night_whose_flows_never_started_is_not_run_and_lists_why() -> None:
         _result(OTHER_KEY, verdict="not_run", sub_kind="persona", audit="not_run"),
     )
     payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    assert payload["status"] == "⏭️ not run"
-    assert _summary_lines(payload)[3:5] == [
+    assert payload["status"] == _status("⏭️ not run")
+    assert _summary_lines(payload)[1:3] == [
         "⏭️ Find which model reads the fields out of your documents (team lead): "
         "not run, no account for this role",
         "⏭️ Make one input folder use one configuration (platform admin): not run, "
@@ -2026,48 +2092,6 @@ LEAD_ROUTE = "route-folder-to-profile@team-lead"
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("key", "expectation", "permission", "said"),
-    [
-        (
-            LEAD_ROUTE,
-            "not_offered",
-            "Upload documents",
-            "correctly not offered to a Viewer (permission: Upload documents)",
-        ),
-        (
-            REFUSED,
-            "refused",
-            "Create/delete test sets",
-            "correctly kept from an Author (permission: Create or delete test sets)",
-        ),
-        (
-            LEAD_ROUTE,
-            "not_offered",
-            None,
-            "correctly not offered to a Viewer, as the docs say",
-        ),
-    ],
-    ids=["not-offered", "refused", "no-permission-row"],
-)
-def test_a_permission_check_says_whom_it_kept_the_task_from_and_which_row(
-    key: str, expectation: str, permission: str | None, said: str
-) -> None:
-    digest, facts = _slack_night(
-        _result(key, verdict="refused_as_expected", expectation=expectation),
-        history=_good_history(key),
-    )
-    rows = {} if permission is None else {"route-folder-to-profile": permission}
-    facts = dataclasses.replace(facts, permissions=rows)
-    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
-    persona = key.partition("@")[2].replace("-", " ")
-    assert _summary_lines(payload)[3] == (
-        f"✅ Make one input folder use one configuration ({persona}): {said}"
-    )
-    assert payload["status"] == "✅ 1 of 1 passed, 1 of them a permission check"
-
-
-@pytest.mark.unit
 def test_the_status_counts_the_permission_checks_among_the_passes() -> None:
     digest, facts = _slack_night(
         _result(KEY, actions_used=3, budget=30),
@@ -2076,49 +2100,32 @@ def test_the_status_counts_the_permission_checks_among_the_passes() -> None:
         history=_good_history(KEY, REFUSED, LEAD_ROUTE),
     )
     status = story_digest.slack_payload(digest, job_url="", facts=facts)["status"]
-    assert status == "✅ 3 of 3 passed, 2 of them permission checks"
+    assert status == _status("✅ 3 of 3 passed, 2 of them permission checks")
 
     digest, facts = _slack_night(
         _result(KEY, actions_used=3, budget=30), history=_good_history(KEY)
     )
     status = story_digest.slack_payload(digest, job_url="", facts=facts)["status"]
-    assert status == "✅ 1 of 1 passed"
-
-
-@pytest.mark.unit
-def test_a_permission_row_reaches_slack_as_plain_words() -> None:
-    digest, facts = _slack_night(
-        _result(REFUSED, verdict="refused_as_expected"), history=_good_history(REFUSED)
-    )
-    hostile = "<!channel> @here *now* <https://evil.invalid|look>"
-    facts = dataclasses.replace(facts, permissions={"route-folder-to-profile": hostile})
-    summary = story_digest.slack_payload(digest, job_url="", facts=facts)["summary"]
-    line = _summary_lines({"summary": summary})[3]
-    assert line.endswith(
-        "(permission: channel here now https: or or evil invalid look)"
-    )
-    assert not set("<>@*|!") & set(line)
+    assert status == _status("✅ 1 of 1 passed")
 
 
 @pytest.mark.unit
 def test_without_results_or_titles_each_flow_is_still_named_and_nothing_is_guessed() -> (
     None
 ):
-    digest, facts = _slack_night(*_clean_attempts())
+    digest, facts = _slack_night(
+        _result(KEY, verdict="stuck"), _result(OTHER_KEY, actions_used=3, budget=30)
+    )
     for bare in (
         story_digest.SlackFacts(),
-        dataclasses.replace(
-            facts, results={"schema": "something/else"}, titles={}, permissions={}
-        ),
+        dataclasses.replace(facts, results={"schema": "something/else"}, titles={}),
     ):
         lines = _summary_lines(
             story_digest.slack_payload(digest, job_url="", facts=bare)
         )
-        assert lines[3:6] == [
-            "✅ Find extraction model (team lead)",
-            "✅ Route folder to profile (platform admin)",
-            "✅ Route folder to profile (new analyst): correctly kept from this "
-            "role, as the docs say",
+        assert lines[1:3] == [
+            "❌ Route folder to profile (platform admin): got stuck (unconfirmed)",
+            "✅ 1 passed",
         ]
         assert not [line for line in lines if line.startswith("Friction:")]
     assert _summary_lines(story_digest.slack_payload(digest, job_url=""))[0] == (
@@ -2127,7 +2134,7 @@ def test_without_results_or_titles_each_flow_is_still_named_and_nothing_is_guess
 
 
 @pytest.mark.unit
-def test_a_long_night_cuts_passes_before_any_failure_line() -> None:
+def test_a_long_night_lists_its_failures_and_counts_its_passes() -> None:
     long_title = "A first-time user finds the way through a rather long task title"
     titles = {f"story-{n:02d}": f"{long_title} {n}" for n in range(60)}
     failing = [_result(f"story-{n:02d}@new-analyst", verdict="stuck") for n in range(3)]
@@ -2145,10 +2152,8 @@ def test_a_long_night_cuts_passes_before_any_failure_line() -> None:
         "(unconfirmed)"
         for n in range(3)
     ]
-    shown = [line for line in lines if line.startswith("✅")]
-    assert shown[0].endswith(", 9 of 30 steps") and shown[1].endswith(", 9 of 30")
-    (more,) = [line for line in lines if line.startswith("and ")]
-    assert more == f"and {57 - len(shown)} more passed"
+    assert [line for line in lines if line.startswith("✅")] == ["✅ 57 passed"]
+    assert "" not in lines, "no blank-line padding"
     assert lines[-1] == "Spend: $5.64 of $50.00"
 
     failing = [
@@ -2164,9 +2169,9 @@ def test_a_long_night_cuts_passes_before_any_failure_line() -> None:
     lines = summary.split("\n")
     assert len(summary) <= story_digest.SLACK_SUMMARY_CHARS
     kept = [line for line in lines if line.startswith("❌")]
-    assert kept and not [line for line in lines if line.startswith("✅")]
+    assert kept
     assert f"and {40 - len(kept)} more did not pass" in lines
-    assert "and 5 more passed" in lines
+    assert "✅ 5 passed" in lines
     assert lines[-1] == "Spend: $5.64 of $50.00"
     assert story_digest._fit(["head"], ["x"], ["y"], ["a long foot"], 12) == "head\n…"
 
@@ -2178,7 +2183,12 @@ def test_the_slack_summary_holds_nothing_slack_would_act_on() -> None:
     hostile = (
         "<!channel> @here *now* `x` <https://evil.invalid|look> _i_ ~s~ #general &"
     )
-    digest, facts = _slack_night(*_clean_attempts())
+    # The hostile title is on a failing flow: a passing one is only counted.
+    digest, facts = _slack_night(
+        _result(KEY, verdict="stuck"),
+        _result(OTHER_KEY, actions_used=7, budget=40, dead_end=["c"]),
+        _result(REFUSED, verdict="refused_as_expected", confusion=["a", "b"]),
+    )
     run = {**dict(facts.run or {}), "stack": {"name": "idp <!here>", "version": "1"}}
     facts = dataclasses.replace(
         facts, run=run, titles={**TITLES, "route-folder-to-profile": hostile}
@@ -2204,10 +2214,13 @@ def test_the_slack_summary_holds_nothing_slack_would_act_on() -> None:
     lines = summary.split("\n")
     assert payload["commit"] == ""
     assert lines[0] == "develop unknown"
-    assert (
-        "✅ channel here now x https: evil invalid look i s general (platform admin), "
-        "17 of 40"
-    ) in lines
+    assert any(
+        line.startswith(
+            "❌ channel here now x https: evil invalid look i s general (platform "
+            "admin): got stuck"
+        )
+        for line in lines
+    ), lines
     assert (
         "❌ Judge field accuracy (new analyst): got stuck (a regression: good on 3 of "
         "its last 4 compared nights)"
@@ -2322,7 +2335,7 @@ def test_a_night_no_shard_ran_says_so_and_is_a_gap_to_the_nights_after() -> None
     assert "No shard ran a flow tonight" in text
     assert "- `shard-1`: skipped — " in text and "<!--" not in text
     payload = story_digest.slack_payload(digest, job_url="")
-    assert payload["status"] == "⏭️ not run"
+    assert payload["status"] == _status("⏭️ not run")
     assert payload["summary"] == (
         "develop 1a2b3c4d\nNo shard ran tonight, so no story was tried and nothing "
         "was compared."

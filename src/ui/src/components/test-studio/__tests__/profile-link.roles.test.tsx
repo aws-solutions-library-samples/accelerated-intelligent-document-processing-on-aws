@@ -50,9 +50,11 @@ describe('the run comparison', () => {
       data: { compareTestRuns: { configs: [], metrics: JSON.stringify({ 'run-a': run, 'run-b': run }) } },
     });
     render(
-      <MemoryRouter>
-        <TestComparison preSelectedTestRunIds={['run-a', 'run-b']} />
-      </MemoryRouter>,
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter>
+          <TestComparison preSelectedTestRunIds={['run-a', 'run-b']} />
+        </MemoryRouter>
+      </IntlProvider>,
     );
     await expectProfile(linked);
   });

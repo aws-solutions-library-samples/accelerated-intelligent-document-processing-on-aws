@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT-0
 #
 # Sync the chat processor sources into the chat_stream_processor package's
-# vendored/ dir. These committed copies are required because SAM's makefile
-# builder runs against an isolated copy of the function's CodeUri only — it
-# cannot reach sibling Lambda directories at build time.
+# vendored/ dir. These committed copies are required because the function's
+# image is built from its own directory only (Metadata.IdpImage.source) — it
+# cannot reach sibling Lambda directories. run.sh puts vendored/ on the path.
 #
 # Run this whenever chat_with_document_processor/index.py or
 # agent_chat_processor/index.py changes. A unit test

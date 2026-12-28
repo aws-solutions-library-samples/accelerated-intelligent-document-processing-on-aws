@@ -2,28 +2,19 @@
 # SPDX-License-Identifier: MIT-0
 """Test config for the bda_ocr_project custom-resource Lambda.
 
-Stubs ``cfnresponse`` (vendored as ``cfnresponse.py`` beside ``index.py``, and
-it would PUT to a real URL) and sets fake AWS credentials so ``import index``
-works locally.
+Sets fake AWS credentials so ``import index`` works locally. Responses are
+captured by ``idp_common.cfn.testing.Harness``, so nothing is PUT anywhere.
 """
 
 from __future__ import annotations
 
 import os
-import sys
-from unittest.mock import MagicMock
 
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 os.environ.setdefault("AWS_SESSION_TOKEN", "testing")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_REGION", "us-east-1")
-
-# Stub cfnresponse with SUCCESS/FAILED sentinels and a recording send().
-_cfnresponse = MagicMock()
-_cfnresponse.SUCCESS = "SUCCESS"
-_cfnresponse.FAILED = "FAILED"
-sys.modules.setdefault("cfnresponse", _cfnresponse)
 
 
 FIRST_PARTY_UNDER_TEST = ("idp_common",)
@@ -55,7 +46,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 

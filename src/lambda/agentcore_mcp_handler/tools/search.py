@@ -89,7 +89,20 @@ class SearchTool(IDPTool):
 
         except Exception as e:
             log_analytics_events()
-            
+
+            from idp_common.config.hook_only import HookOnlyFeatureRefused
+
+            if isinstance(e, HookOnlyFeatureRefused):
+                # The hook-only refusal (and HookOnlyPolicyUnconfirmed, which
+                # says to retry) is written for the caller and names no
+                # resource, so its message is the reply.
+                logger.info(f"Query refused: {e}")
+                return {
+                    "success": False,
+                    "query": query,
+                    "error": str(e),
+                }
+
             error_str = str(e).lower()
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', '') if isinstance(e, (EventStreamError, ClientError)) else ''
             

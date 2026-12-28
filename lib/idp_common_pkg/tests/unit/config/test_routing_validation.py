@@ -744,6 +744,31 @@ class TestRunFromOverrides:
             in message
         )
 
+    def test_a_hook_only_target_profile_keeps_its_hook(self):
+        """The overrides may not make the named profile call Bedrock."""
+        target = ProfileInfo(
+            "detailed",
+            False,
+            False,
+            config={"model_routing": {"require_lambda_hook": True}},
+        )
+        config = _config(
+            [
+                _rule(
+                    actions=_overrides(
+                        {"extraction.model": _LARGE_MODEL}, profile="detailed"
+                    )
+                )
+            ]
+        )
+
+        with pytest.raises(ConfigurationValidationError) as refused:
+            validate_routing(
+                config, profile="lean", profile_lookup={"detailed": target}.get
+            )
+
+        assert "the profile the run uses is hook-only" in str(refused.value)
+
     def test_twenty_overrides_is_the_limit(self):
         from idp_common.config.run_overrides import MAX_OVERRIDES
 

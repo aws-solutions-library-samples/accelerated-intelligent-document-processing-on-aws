@@ -128,10 +128,12 @@ def test_slack_separates_a_handoff_from_a_pass(after_script):
     # the end". The marker is what does.
     assert "monitor_handoff.txt" in after_script
     assert "UNVERIFIED" in after_script
-    # And the handoff note must survive truncation, since it is the part a
-    # reader most needs.
+    # And the handoff note must lead the body and never be cut off it, since it
+    # is the part a reader most needs: it is put first before the body is
+    # joined, and nothing cuts the body after that.
     payload = after_script[after_script.index("import json, pathlib, sys") :]
-    assert payload.index("elif handed_off:") < payload.index("len(summary) > 2000"), (
-        "the summary is truncated before the handoff warning is attached, so a "
-        "long summary can push the warning off the end"
+    joined = payload.index('summary = "\\n".join(lines)')
+    assert payload.index("if handed_off:") < joined
+    assert "len(summary) >" not in payload[joined:], (
+        "a cut after the handoff note is attached can push it off the end"
     )

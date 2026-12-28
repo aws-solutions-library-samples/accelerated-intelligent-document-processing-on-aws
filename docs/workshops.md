@@ -1,5 +1,6 @@
 ---
 title: "Hands-on Workshops"
+description: "The GenAI IDP Workshop on AWS Workshop Studio and the self-guided Amazon Quick integration workshop"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

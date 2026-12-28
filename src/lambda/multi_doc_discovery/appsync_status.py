@@ -24,6 +24,7 @@ from urllib.error import URLError
 
 import boto3
 from botocore.auth import SigV4Auth
+from botocore.exceptions import ClientError
 from botocore.awsrequest import AWSRequest
 
 logger = logging.getLogger(__name__)
@@ -86,19 +87,49 @@ def _update_status_dynamodb(job_id: str, variables: dict) -> bool:
 
     try:
         table = boto3.resource("dynamodb").Table(DISCOVERY_TABLE_NAME)
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
         table.update_item(
             Key={"jobId": job_id},
             UpdateExpression=expr,
             ExpressionAttributeNames=names,
             ExpressionAttributeValues=values,
+            ConditionExpression="attribute_exists(jobId)",
         )
         logger.info(
             "DynamoDB status update: job=%s, status=%s", job_id, variables["status"]
         )
         return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            logger.info("Job %s was deleted; status %s not written", job_id, variables["status"])
+            return False
+        logger.error("Failed to write job %s status to DynamoDB: %s", job_id, e)
+        return False
     except Exception as e:  # noqa: BLE001
         logger.error("Failed to write job %s status to DynamoDB: %s", job_id, e)
         return False
+
+
+def job_was_deleted(job_id: str) -> bool:
+    """Whether the job's row is known to be gone, which means someone deleted it.
+
+    ``False`` when the row exists and also when it cannot be read (no table
+    configured, or the read failed), so a read problem never discards a job's
+    result.
+    """
+    if not DISCOVERY_TABLE_NAME:
+        return False
+    try:
+        table = boto3.resource("dynamodb").Table(DISCOVERY_TABLE_NAME)
+        response = table.get_item(
+            Key={"jobId": job_id}, ProjectionExpression="jobId", ConsistentRead=True
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not read job %s: %s", job_id, e)
+        return False
+    return "Item" not in response
+
 
 # GraphQL mutation with all multi-doc discovery fields
 _MUTATION = """

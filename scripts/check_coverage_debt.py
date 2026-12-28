@@ -442,6 +442,30 @@ def fanout_roots(tree: Tree) -> tuple[str, ...]:
     )
 
 
+def tree_test_dirs(tree: Tree) -> tuple[str, ...]:
+    """The directories whose tests one tree runs, repo-relative.
+
+    ``scripts/run_all_tests.py --ci`` leaves these to the coverage run. A tree with no
+    path argument runs what pytest collects from its ``cwd``.
+    """
+    if tree.fanout:
+        return fanout_roots(tree)
+    paths: list[str] = []
+    arguments = iter(tree.args)
+    for argument in arguments:
+        if argument == "-m":
+            next(arguments)  # the marker expression, not a path
+        elif argument.startswith("-"):
+            raise AssertionError(
+                f"tree {tree.name!r} passes {argument}, and tree_test_dirs does not "
+                "know whether the argument after it is a path. Teach it, or the package "
+                "job leaves out a suite that this tree does not run."
+            )
+        else:
+            paths.append(argument)
+    return tuple((Path(tree.cwd) / path).as_posix() for path in paths or ["."])
+
+
 #: Every tree with a coverage figure. Ordered largest-first so the slow ones start early
 #: when they are run in sequence.
 #:
@@ -655,26 +679,149 @@ def read_report(report: Path, root: Path | None = None) -> dict[str, float]:
     the baseline records zero entries, and the universe-closure check passes because its
     `path in measured` test is false for everything. The first run of this script did
     exactly that, and the only symptom was a cheerful "recorded 0 file(s)".
+
+    A `<source>` outside ``root`` is a report measured in another checkout: a CI job's
+    artifact, or another worktree's run. It is re-rooted onto this checkout by the
+    trailing part of its path that names a directory under ``root`` and holds the file
+    (`/builds/x/lib/idp_common_pkg/idp_common` becomes `<root>/idp_common`), longest
+    first, and falls back to ``root`` itself when the last components match. A file no
+    `<source>` can place under ``root`` raises :class:`ReportRootError` rather than
+    keeping its bare `filename` when some `<source>` is foreign: such a key matches no
+    tracked file, so every file of the report fell out of the comparison and
+    `--write-missing` reported "nothing missing" over a report it had not read. A
+    foreign file is placed only where it exists here, because the tree root and its
+    package can share a name (`lib/idp_sdk/idp_sdk`), and keying by the name alone
+    dropped the package prefix from every `idp_sdk` file. A file outside ``root`` in a
+    report whose roots are all here is still left out quietly, as it is not this tree's
+    file.
+    """
+    return {
+        key: round(float(cls.get("line-rate")) * 100, 2)
+        for key, cls in placed_classes(report, root)
+        if cls.get("line-rate") is not None
+    }
+
+
+def placed_classes(
+    report: Path, root: Path | None = None
+) -> list[tuple[str, ET.Element]]:
+    """Every `<class>` of a Cobertura report with its key relative to ``root``.
+
+    The one place a report's files are placed in this checkout, shared by
+    :func:`read_report` and `coverage_table.py`'s statement counts so that the two
+    cannot key the same file differently. See :func:`read_report` for the rules and
+    for when it raises :class:`ReportRootError`.
+
+    A file from a `<source>` in another checkout is placed only where that file
+    **exists** here. Re-rooting is a guess about how the other checkout was laid out,
+    and the existence of the file is the one thing that confirms the guess: the tree
+    root and a package directory under it can share a name (`lib/idp_sdk/idp_sdk`), so
+    a guess of "the source is the tree root" keyed every `idp_sdk` file without its
+    package prefix, matching nothing in the baseline. A file no candidate holds is
+    keyed under the source's only candidate when it has exactly one, since there is
+    nothing to choose between (a file deleted here since that run is then reported by
+    the comparison like any other), and is refused otherwise, never keyed by a guess.
     """
     tree = ET.parse(report)
     roots = [Path(s.text) for s in tree.iter("source") if s.text]
-    rates: dict[str, float] = {}
+    base = (root or REPO_ROOT).resolve()
+    resolved = [source.resolve() for source in roots]
+    here = [r for r in resolved if r == base or base in r.parents]
+    foreign = [
+        _foreign_candidates(source, base)
+        for source, r in zip(roots, resolved, strict=True)
+        if not (r == base or base in r.parents)
+    ]
+    unplaced: list[str] = []
+    out: list[tuple[str, ET.Element]] = []
     for cls in tree.iter("class"):
         filename = cls.get("filename")
-        rate = cls.get("line-rate")
-        if filename is None or rate is None:
+        if filename is None:
             continue
-        key = filename
-        base = (root or REPO_ROOT).resolve()
-        for source in roots:
-            candidate = (source / filename).resolve()
-            try:
-                key = str(candidate.relative_to(base))
-                break
-            except ValueError:
-                continue
-        rates[key] = round(float(rate) * 100, 2)
-    return rates
+        key = _place(filename, here, foreign, base)
+        if key is None:
+            if foreign:
+                # Refused only when a foreign root could have held it. A report
+                # measured here may name a file outside the tree (a child process
+                # importing a sibling), which is not this tree's to compare and is
+                # left out as before.
+                unplaced.append(filename)
+            key = filename
+        out.append((key, cls))
+    if unplaced:
+        raise ReportRootError(
+            f"{report}: {len(unplaced)} file(s) of this report cannot be placed under "
+            f"{base} (e.g. {', '.join(sorted(unplaced)[:3])}), so the whole report is "
+            f"refused, including the {len(out) - len(unplaced)} file(s) that did place. "
+            f"Its <source> root(s) {', '.join(str(r) for r in roots)} come from another "
+            f"checkout, and either none of them maps to a directory here, or the file "
+            f"exists under none of the directories they could map to and more than one "
+            f"is possible, so placing it would be a guess. The usual cause is a report "
+            f"measured at a different commit from this checkout's. Re-run the suite in "
+            f"this checkout, or compare the report from a checkout of the commit it was "
+            f"measured at."
+        )
+    return out
+
+
+def _place(
+    filename: str, here: list[Path], foreign: list[list[Path]], base: Path
+) -> str | None:
+    """``filename``'s key under ``base``, or None if no `<source>` places it.
+
+    A source in this checkout places a file whether or not it exists, as it always has:
+    the report was measured here, so its paths are this checkout's. A file that exists
+    under one of them is preferred, so a report holding both kinds of source places
+    each file by the source that holds it. A foreign source with exactly one candidate
+    places a file there whether or not it exists, because the mapping is not ambiguous;
+    that falls after the sources here, so in a report holding both kinds a file found
+    nowhere is keyed under a source here before a foreign one.
+    """
+    for directory in here:
+        candidate = (directory / filename).resolve()
+        if candidate.is_file() and base in candidate.parents:
+            return str(candidate.relative_to(base))
+    for candidates in foreign:
+        for directory in candidates:
+            candidate = (directory / filename).resolve()
+            if candidate.is_file() and base in candidate.parents:
+                return str(candidate.relative_to(base))
+    for directory in here:
+        candidate = (directory / filename).resolve()
+        if base in candidate.parents:
+            return str(candidate.relative_to(base))
+    for candidates in foreign:
+        if len(candidates) == 1:
+            candidate = (candidates[0] / filename).resolve()
+            if base in candidate.parents:
+                return str(candidate.relative_to(base))
+    return None
+
+
+class ReportRootError(ValueError):
+    """A coverage report whose files cannot be placed in this checkout."""
+
+
+def _foreign_candidates(source: Path, base: Path) -> list[Path]:
+    """The directories under ``base`` a `<source>` from another checkout may stand for.
+
+    Most specific first: every trailing part of its path that names a directory under
+    ``base``, longest first (`/builds/x/lib/idp_sdk/idp_sdk` gives `<base>/idp_sdk`
+    for the tree rooted at `lib/idp_sdk`), then ``base`` itself when the last
+    components match, which is the shape of every tree measured with ``cov="."`` and of
+    the fan-out trees, whose source is their prefix. Which candidate a file belongs to
+    is decided by :func:`_place`, per file, by where the file exists; a name match
+    alone is not evidence, because a tree root and its package can share a name.
+    """
+    parts = source.parts
+    out: list[Path] = []
+    for start in range(1, len(parts)):
+        candidate = base.joinpath(*parts[start:])
+        if candidate.is_dir():
+            out.append(candidate.resolve())
+    if source.name and source.name == base.name and base not in out:
+        out.append(base)
+    return out
 
 
 def report_total(report: Path) -> float:
@@ -1069,9 +1216,13 @@ def check(required: tuple[str, ...] = ()) -> CheckResult:
             unchecked.append(Unchecked(tree.name, trust.detail))
             continue
         recorded = trees.get(tree.name, {}).get("files", {})
-        tree_problems, overall = check_tree(
-            tree, recorded, trees.get(tree.name, {}).get("conditions")
-        )
+        try:
+            tree_problems, overall = check_tree(
+                tree, recorded, trees.get(tree.name, {}).get("conditions")
+            )
+        except ReportRootError as e:
+            refusals.append(f"[{tree.name}] refusing to compare: {e}")
+            continue
         if overall is None:  # pragma: no cover - the report resolved a moment ago
             unchecked.append(Unchecked(tree.name, "its report disappeared mid-run"))
             continue
@@ -1155,6 +1306,7 @@ def write_baseline(missing_only: bool = False) -> int:
     trees: dict[str, dict] = {}
     measured_trees: list[str] = []
     refusals: list[str] = []
+    unplaceable: list[str] = []
     recorded_now = load_baseline().get("trees", {})
     for tree in TREES:
         report = _resolve_report(tree)
@@ -1169,8 +1321,12 @@ def write_baseline(missing_only: bool = False) -> int:
             if existing:
                 trees[tree.name] = existing
             continue
+        try:
+            measured = read_report(report, tree_root(tree))
+        except ReportRootError as e:
+            unplaceable.append(f"  ✗ {tree.name}: {e}")
+            continue
         measured_trees.append(tree.name)
-        measured = read_report(report, tree_root(tree))
         tracked = set(tracked_source_files(tree))
         files = {
             path: rate
@@ -1222,6 +1378,19 @@ def write_baseline(missing_only: bool = False) -> int:
             "\npermanent: it regenerates the whole baseline, so a fabricated fall is"
             "\nindistinguishable from a deliberate one afterwards. Re-run the suite and"
             "\nrecord from a clean report."
+        )
+        return 2
+    if unplaceable:
+        print(
+            "\n🚫 recorded nothing. These reports name files this checkout cannot "
+            "place:"
+        )
+        for refusal in unplaceable:
+            print(refusal)
+        print(
+            "\nRecording around them would read every file of those trees as "
+            "unmeasured, and\n--write-missing would find no missing file in a "
+            "report it had not read."
         )
         return 2
     if not measured_trees:
@@ -1346,9 +1515,10 @@ def main() -> int:
         help=(
             "With --require-all-trees: do not require this tree here, because another "
             "job of the same CI run measures and ratchets it (repeatable). GitHub's "
-            "scripts_coverage job carries the scripts tree, so unit_tests passes "
-            "--measured-elsewhere scripts. That the other job really requires it is "
-            "asserted statically in scripts/tests/test_coverage_debt.py."
+            "unit_tests job carries the idp_common tree and scripts_coverage the scripts "
+            "tree, so coverage_trees passes --measured-elsewhere for both. That the "
+            "other job really requires it is asserted statically in "
+            "scripts/tests/test_coverage_debt.py."
         ),
     )
     args = parser.parse_args()

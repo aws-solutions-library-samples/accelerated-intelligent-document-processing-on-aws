@@ -24,7 +24,7 @@ from idp_common.model_finetuning.training_data_utils import (
 )
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Environment variables
 TRACKING_TABLE_NAME = os.environ.get("TRACKING_TABLE", "")

@@ -11,6 +11,15 @@ decided on real tables, queues and executions, so this check reads the
 **execution history** of each run it causes and asserts which states the run
 entered and which tasks it scheduled, not only how the document ended.
 
+A document of more sections than `CheckSectionCount` admits inline runs each section as
+a child execution of the
+DISTRIBUTED ``ProcessSectionsDistributed``, and its own history then holds that
+Map and its Map Run but none of the sections' states. A step left out is seen in
+the document's history either way, because both section Maps and the states that
+choose between them are named here. Where a check counts the sections a run
+extracted, it reads the child executions' histories too, through
+``idp_common.stepfunctions_history``.
+
 It is one script with several subcommands, because a stack upgrade has to be
 checked from both sides of the upgrade. Every subcommand takes ``--stack-name``,
 ``--region`` and ``--state-file``; the state file is how one subcommand tells the
@@ -104,9 +113,10 @@ pins them); ``idp-cli`` on PATH or beside the interpreter (``reasons-and-restart
 reads ``idp-cli status``); credentials with Cognito admin, CloudFormation read,
 S3 read/write on the input and output buckets and list on the configuration
 bucket, DynamoDB read/write on the review queue and tracking tables, Step
-Functions read, and CloudWatch Logs Insights. ``scenarios`` processes the lending
-package twice and takes most of an hour; ``reasons-and-restart`` processes it
-once.
+Functions read (``GetExecutionHistory`` on the state machine's executions and their
+child executions, ``ListExecutions`` on its Map Runs), and CloudWatch Logs
+Insights. ``scenarios`` processes the lending package twice and takes most of an
+hour; ``reasons-and-restart`` processes it once.
 """
 
 from __future__ import annotations
@@ -144,6 +154,8 @@ from review_queues_live_check import (  # noqa: E402
     Report,
     change_one_field,
 )
+
+from idp_common.stepfunctions_history import child_executions  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -283,14 +295,35 @@ OCR_STATE = "OCRStep"
 BEFORE_EXTRACTION_STATES = frozenset({OCR_STATE, "ClassificationStep"})
 SKIP_POLICY_STATE = "SkipPolicyRuleValidation"
 POLICY_FIRST_STATE = "PolicyClassificationStep"
-EXTRACTION_STATES = frozenset(
-    {
-        "ExtractionPlanStep",
-        "ShardExtractionStep",
-        "ExtractionMergeStep",
-        "ExtractionStep",
-    }
+#: The states that send a document's sections to one of the two section Maps by
+#: their number, and the two Maps: the INLINE ``ProcessSections`` up to the
+#: threshold in ``CheckSectionCount``, whose states are in the document's history,
+#: and the DISTRIBUTED ``ProcessSectionsDistributed`` above it, whose states are each in a section's
+#: own child execution.
+SECTION_ROUTING_STATES = frozenset({"SetSectionCount", "CheckSectionCount"})
+SECTION_MAP_STATES = frozenset({"ProcessSections", "ProcessSectionsDistributed"})
+#: The states of extraction that a document's own history shows, on either section
+#: Map. ``ExtractionShardMap`` stands for the shards: they run as its child
+#: executions, so their ``ShardExtractionStep`` is never in this history.
+EXTRACTION_STATES = (
+    SECTION_ROUTING_STATES
+    | SECTION_MAP_STATES
+    | frozenset(
+        {
+            "ExtractionPlanStep",
+            "ExtractionShardMap",
+            "ExtractionMergeStep",
+            "ExtractionStep",
+        }
+    )
 )
+#: The hook state each extracted section passes, as a section's child execution of
+#: ``ProcessSectionsDistributed`` names it.
+POST_CHILD_EXTRACTION_HOOK_STATE = "PostChildExtractionHook"
+#: Every state this check reads from a child execution's history, through
+#: :meth:`Run.history`, rather than from the document's. An offline test
+#: refuses a state of a child execution that this set does not name.
+CHILD_HISTORY_STATES = frozenset({POST_CHILD_EXTRACTION_HOOK_STATE})
 #: The task states of the steps before policy rule validation, in both modes.
 EARLY_STEP_STATES = (
     EXTRACTION_STATES
@@ -306,21 +339,25 @@ EARLY_STEP_STATES = (
 )
 #: Every state of the current definition this check names. An offline test compares
 #: it with the definition, so a renamed state fails there and not as a vacuous pass.
-NAMED_STATES = EARLY_STEP_STATES | frozenset(
-    {
-        RUN_PLAN_STATE,
-        ROUTING_STATE,
-        APPLY_REVIEW_STATE,
-        REJECTED_END_STATE,
-        START_AT_POLICY_STATE,
-        START_AT_CLASSIFICATION_STATE,
-        START_AT_EXTRACTION_SECTIONS_STATE,
-        POST_EXTRACTION_HOOK_STATE,
-        CHECK_REVIEW_STATE,
-        SELECT_ASSEMBLED_STATE,
-        SKIP_POLICY_STATE,
-        POLICY_FIRST_STATE,
-    }
+NAMED_STATES = (
+    EARLY_STEP_STATES
+    | CHILD_HISTORY_STATES
+    | frozenset(
+        {
+            RUN_PLAN_STATE,
+            ROUTING_STATE,
+            APPLY_REVIEW_STATE,
+            REJECTED_END_STATE,
+            START_AT_POLICY_STATE,
+            START_AT_CLASSIFICATION_STATE,
+            START_AT_EXTRACTION_SECTIONS_STATE,
+            POST_EXTRACTION_HOOK_STATE,
+            CHECK_REVIEW_STATE,
+            SELECT_ASSEMBLED_STATE,
+            SKIP_POLICY_STATE,
+            POLICY_FIRST_STATE,
+        }
+    )
 )
 #: The history events that mean a task was handed to a Lambda function.
 SCHEDULED_EVENTS = frozenset({"TaskScheduled", "LambdaFunctionScheduled"})
@@ -494,9 +531,19 @@ class History:
     scheduled: tuple[str, ...] = ()
     #: When each state of ``entered`` was entered.
     entered_at: tuple[datetime | None, ...] = ()
+    #: What each child execution the run's DISTRIBUTED Maps started did, when they
+    #: were read (:meth:`Run.history`). Every other method reads this execution only.
+    children: tuple[History, ...] = ()
 
     def has(self, state: str) -> bool:
         return state in self.entered
+
+    def count_entered(self, states: Iterable[str]) -> int:
+        """How many times this execution and its child executions entered ``states``."""
+        wanted = set(states)
+        return sum(name in wanted for name in self.entered) + sum(
+            child.count_entered(wanted) for child in self.children
+        )
 
     def first_entered_at(self, states: Iterable[str]) -> datetime | None:
         """When the run first entered one of ``states``; ``None`` when it did not."""
@@ -522,7 +569,13 @@ class History:
         more = (
             f", … {len(self.entered) - limit} more" if len(self.entered) > limit else ""
         )
-        return f"entered [{shown}{more}]; {len(self.scheduled)} task(s) scheduled"
+        children = (
+            f"; {len(self.children)} child execution(s) read" if self.children else ""
+        )
+        return (
+            f"entered [{shown}{more}]; {len(self.scheduled)} task(s) scheduled"
+            f"{children}"
+        )
 
 
 def _state_of(event: Mapping[str, Any], by_id: Mapping[int, Mapping[str, Any]]) -> str:
@@ -722,6 +775,41 @@ def execution_name(arn: str | None) -> str:
 
 def execution_arn(state_machine_arn: str, name: str) -> str:
     return f"{state_machine_arn.replace(':stateMachine:', ':execution:', 1)}:{name}"
+
+
+class CliStepFunctions:
+    """The Step Functions reads of execution histories, through the AWS CLI.
+
+    Shaped as the boto3 client's two methods, so that
+    ``idp_common.stepfunctions_history`` reads a run's child executions through it.
+    The CLI reads every page itself, so no answer carries a ``nextToken``.
+    """
+
+    def __init__(self, aws: Callable[..., Any], region: str) -> None:
+        self.aws, self.region = aws, region
+
+    def list_executions(self, **request: Any) -> dict:
+        args = [
+            "stepfunctions",
+            "list-executions",
+            "--map-run-arn",
+            request["mapRunArn"],
+        ]
+        if request.get("statusFilter"):
+            args += ["--status-filter", request["statusFilter"]]
+        result = self.aws(*args, region=self.region) or {}
+        return {"executions": result.get("executions") or []}
+
+    def get_execution_history(self, **request: Any) -> dict:
+        result = self.aws(
+            "stepfunctions",
+            "get-execution-history",
+            "--execution-arn",
+            request["executionArn"],
+            "--no-include-execution-data",
+            region=self.region,
+        )
+        return {"events": (result or {}).get("events") or []}
 
 
 class RedactingReport(Report):
@@ -1477,18 +1565,30 @@ class Run:
             self.deps.sleep(POLL_SECONDS)
 
     # ----------------------------------------------------------- executions
-    def history(self, name: str) -> History:
+    def history(self, name: str, *, children: bool = False) -> History:
+        """What the run ``name`` did, read from its execution history.
+
+        With ``children``, also what each child execution its DISTRIBUTED Maps
+        started did, one level down: a section's child of
+        ``ProcessSectionsDistributed``, or a shard's of ``ExtractionShardMap``. A
+        run whose Maps all ran INLINE has none, and reading them costs no call.
+        """
         if not name:
             raise CheckAborted("the document has no execution recorded")
-        result = self.deps.aws(
-            "stepfunctions",
-            "get-execution-history",
-            "--execution-arn",
-            execution_arn(self.out["state_machine"], name),
-            "--no-include-execution-data",
-            region=self.ctx["region"],
+        sfn = self.stepfunctions()
+        arn = execution_arn(self.out["state_machine"], name)
+        events = sfn.get_execution_history(executionArn=arn)["events"]
+        history = analyse_history(events)
+        if not children:
+            return history
+        found = child_executions(sfn, events, statuses=None, depth=1)
+        return replace(
+            history,
+            children=tuple(analyse_history(child["events"]) for child in found),
         )
-        return analyse_history((result or {}).get("events") or [])
+
+    def stepfunctions(self) -> CliStepFunctions:
+        return CliStepFunctions(self.deps.aws, self.ctx["region"])
 
     def resource_id(self, stack: str, logical_id: str) -> str:
         """The physical id of a stack's resource; "" when the stack has none."""
@@ -2945,15 +3045,19 @@ def reasons_and_restart(run: Run) -> None:
             frozenset({HELD, COMPLETED}),
             REGROUP_SAMPLE.timeout,
         )
-        history = run.history(after.execution)
+        history = run.history(after.execution, children=True)
         path = (
             START_AT_EXTRACTION_SECTIONS_STATE,
             CHECK_REVIEW_STATE,
             SELECT_ASSEMBLED_STATE,
             APPLY_REVIEW_STATE,
         )
-        hooks = history.entered.count(POST_EXTRACTION_HOOK_STATE)
-        # One section at a time passes the hook state: as many as the plan named.
+        # Each section extracted passes the hook state once, as many as the plan
+        # named: in the document's history when the sections ran INLINE, and in the
+        # section's own child execution when they ran DISTRIBUTED.
+        hooks = history.count_entered(
+            {POST_EXTRACTION_HOOK_STATE, POST_CHILD_EXTRACTION_HOOK_STATE}
+        )
         planned = len(regroup.get("planned") or regroup["extracted"])
         early = history.touched(BEFORE_EXTRACTION_STATES)
         run.report.check(
@@ -2962,8 +3066,9 @@ def reasons_and_restart(run: Run) -> None:
             and hooks == planned
             and not early,
             f"run {after.execution}: entered {[s for s in path if history.has(s)]} "
-            f"of {list(path)}; {POST_EXTRACTION_HOOK_STATE} entered {hooks} time(s) "
-            f"for {planned} section(s); earlier steps touched: {early or 'none'}",
+            f"of {list(path)}; the post-extraction hook entered {hooks} time(s) "
+            f"for {planned} section(s) ({len(history.children)} child execution(s) "
+            f"read); earlier steps touched: {early or 'none'}",
         )
 
     def completed(name: str) -> Any:

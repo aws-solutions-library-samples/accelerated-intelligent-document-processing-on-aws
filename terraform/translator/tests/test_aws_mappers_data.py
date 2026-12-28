@@ -393,7 +393,7 @@ def test_oss_policies(schema):
     assert 'type = "data"' in data
     assert 'policy = "[{\\"Rules\\": [], \\"Principal\\": [\\"x\\"]}]"' in data
     # A literal name is a real template choice: a change replaces, as in
-    # CloudFormation.
+    # CloudFormation. Nothing else is kept: the template owns the whole policy.
     assert "lifecycle" not in data
 
 

@@ -20,6 +20,7 @@ Textract Insights. This package serves both.
 | `runtime.py` | `BlueprintRuntime`: starts a job on the service the project belongs to |
 | `results.py` | `BlueprintJobResults`: reads a finished job's results from S3 |
 | `optimizer.py` | `BlueprintOptimizer`: blueprint optimization from ground truth, which uses a Bedrock Data Automation API |
+| `profile_delete.py` | `delete_profile`: deletes a configuration profile with the project it owns and that project's blueprints, for the Web UI's resolver and the SDK's `config.delete` alike. It raises `ProfileDeleteRefused` first, deleting nothing, while a prefix or attribute mapping names the profile or when the mappings cannot be read (`refuse_while_mapped`). Pass `stack_name`: without it the blueprint service reads `STACK_NAME` from the environment |
 | `blueprint_class.py`, `schema_converter.py` | Class-name escaping and schema helpers shared by both backends |
 
 Bedrock Data Automation used as an OCR backend in Pipeline mode is not Blueprint
@@ -88,6 +89,23 @@ invocation_arn = response['invocationArn']
 bda_service.wait_data_automation_invocation(invocationArn=invocation_arn)
 result = bda_service.get_data_automation_invocation(invocationArn=invocation_arn)
 ```
+
+`get_data_automation_invocation` reads a finished job and reports anything other
+than a success as `failed`. To ask what a job is doing now without waiting, use
+`get_invocation_status`, which returns the service's own status word, so an
+unfinished job reads as unfinished (`IN_PROGRESS` from Textract Insights,
+`InProgress` from Bedrock Data Automation), with `error_type` and `error_message`
+when the service gives them:
+
+```python
+status = bda_service.get_invocation_status(invocationArn=invocation_arn)
+# {"status": "FAILED", "error_type": "InternalServerError", "error_message": "..."}
+```
+
+`timed_out_job_reason(service, job_arn, status, timeout_seconds)` turns that into
+the sentence Blueprint mode fails with when its wait for a job's result ends
+(`BlueprintJobTimedOut`, the step error of `DescribeDataAutomationTimeoutStep`),
+and `service_name_for_project_arn` names the service from the project ARN.
 
 ### Processing BDA Results
 
@@ -278,6 +296,19 @@ The escape is applied in `_create_base_blueprint_structure` and reversed in `tra
 
 `CreateBlueprint` rejects `"type": "integer"` wherever it appears: on a leaf, on an array's `items`, and on a member of a definition. It accepts `number` in each of those places (measured; catalog blueprints use only `string`, `number` and `boolean`). Four classes of the shipped `ocr-benchmark` preset were rejected over it (issue #1755). `_convert_integer_types` runs over the finished blueprint and sends each one as `number`, appending `(a whole number)` to a leaf's instruction, or `(whole numbers)` to an array's, so the meaning reaches BDA. It visits only schema positions, so a property named `type` is not rewritten. An array of integers counts as a primitive array inside a definition (`_PRIMITIVE_ARRAY_ITEM_TYPES`), because it is sent as an array of numbers. A BDA → IDP sync reads such a field back as `number`, with the note in its description.
 
+### A nullable type becomes a single type
+
+A class field declared in JSON Schema's nullable form, such as
+`"type": ["string", "null"]`, is sent with its one non-null type (`"string"`).
+`collapse_nullable_types` does this at the start of
+`_transform_json_schema_to_bedrock_blueprint`, before any step that compares a
+field's `type` to one name, so `["array", "null"]` is converted as an array. A
+blueprint field is always nullable already, because a value that is not on the
+page comes back empty. A list with more than one non-null type has no blueprint
+equivalent and becomes `"string"`. Bedrock Data Automation rejects a list-valued
+`type` as an invalid schema; `to_textract_schema` collapses one the same way, so a
+schema that reaches it by another route cannot raise on it.
+
 ### A class with nothing to send is skipped, with a warning
 
 `CreateBlueprint` rejects a blueprint with no properties: an empty `properties`, none at all, or only `definitions` (measured). A class with no fields, or whose every field is dropped as unrepresentable, was sent anyway and failed. Three shipped preset classes did (issue #1755). `_skip_if_nothing_to_send` converts the class first, in its own drop recording, and when the blueprint would be empty it creates and updates nothing. The class's result is a `success` whose `warnings` carry the drops that emptied it and a final `empty_blueprint` entry naming the class, so it reaches the caller on the same channel as a dropped property. `classes_not_sent(statuses)` names such classes from a status list (by the `EMPTY_BLUEPRINT_WARNING` type), and every caller counts them apart from synced classes: the sync resolver names them in a `WARNING` sentence in each outcome's message, and the SDK returns them in `ConfigSyncBdaResult.unsent_classes` and `ConfigActivateResult.bda_unsent_classes`, which the CLI prints. Because no blueprint is created or updated for the class, a replace-mode sync removes a blueprint synced for it earlier, as it does for a deleted class; a merge-mode sync leaves it as it was. When the class is not skipped, the trial recording is discarded, so its drops are reported once, by the create or update that follows.
@@ -355,6 +386,22 @@ the right direction but imprecise in one case — `bulk_update_data_automation_p
 associated and unchanged is still recognised, yet is downgraded too, and the message says
 the association failed rather than that it could not be confirmed.
 
+### An unchanged blueprint keeps the project's entry
+
+The sync creates a blueprint version only for a class whose schema changed, so an
+unchanged class reaches `bulk_update_data_automation_project` with no version. Both
+backends merge each supplied entry over the one the project already holds: a field the
+caller does not state (`blueprintVersion`, and on Bedrock Data Automation
+`blueprintStage`) keeps the project's value, and a supplied version replaces it. A
+re-sync therefore leaves the project's pinned versions as they were. The
+`bedrock-data-automation` service model does not document what an entry with no
+`blueprintVersion` selects, so the code never removes one the project has. A changed
+class is therefore sent with its new version and the stage the project already held
+(`LIVE` for a project this module created). That is the same combination
+`create_blueprint_version` already sends, since `CreateBlueprintVersion` returns both
+fields; the model does not say which of the two selects the blueprint when both are
+present, and this has not been checked against the live service.
+
 ### The project ARN is read through one accessor
 
 `dataAutomationProjectArn` is `Optional[str]`, because the service is also constructed
@@ -384,9 +431,13 @@ still present, since deleting it leaves every gate green.
 `_synchronize_deletes` removes the blueprints to be deleted from the project first —
 BDA refuses to delete an associated blueprint — and then deletes them one at a time,
 returning the ARNs it could not delete. Those are orphans that the project-scoped
-retrieval can no longer see; `cleanup_orphaned_blueprints` lists account-wide and will
-still find them. Note that `BDABlueprintCreator.delete_blueprint` reports failure by
-returning `False` rather than raising, so its return value is the signal to read.
+retrieval can no longer see, so the sync records them on the profile's tracking row
+(`OrphanedBlueprintArns` on `BdaProject#<version>` or `TextractInsightsProject#<version>`,
+only when that row records the project the sync ran against), and
+`cleanup_orphaned_blueprints` reads that record to find them. Note that
+`BDABlueprintCreator.delete_blueprint` reports failure by returning `False` rather than
+raising, so its return value is the signal to read. Only a blueprint named `<stack>-`
+is a delete candidate, with the hyphen.
 
 `create_blueprints_from_custom_configuration` puts that list on
 `self.orphaned_blueprint_arns`, clearing it at the start of every sync so a caller cannot
@@ -397,6 +448,46 @@ which is what stops the UI auto-dismissing the message), and the SDK returns it 
 `ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
 `config-activate` print.
 
+### A profile that does not exist is refused, not read as empty
+
+`get_configuration` answers `None` for a profile that does not exist, and the blueprint
+operations used to read that as a profile with no classes. For
+`cleanup_orphaned_blueprints` an empty class list means "keep nothing", so a mistyped
+profile name deleted every blueprint the stack owns and reported success; a sync created
+a project for the name, and `bda_to_idp` in replace mode wrote a profile record under
+it. Both methods now read the profile first and refuse a missing one, or a falsy
+`version` (which reads the bare `Config` key): the cleanup with a `success: False`
+answer that deletes nothing, the sync by raising. `missing_profile_refusal(manager,
+version, direction)` is the same check for a caller that has not built a service yet, and
+returns the message; the `syncBdaIdp` resolver and `ConfigOperation.sync_bda` call it
+before they resolve or create a project, so all three give the same message for a named
+profile (the SDK words the no-profile case itself, since it means none is active). A profile
+that exists and declares no classes is not refused.
+
+### The orphaned-blueprint cleanup deletes only what the stack owns
+
+`cleanup_orphaned_blueprints(version)` deletes a blueprint only when all of these hold:
+
+- this stack owns it: the profile's project is one a tracking row of this stack's
+  configuration table records and that project associates the blueprint in its LIVE
+  stage, or a tracking row records it in `OrphanedBlueprintArns`;
+- its name starts with `<stack>-` and it is not AWS-managed;
+- no class of the profile accounts for it;
+- no other project in the account associates it, in either stage
+  (`blueprints_associated_by_projects` on the backend, which lists every BDA project
+  with `projectStageFilter=ALL`, or every Textract Insights project).
+
+A name prefix alone is not ownership: `IDP1-` also starts every blueprint of a stack
+named `IDP1-TF`, and the cleanup used to delete those (#3101). A blueprint named for this
+stack that neither an owned project associates nor a row records is therefore left in
+place, because nothing that can be read ties it to this stack rather than to one whose
+name extends it. Every read the decision needs fails the cleanup closed: nothing is
+deleted. When the profile's project is not one the stack recorded (a profile can link
+any project in the account), the cleanup refuses with `success: False` and examines none
+of its blueprints, and the sync records nothing for it, so its orphans are the user's to
+delete. A recorded orphan is cleared from the row once it is deleted, and one whose
+delete fails is recorded again.
+
 ⚠️ **`cleanup_orphaned_blueprints` is reached by a direction that is not a sync, and it
 has two callers now rather than one.** `ConfigOperation.sync_bda` takes
 `direction="cleanup_orphaned"` and branches to it *in process*, the same way it reaches
@@ -405,12 +496,10 @@ own branch to the same method. `idp-cli config-sync-blueprints --direction clean
 not a third caller: it goes through the SDK. So a change to this method's return shape
 has to be read against both.
 
-⚠️ **The two callers do not validate the profile the same way.** The SDK refuses a
-`version` that names no configuration profile before calling this method, because this
-method reduces a `get_configuration` answering `None` to an empty expected-prefix set
-and then deletes every prefixed blueprint in the account while returning
-`success=True`. The resolver has no such check. Do not read the SDK's refusal as a
-property of this method. The keys the callers subscript are `success`, `message`,
+**Both callers validate the profile, and so does this method.** `ConfigOperation.sync_bda`
+and the `syncBdaIdp` resolver call `missing_profile_refusal` before they resolve or create
+a project, and this method repeats the check for a caller that does neither; the SDK
+alone appends the `idp-cli config-list` hint. The keys the callers subscript are `success`, `message`,
 `deleted_count` and `failed_count`; the SDK reports the last two on
 `ConfigSyncBdaResult.cleanup_deleted_count` / `cleanup_failed_count` and deliberately
 not on `classes_synced` / `classes_failed`, since the cleanup processes no classes and a

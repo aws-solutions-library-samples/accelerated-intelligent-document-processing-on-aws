@@ -6,7 +6,8 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   AWS GenAI IDP Accelerator - Workflows (created only when EnableWorkflows is true).
   The DMN decision engine: Apache KIE Drools DMN in a Java 21 Lambda with SnapStart,
-  built from source by this stack's CodeBuild project so that publishing needs no JDK.
+  built into a container image when the release is published (Maven runs in a
+  container, so publishing needs no JDK on the host).
   See docs/workflows-design.md.
 
 Parameters:
@@ -29,49 +30,22 @@ Parameters:
     Type: Number
     Default: 365
     Description: Retention for this stack's log groups
-  EngineArtifactBucketName:
-    Type: String
-    Description: >-
-      The main stack's EngineArtifactBucket, where built engine jars are kept, one
-      per source hash. The main stack declares it so that CloudFormation names it
-      after the main stack, as it does every other bucket of the deployment
-  EngineArtifactBucketArn:
-    Type: String
-    Description: The ARN of EngineArtifactBucketName
   AlertsTopicArn:
     Type: String
     Description: >-
       The main stack's AlertsTopic, which the DMN engine function's error and throttle
       alarms notify, as the main stack's own alarms do
-  ArtifactBucket:
-    Type: String
-    Description: The bucket holding the published artifacts, including the engine source zip
-  ArtifactsBucketKmsKeyArn:
-    Type: String
-    Default: ""
-    Description: >-
-      Optional KMS key of the artifacts bucket, when it is KMS-encrypted, so the build
-      can read the source zip
-  DmnEngineSourceZipfile:
+  ImageRepositoryUri:
     Type: String
     Description: >-
-      Key of the engine's source zip in ArtifactBucket. Content-addressed: its name
-      carries DmnEngineBuildHash
-  DmnEngineBuildHash:
-    Type: String
-    Description: >-
-      Content hash of the engine source (16 hex characters). The built jar is stored
-      under it, so a deploy with unchanged source rebuilds nothing and a rollback finds
-      the previous jar. The build custom resource refuses any other shape; the template
-      does not, because an untranslated publish token must still pass offline checks
-  LambdaArchitecture:
-    Type: String
-    Default: arm64
-    AllowedValues: [arm64, x86_64]
-    Description: CPU architecture of the engine function
-  IDPCommonBaseLayerArn:
-    Type: String
-    Description: The idp_common base layer, which the Workflow API function imports
+      The ECR repository the root stack's image bootstrap fills with this
+      release's function images (or the customer repository given as the root's
+      ExternalImageRepositoryUri). Every function pulls its image from it by
+      digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
   EnableXRayTracing:
     Type: String
     Default: "true"
@@ -157,9 +131,25 @@ Parameters:
     Default: ""
     Description: "(Optional) Version of the Bedrock Guardrail named by BedrockGuardrailId."
 
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
-  HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
   HasInstalledFeaturesTable: !Not [!Equals [!Ref InstalledFeaturesTableName, ""]]
   HasGuardrailConfig:
@@ -175,227 +165,58 @@ Conditions:
     !Or [!Equals [!Ref LogLevel, "DEBUG"], !Equals [!Ref LogLevel, "INFO"]]
 
 Resources:
-  ###########################################################################
-  # CodeBuild: compile the engine with Maven and JDK 21, run its JUnit suite,
-  # and store the jar under its source hash.
-  ###########################################################################
-  EngineBuildLogGroup:
-    Type: AWS::Logs::LogGroup
-    DeletionPolicy: Delete
+  # Host values for extensions that call the Workflow API
+  # (idp_feature_sdk.host_values): one String parameter per value at
+  # /idp/<StackName>/<Name>, each with the value of the <StackName>-<Name>
+  # export of the same name, which stays for extensions that import it. A
+  # Terraform host has no exports. Append-only within contract version 1.
+  HostValueCasesTableNameParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      LogGroupName: !Sub "/${AWS::StackName}/codebuild/EngineBuildProject"
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      Name: !Sub '/idp/${StackName}/CasesTableName'
+      Type: String
+      Description: Host value CasesTableName for extensions (same value as the export).
+      Value: !Ref CasesTable
 
-  EngineBuildRole:
-    Type: AWS::IAM::Role
+  HostValuePoliciesTableNameParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      Path: /
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: !Sub "codebuild.${AWS::URLSuffix}"
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: DmnEngineBuild
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !GetAtt EngineBuildLogGroup.Arn
-              - Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:GetObjectVersion
-                Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${DmnEngineSourceZipfile}"
-              - Effect: Allow
-                Action: s3:GetBucketLocation
-                Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}"
-              - Effect: Allow
-                Action: s3:PutObject
-                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:GenerateDataKey*
-                  - kms:DescribeKey
-                Resource: !Ref CustomerManagedEncryptionKeyArn
-              - !If
-                - HasArtifactsBucketKmsKey
-                - Effect: Allow
-                  Action:
-                    - kms:Decrypt
-                    - kms:DescribeKey
-                  Resource: !Ref ArtifactsBucketKmsKeyArn
-                - !Ref AWS::NoValue
+      Name: !Sub '/idp/${StackName}/PoliciesTableName'
+      Type: String
+      Description: Host value PoliciesTableName for extensions (same value as the export).
+      Value: !Ref PoliciesTable
 
-  EngineBuildProject:
-    Type: AWS::CodeBuild::Project
+  HostValueWorkflowsApiUrlParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      Name: !Sub "${AWS::StackName}-dmn-engine"
-      Description: Build the workflows DMN engine (Apache KIE) jar from source
-      ServiceRole: !GetAtt EngineBuildRole.Arn
-      EncryptionKey: !Ref CustomerManagedEncryptionKeyArn
-      Artifacts:
-        Type: NO_ARTIFACTS
-      Source:
-        Type: S3
-        Location: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${DmnEngineSourceZipfile}"
-        BuildSpec: |
-          version: 0.2
-          env:
-            shell: bash
-          phases:
-            install:
-              runtime-versions:
-                java: corretto21
-            build:
-              commands:
-                - |
-                  set -euo pipefail
-                  for name in ENGINE_BUCKET JAR_KEY; do
-                    if [ -z "${!name:-}" ]; then echo "$name is not set" >&2; exit 1; fi
-                  done
-                  cd nested/workflows/src/dmn_engine
-                  # The JUnit suite runs here too: a jar whose golden answers
-                  # drifted is never stored.
-                  mvn -B -q package
-                  aws s3 cp --only-show-errors target/dmn-engine-0.1.0.jar "s3://${ENGINE_BUCKET}/${JAR_KEY}"
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: !Ref EngineBuildLogGroup
-      Environment:
-        ComputeType: BUILD_GENERAL1_MEDIUM
-        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
-        Type: LINUX_CONTAINER
-        EnvironmentVariables:
-          - Name: ENGINE_BUCKET
-            Value: !Ref EngineArtifactBucketName
-      # Under the custom resource's hour, so a slow build fails with CodeBuild's
-      # own reason rather than CloudFormation's timeout.
-      TimeoutInMinutes: 30
+      Name: !Sub '/idp/${StackName}/WorkflowsApiUrl'
+      Type: String
+      Description: Host value WorkflowsApiUrl for extensions (same value as the export).
+      Value: !Ref HostApiUrl
 
-  ###########################################################################
-  # Custom resource: build only when no jar exists for the source hash, and
-  # wait for the build (crhelper polls, so the wait is not bound by Lambda's
-  # 15 minutes).
-  ###########################################################################
-  EngineBuildFunctionLogGroup:
-    Type: AWS::Logs::LogGroup
+  HostValueWorkflowsIamApiIdParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      LogGroupName: !Sub "/${AWS::StackName}/lambda/DmnEngineBuildFunction"
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      Name: !Sub '/idp/${StackName}/WorkflowsIamApiId'
+      Type: String
+      Description: Host value WorkflowsIamApiId for extensions (same value as the export).
+      Value: !Ref WorkflowsIamApi
 
-  EngineBuildFunctionRole:
-    Type: AWS::IAM::Role
+  HostValueWorkflowsIamApiUrlParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      Path: /
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: !Sub "lambda.${AWS::URLSuffix}"
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: DmnEngineBuildRun
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - codebuild:StartBuild
-                  - codebuild:BatchGetBuilds
-                Resource: !GetAtt EngineBuildProject.Arn
-              - Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:DeleteObject
-                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
-              - Effect: Allow
-                Action: s3:ListBucket
-                Resource: !Ref EngineArtifactBucketArn
-              - Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:DescribeKey
-                Resource: !Ref CustomerManagedEncryptionKeyArn
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EngineBuildFunctionLogGroup}:*"
-        - PolicyName: KeepLogGroupDeleted
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # Lambda delivers an invocation's last log lines after the stack delete
-              # has removed this group; denying the create keeps it deleted (#1754).
-              - Effect: Deny
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EngineBuildFunctionLogGroup}"
-                  - !GetAtt EngineBuildFunctionLogGroup.Arn
-        # crhelper re-invokes the function from an EventBridge rule named after
-        # the resource's logical id while the build runs (#1824).
-        - PolicyName: CustomResourcePoller
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - events:PutRule
-                  - events:DeleteRule
-                  - events:PutTargets
-                  - events:RemoveTargets
-                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/DmnEngineBuild*"
-              - Effect: Allow
-                Action: lambda:AddPermission
-                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
-                Condition:
-                  StringEquals:
-                    lambda:Principal: !Sub "events.${AWS::URLSuffix}"
-              - Effect: Allow
-                Action: lambda:RemovePermission
-                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+      Name: !Sub '/idp/${StackName}/WorkflowsIamApiUrl'
+      Type: String
+      Description: Host value WorkflowsIamApiUrl for extensions (same value as the export).
+      Value: !Sub "https://${WorkflowsIamApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
 
-  EngineBuildFunction:
-    Type: AWS::Serverless::Function
-    # checkov:skip=CKV_AWS_116: "DLQ not needed for a custom resource handler"
-    # checkov:skip=CKV_AWS_117: "No VPC needed: it calls CodeBuild and S3 only"
-    # checkov:skip=CKV_AWS_115: "Runs only during stack operations"
-    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
+  HostValueWorkflowsTableNameParameter:
+    Type: AWS::SSM::Parameter
     Properties:
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/engine_build/
-      Description: Custom resource handler - builds the DMN engine jar when none exists for its source hash
-      MemorySize: 128
-      Timeout: 60
-      Role: !GetAtt EngineBuildFunctionRole.Arn
-      Environment:
-        Variables:
-          LOG_LEVEL: !Ref LogLevel
-      LoggingConfig:
-        LogGroup: !Ref EngineBuildFunctionLogGroup
-
-  DmnEngineBuild:
-    Type: Custom::DmnEngineBuild
-    Properties:
-      ServiceToken: !GetAtt EngineBuildFunction.Arn
-      ProjectName: !Ref EngineBuildProject
-      BucketName: !Ref EngineArtifactBucketName
-      BuildHash: !Ref DmnEngineBuildHash
+      Name: !Sub '/idp/${StackName}/WorkflowsTableName'
+      Type: String
+      Description: Host value WorkflowsTableName for extensions (same value as the export).
+      Value: !Ref WorkflowsTable
 
   ###########################################################################
   # The engine function, a published SnapStart version, and the `live` alias
@@ -424,6 +245,10 @@ Resources:
       # and its X-Ray trace segments.
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: Logs
           PolicyDocument:
@@ -434,25 +259,49 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}"
+                  - !GetAtt DmnEngineFunctionLogGroup.Arn
 
   DmnEngineFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/dmn_engine
+        recipe: java
     # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
-    # checkov:skip=CKV_AWS_117: "Calls no service; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Concurrency follows the case steps that call it"
-    # checkov:skip=CKV_AWS_173: "No environment variables"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Description: Workflows DMN engine (Apache KIE Drools DMN)
-      Runtime: java21
-      Handler: com.amazon.idp.workflows.dmn.Handler::handleRequest
+      PackageType: Image
+      ImageConfig:
+        Command: ["com.amazon.idp.workflows.dmn.Handler::handleRequest"]
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       MemorySize: 2048
       Timeout: 30
       Role: !GetAtt DmnEngineFunctionRole.Arn
       Code:
-        S3Bucket: !Ref EngineArtifactBucketName
-        S3Key: !GetAtt DmnEngineBuild.JarKey
+        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:dmn-engine>"
       SnapStart:
         ApplyOn: PublishedVersions
       TracingConfig:
@@ -460,14 +309,16 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
-  # A new version, with a new SnapStart snapshot, whenever the jar or the tracing
-  # setting changes: the description carries both, so changing either replaces the
-  # version (a version keeps the tracing mode it was published with).
+  # A new version, with a new SnapStart snapshot, whenever the image, the tracing
+  # setting or the log level changes: the description carries all three, so
+  # changing any of them replaces the version (a version keeps the code, the
+  # tracing mode and the environment it was published with). The publisher
+  # replaces the digest token here as it does in the ImageUri.
   DmnEngineFunctionVersion:
     Type: AWS::Lambda::Version
     Properties:
       FunctionName: !Ref DmnEngineFunction
-      Description: !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}"
+      Description: !Sub "dmn-engine <IMAGE_DIGEST:dmn-engine>, tracing ${EnableXRayTracing}, log level ${LogLevel}"
 
   DmnEngineFunctionAlias:
     Type: AWS::Lambda::Alias
@@ -662,6 +513,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowsApi
           PolicyDocument:
@@ -737,34 +592,53 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}"
+                  - !GetAtt WorkflowsApiFunctionLogGroup.Arn
 
   WorkflowsApiFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/workflows_api
+        recipe: python
     # checkov:skip=CKV_AWS_116: "Invoked synchronously by the dispatcher and API Gateway, which return errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with API requests"
     # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       # Named, so the main stack can give the host dispatcher this ARN without
       # depending on this stack; that is what lets this stack depend on the
       # dispatcher's stack instead (see EnableApiAccessLogs).
-      FunctionName: !Sub "${StackName}-workflows-api"
+      # The -img suffix: a function changing to a container image is replaced, and
+      # a custom name cannot be reused by its replacement in the same update.
+      FunctionName: !Sub "${StackName}-workflows-api-img"
       Description: Workflow API (docs/workflows-api.md)
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/workflows_api/
-      # No Architectures: the IDP common base layer is built for x86_64, Lambda's
-      # default, as every other layer-carrying function in the solution assumes.
-      # (On arm64 the layer's compiled pydantic_core fails to import.)
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:workflows-api>"
+      Architectures:
+        - arm64
       MemorySize: 512
       Timeout: 30
       Role: !GetAtt WorkflowsApiFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -829,6 +703,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowSteps
           PolicyDocument:
@@ -875,28 +753,46 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}"
+                  - !GetAtt WorkflowStepsFunctionLogGroup.Arn
 
   WorkflowStepsFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/workflow_steps
+        recipe: python
     # checkov:skip=CKV_AWS_116: "Invoked synchronously by Step Functions, whose Retry and Catch handle failures, and by an EventBridge rule whose events are status records only"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with workflow steps"
     # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name, an ARN prefix and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow steps - every Lambda-backed state of the workflow state machines
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/workflow_steps/
-      # No Architectures: the IDP common base layer is built for x86_64 (see
-      # WorkflowsApiFunction).
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:workflow-steps>"
+      Architectures:
+        - arm64
       MemorySize: 512
       # An agent step makes up to two model calls, each with the client's retries.
       Timeout: 300
       Role: !GetAtt WorkflowStepsFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1081,7 +977,11 @@ Resources:
           - Effect: Allow
             Action: s3:PutObject
             Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/workflows/*"
-          # Whether the step's profile exists, as the host's ingest checks it.
+          # Whether the step's profile exists, as the host's ingest checks it,
+          # and (#2611) the active-profile pointer and the active profile an
+          # agent step reads to refuse while it is hook-only. GetItem only: that
+          # read never scans (idp_common.config.hook_only), and
+          # scripts/tests/test_workflow_steps_config_table_grant.py pins it.
           - Effect: Allow
             Action: dynamodb:GetItem
             Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
@@ -1222,7 +1122,23 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DocumentSignalFunctionLogGroup}"
+                  - !GetAtt DocumentSignalFunctionLogGroup.Arn
         - PolicyName: WorkflowDocumentSignal
           PolicyDocument:
             Version: "2012-10-17"
@@ -1269,25 +1185,32 @@ Resources:
 
   DocumentSignalFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/document_signal
+        recipe: python
     # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries; a missed signal is resolved by the 15-minute sweep"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3 and Step Functions only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with document results"
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow documents - resolves run_profile, wait_document and human_task steps when the host has processed their document or review item
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/document_signal/
-      # No Architectures: the IDP common base layer is built for x86_64 (see
-      # WorkflowsApiFunction).
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:workflow-document-signal>"
+      Architectures:
+        - arm64
       MemorySize: 512
       # The sweep reads every waiting document.
       Timeout: 300
       Role: !GetAtt DocumentSignalFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1393,6 +1316,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowTriggers
           PolicyDocument:
@@ -1456,29 +1383,47 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}"
+                  - !GetAtt WorkflowTriggerFunctionLogGroup.Arn
 
   WorkflowTriggerFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/workflow_triggers
+        recipe: python
     # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries, and by SQS event source mappings, whose queues carry their own dead-letter queues"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3, SQS and Step Functions only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with arriving documents and messages"
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names, an ARN prefix and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow triggers - starts a case for an object under workflow-intake/ or a message on a mapped queue
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/workflow_triggers/
-      # No Architectures: the IDP common base layer is built for x86_64 (see
-      # WorkflowsApiFunction).
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:workflow-triggers>"
+      Architectures:
+        - arm64
       MemorySize: 512
       # A source queue's visibility timeout must be at least this; approval
       # checks it against WORKFLOW_TRIGGER_FUNCTION_TIMEOUT below.
       Timeout: 60
       Role: !GetAtt WorkflowTriggerFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel

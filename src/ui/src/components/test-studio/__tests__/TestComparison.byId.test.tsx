@@ -9,6 +9,7 @@
 
 import { render, waitFor } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -23,9 +24,11 @@ describe('the comparison', () => {
   it('asks for exactly the selected runs, by id, and for nothing else', async () => {
     graphql.mockResolvedValue({ data: { compareTestRuns: { configs: [], metrics: JSON.stringify({}) } } });
     render(
-      <MemoryRouter>
-        <TestComparison preSelectedTestRunIds={['in-range-20261203-101010', 'older-20250101-090000']} />
-      </MemoryRouter>,
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter>
+          <TestComparison preSelectedTestRunIds={['in-range-20261203-101010', 'older-20250101-090000']} />
+        </MemoryRouter>
+      </IntlProvider>,
     );
     await waitFor(() => expect(graphql).toHaveBeenCalled());
     expect(graphql.mock.calls).toEqual([

@@ -297,13 +297,18 @@ class TestPricing:
         ],
     )
     def test_the_published_rates(self, name):
+        # The figures are the offer file's, pinned per usage type in
+        # tests/unit/reporting/test_claude_opus_5_5_pricing_rates.py: us. and eu.
+        # take the regional band, 1.1x the global. one (#2812).
         units = self._units(name)
-        assert units["inputTokens"] == 4.0e-6
-        assert units["outputTokens"] == 2.0e-5
-        assert units["cacheWriteInputTokens"] == 5.0e-6  # 1.25x input, as usual
+        scale = 1.0 if name.startswith("bedrock/global.") else 1.1
+        assert units["inputTokens"] == pytest.approx(4.0e-6 * scale)
+        assert units["outputTokens"] == pytest.approx(2.0e-5 * scale)
+        # 1.25x input, as usual.
+        assert units["cacheWriteInputTokens"] == pytest.approx(5.0e-6 * scale)
         # 0.05x input, NOT the 0.1x every other model in the file uses. Deriving it
         # would bill cached reads at 2x the real rate.
-        assert units["cacheReadInputTokens"] == 2.0e-7
+        assert units["cacheReadInputTokens"] == pytest.approx(2.0e-7 * scale)
 
     def test_the_cache_read_multiplier_is_the_exception_it_claims_to_be(self):
         """Pin the comparison rather than the claim: if Opus 5's cache read ever

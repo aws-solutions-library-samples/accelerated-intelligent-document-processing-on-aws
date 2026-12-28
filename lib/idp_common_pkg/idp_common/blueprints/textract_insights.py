@@ -131,6 +131,12 @@ def _field_to_textract(node: Any) -> Any:
         if key in ("instruction", "description") or key not in _FIELD_KEYS:
             continue
         if key == "type":
+            if isinstance(value, list):
+                # The nullable form, ["string", "null"]. The blueprint sync
+                # collapses it before this runs; a schema that reaches here
+                # another way must not fail on an unhashable type.
+                kinds = [k for k in value if k != "null"]
+                value = kinds[0] if len(kinds) == 1 else "string"
             out["type"] = "number" if value == "integer" else value
             if out["type"] not in _TEXTRACT_TYPES:
                 out["type"] = "string"
@@ -507,8 +513,52 @@ class TextractInsightsBlueprintCreator:
             logger.error(f"Failed to delete blueprint {blueprint_arn}: {e}")
             return False
 
-    def list_all_blueprints_with_prefix(self, prefix: str) -> List[Dict[str, Any]]:
-        """The account's own blueprints whose name starts with ``prefix``."""
+    def blueprints_associated_by_projects(
+        self, *, except_live_of: Optional[str] = None
+    ) -> set:
+        """Every blueprint ARN a project in the account pins, leaving out
+        ``except_live_of`` (a Textract Insights project has one stage).
+
+        Raises when the projects cannot be listed or one cannot be read. A
+        project that is gone between the listing and the read pins nothing.
+        """
+        summaries: List[Dict[str, Any]] = []
+        token = None
+        while True:
+            kwargs: Dict[str, Any] = {"MaxResults": 100}
+            if token:
+                kwargs["NextToken"] = token
+            page = self.client.list_projects(**kwargs)
+            summaries.extend(page.get("Projects") or [])
+            token = page.get("NextToken")
+            if not token:
+                break
+        pinned: set = set()
+        for summary in summaries:
+            arn = summary.get("ProjectArn")
+            if not arn or arn == except_live_of:
+                continue
+            try:
+                project = self.client.get_project(ProjectArn=arn)
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                raise
+            custom = project.get("CustomConfiguration") or {}
+            for item in custom.get("Blueprints") or []:
+                if item.get("BlueprintArn"):
+                    pinned.add(item["BlueprintArn"])
+        return pinned
+
+    def list_all_blueprints_with_prefix(
+        self, prefix: str, *, strict: bool = False
+    ) -> List[Dict[str, Any]]:
+        """The account's own blueprints whose name starts with ``prefix``.
+
+        ``strict`` raises a failed listing instead of answering an empty list.
+        """
         found: List[Dict[str, Any]] = []
         token = None
         try:
@@ -532,6 +582,8 @@ class TextractInsightsBlueprintCreator:
                     break
         except ClientError as e:
             logger.error(f"Error listing blueprints with prefix '{prefix}': {e}")
+            if strict:
+                raise
         return found
 
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FormField, Select, Input, RadioGroup, SpaceBetween, Textarea, ExpandableSection } from '@cloudscape-design/components';
 import { refNode } from '../utils/schemaHelpers';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface ContainsSchema {
   $ref?: string;
@@ -90,6 +91,7 @@ const ContainsSchemaBuilder = ({
   onChange,
   availableClasses = [],
 }: ContainsSchemaBuilderProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   const existingContains = containsSchema;
   const initialMode = detectMode(existingContains);
 
@@ -184,6 +186,7 @@ const ContainsSchemaBuilder = ({
     <SpaceBetween size="m">
       <FormField label="Contains Validation Mode">
         <RadioGroup
+          readOnly={readOnly}
           value={mode}
           onChange={handleModeChange}
           items={[
@@ -209,6 +212,7 @@ const ContainsSchemaBuilder = ({
       {mode === 'class' && (
         <FormField label="Select Class" description="Choose a class definition that array items must match">
           <Select
+            readOnly={readOnly}
             selectedOption={selectedClass ? classOptions.find((opt) => opt.value === selectedClass) || null : null}
             onChange={handleClassSelect}
             options={classOptions}
@@ -222,6 +226,7 @@ const ContainsSchemaBuilder = ({
         <SpaceBetween size="m">
           <FormField label="Property Name" description="Name of the property to check in array items">
             <Input
+              readOnly={readOnly}
               value={propertyName}
               onChange={({ detail }) => setPropertyName(detail.value)}
               onBlur={handlePropertyUpdate}
@@ -231,6 +236,7 @@ const ContainsSchemaBuilder = ({
 
           <FormField label="Condition" description="Type of validation to apply">
             <Select
+              readOnly={readOnly}
               selectedOption={condition}
               onChange={({ detail }) => {
                 setCondition(detail.selectedOption as ConditionOption);
@@ -245,6 +251,7 @@ const ContainsSchemaBuilder = ({
             description={condition.value === 'enum' ? 'Comma-separated list of allowed values' : 'Value to match against'}
           >
             <Input
+              readOnly={readOnly}
               value={propertyValue}
               onChange={({ detail }) => setPropertyValue(detail.value)}
               onBlur={handlePropertyUpdate}
@@ -260,6 +267,7 @@ const ContainsSchemaBuilder = ({
           description="JSON Schema that array items must match. Changes applied when valid JSON is entered."
         >
           <Textarea
+            readOnly={readOnly}
             value={customSchema}
             onChange={({ detail }) => handleCustomSchemaChange(detail.value)}
             rows={8}

@@ -26,7 +26,7 @@ import pytest
 import yaml
 from moto import mock_aws
 
-# The handler, already loaded with ``cfnresponse`` stubbed. pytest puts this
+# The handler. pytest puts this
 # directory on ``sys.path`` before importing either module, so the sibling import
 # is reliable.
 from test_model_mappings import index
@@ -100,11 +100,10 @@ def _deploy(
         )
         properties[name] = f"s3://{BUCKET}/{key}"
 
-    # The stub installed by `test_model_mappings` has only `send`.
-    monkeypatch.setattr(index.cfnresponse, "SUCCESS", "SUCCESS", raising=False)
-    monkeypatch.setattr(index.cfnresponse, "FAILED", "FAILED", raising=False)
     send = MagicMock()
-    monkeypatch.setattr(index.cfnresponse, "send", send)
+    monkeypatch.setattr(index.custom_resource, "send", send)
+    # The stack status a Create reads to tell a new stack from an update of one.
+    monkeypatch.setattr(index.custom_resource, "stack_status", lambda event: None)
     index.handler(
         {
             "RequestType": request_type,
@@ -115,7 +114,7 @@ def _deploy(
         _Context(),
     )
     # The handler reports a failure to CloudFormation instead of raising.
-    assert send.call_args.args[2] == "SUCCESS", send.call_args
+    assert send.call_args.args[1].status == "SUCCESS", send.call_args
 
 
 def _managed(*names: str, **settings: Any) -> dict:

@@ -116,6 +116,8 @@ class IDPClient:
         tenancy: TenancyOperation - Tenant declarations, access policies, audit
         terraform: TerraformOperation - Terraform-only operations (moving a
             genai-idp-terraform deployment onto the built-in module)
+        upgrade: UpgradeOperation - In-place upgrade pre-flight, and removing the
+            upgrade shim a failed rollback left behind
         attributes: AttributeOperation - Document-attribute lookups, the indexed
             keys and the index backfill
         review_queues: ReviewQueueOperation - Production review queues (list,
@@ -182,6 +184,7 @@ class IDPClient:
             TenancyOperation,
             TerraformOperation,
             TestingOperation,
+            UpgradeOperation,
         )
         from idp_sdk.operations.chat import ChatOperation
 
@@ -201,6 +204,7 @@ class IDPClient:
         self.tenancy: TenancyOperation = TenancyOperation(self)
         self.mcp: McpOperation = McpOperation(self)
         self.terraform: TerraformOperation = TerraformOperation(self)
+        self.upgrade: UpgradeOperation = UpgradeOperation(self)
         self.review_queues: ReviewQueueOperation = ReviewQueueOperation(self)
         self.attributes: AttributeOperation = AttributeOperation(self)
 

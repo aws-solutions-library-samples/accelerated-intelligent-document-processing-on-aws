@@ -35,13 +35,17 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # scripts/sdlc/tests/<this file> -> repo root
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 TEMPLATE = REPO_ROOT / "template.yaml"
 
 
-class _CfnSafeLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form intrinsics."""
+class _CfnSafeLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form intrinsics."""
 
 
 def _any_tag(loader: Any, _tag_suffix: str, node: Any) -> Any:  # noqa: ANN401

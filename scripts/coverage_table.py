@@ -38,7 +38,9 @@ from check_coverage_debt import (  # noqa: E402
     BASELINE,
     TREES,
     TREES_BY_NAME,
+    ReportRootError,
     _resolve_report,
+    placed_classes,
     read_report,
     report_total,
     tree_root,
@@ -65,22 +67,8 @@ def _statement_counts(report: Path, base: Path) -> dict[str, tuple[int, int]]:
     one; hardcoding a single package root here attributed every other tree's files to
     absolute paths that matched nothing in the baseline.
     """
-    import xml.etree.ElementTree as ET
-
-    tree = ET.parse(report)
-    roots = [Path(s.text) for s in tree.iter("source") if s.text]
     counts: dict[str, tuple[int, int]] = {}
-    for cls in tree.iter("class"):
-        filename = cls.get("filename")
-        if filename is None:
-            continue
-        key = filename
-        for source in roots:
-            try:
-                key = str((source / filename).resolve().relative_to(base))
-                break
-            except ValueError:
-                continue
+    for key, cls in placed_classes(report, base):
         lines = list(cls.iter("line"))
         total = len(lines)
         missed = sum(1 for line in lines if line.get("hits") == "0")
@@ -132,7 +120,11 @@ def main() -> int:
         return 1
 
     base = tree_root(tree)
-    rates = read_report(report, base)
+    try:
+        rates = read_report(report, base)
+    except ReportRootError as e:
+        print(str(e), file=sys.stderr)
+        return 1
     counts = _statement_counts(report, base)
     recorded, recorded_total = _baseline(tree.name)
 

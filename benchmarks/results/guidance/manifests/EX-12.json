@@ -1,129 +1,134 @@
 {
   "ablation": "EX-12",
-  "verdict": "Structured output, or the schema in the prompt, is a good place to start; avoid the forced tool, which lowered W-2 accuracy from 0.997 to 0.92 with Claude Haiku 5.5. Test it on your own documents.",
+  "verdict": "Structured output, or the schema in the prompt, is a good place to start; structured output is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). Avoid the forced tool: with Claude Haiku 5.5 it lowered W-2 accuracy from 0.995 to 0.91. Test it on your own documents.",
   "runs": {
     "realkie": {
-      "Schema in prompt · Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261116-172642",
-        "RealKIE-FCC-Verified-20261116-172643",
-        "RealKIE-FCC-Verified-20261116-172637"
+      "Structured output \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261224-092916",
+        "RealKIE-FCC-Verified-20261224-093119",
+        "RealKIE-FCC-Verified-20261224-093246"
       ],
-      "Schema in prompt · Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261116-172633",
-        "RealKIE-FCC-Verified-20261116-172636",
-        "RealKIE-FCC-Verified-20261116-172645"
+      "Schema in prompt \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261224-092910",
+        "RealKIE-FCC-Verified-20261224-092902",
+        "RealKIE-FCC-Verified-20261224-092856"
       ],
-      "Structured output · Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261116-172640",
-        "RealKIE-FCC-Verified-20261116-181358",
-        "RealKIE-FCC-Verified-20261116-181408"
+      "Schema in prompt \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261224-093346",
+        "RealKIE-FCC-Verified-20261224-093352",
+        "RealKIE-FCC-Verified-20261224-093415"
       ],
-      "Structured output · Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261116-172646",
-        "RealKIE-FCC-Verified-20261116-173501",
-        "RealKIE-FCC-Verified-20261116-173500"
+      "Structured output \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261224-093510",
+        "RealKIE-FCC-Verified-20261224-093712",
+        "RealKIE-FCC-Verified-20261224-093755"
       ],
-      "Forced tool · Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261116-181421",
-        "RealKIE-FCC-Verified-20261116-181456",
-        "RealKIE-FCC-Verified-20261116-181431"
+      "Forced tool \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261224-093809",
+        "RealKIE-FCC-Verified-20261224-093822",
+        "RealKIE-FCC-Verified-20261224-094013"
       ],
-      "Schema in prompt · Amazon Nova 2 Lite": [
-        "RealKIE-FCC-Verified-20261116-181630",
-        "RealKIE-FCC-Verified-20261116-181442",
-        "RealKIE-FCC-Verified-20261116-181720"
+      "Schema in prompt \u00b7 Amazon Nova 2 Lite": [
+        "RealKIE-FCC-Verified-20261224-094034",
+        "RealKIE-FCC-Verified-20261224-094048",
+        "RealKIE-FCC-Verified-20261224-094131"
       ],
-      "Forced tool · Amazon Nova 2 Lite": [
-        "RealKIE-FCC-Verified-20261116-182022",
-        "RealKIE-FCC-Verified-20261116-181915",
-        "RealKIE-FCC-Verified-20261116-182252"
+      "Forced tool \u00b7 Amazon Nova 2 Lite": [
+        "RealKIE-FCC-Verified-20261224-094217",
+        "RealKIE-FCC-Verified-20261224-094318",
+        "RealKIE-FCC-Verified-20261224-094424"
       ]
     },
     "fake_w2": {
-      "Schema in prompt · Claude Sonnet 5.5": [
-        "Fake-W2-Tax-Forms-20261116-173917",
-        "Fake-W2-Tax-Forms-20261116-174519",
-        "Fake-W2-Tax-Forms-20261116-173906"
+      "Schema in prompt \u00b7 Claude Haiku 5.5": [
+        "Fake-W2-Tax-Forms-20261224-094644",
+        "Fake-W2-Tax-Forms-20261224-094807",
+        "Fake-W2-Tax-Forms-20261224-094908"
       ],
-      "Structured output · Claude Haiku 5.5": [
-        "Fake-W2-Tax-Forms-20261116-173809",
-        "Fake-W2-Tax-Forms-20261116-173811",
-        "Fake-W2-Tax-Forms-20261116-173822"
+      "Structured output \u00b7 Claude Haiku 5.5": [
+        "Fake-W2-Tax-Forms-20261224-094930",
+        "Fake-W2-Tax-Forms-20261224-094953",
+        "Fake-W2-Tax-Forms-20261224-095042"
       ],
-      "Structured output · Claude Sonnet 5.5": [
-        "Fake-W2-Tax-Forms-20261116-174542",
-        "Fake-W2-Tax-Forms-20261116-174520",
-        "Fake-W2-Tax-Forms-20261116-174644"
+      "Schema in prompt \u00b7 Claude Sonnet 5.5": [
+        "Fake-W2-Tax-Forms-20261224-095051",
+        "Fake-W2-Tax-Forms-20261224-095116",
+        "Fake-W2-Tax-Forms-20261224-095205"
       ],
-      "Schema in prompt · Claude Haiku 5.5": [
-        "Fake-W2-Tax-Forms-20261116-173710",
-        "Fake-W2-Tax-Forms-20261116-173712",
-        "Fake-W2-Tax-Forms-20261116-173713"
+      "Structured output \u00b7 Claude Sonnet 5.5": [
+        "Fake-W2-Tax-Forms-20261224-095212",
+        "Fake-W2-Tax-Forms-20261224-095245",
+        "Fake-W2-Tax-Forms-20261224-095328"
       ],
-      "Forced tool · Claude Haiku 5.5": [
-        "Fake-W2-Tax-Forms-20261116-182425",
-        "Fake-W2-Tax-Forms-20261116-182628",
-        "Fake-W2-Tax-Forms-20261116-182411"
+      "Forced tool \u00b7 Claude Haiku 5.5": [
+        "Fake-W2-Tax-Forms-20261224-095335",
+        "Fake-W2-Tax-Forms-20261224-095410",
+        "Fake-W2-Tax-Forms-20261224-095428"
       ],
-      "Schema in prompt · Amazon Nova 2 Lite": [
-        "Fake-W2-Tax-Forms-20261116-182641",
-        "Fake-W2-Tax-Forms-20261116-182835",
-        "Fake-W2-Tax-Forms-20261116-182910"
+      "Schema in prompt \u00b7 Amazon Nova 2 Lite": [
+        "Fake-W2-Tax-Forms-20261224-095443",
+        "Fake-W2-Tax-Forms-20261224-095450",
+        "Fake-W2-Tax-Forms-20261224-095522"
       ],
-      "Forced tool · Amazon Nova 2 Lite": [
-        "Fake-W2-Tax-Forms-20261116-182934",
-        "Fake-W2-Tax-Forms-20261116-183010",
-        "Fake-W2-Tax-Forms-20261116-183335"
+      "Forced tool \u00b7 Amazon Nova 2 Lite": [
+        "Fake-W2-Tax-Forms-20261224-095540",
+        "Fake-W2-Tax-Forms-20261224-095556",
+        "Fake-W2-Tax-Forms-20261224-095611"
       ]
     }
   },
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:82fd48a3082f"
+  },
   "max_failed": {},
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
   "cache_isolated": [
-    "Fake-W2-Tax-Forms-20261116-173710",
-    "Fake-W2-Tax-Forms-20261116-173712",
-    "Fake-W2-Tax-Forms-20261116-173713",
-    "Fake-W2-Tax-Forms-20261116-173809",
-    "Fake-W2-Tax-Forms-20261116-173811",
-    "Fake-W2-Tax-Forms-20261116-173822",
-    "Fake-W2-Tax-Forms-20261116-173906",
-    "Fake-W2-Tax-Forms-20261116-173917",
-    "Fake-W2-Tax-Forms-20261116-174519",
-    "Fake-W2-Tax-Forms-20261116-174520",
-    "Fake-W2-Tax-Forms-20261116-174542",
-    "Fake-W2-Tax-Forms-20261116-174644",
-    "Fake-W2-Tax-Forms-20261116-182411",
-    "Fake-W2-Tax-Forms-20261116-182425",
-    "Fake-W2-Tax-Forms-20261116-182628",
-    "Fake-W2-Tax-Forms-20261116-182641",
-    "Fake-W2-Tax-Forms-20261116-182835",
-    "Fake-W2-Tax-Forms-20261116-182910",
-    "Fake-W2-Tax-Forms-20261116-182934",
-    "Fake-W2-Tax-Forms-20261116-183010",
-    "Fake-W2-Tax-Forms-20261116-183335",
-    "RealKIE-FCC-Verified-20261116-172633",
-    "RealKIE-FCC-Verified-20261116-172636",
-    "RealKIE-FCC-Verified-20261116-172637",
-    "RealKIE-FCC-Verified-20261116-172640",
-    "RealKIE-FCC-Verified-20261116-172642",
-    "RealKIE-FCC-Verified-20261116-172643",
-    "RealKIE-FCC-Verified-20261116-172645",
-    "RealKIE-FCC-Verified-20261116-172646",
-    "RealKIE-FCC-Verified-20261116-173500",
-    "RealKIE-FCC-Verified-20261116-173501",
-    "RealKIE-FCC-Verified-20261116-181358",
-    "RealKIE-FCC-Verified-20261116-181408",
-    "RealKIE-FCC-Verified-20261116-181421",
-    "RealKIE-FCC-Verified-20261116-181431",
-    "RealKIE-FCC-Verified-20261116-181442",
-    "RealKIE-FCC-Verified-20261116-181456",
-    "RealKIE-FCC-Verified-20261116-181630",
-    "RealKIE-FCC-Verified-20261116-181720",
-    "RealKIE-FCC-Verified-20261116-181915",
-    "RealKIE-FCC-Verified-20261116-182022",
-    "RealKIE-FCC-Verified-20261116-182252"
+    "Fake-W2-Tax-Forms-20261224-094644",
+    "Fake-W2-Tax-Forms-20261224-094807",
+    "Fake-W2-Tax-Forms-20261224-094908",
+    "Fake-W2-Tax-Forms-20261224-094930",
+    "Fake-W2-Tax-Forms-20261224-094953",
+    "Fake-W2-Tax-Forms-20261224-095042",
+    "Fake-W2-Tax-Forms-20261224-095051",
+    "Fake-W2-Tax-Forms-20261224-095116",
+    "Fake-W2-Tax-Forms-20261224-095205",
+    "Fake-W2-Tax-Forms-20261224-095212",
+    "Fake-W2-Tax-Forms-20261224-095245",
+    "Fake-W2-Tax-Forms-20261224-095328",
+    "Fake-W2-Tax-Forms-20261224-095335",
+    "Fake-W2-Tax-Forms-20261224-095410",
+    "Fake-W2-Tax-Forms-20261224-095428",
+    "Fake-W2-Tax-Forms-20261224-095443",
+    "Fake-W2-Tax-Forms-20261224-095450",
+    "Fake-W2-Tax-Forms-20261224-095522",
+    "Fake-W2-Tax-Forms-20261224-095540",
+    "Fake-W2-Tax-Forms-20261224-095556",
+    "Fake-W2-Tax-Forms-20261224-095611",
+    "RealKIE-FCC-Verified-20261224-092856",
+    "RealKIE-FCC-Verified-20261224-092902",
+    "RealKIE-FCC-Verified-20261224-092910",
+    "RealKIE-FCC-Verified-20261224-092916",
+    "RealKIE-FCC-Verified-20261224-093119",
+    "RealKIE-FCC-Verified-20261224-093246",
+    "RealKIE-FCC-Verified-20261224-093346",
+    "RealKIE-FCC-Verified-20261224-093352",
+    "RealKIE-FCC-Verified-20261224-093415",
+    "RealKIE-FCC-Verified-20261224-093510",
+    "RealKIE-FCC-Verified-20261224-093712",
+    "RealKIE-FCC-Verified-20261224-093755",
+    "RealKIE-FCC-Verified-20261224-093809",
+    "RealKIE-FCC-Verified-20261224-093822",
+    "RealKIE-FCC-Verified-20261224-094013",
+    "RealKIE-FCC-Verified-20261224-094034",
+    "RealKIE-FCC-Verified-20261224-094048",
+    "RealKIE-FCC-Verified-20261224-094131",
+    "RealKIE-FCC-Verified-20261224-094217",
+    "RealKIE-FCC-Verified-20261224-094318",
+    "RealKIE-FCC-Verified-20261224-094424"
   ]
 }

@@ -20,15 +20,19 @@ interface ConfigWithClasses {
 }
 
 /**
- * Handles both config shapes in the wild: JSON Schema classes name themselves with
- * `$id` or `x-aws-idp-document-type`, pre-migration ones with `name`.
+ * A class's name. Handles both config shapes in the wild: JSON Schema classes name
+ * themselves with `$id` or `x-aws-idp-document-type`, pre-migration ones with `name`.
  */
+export const configClassName = (cls: Record<string, unknown>): string =>
+  String(cls.$id || cls['x-aws-idp-document-type'] || cls.name || '');
+
+/** The classes of a configuration as dropdown options: name, value and description. */
 export const getConfigClassOptions = (config?: ConfigWithClasses | null): ConfigClassOption[] => {
   const classes = config?.classes;
   if (!Array.isArray(classes)) return [];
   return (classes as Record<string, unknown>[])
     .map((cls) => {
-      const className = String(cls.$id || cls['x-aws-idp-document-type'] || cls.name || '');
+      const className = configClassName(cls);
       const description = typeof cls.description === 'string' ? cls.description.trim() : '';
       return { label: className, value: className, description: description || undefined };
     })

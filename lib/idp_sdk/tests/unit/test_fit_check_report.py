@@ -277,6 +277,31 @@ def test_the_report_from_a_recorded_run_meets_its_schema():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("settings", "mode"),
+    [
+        ({"use_aws_blueprints": True}, "bda"),
+        ({"use_aws_blueprints": "true"}, "bda"),
+        ({"use_aws_blueprints": "false"}, "pipeline"),
+        ({"use_bda": "false"}, "pipeline"),
+        ({"use_bda": True}, "bda"),
+        ({}, "pipeline"),
+    ],
+)
+def test_the_mode_is_read_as_a_flag_not_by_truthiness(settings, mode):
+    """A hand-edited or round-tripped record can hold the flag as a string, and
+    plain truthiness reads ``"false"`` as Blueprint mode (#2931)."""
+    record = _record()
+    record["configuration"]["settings"] = {
+        k: v
+        for k, v in record["configuration"]["settings"].items()
+        if k not in ("use_aws_blueprints", "use_bda")
+    }
+    record["configuration"]["settings"].update(settings)
+    assert build_report(record)["stack"]["mode"] == mode
+
+
+@pytest.mark.unit
 def test_refused_files_carry_their_ref_and_reason():
     report = build_report(_record())
     refused = {d["file"]: d for d in report["documents"] if d["status"] == "refused"}

@@ -44,8 +44,10 @@ const MIN_PREFIX_TIERS: Array<[RegExp, number]> = [
   // shadowing is in the id rather than in a stem: 'claude-sonnet-5' is a substring
   // of 'claude-sonnet-5-5', so without this alternative Sonnet 5.5 reports 1024 —
   // double its real 512 — and the UI warns that a 512-1024 token class will not
-  // cache when it does. Mirrors _MIN_PREFIX_TIERS in idp_common/bedrock/prompt_cache.py.
-  [/claude-(opus-5|fable-5|haiku-5-5|sonnet-5-5)/, 512],
+  // cache when it does. 'sonnet-5-6' is here for the same reason; Opus 5.6 is
+  // covered by 'opus-5' (both 5.6 models measured at a 512-token minimum).
+  // Mirrors _MIN_PREFIX_TIERS in idp_common/bedrock/prompt_cache.py.
+  [/claude-(opus-5|fable-5|haiku-5-5|sonnet-5-5|sonnet-5-6)/, 512],
   [/claude-opus-4-7/, 2048],
   [/claude-(opus-4-6|opus-4-5|haiku-4-5)/, 4096],
   [/claude-(sonnet-5|sonnet-4|opus-4-8|opus-4-1|opus-4|3-7-sonnet)/, 1024],

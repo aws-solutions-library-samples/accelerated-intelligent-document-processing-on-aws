@@ -18,10 +18,11 @@ The monitoring system automatically logs agent conversations to DynamoDB for:
 """
 
 import logging
-import os
 from typing import Any, Optional
 
 from strands import Agent
+
+from idp_common import deployment_env
 
 logger = logging.getLogger(__name__)
 
@@ -105,8 +106,11 @@ class IDPAgent(Agent):
             If monitoring setup fails, agent creation continues without monitoring
             to ensure robustness in production environments.
         """
-        # Initialize as empty Agent first, then copy all attributes from the provided agent
-        super().__init__(tools=[], system_prompt="", model=None)
+        # Initialize as empty Agent first, then copy all attributes from the provided agent.
+        # The wrapped agent's own model is passed: with model=None Strands builds a
+        # default BedrockModel, which is never used here and is a model client no
+        # hook-only check has seen (#2739).
+        super().__init__(tools=[], system_prompt="", model=agent.model)
         # Copy all attributes from the existing agent
         for attr, value in agent.__dict__.items():
             setattr(self, attr, value)
@@ -158,7 +162,8 @@ class IDPAgent(Agent):
         if enable_monitoring is None:
             # Default to environment variable, or True if job_id/user_id provided
             enable_monitoring = (
-                os.environ.get("ENABLE_AGENT_MONITORING", "true").lower() == "true"
+                deployment_env.getenv("ENABLE_AGENT_MONITORING", "true").lower()
+                == "true"
             )
             if job_id and user_id:
                 enable_monitoring = True

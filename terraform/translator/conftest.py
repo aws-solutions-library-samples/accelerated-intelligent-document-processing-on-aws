@@ -4,9 +4,9 @@
 """Put the translator's own directory on ``sys.path`` so ``import idp_tf`` resolves.
 
 ``idp_tf`` is not installed anywhere; it is importable only from this directory.
-``python -m pytest`` run from here adds the working directory to ``sys.path``, which
-is why ``make test-packages-cicd`` (``cd terraform/translator && pytest tests``)
-passes without this file. ``scripts/run_all_tests.py`` runs every root from the
+``python -m pytest`` run from here adds the working directory to ``sys.path``, so
+``cd terraform/translator && python -m pytest tests`` passes without this file.
+``scripts/run_all_tests.py`` runs every root from the
 repository root, so there the import failed at collection for every module that
 imports ``idp_tf``. This makes the result independent of the working directory.
 """

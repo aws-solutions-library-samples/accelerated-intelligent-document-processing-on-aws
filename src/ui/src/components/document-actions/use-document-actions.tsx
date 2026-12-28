@@ -21,6 +21,7 @@ import useAppContext from '../../contexts/app';
 import { parseHITLReviewHistory } from '../../graphql/awsjson-parsers';
 import { claimReview, skipAllSectionsReview } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import { documentEditHref } from '../../routes/constants';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { usesAwsBlueprints } from '../../utils/blueprint-mode';
@@ -442,6 +443,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
   const { item, displayed, isHistorical, mergedConfig, configLoading, view, onViewChange, refresh, onDocumentUpdate, download } = input;
   const intl = useIntl();
   const roles = useUserRole();
+  const activeProfileHookOnly = useActiveProfileHookOnly();
   const { user, setErrorMessage, setSuccessMessage } = useAppContext();
   const [busy, setBusy] = useState<Busy>(null);
   const [baselineRequestInFlight, setBaselineRequestInFlight] = useState(false);
@@ -503,6 +505,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       configLoading,
       baselineRequestInFlight,
       defaultQueueEnabled: reviewSettings.defaultQueueEnabled,
+      activeProfileHookOnly,
     },
     intl,
   );
@@ -555,7 +558,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       }
     });
 
-  const useAsBaseline = () =>
+  const markAsBaseline = () =>
     run('baseline', async () => {
       setBaselineRequestInFlight(true);
       try {
@@ -611,7 +614,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
     if (id === 'regroup') board.open();
     else if (id === 'reextract' || id === 'reset-class') setChangeDialog(id);
     else if (id === 'page-text' && firstPageWithText) setPageTextAt(String(firstPageWithText.Id));
-    else if (id === 'baseline') void useAsBaseline();
+    else if (id === 'baseline') void markAsBaseline();
     else if (id === 'skip-all') {
       setSkipResubmit(true);
       setAskSkipReason(true);
@@ -700,6 +703,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       id: 'troubleshoot',
       text: intl.formatMessage(messages.troubleshoot),
       iconName: 'gen-ai',
+      disabledReason: gates.troubleshoot.disabledReason,
       onClick: () => setTroubleshootOpen(true),
     },
     gates['start-review'].shown && {

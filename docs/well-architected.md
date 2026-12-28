@@ -1,5 +1,6 @@
 ---
 title: "AWS Well-Architected Framework Review"
+description: "What the solution implements per pillar, plus a checklist template you fill in for your own deployment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -138,7 +139,9 @@ so that switch does not reach them. Note the boundary: the REST API stage does n
 X-Ray, so an API-initiated call is traced from the Lambda inward rather than from the edge.
 
 Logging verbosity is a single deploy-time parameter. `LogLevel` defaults to `WARN` and
-applies across the Lambda functions and the API stage;
+applies across the Lambda functions and the API stage. Every function in the main stack
+and its nested stacks takes its `LOG_LEVEL` from it, and none of their code fixes a level
+of its own; `scripts/tests/test_lambda_log_level.py` asserts both, per function.
 `scripts/tests/test_log_level_default.py` pins that default so it cannot silently regress
 to `INFO`, because at `INFO` the accelerator can write presigned URLs, document contents
 and PII into CloudWatch Logs. That gate accounts for every template in the tree declaring a `LogLevel` parameter,
@@ -178,10 +181,12 @@ per-stage progress lines. See
 to 30 days.
 
 Automated testing exists at several tiers and is described in full in
-[Testing](./testing.md). An end-to-end integration suite lives in
-`lib/idp_common_pkg/tests/integration/` behind the `@pytest.mark.integration` marker and
-runs via `make -C lib/idp_common_pkg test-integration`; because it deploys real AWS resources it runs in the
-GitLab `integration_tests` stage rather than on GitHub pull requests. Repeatable accuracy,
+[Testing](./testing.md). Tests that call real AWS services carry the `@pytest.mark.integration` marker and
+run with `make test-integration-all`. They call models and OCR directly and deploy
+nothing, and they run nightly in their own GitLab job rather than on pull requests
+([Testing](./testing.md#the-integration-marked-tier-runs-nightly-on-gitlab-and-on-no-merge-request)).
+The suite that deploys a whole stack and processes documents through it is a
+separate one, the [integration smoke suite](./testing.md#5-integration-smoke-suite-ci-only). Repeatable accuracy,
 latency, token and cost measurement across a matrix of document sizes and configurations
 is in `benchmarks/`, with sample documents in `samples/`.
 
@@ -227,7 +232,7 @@ its detection is signature, YARA and ML based with no behavioural analysis. See
 
 **Data protection in transit.** 38 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
-fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
+thirteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
 further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
 policies in `nested/api-resolvers/template.yaml`, two in the optional
 `feature-platform/idp-data-generator/` extension and the two bucket policies of the
@@ -236,7 +241,7 @@ the seventeen are conditional, so the number a given stack actually has is lower
 default deployment without the optional extensions has 30, gaining the malware
 verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
 when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
-their own features. All fourteen buckets also set
+their own features. All thirteen buckets also set
 `PublicAccessBlockConfiguration`, and thirteen send server access logs to the logging
 bucket.
 
@@ -262,15 +267,17 @@ dispatched to per-operation resolver Lambdas. That is not the only method on the
 though. `HttpApiOptionsMethod` is an ordinary unauthenticated CORS preflight, and in
 API Gateway hosting mode two further `AuthorizationType: NONE` methods —
 `WebUIRootMethod` (`GET /`) and `WebUIProxyMethod` (`GET /{proxy+}`), both conditional on
-`ServeWebUI` — serve the React bundle's `index.html` and hashed assets from the Web UI
-bucket over the same stage, deliberately and with no JWT, because the browser has no
-token until the app has loaded. Those routes serve static files only; see
+`ServeWebUI` — serve the React bundle over the same stage, deliberately and with no
+JWT, because the browser has no token until the app has loaded. The root answers only a
+302 to `index.html` on the same stage, and the proxy serves `index.html`, the hashed
+assets and `runtime-config.json` from the Web UI bucket. Those routes serve static files
+only; see
 [API Gateway Hosting](./apigateway-hosting.md).
 
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-246 operations. 236 of them require Cognito group membership and 2
+249 operations. 239 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
@@ -323,9 +330,10 @@ mappings, so group membership plays no part in which role a signed-in user assum
 which is why that role, `CognitoAuthorizedRole`, is held identically by every signed-in
 user, group or no group. It grants **nothing** on the Input and Output buckets, **no**
 `s3:GetObject`, `s3:GetObjectVersion` or `s3:ListBucket` on any bucket at all, and **no**
-KMS action; its two inline policies are `lambda:InvokeFunction` on the chat-streaming
-Function URL and `ssm:GetParameter` on the UI's settings parameter, and
-`scripts/tests/test_browser_s3_grants.py` fails if an S3 statement returns to it. A
+KMS action; its two inline policies are the pair `lambda:InvokeFunctionUrl` and
+`lambda:InvokeFunction` on the chat-streaming function, and `ssm:GetParameter` on
+the UI's settings parameter, and `scripts/tests/test_browser_s3_grants.py` fails
+if an S3 statement returns to it. A
 caller refused `getFileContents` therefore cannot read the object another way: the web UI
 asks `getFileContents`, `getFilePresignedUrl` or `getFilePresignedUrls` for every document
 byte it displays, including the file viewer, the page thumbnails, the page-image viewer
@@ -360,9 +368,9 @@ can supply one at deploy time. `scripts/tests/test_iam_privilege_escalation.py` 
 runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
-here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 139 IAM policy statements are written against `Resource: "*"` — 54 in
-`template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
+here. Counting across the 17 templates that make up the solution, its optional
+extensions and the example IAM roles, 169 IAM policy statements are written against `Resource: "*"` — 58 in
+`template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
 API being called accepts no resource ARN: `cloudwatch:PutMetricData` alone accounts for 44
@@ -380,7 +388,7 @@ Knowledge Base call routes through it, including
 [Automated Reasoning Checks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-automated-reasoning-checks.html)
 if your guardrail enables them.
 
-**Network isolation.** Setting `DeployInVPC=true` places the document-processing Lambdas
+**Network isolation.** Setting `DeployInVPC=true` places every Lambda function
 in a VPC you supply, which is a prerequisite for `ApiGatewayVisibility=PRIVATE`. A
 reference interface-endpoint stack is provided in `scripts/vpc-endpoints.yaml`. See
 [Private Network Deployment](./deployment-private-network.md).
@@ -475,16 +483,13 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 385 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 401 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
 resources in the parent.
 
-**Durable state.** Thirteen of the fourteen S3 buckets have versioning enabled. The
-fourteenth, the workflows engine bucket (created only when `EnableWorkflows` is on), holds
-only engine jars keyed by a hash of their source, which a deployment rebuilds when one is
-missing. Fourteen of the sixteen
+**Durable state.** All thirteen S3 buckets have versioning enabled. Fourteen of the sixteen
 DynamoDB tables a default deployment creates have point-in-time recovery enabled. Those
 sixteen are fourteen in `template.yaml`, one in `patterns/unified/template.yaml` and one in
 `nested/api-resolvers/template.yaml`. Both exceptions are deliberate and both hold
@@ -493,7 +498,7 @@ from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
 optional stacks, the `feature-platform/` extensions and the workflows stack
-(`EnableWorkflows`), raises the total to twenty-eight tables. Eleven of the twelve optional
+(`EnableWorkflows`), raises the total to twenty-nine tables. Twelve of the thirteen optional
 tables have point-in-time recovery enabled; the exception is the PII Anonymization
 extension's token vault, which maps tokens back to the values they replaced and has none so
 that an expired value cannot be restored from a backup.
@@ -528,7 +533,7 @@ constitute one, because nothing in the stack replicates data across regions.
   region from source.
 - **Stateless compute**: Lambda and Step Functions hold no durable state, so recovery is
   restoring S3 and DynamoDB plus redeploying the templates.
-- **Lifecycle rules**: thirteen of fourteen buckets carry lifecycle rules, most keyed to
+- **Lifecycle rules**: twelve of thirteen buckets carry lifecycle rules, most keyed to
   `DataRetentionInDays` (default 365), with the MCP temp bucket at 7 days and the logging
   bucket at 180. Objects deleted by a lifecycle rule are gone from the DR picture too, so
   align retention with your RPO.
@@ -616,7 +621,7 @@ editable, including from the UI, so a private pricing agreement can be reflected
 can tag model invocations for attribution in Cost Explorer; see
 [Cost Attribution](./cost-calculator.md#cost-attribution-with-bedrock-application-inference-profiles).
 
-**Storage lifecycle.** Thirteen of fourteen buckets carry lifecycle rules, most keyed to
+**Storage lifecycle.** Twelve of thirteen buckets carry lifecycle rules, most keyed to
 `DataRetentionInDays` (default 365), and `LogRetentionDays` (default 30) bounds log
 storage.
 
@@ -651,14 +656,13 @@ most important in this document.
 Serverless compute consumes resources only while documents are being processed, so
 utilization tracks demand without idle capacity. The concurrency cap and queue buffering
 mean work is smoothed rather than run against over-provisioned headroom. Lifecycle rules
-on thirteen of fourteen buckets and the `LogRetentionDays` default keep stored data from
+on twelve of thirteen buckets and the `LogRetentionDays` default keep stored data from
 growing without bound.
 
-Some Lambda functions already run on arm64 — four in `patterns/unified/template.yaml` and
-three in `template.yaml`, plus the feature-platform functions — while the remainder take
-the x86_64 default. Migrating a function is not always free, because container-image
-functions must be built for the target architecture and some Python wheels are not
-published for arm64.
+Every Lambda function runs on arm64 (AWS Graviton): each is an arm64 container image
+built when the release is published, except the image bootstrap's own inline function,
+which is arm64 too. The `LambdaArchitecture` parameter is deprecated and ignored, so
+there is no x86_64 option to choose.
 
 Region choice is the largest single lever available to you, and it is constrained: the
 region must offer the Bedrock models, Textract features and Bedrock Data Automation
@@ -675,7 +679,6 @@ requires that you separate it by account or cost allocation tag.
 |---|---|---|---|
 | Is your region choice compatible with a lower-carbon region, given the Bedrock and Textract features your configuration requires? | | | |
 | Have you archived or expired processed documents you no longer need, rather than relying on the 365-day default? | | | |
-| Have you evaluated arm64 for the functions still on x86_64 in your deployment, accounting for the container-image and wheel-availability constraints? | | | |
 | Are you re-processing documents unnecessarily — for example re-running OCR when only the extraction prompt changed? | | | |
 | Have you right-sized image preprocessing resolution, which drives both token count and compute? | | | |
 | Can you attribute this workload's footprint in the Customer Carbon Footprint Tool, or does it need its own account or tag to be separable? | | | |

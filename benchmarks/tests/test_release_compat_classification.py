@@ -400,8 +400,15 @@ def test_prepare_native_configs_passes_against_the_nested_release(built, tmp_pat
     ]
     prepared, problems = run_matrix.prepare_native_configs(cells, NESTED_RELEASE)
     assert problems == []
-    assert prepared["bench-split-disabled"] == built["split-disabled"]
-    assert prepared["bench-packet"] == built["split-llm-packet"]
+    # v0.6.13 predates use_aws_blueprints, so the old name rides along; nothing else
+    # is added.
+    for version, cell in (
+        ("bench-split-disabled", "split-disabled"),
+        ("bench-packet", "split-llm-packet"),
+    ):
+        expected = dict(built[cell])
+        expected["use_bda"] = built[cell]["use_aws_blueprints"]
+        assert prepared[version] == expected
 
 
 # --- run_matrix stops on a problem --------------------------------------------
@@ -426,6 +433,12 @@ def test_prepare_native_configs_reports_problems_and_prepares_the_rest(
         _write_cell(tmp_path, "bench-dropped", built["split-llm"]),
     ]
     monkeypatch.setattr(release_model_check, "extract_release_lib", lambda tag: "/x")
+    # A release that already reads use_aws_blueprints: only classification differs.
+    monkeypatch.setattr(
+        release_model_check,
+        "top_level_fields",
+        lambda lib_root: frozenset({release_model_check.BLUEPRINT_MODE_KEY}),
+    )
     monkeypatch.setattr(
         release_model_check, "reads_nested_classification", lambda lib_root: False
     )
@@ -462,6 +475,12 @@ def test_prepare_native_configs_uploads_the_file_unchanged_to_a_nested_reader(
         _write_cell(tmp_path, "bench-split", split_then_classify),
     ]
     monkeypatch.setattr(release_model_check, "extract_release_lib", lambda tag: "/x")
+    # A release that already reads use_aws_blueprints: only classification differs.
+    monkeypatch.setattr(
+        release_model_check,
+        "top_level_fields",
+        lambda lib_root: frozenset({release_model_check.BLUEPRINT_MODE_KEY}),
+    )
     monkeypatch.setattr(
         release_model_check, "reads_nested_classification", lambda lib_root: True
     )
@@ -676,3 +695,97 @@ def test_listed_prompt_attributes_fail_against_the_nested_release(
     assert any(e.startswith("classification.prompt_attributes ") for e in errors), (
         errors
     )
+
+
+# --- the Blueprint mode key, use_aws_blueprints (0.7.0) and use_bda before it ----
+
+# The last release before the rename, and the first after it.
+PRE_RENAME_RELEASE = "v0.6.18"
+RENAME_RELEASE = "v0.7.0"
+
+needs_rename_releases = pytest.mark.skipif(
+    not (_tag_available(PRE_RENAME_RELEASE) and _tag_available(RENAME_RELEASE)),
+    reason=f"git tags {PRE_RENAME_RELEASE} and {RENAME_RELEASE} are not in this "
+    "clone (git fetch --tags)",
+)
+
+
+@needs_rename_releases
+def test_only_the_release_after_the_rename_declares_use_aws_blueprints():
+    before = release_model_check.top_level_fields(
+        release_model_check.extract_release_lib(PRE_RENAME_RELEASE)
+    )
+    after = release_model_check.top_level_fields(
+        release_model_check.extract_release_lib(RENAME_RELEASE)
+    )
+    assert "use_bda" in before and "use_aws_blueprints" not in before
+    assert "use_aws_blueprints" in after
+
+
+@needs_rename_releases
+@pytest.mark.parametrize("value", [True, False])
+def test_the_old_name_is_added_for_a_release_before_the_rename(value):
+    cfg = {"use_aws_blueprints": value, "ocr": {"backend": "textract"}}
+    lib_root = release_model_check.extract_release_lib(PRE_RENAME_RELEASE)
+    out, notes = release_model_check.with_legacy_blueprint_mode_key(cfg, lib_root)
+    assert out == {**cfg, "use_bda": value}
+    assert "use_bda" not in cfg, "the caller's config was modified"
+    assert len(notes) == 1 and notes[0].startswith("use_bda: ")
+
+
+@needs_rename_releases
+def test_nothing_is_added_for_a_release_that_reads_the_new_name():
+    cfg = {"use_aws_blueprints": True}
+    lib_root = release_model_check.extract_release_lib(RENAME_RELEASE)
+    assert release_model_check.with_legacy_blueprint_mode_key(cfg, lib_root) == (
+        cfg,
+        [],
+    )
+
+
+def test_a_config_without_the_new_name_or_with_both_is_left_alone(monkeypatch):
+    def unreadable(lib_root):
+        raise AssertionError("the release model need not be read")
+
+    monkeypatch.setattr(release_model_check, "top_level_fields", unreadable)
+    for cfg in ({"ocr": {}}, {"use_aws_blueprints": True, "use_bda": True}):
+        assert release_model_check.with_legacy_blueprint_mode_key(cfg, "/x") == (
+            cfg,
+            [],
+        )
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_the_current_reader_resolves_the_copy_with_both_names_like_the_original(
+    built, value
+):
+    original = copy.deepcopy(built["split-disabled"])
+    original["use_aws_blueprints"] = value
+    both = {**original, "use_bda": value}
+    resolve = lambda c: IDPConfig(**migrate_config(copy.deepcopy(c)))  # noqa: E731
+    assert resolve(both).use_aws_blueprints is value
+    assert resolve(both).use_aws_blueprints == resolve(original).use_aws_blueprints
+
+
+def test_prepare_native_configs_adds_the_old_name_for_a_release_before_the_rename(
+    built, tmp_path, monkeypatch
+):
+    """A Blueprint mode cell run against a release before 0.7.0 with only
+    use_aws_blueprints ran in Pipeline mode there, with no error."""
+    pytest.importorskip("boto3")
+    run_matrix = harness_module("run_matrix")
+    bda = copy.deepcopy(built["split-disabled"])
+    bda["use_aws_blueprints"] = True
+    cells = [_write_cell(tmp_path, "bench-bda", bda)]
+    monkeypatch.setattr(release_model_check, "extract_release_lib", lambda tag: "/x")
+    monkeypatch.setattr(
+        release_model_check, "reads_nested_classification", lambda lib_root: True
+    )
+    monkeypatch.setattr(
+        release_model_check, "top_level_fields", lambda lib_root: frozenset({"use_bda"})
+    )
+    monkeypatch.setattr(release_model_check, "check_config", lambda cfg, lib: [])
+    prepared, problems = run_matrix.prepare_native_configs(cells, PRE_RENAME_RELEASE)
+    assert problems == []
+    assert prepared["bench-bda"]["use_bda"] is True
+    assert prepared["bench-bda"]["use_aws_blueprints"] is True

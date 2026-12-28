@@ -30,6 +30,10 @@ import pytest
 import yaml
 from botocore.exceptions import ClientError, WaiterError
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HARNESS = REPO_ROOT / "scripts" / "sdlc" / "codebuild_deployment.py"
 SERVICE_ROLE_TEMPLATE = (
@@ -683,7 +687,7 @@ def test_its_own_boundary_or_the_shared_one_is_updated(cbd, monkeypatch, boundar
 
 
 def _service_role_parameters() -> set[str]:
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     def _untagged(loader, suffix, node):

@@ -48,6 +48,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import logging
 import pathlib
 import textwrap
 from unittest.mock import MagicMock, patch
@@ -92,6 +93,13 @@ CAPACITY_ENV = {
     "AWS_SECRET_ACCESS_KEY": "testing",  # nosec B105 - dummy moto credential
     "AWS_SESSION_TOKEN": "testing",  # nosec B105 - dummy moto credential
 }
+
+
+@pytest.fixture(autouse=True)
+def _capture_every_log_level(caplog):
+    """The Lambda logs through the root logger at the level LOG_LEVEL names, so the
+    assertions below read the captured log records at every level."""
+    caplog.set_level(logging.DEBUG)
 
 
 @pytest.fixture(autouse=True)
@@ -901,7 +909,7 @@ def test_a_low_request_limit_binds_before_the_token_limit_does(monkeypatch):
 
 @pytest.mark.unit
 def test_the_token_limit_is_the_most_constrained_model_not_the_best_provisioned(
-    monkeypatch, capsys
+    monkeypatch, caplog
 ):
     """Throughput is capped by the narrowest TPM quota the plan can reach.
 
@@ -933,7 +941,7 @@ def test_the_token_limit_is_the_most_constrained_model_not_the_best_provisioned(
     # Which model binds is the actionable half: the operator's next step is a
     # quota increase request, and it has to name one model. The number alone does
     # not say which of the three to ask for.
-    assert "60000 TPM for narrow" in capsys.readouterr().out
+    assert "60000 TPM for narrow" in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit
@@ -966,7 +974,7 @@ def test_the_request_limit_is_also_the_most_constrained_model(monkeypatch):
 
 
 @pytest.mark.unit
-def test_only_the_models_the_plan_calls_constrain_its_throughput(monkeypatch, capsys):
+def test_only_the_models_the_plan_calls_constrain_its_throughput(monkeypatch, caplog):
     """The reduction is over the plan's step models, not the whole account mapping.
 
     `BEDROCK_MODEL_QUOTA_CODES` lists the models the stack has quota codes for, a
@@ -997,7 +1005,7 @@ def test_only_the_models_the_plan_calls_constrain_its_throughput(monkeypatch, ca
         model_config={"classification_model": "nova", "extraction_model": "narrow"},
     )
     assert result["processingRate"] == "10 docs/min"
-    assert "60000 TPM for narrow" in capsys.readouterr().out
+    assert "60000 TPM for narrow" in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit
@@ -1034,7 +1042,7 @@ def test_a_planned_model_with_the_local_1m_suffix_finds_its_base_quota(monkeypat
     ],
 )
 def test_a_plan_that_names_no_bedrock_model_falls_back_to_the_full_mapping(
-    monkeypatch, pattern, model_config, capsys
+    monkeypatch, pattern, model_config, caplog
 ):
     """With no step to narrow by, the account-wide binding minimum is the answer.
 
@@ -1061,12 +1069,12 @@ def test_a_plan_that_names_no_bedrock_model_falls_back_to_the_full_mapping(
         model_config=model_config,
     )
     assert result["processingRate"] == "1 docs/min"
-    assert "No usable TPM quota" not in capsys.readouterr().out
+    assert "No usable TPM quota" not in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit
 def test_planned_models_the_quota_mapping_cannot_price_fall_back_and_say_so(
-    monkeypatch, capsys
+    monkeypatch, caplog
 ):
     """A model missing from the mapping is skipped, not a refusal, and it is logged.
 
@@ -1085,7 +1093,7 @@ def test_planned_models_the_quota_mapping_cannot_price_fall_back_and_say_so(
         model_config={"extraction_model": "a-model-nobody-mapped"},
     )
     assert result["processingRate"] == "1 docs/min"
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "No usable TPM quota" in printed
     assert "a-model-nobody-mapped" in printed
 

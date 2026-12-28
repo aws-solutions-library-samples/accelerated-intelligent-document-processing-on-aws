@@ -124,7 +124,7 @@ const doGraphqlRequest = async ({ query, variables }: GraphqlRequest): Promise<G
   const { field, argMap } = parseOperation(query);
 
   if (!apiBaseUrl) {
-    throw new Error('restClient: VITE_API_BASE_URL is not configured');
+    throw new Error('restClient: apiBaseUrl is not set in runtime-config.json');
   }
 
   const token = await getIdToken();

@@ -1,3 +1,5 @@
 # Parsing the bundled config preset (YAML) before handing it to the host's
 # applyFeatureConfigPreset resolver.
 PyYAML==6.0.2
+# The custom-resource contract (idp_common.cfn), installed by path from this checkout.
+../../../lib/idp_common_pkg[cfn]

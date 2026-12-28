@@ -5,7 +5,7 @@ import math
 import random
 import time
 import logging
-from typing import Tuple, Dict, Any, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from idp_common.config.models import IDPConfig
 
@@ -520,6 +520,46 @@ def finite_float(value: Any) -> Optional[float]:
     return number
 
 
+#: How much of one value from a model's reply a log line may show, and how many
+#: such values one line may list. A reply can quote the document, so text taken
+#: from it is cut before it is logged.
+LOGGED_REPLY_TEXT_CHARS = 40
+LOGGED_REPLY_VALUES = 20
+
+
+def logged_reply_value(value: Any) -> str:
+    """One value from a model's reply, bounded for a log line.
+
+    A string is cut to :data:`LOGGED_REPLY_TEXT_CHARS` before it is quoted, so a
+    long one is never copied in full. A number is shown as written, cut the same
+    way. Anything else (a list, an object) is shown by its type only, because its
+    ``repr`` could hold any amount of the reply.
+    """
+    if isinstance(value, str):
+        return repr(value[:LOGGED_REPLY_TEXT_CHARS])
+    if value is None or isinstance(value, (bool, int, float)):
+        try:
+            return repr(value)[:LOGGED_REPLY_TEXT_CHARS]
+        except ValueError:
+            # An int beyond sys.get_int_max_str_digits() refuses to print.
+            return f"<{type(value).__name__}>"
+    return f"<{type(value).__name__}>"
+
+
+def logged_reply_values(values: Iterable[Any]) -> List[str]:
+    """Strings from a model's reply, each cut, and at most
+    :data:`LOGGED_REPLY_VALUES` of them, for a log line. A value that is not a
+    string is shown as :func:`logged_reply_value` shows it."""
+    names = [
+        v[:LOGGED_REPLY_TEXT_CHARS] if isinstance(v, str) else logged_reply_value(v)
+        for v in values
+    ]
+    if len(names) > LOGGED_REPLY_VALUES:
+        hidden = len(names) - LOGGED_REPLY_VALUES
+        names = names[:LOGGED_REPLY_VALUES] + [f"... {hidden} more"]
+    return names
+
+
 def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
     """Parse an OPTIONAL model-reported classification confidence.
 
@@ -567,8 +607,8 @@ def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
     number = finite_float(value)
     if number is None:
         logger.warning(
-            "Ignoring unparseable or non-finite classification confidence %r%s",
-            value,
+            "Ignoring unparseable or non-finite classification confidence %s%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None
@@ -576,8 +616,8 @@ def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
         number /= 100.0
     if not 0.0 <= number <= 1.0:
         logger.warning(
-            "Ignoring out-of-range classification confidence %r%s",
-            value,
+            "Ignoring out-of-range classification confidence %s%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None
@@ -605,8 +645,8 @@ def parse_blueprint_confidence(value: Any, *, context: str = "") -> Optional[flo
     """
     if isinstance(value, str) and finite_float(value) is None:
         logger.warning(
-            "Treating non-numeric blueprint confidence %r as unscored%s",
-            value,
+            "Treating non-numeric blueprint confidence %s as unscored%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None
@@ -883,77 +923,88 @@ def repair_truncated_json(text: str) -> Tuple[Optional[Dict[str, Any]], Dict[str
         )
         return result, repair_info
 
-    # Strategy 2: Find last complete object/array element and truncate there
-    def find_last_complete_element(text: str) -> Optional[str]:
-        """Find the last position where we had complete JSON elements."""
-        # Look for patterns that indicate end of complete elements
-        # Pattern: }, followed by possible whitespace, then either } or ]
-        # This indicates a complete nested object
+    # Strategy 2: cut the text after its last complete element and close what is open.
+    #
+    # One pass over the text records every place a valid prefix can end (before a
+    # comma, or after a closing bracket or brace) together with the closers that the
+    # structures open at that point need, in nesting order. A cut just after an
+    # opening bracket is not one of them: it would add an empty row or object that
+    # the model never wrote.
+    # Parsing is then attempted on at most about log2(cut points) + 1 candidates:
+    # every cut before the first malformed character gives a parseable candidate and
+    # every cut after it does not, so the latest parseable cut is found by binary
+    # search.
+    #
+    # This replaced a search that rescanned every shorter prefix of the text, and
+    # every shorter prefix of those, and closed all braces before all brackets
+    # whatever the nesting. On a list nested in an object (``{"rows": [{...}``) that
+    # closing order never parses, so the search ran to the start of the text: about
+    # cubic in its length, and a Nova Lite reply cut off at its 10,000-token output
+    # limit (about 40 KB) kept a Lambda function busy until its 900-second timeout,
+    # with no model call in progress for a deadline check to stop (GitHub #2921).
+    def find_last_complete_element(text: str) -> Optional[Dict[str, Any]]:
+        """The longest parseable cut of ``text``, closed and parsed, or None."""
+        cuts: List[Tuple[int, str]] = []
+        stack: List[str] = []
+        in_string = False
+        escape_next = False
 
-        # Try progressively shorter versions
-        for end_pos in range(len(text), 0, -1):
-            candidate = text[:end_pos]
-
-            # Count brackets to see if we can close it
-            open_braces = candidate.count("{") - candidate.count("}")
-            open_brackets = candidate.count("[") - candidate.count("]")
-
-            # Check if we're in a string (simple heuristic: odd number of unescaped quotes)
-            quote_count = len(re.findall(r'(?<!\\)"', candidate))
-            in_string = quote_count % 2 == 1
-
+        for i, char in enumerate(text):
             if in_string:
-                # Close the string
-                candidate = candidate + '"'
+                if escape_next:
+                    escape_next = False
+                elif char == "\\":
+                    escape_next = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char in "{[":
+                stack.append("}" if char == "{" else "]")
+            elif char in "}]":
+                if not stack or stack[-1] != char:
+                    break  # malformed from here on; nothing later can parse
+                stack.pop()
+                cuts.append((i + 1, "".join(reversed(stack))))
+                if not stack:
+                    break  # the top-level object is complete; ignore what follows
+            elif char == ",":
+                cuts.append((i, "".join(reversed(stack))))
 
-            # Close remaining structures
-            closing = "}" * max(0, open_braces) + "]" * max(0, open_brackets)
+        def parses(index: int) -> Optional[Dict[str, Any]]:
+            end, closing = cuts[index]
+            try:
+                result = json.loads(text[:end] + closing)
+            except json.JSONDecodeError:
+                return None
+            return result if isinstance(result, dict) else None
 
-            # Make sure we're at a valid truncation point (after a comma, colon, or bracket)
-            last_char = candidate.rstrip()[-1] if candidate.rstrip() else ""
-            if last_char in ",:[{":
-                # We're in the middle of something, try removing the incomplete part
-                # Find the last comma or bracket before this
-                for back_pos in range(len(candidate) - 1, 0, -1):
-                    c = candidate[back_pos]
-                    if c in ",}]":
-                        truncated = candidate[: back_pos + 1]
-                        # Recount brackets
-                        open_braces = truncated.count("{") - truncated.count("}")
-                        open_brackets = truncated.count("[") - truncated.count("]")
-                        closing = "}" * max(0, open_braces) + "]" * max(
-                            0, open_brackets
-                        )
-
-                        try:
-                            result = json.loads(truncated + closing)
-                            if isinstance(result, dict):
-                                return truncated + closing
-                        except json.JSONDecodeError:
-                            continue
+        if not cuts:
+            return None
+        best = parses(len(cuts) - 1)
+        if best is not None:
+            return best
+        # Invariant: cut ``low`` parses (or is the virtual cut -1), cut ``high`` does not.
+        low, high = -1, len(cuts) - 1
+        while high - low > 1:
+            mid = (low + high) // 2
+            candidate = parses(mid)
+            if candidate is not None:
+                low, best = mid, candidate
             else:
-                try:
-                    result = json.loads(candidate + closing)
-                    if isinstance(result, dict):
-                        return candidate + closing
-                except json.JSONDecodeError:
-                    continue
+                high = mid
+        return best
 
-        return None
-
-    repaired_json = find_last_complete_element(json_text)
-    if repaired_json:
-        try:
-            result = json.loads(repaired_json)
-            repair_info["repair_succeeded"] = True
-            repair_info["repair_method"] = "truncated_to_last_complete_element"
-            repair_info["fields_recovered"] = len(result)
-            logger.info(
-                f"JSON repair successful (truncated): recovered {len(result)} fields"
-            )
-            return result, repair_info
-        except json.JSONDecodeError:
-            pass
+    result = find_last_complete_element(json_text)
+    if result:
+        repair_info["repair_succeeded"] = True
+        repair_info["repair_method"] = "truncated_to_last_complete_element"
+        repair_info["fields_recovered"] = len(result)
+        logger.info(
+            f"JSON repair successful (truncated): recovered {len(result)} fields"
+        )
+        return result, repair_info
 
     # Strategy 3: Try to extract at least the top-level complete fields
     def extract_complete_fields(text: str) -> Optional[Dict[str, Any]]:

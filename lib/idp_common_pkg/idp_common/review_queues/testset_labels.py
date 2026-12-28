@@ -159,27 +159,24 @@ def _now() -> str:
 def field_diffs(previous: Optional[dict], saved: dict) -> dict:
     """Field path → ``{originalValue, newValue}`` for every value a review changed.
 
-    Uses the same flattening as the confidence curve, so "changed" means the same
-    thing to the audit trail and to the calibration signal.
+    :func:`idp_common.field_diff.diff_field_values` over the two labels'
+    ``inference_result``, the diff the production section edit history uses too:
+    paths are the confidence curve's, so "changed" names the same fields to the
+    audit trail and to the calibration signal, and list rows are matched by
+    content, so a row removed or added is **one** change at the row's path.
     """
     if not previous:
         return {}
     try:
-        from idp_common.evaluation.curve_store import flatten_values
+        from idp_common.field_diff import diff_field_values
 
-        before = flatten_values(previous.get("inference_result") or {})
-        after = flatten_values(saved.get("inference_result") or {})
+        return diff_field_values(
+            previous.get("inference_result") or {},
+            saved.get("inference_result") or {},
+        )
     except Exception as e:  # noqa: BLE001 — provenance must not fail the save
         logger.warning(f"Could not diff review changes: {e}")
         return {}
-
-    diffs = {}
-    for path in set(before) | set(after):
-        original = before.get(path)
-        new = after.get(path)
-        if original != new:
-            diffs[path] = {"originalValue": original, "newValue": new}
-    return diffs
 
 
 def append_edit_history(

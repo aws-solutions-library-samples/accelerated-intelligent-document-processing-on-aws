@@ -14,6 +14,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { I18n } from 'aws-amplify/utils';
+import { IntlProvider } from 'react-intl';
 
 import FeaturePage from './FeaturePage';
 import type { CatalogFeature, FeatureContext, FeatureEntitlement, InstalledFeature } from '../../types/feature-platform';
@@ -178,9 +179,16 @@ describe('FeaturePage passes the UI locale to the extension', () => {
   });
 
   it('passes en without a LocaleProvider', async () => {
+    // A plain IntlProvider, as the page's own text needs one, but no LocaleProvider:
+    // the locale the extension is given then falls back to en.
     const featureId = 'no-locale-provider';
     mockInstalledExtension(featureId);
-    render(page(featureId), { wrapper: MemoryRouter });
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        {page(featureId)}
+      </IntlProvider>,
+      { wrapper: MemoryRouter },
+    );
     playBundle(featureId, ShowsLocale);
     expect(await screen.findByText('locale: en')).toBeInTheDocument();
   });

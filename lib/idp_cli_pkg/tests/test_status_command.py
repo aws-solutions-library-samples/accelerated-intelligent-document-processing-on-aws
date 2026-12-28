@@ -40,6 +40,7 @@ def mock_batch_processor():
         mock_batch_status.success_rate = 0.0
         mock_batch_status.all_complete = True
         mock_instance.batch.get_status.return_value = mock_batch_status
+        mock_instance.batch.get_documents_status.return_value = mock_batch_status
         mock.return_value = mock_instance
         yield mock_instance
 
@@ -205,6 +206,81 @@ class TestStatusCommandSearch:
 
         assert result.exit_code != 0
         assert "No documents found" in result.output
+
+    def test_a_known_batch_with_no_document_rows_yet_is_reported(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        """#2912: a test run has no document rows until its files are copied.
+
+        The search finds nothing, but the SDK knows the id (as a test run here), so
+        its status is reported through ``batch.get_status`` instead of "No documents
+        found".
+        """
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.return_value = []
+
+        with patch("idp_cli.cli.display") as mock_display:
+            mock_display.show_final_status_summary.return_value = 0
+            result = runner.invoke(
+                cli,
+                ["status", "--stack-name", "test-stack", "--batch-id", "run-1"],
+            )
+
+        # The guard's own outcome: it asked the SDK and went on to report the
+        # batch. The exit code would come from the patched display, so it is not
+        # what this test asserts.
+        assert "No documents found" not in result.output
+        mock_batch_processor.batch.get_document_ids.assert_called_once_with("run-1")
+        mock_batch_processor.batch.get_status.assert_called_once_with("run-1")
+
+    def test_an_unknown_batch_with_no_document_rows_is_still_refused(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        from idp_sdk.exceptions import IDPResourceNotFoundError
+
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.side_effect = (
+            IDPResourceNotFoundError("Batch not found: nonexistent")
+        )
+
+        result = runner.invoke(
+            cli,
+            ["status", "--stack-name", "test-stack", "--batch-id", "nonexistent"],
+        )
+
+        assert result.exit_code == 1
+        assert "No documents found" in result.output
+        mock_batch_processor.batch.get_status.assert_not_called()
+
+    def test_a_batch_that_cannot_be_checked_is_refused_and_says_why(
+        self, runner, mock_batch_processor, mock_tracking_searcher
+    ):
+        mock_tracking_searcher.search_by_pk_and_status.return_value = {
+            "success": True,
+            "count": 0,
+            "items": [],
+        }
+        mock_batch_processor.batch.get_document_ids.side_effect = RuntimeError(
+            "AccessDeniedException on GetItem"
+        )
+
+        result = runner.invoke(
+            cli,
+            ["status", "--stack-name", "test-stack", "--batch-id", "run-1"],
+        )
+
+        assert result.exit_code == 1
+        assert "AccessDeniedException on GetItem" in result.output
+        assert "No documents found" in result.output
+        mock_batch_processor.batch.get_status.assert_not_called()
 
     def test_status_with_batch_id_search_error(
         self, runner, mock_batch_processor, mock_tracking_searcher
@@ -399,7 +475,8 @@ class TestStatusCommandDocumentId:
     def test_status_with_document_id(
         self, runner, mock_batch_processor, mock_progress_monitor
     ):
-        """Test status command with document-id uses IDPClient.batch.get_status()."""
+        """A document id is read with ``batch.get_documents_status``, never as a
+        batch id: ``batch.get_status`` answers "Batch not found" for it (#2961)."""
         with patch("idp_cli.cli.display") as mock_display:
             mock_display.show_final_status_summary.return_value = 0
 
@@ -414,10 +491,57 @@ class TestStatusCommandDocumentId:
                 ],
             )
 
-            # Verify IDPClient.batch.get_status() was called with the document id
-            mock_batch_processor.batch.get_status.assert_called_once_with(
-                "batch-123/doc1.pdf"
+            mock_batch_processor.batch.get_documents_status.assert_called_once_with(
+                ["batch-123/doc1.pdf"]
             )
+            mock_batch_processor.batch.get_status.assert_not_called()
+
+    def test_waiting_on_a_document_watches_the_document(self, runner):
+        """``--wait`` hands the document id to the monitor, which reads it the same
+        way as the single read above
+        (``test_monitor_and_display_mapping``)."""
+        with (
+            patch("idp_sdk.IDPClient"),
+            patch("idp_cli.cli._monitor_progress", return_value=0) as monitor,
+        ):
+            runner.invoke(
+                cli,
+                [
+                    "status",
+                    "--stack-name",
+                    "test-stack",
+                    "--document-id",
+                    "batch-123/doc1.pdf",
+                    "--wait",
+                ],
+            )
+
+        assert monitor.call_args.kwargs["document_id"] == "batch-123/doc1.pdf"
+        # No batch id: the monitor's hints would otherwise name
+        # `--batch-id batch-123/doc1.pdf`, which is not found (#3008).
+        assert monitor.call_args.kwargs["batch_id"] is None
+
+    def test_waiting_hands_the_region_to_the_monitors_hints(self, runner):
+        """The hints printed if the wait stops read the stack in the same Region."""
+        with (
+            patch("idp_sdk.IDPClient"),
+            patch("idp_cli.cli._monitor_progress", return_value=0) as monitor,
+        ):
+            runner.invoke(
+                cli,
+                [
+                    "status",
+                    "--stack-name",
+                    "test-stack",
+                    "--region",
+                    "us-west-2",
+                    "--document-id",
+                    "batch-123/doc1.pdf",
+                    "--wait",
+                ],
+            )
+
+        assert monitor.call_args.kwargs["region"] == "us-west-2"
 
 
 class TestStatusCommandOptions:
@@ -710,7 +834,7 @@ class TestStatusOfOneReviewedDocument:
         )
         with patch("idp_sdk.IDPClient") as client_class:
             client = client_class.return_value
-            client.batch.get_status.return_value = batch
+            client.batch.get_documents_status.return_value = batch
             client.document.get_status.return_value = DocumentStatus(
                 document_id="batch-1/claim.pdf", status="COMPLETED", review=full
             )

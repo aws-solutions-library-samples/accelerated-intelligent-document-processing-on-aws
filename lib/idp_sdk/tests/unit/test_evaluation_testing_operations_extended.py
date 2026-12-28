@@ -600,6 +600,12 @@ def _patch_test_studio(monkeypatch, returns=None, raises=None):
                 raise raises
             return returns
 
+        def delete_deleted_runs_reporting_rows(self, **kwargs):
+            calls["delete_deleted_runs_reporting_rows"] = kwargs
+            if raises is not None:
+                raise raises
+            return returns
+
     monkeypatch.setattr(
         "idp_sdk._core.test_studio_processor.TestStudioProcessor",
         FakeTestStudioProcessor,
@@ -676,3 +682,35 @@ class TestAbortTestRun:
             STACK_NAME,
             "other-stack",
         ]
+
+
+# ---------------------------------------------------------------------------
+# testing.delete_deleted_runs_reporting_rows()
+# ---------------------------------------------------------------------------
+
+
+class TestDeleteDeletedRunsReportingRows:
+    def test_it_is_a_dry_run_by_default_and_forwards_the_window(
+        self, aws_credentials, monkeypatch
+    ):
+        import datetime
+
+        calls = _patch_test_studio(monkeypatch, returns={"deletedCount": 3})
+
+        result = _client().testing.delete_deleted_runs_reporting_rows(
+            since=datetime.date(2026, 12, 1)
+        )
+
+        assert result == {"deletedCount": 3}
+        assert calls["delete_deleted_runs_reporting_rows"] == {
+            "since": datetime.date(2026, 12, 1),
+            "until": None,
+            "dry_run": True,
+        }
+
+    def test_deleting_must_be_asked_for(self, aws_credentials, monkeypatch):
+        calls = _patch_test_studio(monkeypatch, returns={"deletedCount": 0})
+
+        _client().testing.delete_deleted_runs_reporting_rows(dry_run=False)
+
+        assert calls["delete_deleted_runs_reporting_rows"]["dry_run"] is False

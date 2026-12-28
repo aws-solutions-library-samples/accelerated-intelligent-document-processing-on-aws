@@ -27,12 +27,12 @@ interface LoadedMessages {
 }
 
 /**
- * The Cloudscape messages for `locale`, loaded lazily so the French bundle ships as its
- * own async chunk that English users never download. Children render at once with
- * `EMPTY_CLOUDSCAPE_MESSAGES` while a bundle loads.
+ * The Cloudscape messages for `locale`, loaded lazily so each translated locale's bundle
+ * (`all.fr`, `all.ko`) ships as its own async chunk that English users never download.
+ * Children render at once with `EMPTY_CLOUDSCAPE_MESSAGES` while a bundle loads.
  *
- * `importMessages` walks the tag down to its language (`fr-CA` → `fr`), so Cloudscape's
- * `fr` bundle needs no mapping. `en-XA` (the pseudo-locale, built only on flagged builds)
+ * `importMessages` walks the tag down to its language (`fr-CA` → `fr`) and takes `ko` as
+ * it is, so neither Cloudscape bundle needs a mapping. `en-XA` (the pseudo-locale, built only on flagged builds)
  * has no Cloudscape bundle, so the same walk lands on `en` and the pseudo-locale shows
  * Cloudscape's English built-ins; acceptable for a test build.
  *

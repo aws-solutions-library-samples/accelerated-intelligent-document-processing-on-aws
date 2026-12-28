@@ -31,10 +31,13 @@ exclude = [
 "idp_common.discovery.prompts" = ["*.jinja2"]
 "idp_common.review_queues" = ["status_object.schema.json"]
 "idp_common.rule_validation.z3.config" = ["*.yaml"]
+# The web UI labels the chat agents name, per UI language
+# (scripts/generate_agent_ui_labels.py writes it).
+"idp_common.ui_language" = ["labels.json"]
 
 [project]
 name = "idp_common"
-version = "0.6.19.dev2"
+version = "0.7.1"
 description = "Common utilities for GenAI IDP Accelerator patterns"
 authors = [{ name = "AWS", email = "noreply@amazon.com" }]
 requires-python = ">=3.12,<3.14"
@@ -65,6 +68,9 @@ classifiers = [
 [project.optional-dependencies]
 # Core utilities only - minimal dependencies
 core = []
+
+# The custom-resource handler contract (idp_common.cfn) - boto3 is a base dependency
+cfn = []
 
 # Inbox notifications (idp_common.notifications) - boto3 is a base dependency
 notifications = []
@@ -327,6 +333,11 @@ test = [
   # them here makes the dependency explicit rather than accidental.
   "scikit-learn>=1.5.0",
   "scipy>=1.14.0",
+  # tests/unit/agents/analytics/test_sandbox_code_checks.py walks the module
+  # attributes of every library the analytics agent may import, and fails rather
+  # than skips when one is missing; these two are the charting libraries it names.
+  "matplotlib==3.11.2",
+  "seaborn==0.13.2",
   # benchmarks/tests/test_typed_scoring.py exec's the corpus generators in
   # benchmarks/corpus/generators/, which render their PDFs with reportlab. That
   # root is registered in scripts/run_all_tests.py, so `make test` needs the

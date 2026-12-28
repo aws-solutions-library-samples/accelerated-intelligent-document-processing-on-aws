@@ -1,0 +1,6 @@
+query GetTestRunConfig($testRunId: String!, $includeConfig: Boolean) {
+  getTestRun(testRunId: $testRunId, includeConfig: $includeConfig) {
+    testRunId
+    config
+  }
+}

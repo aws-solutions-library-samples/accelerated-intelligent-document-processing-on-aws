@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import boto3
-from botocore.exceptions import ClientError
+import status_event
+from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from idp_common.docs_service import (
     create_document_service,  # type: ignore[import-untyped]
@@ -27,6 +29,9 @@ from idp_common.models import (  # type: ignore[import-untyped]
     Status,
     document_wrapper_status,
     terminal_document_status,
+)
+from idp_common.stored_pages import (
+    is_item_size_error,  # type: ignore[import-untyped]
 )
 from idp_common.utils.log_sanitizer import (
     sanitize_event_for_logging,  # type: ignore[import-untyped]
@@ -45,6 +50,7 @@ logging.getLogger("idp_common.bedrock.client").setLevel(
 # Get LOG_LEVEL from environment variable with INFO as default
 
 METRIC_NAMESPACE = os.environ["METRIC_NAMESPACE"]
+STACK_NAME = os.environ.get("STACK_NAME")
 REPORTING_BUCKET = os.environ.get("REPORTING_BUCKET")
 SAVE_REPORTING_FUNCTION_NAME = os.environ.get("SAVE_REPORTING_FUNCTION_NAME")
 OUTPUT_BUCKET = os.environ.get("OUTPUT_BUCKET")
@@ -62,14 +68,94 @@ if TYPE_CHECKING:
 else:
     Table = object
 
-dynamodb = boto3.resource("dynamodb")
+# The function's timeout is 30 s, and botocore's default read timeout is 60 s, so
+# one hung call could outlast the invocation before the counter decrement and the
+# status event run. Every client here gets explicit per-attempt timeouts, which
+# bound one attempt, not one call: the retry settings are left at their
+# defaults, and the tracking-table client keeps the library's six attempts, so a
+# call against an endpoint that accepts connections and never answers can still
+# take most of the invocation. The reporting and status-event calls are each held
+# to one attempt, the reporting one also to the remaining time (#2979).
+_CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
+dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.
-dynamodb_client = boto3.client("dynamodb")
-cloudwatch = boto3.client("cloudwatch")
-s3 = boto3.client("s3")
-lambda_client = boto3.client("lambda")
-sns = boto3.client("sns")
-document_service = create_document_service()
+dynamodb_client = boto3.client("dynamodb", config=_CLIENT_CONFIG)
+cloudwatch = boto3.client("cloudwatch", config=_CLIENT_CONFIG)
+s3 = boto3.client("s3", config=_CLIENT_CONFIG)
+# Asynchronous invokes only (the circuit-breaker broadcast); the synchronous
+# reporting call uses `_reporting_lambda_client`.
+lambda_client = boto3.client("lambda", config=_CLIENT_CONFIG)
+sns = boto3.client("sns", config=_CLIENT_CONFIG)
+
+#: Time the synchronous SaveReportingData call leaves for what runs after it: the
+#: status event (which starts no attempt with less than ``status_event.RESERVE_MS``
+#: left), the run record, the metrics and the counter decrement.
+REPORTING_RESERVE_MS = status_event.RESERVE_MS + 3000
+#: The shortest read timeout worth waiting with; with less time than this left
+#: above the reserve, the report is handed over without waiting for the answer
+#: (`_hand_over_reporting`).
+REPORTING_MIN_READ_SECONDS = 2
+#: The longest read timeout the reporting call gets, when the invocation's
+#: remaining time is unknown or ample.
+REPORTING_MAX_READ_SECONDS = 15
+_REPORTING_CLIENTS: Dict[int, Any] = {}
+
+
+def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
+    """Whole seconds the reporting call may wait for its response, or None when
+    the invocation has too little time left to wait for it."""
+    if remaining_ms is None:
+        return REPORTING_MAX_READ_SECONDS
+    try:
+        left = int(remaining_ms())
+    except (AttributeError, TypeError, ValueError):
+        return REPORTING_MAX_READ_SECONDS
+    budget = (left - REPORTING_RESERVE_MS) // 1000
+    if budget < REPORTING_MIN_READ_SECONDS:
+        return None
+    return int(min(budget, REPORTING_MAX_READ_SECONDS))
+
+
+def _reporting_lambda_client(read_timeout_s: int) -> Any:
+    """A Lambda client for the synchronous reporting call, with ``read_timeout_s``.
+
+    No SDK retries: a retried read timeout would invoke SaveReportingData a second
+    time for the same run. One client per timeout value, kept for warm starts.
+    """
+    if read_timeout_s not in _REPORTING_CLIENTS:
+        _REPORTING_CLIENTS[read_timeout_s] = boto3.client(
+            "lambda",
+            config=BotoConfig(
+                connect_timeout=2,
+                read_timeout=read_timeout_s,
+                # `total_max_attempts`, not `max_attempts`: botocore reads the
+                # latter as a retry count, so 1 there means two attempts.
+                retries={"total_max_attempts": 1, "mode": "standard"},
+            ),
+        )
+    return _REPORTING_CLIENTS[read_timeout_s]
+
+
+# The status-change event (status_event.py). Short timeouts and no SDK retries:
+# its own bounded loop retries it, within the invocation's remaining time.
+events = boto3.client(
+    "events",
+    config=BotoConfig(
+        connect_timeout=2,
+        read_timeout=4,
+        # `total_max_attempts`: `max_attempts: 1` would allow one retry.
+        retries={"total_max_attempts": 1, "mode": "standard"},
+    ),
+)
+# The tracking-table writes, with the library's retries for this table
+# (`idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`) and the timeouts above.
+document_service = create_document_service(
+    client_config=BotoConfig(
+        connect_timeout=3,
+        read_timeout=5,
+        retries={"mode": "standard", "total_max_attempts": 6},
+    )
+)
 
 # Review queues (idp_common.review_queues): no store when HITL_TABLE_NAME
 # is unset, in which case no run is treated as a review run. The store is built
@@ -104,6 +190,16 @@ def history_store():
 
         _HISTORY_STORE_CACHE["store"] = history_store_from_env()
     return _HISTORY_STORE_CACHE["store"]
+
+
+def _history_store_or_none():
+    """``history_store()``, or None when it cannot be built: the history is best
+    effort, so it never fails a run's terminal handling."""
+    try:
+        return history_store()
+    except Exception as e:  # noqa: BLE001 — see the docstring
+        logger.warning(f"The document history is not available: {e}")
+        return None
 
 
 def record_run_finished(
@@ -177,7 +273,7 @@ def rerun_sender():
 
         _RERUN_SENDER_CACHE["sender"] = RoutingRerunSender(
             document_service=document_service,
-            sqs_client=boto3.client("sqs"),
+            sqs_client=boto3.client("sqs", config=_CLIENT_CONFIG),
             queue_url=os.environ["QUEUE_URL"],
             s3=s3,
             input_bucket=INPUT_BUCKET,
@@ -205,13 +301,15 @@ def queue_routing_rerun(
     *,
     run_id: Optional[str],
     stop_date: Optional[int],
-) -> None:
+) -> Optional[Status]:
     """Queue the run a routing rule asked for, after this run's own writes.
 
+    Returns the final status the document ended in when that run will not come
+    (FAILED or ABORTED), else None.
+
     A refusal (the profile changed since the routing step checked it, or the
-    overrides no longer apply) fails the
-    document with the reason, so it does not stay queued for a run that never
-    comes; it can be reprocessed. An abort that landed first stands: nothing is
+    overrides no longer apply) fails the document with the reason, so it does
+    not stay queued for a run that never comes; it can be reprocessed. An abort that landed first stands: nothing is
     queued and the document stays ABORTED. Either way a /Jobs API file is
     finished with the document's status. Any other failure raises, so
     EventBridge delivers the event again: the request's routing record is still
@@ -238,7 +336,7 @@ def queue_routing_rerun(
             f"{request.describe()} ({refusal.code}); failing the document"
         )
         _emit_event_metric("RoutingRerunRefused")
-        fail_routing_rerun(
+        return fail_routing_rerun(
             object_key,
             code="routing_rerun_refused",
             message=(
@@ -254,23 +352,25 @@ def queue_routing_rerun(
             "routing rule asked for is not queued"
         )
         finish_job_file(object_key, Status.ABORTED)
+        return Status.ABORTED
     except RerunSuperseded:
         logger.info(
             "event=routing_rerun_stale_event; another run started on the row, so "
             "nothing is queued"
         )
+    return None
 
 
 def fail_routing_rerun(
     object_key: str, *, code: str, message: str, reason: str
-) -> None:
+) -> Optional[Status]:
     """Fail a document whose run a routing rule asked for will not be queued.
 
     The row is read consistently, with its sections, so the processing issue is
     written with them, and written FAILED unless it reads ABORTED: an abort that
     landed first stands. A /Jobs API file is finished with the status the
-    document ends in. The routing record was moved into the history by the
-    caller.
+    document ends in, which is returned (None when there is no row). The routing
+    record was moved into the history by the caller.
     """
     from idp_common.dynamodb.client import (  # type: ignore[import-untyped]
         CONDITIONAL_CHECK_FAILED,
@@ -280,7 +380,7 @@ def fail_routing_rerun(
     failed = document_service.get_document(object_key, consistent_read=True)
     if failed is None:
         logger.error(f"{object_key} has no tracking row to fail")
-        return
+        return None
     final_status = Status.FAILED
     if failed.status == Status.ABORTED:
         final_status = Status.ABORTED
@@ -305,6 +405,7 @@ def fail_routing_rerun(
                 raise
             final_status = Status.ABORTED
     finish_job_file(object_key, final_status)
+    return final_status
 
 
 def _write_document_issues(object_key: str, document: Any) -> None:
@@ -684,6 +785,135 @@ def _unsuccessful_run_document(
     return row
 
 
+def _write_terminal_status_alone(
+    object_key: str,
+    document: Document,
+    error: Exception,
+    *,
+    rerun_execution: Optional[str] = None,
+    rerun: bool = False,
+) -> Document:
+    """Write only ``document``'s terminal status, for an item with no room for more.
+
+    ``update_document`` already makes room in the page list when DynamoDB
+    refuses a write for the item's size (#2499); this is for when that is not
+    enough, because what fills the item is not the page list. The status, the
+    workflow status and the completion time are what the document list and the
+    SDK read to see that the document is finished, so they are written alone,
+    and a document whose execution ended is not shown as running indefinitely.
+    Whatever else the completion would have written (sections, metering,
+    reports) is not stored on the item, and the error log says so.
+
+    With ``rerun`` (a run that ended for a routing rule's run_from outcome) the
+    write holds the conditions the refused one held: not on a row that reads
+    ABORTED, nor on one that names another execution than ``rerun_execution``.
+
+    Returns ``document``, the completion as this run knows it, for the rest of
+    the tracker. A refusal of this write too propagates.
+    """
+    logger.error(
+        f"The tracking item of {object_key} has no room for the completion update "
+        f"({error}); writing its terminal status alone. Its sections, usage and "
+        "report links from this run are not stored on the item"
+    )
+    attributes: Dict[str, Any] = {"CompletionTime": document.completion_time}
+    conditions: Dict[str, Any] = {}
+    if rerun:
+        attributes[":UnlessObjectStatus"] = Status.ABORTED.value
+        condition = (
+            "(attribute_not_exists(#ObjectStatus) "
+            "OR #ObjectStatus <> :UnlessObjectStatus)"
+        )
+        if rerun_execution:
+            condition += (
+                " AND (attribute_not_exists(#WorkflowExecutionArn) "
+                "OR #WorkflowExecutionArn = :WorkflowExecutionArn)"
+            )
+            conditions["workflow_execution_arn"] = rerun_execution
+        conditions["condition_expression"] = condition
+    document_service.update_document_status(
+        object_key, document.status, extra_attributes=attributes, **conditions
+    )
+    return document
+
+
+def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> None:
+    """Start SaveReportingData without waiting for its answer, for an invocation
+    with too little time left to wait. Never raises.
+
+    An asynchronous invoke returns once Lambda has accepted the request. Its
+    payload limit is far below a synchronous invoke's, so a request that is too
+    large for it is sent synchronously with the shortest read timeout instead:
+    Lambda runs the function once it has accepted the request whether or not the
+    caller is still reading. No answer comes back either way, so the usage marker
+    is not written, as for a read that timed out, and a save that then fails shows
+    only in SaveReportingData's own log: it answers the failures it catches with a
+    status code rather than an error, so Lambda neither retries those nor records
+    them as failed.
+    """
+    what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
+    client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
+    try:
+        try:
+            client.invoke(
+                FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                InvocationType="Event",
+                Payload=request,
+            )
+        except ClientError as e:
+            if (
+                e.response.get("Error", {}).get("Code")
+                != "RequestEntityTooLargeException"
+            ):
+                raise
+            logger.warning(
+                f"The {len(request)}-byte request for {what} is too large to "
+                "invoke asynchronously; sending it synchronously without waiting"
+            )
+            try:
+                client.invoke(
+                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                    InvocationType="RequestResponse",
+                    Payload=request,
+                )
+            except ReadTimeoutError:
+                pass
+        logger.warning(
+            f"Saving {what} without waiting for the answer: less than "
+            f"{REPORTING_RESERVE_MS} ms plus {REPORTING_MIN_READ_SECONDS} s of the "
+            "invocation left"
+        )
+    except Exception as e:
+        logger.error(f"{what[0].upper()}{what[1:]} was not saved: {e}")
+
+
+def _announce_final_status(
+    object_key: str,
+    status: Any,
+    *,
+    execution_arn: Optional[str],
+    workflow_status: str,
+    error: Optional[str] = None,
+    cause: Optional[str] = None,
+    remaining_ms: Any = None,
+) -> None:
+    """Publish the document's final status (status_event.py). Never raises."""
+    status_event.publish(
+        events,
+        status_event.build_detail(
+            document_id=object_key,
+            status=getattr(status, "value", str(status)),
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=error,
+            cause=cause,
+            stack_name=STACK_NAME,
+        ),
+        remaining_ms=remaining_ms,
+        emit_metric=_emit_event_metric,
+    )
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -693,6 +923,9 @@ def update_document_completion(
     execution_arn: Optional[str] = None,
     input_data: Optional[Dict[str, Any]] = None,
     rerun: bool = False,
+    execution_error: Optional[str] = None,
+    execution_cause: Optional[str] = None,
+    remaining_ms: Any = None,
 ) -> Document:
     """
     Update document completion status via document service
@@ -712,6 +945,10 @@ def update_document_completion(
             run that follows produces the document's result. The row is written
             only while it is not ABORTED and names no other execution; when it
             is refused, the row read back is returned instead
+        execution_error: The execution's ``error``, carried on the status event
+        execution_cause: The execution's ``cause``, carried on the status event
+        remaining_ms: The invocation's ``get_remaining_time_in_millis``, which
+            bounds the status event's retries
 
     Returns:
         The updated Document object
@@ -863,9 +1100,20 @@ def update_document_completion(
 
         same_run = {"same_execution": execution_arn} if execution_arn else {}
         try:
-            updated_doc = document_service.update_document(
-                document, unless_status=Status.ABORTED, **same_run
-            )
+            try:
+                updated_doc = document_service.update_document(
+                    document, unless_status=Status.ABORTED, **same_run
+                )
+            except Exception as e:
+                if not is_item_size_error(e):
+                    raise
+                updated_doc = _write_terminal_status_alone(
+                    object_key,
+                    document,
+                    e,
+                    rerun=True,
+                    rerun_execution=execution_arn,
+                )
         except Exception as error:
             if getattr(error, "error_code", None) != CONDITIONAL_CHECK_FAILED:
                 raise
@@ -879,7 +1127,13 @@ def update_document_completion(
                 raise
             updated_doc = stored
     else:
-        updated_doc = document_service.update_document(document)
+        try:
+            updated_doc = document_service.update_document(document)
+        except Exception as e:
+            if not is_item_size_error(e):
+                raise
+            updated_doc = _write_terminal_status_alone(object_key, document, e)
+
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
 
@@ -941,29 +1195,38 @@ def update_document_completion(
             data_to_save.append("rule_validation_results")
             logger.info("Found rule validation results")
 
+        read_timeout_s = _reporting_read_timeout(remaining_ms) if data_to_save else None
+        reporting_request = None
         if data_to_save:
             try:
-                logger.info(
-                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
-                )
                 # The baseline is never reported: reporting counts each run's
                 # own usage once.
                 reporting_payload = document.to_dict()
                 reporting_payload.pop("metering_baseline", None)
                 if reporting_arn:
                     reporting_payload["workflow_execution_arn"] = reporting_arn
-                lambda_response = lambda_client.invoke(
+                reporting_request = json.dumps(
+                    {
+                        "document": reporting_payload,
+                        "reporting_bucket": REPORTING_BUCKET,
+                        "data_to_save": data_to_save,
+                        "execution_status": workflow_status,
+                        **({"review": review_payload} if review_payload else {}),
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Error building the SaveReportingData request: {e}")
+        if reporting_request is not None and read_timeout_s is None:
+            _hand_over_reporting(reporting_request, data_to_save, object_key)
+        elif reporting_request is not None:
+            try:
+                logger.info(
+                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
+                )
+                lambda_response = _reporting_lambda_client(read_timeout_s).invoke(
                     FunctionName=SAVE_REPORTING_FUNCTION_NAME,
                     InvocationType="RequestResponse",
-                    Payload=json.dumps(
-                        {
-                            "document": reporting_payload,
-                            "reporting_bucket": REPORTING_BUCKET,
-                            "data_to_save": data_to_save,
-                            "execution_status": workflow_status,
-                            **({"review": review_payload} if review_payload else {}),
-                        }
-                    ),
+                    Payload=reporting_request,
                 )
 
                 # Check the response
@@ -978,13 +1241,46 @@ def update_document_completion(
                     logger.info("SaveReportingData Lambda executed successfully")
                     if "metering" in data_to_save:
                         _record_metering_reported(reporting_arn)
+            except ReadTimeoutError as e:
+                # The invoked function keeps running after the read gives up and
+                # usually finishes the save. The usage marker is not written: a
+                # save that did fail would otherwise never be reported, while a
+                # redelivery of this event, the only way it reports twice, is rare.
+                logger.warning(
+                    f"SaveReportingData did not answer within {read_timeout_s} s "
+                    f"for {object_key}; it may still complete the save ({e})"
+                )
             except Exception as e:
                 logger.error(f"Error invoking SaveReportingData Lambda: {str(e)}")
                 # Continue execution - don't fail the entire function if reporting fails
+        elif data_to_save:
+            logger.error(
+                f"Reporting data ({', '.join(data_to_save)}) for {object_key} was "
+                "not sent: its request could not be built"
+            )
         else:
             logger.info(
                 "No reporting data available to save (no metering data or sections with extraction results)"
             )
+
+    # The final status is written, and for a timed-out execution its TIMED_OUT
+    # WorkflowStatus too, and the reporting data is saved: announce it (#2437).
+    # Last, so nothing before it waits on EventBridge, and after the write, so a
+    # consumer that reads the tracking record on this event reads the final one;
+    # never fails the tracker. A run a routing rule asked to follow leaves the
+    # document QUEUED, which is not a final status: that run announces its own, and
+    # when it is not queued after all the handler announces what the document ended
+    # in.
+    if not rerun:
+        _announce_final_status(
+            object_key,
+            tracked_document.status,
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=execution_error,
+            cause=execution_cause,
+            remaining_ms=remaining_ms,
+        )
 
     if updated_doc is not None:
         # The row read back holds the cumulative total in ``metering``. Restore
@@ -1425,9 +1721,11 @@ def _read_counter_value() -> Optional[int]:
 
 
 def _emit_event_metric(metric_name: str) -> None:
-    """Publish a single count for an exceptional concurrency event.
+    """Publish a single count for an exceptional event.
 
-    These are the only signal an operator gets for an underflow or a suppressed
+    Used for the concurrency events and for ``DocumentStatusEventPublishFailed``
+    (a status event that could not be published, status_event.py). The concurrency
+    ones are the only signal an operator gets for an underflow or a suppressed
     duplicate — both are invisible in every other metric, because the counter and
     the document both end up in a correct state. Never allowed to affect the
     decrement it reports on.
@@ -1661,6 +1959,18 @@ def handler(event, context):
                     },
                 }
 
+        def announce(final_status: Optional[Status]) -> None:
+            """The final status of a document whose run that follows a routing
+            rule asked for, and which is not queued."""
+            if final_status is not None:
+                _announce_final_status(
+                    object_key,
+                    final_status,
+                    execution_arn=execution_arn,
+                    workflow_status=workflow_status,
+                    remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
+                )
+
         # Update document completion status
         hand_off = rerun is not None or rerun_lost
         updated_doc = update_document_completion(
@@ -1671,6 +1981,9 @@ def handler(event, context):
             execution_arn=execution_arn,
             input_data=input_data,
             rerun=hand_off,
+            execution_error=event["detail"].get("error"),
+            execution_cause=event["detail"].get("cause"),
+            remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
         )
 
         if hand_off and updated_doc is not None and updated_doc.status != Status.QUEUED:
@@ -1681,7 +1994,7 @@ def handler(event, context):
             if updated_doc.status == Status.ABORTED:
                 routing_rerun.abandon(
                     document_service,
-                    history_store(),
+                    _history_store_or_none(),
                     object_key,
                     execution_arn or "",
                     reason=routing_rerun.NOT_RUN_ABORTED,
@@ -1698,6 +2011,7 @@ def handler(event, context):
                     execution_arn,
                     stop_date=event["detail"].get("stopDate"),
                 )
+                announce(Status.ABORTED)
             else:
                 logger.info(
                     "event=routing_rerun_stale_event; only the concurrency slot "
@@ -1812,13 +2126,15 @@ def handler(event, context):
         # After every write of this run, so none of them can overwrite the
         # document the run that follows starts from.
         if rerun is not None and updated_doc is not None:
-            queue_routing_rerun(
-                updated_doc,
-                object_key,
-                rerun,
-                execution_arn,
-                run_id=finished_run_id,
-                stop_date=event["detail"].get("stopDate"),
+            announce(
+                queue_routing_rerun(
+                    updated_doc,
+                    object_key,
+                    rerun,
+                    execution_arn,
+                    run_id=finished_run_id,
+                    stop_date=event["detail"].get("stopDate"),
+                )
             )
         elif rerun_lost:
             # The run ended QUEUED for a run a routing rule asked for, and its
@@ -1832,7 +2148,7 @@ def handler(event, context):
             _emit_event_metric("RoutingRerunUnreadable")
             routing_rerun.abandon(
                 document_service,
-                history_store(),
+                _history_store_or_none(),
                 object_key,
                 execution_arn or "",
                 reason=routing_rerun.NOT_RUN_UNREADABLE,
@@ -1840,11 +2156,13 @@ def handler(event, context):
                 run_id=finished_run_id,
                 at_ms=event["detail"].get("stopDate"),
             )
-            fail_routing_rerun(
-                object_key,
-                code="routing_rerun_unreadable",
-                message=_UNREADABLE_MESSAGE,
-                reason=routing_rerun.NOT_RUN_UNREADABLE,
+            announce(
+                fail_routing_rerun(
+                    object_key,
+                    code="routing_rerun_unreadable",
+                    message=_UNREADABLE_MESSAGE,
+                    reason=routing_rerun.NOT_RUN_UNREADABLE,
+                )
             )
         elif workflow_status != "SUCCEEDED":
             # A run that did not succeed may have ended after its routing step
@@ -1852,7 +2170,7 @@ def handler(event, context):
             # Moved into the history here, where every execution ends.
             routing_rerun.abandon(
                 document_service,
-                history_store(),
+                _history_store_or_none(),
                 object_key,
                 execution_arn or "",
                 reason=workflow_status.lower(),

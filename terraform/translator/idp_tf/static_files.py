@@ -18,8 +18,19 @@ AWSCC_BLOCK    time = {
       source  = "hashicorp/time"
       version = ">= 0.9, < 1.0"
     }
-  }
+RANDOM_BLOCK  }
 }
+"""
+
+#: Declared only in a module whose tree generates a secret's value
+#: (``GenerateSecretString``, see ``aws_mappers_messaging.random_password_lines``),
+#: so a module that generates none, every extension's among them, needs no
+#: provider beyond aws and time.
+RANDOM_BLOCK = """    random = {
+      source  = "hashicorp/random"
+      # The release the generated modules were validated and deployed with.
+      version = ">= 3.9.1, < 4.0.0"
+    }
 """
 
 #: Declared only in a module whose tree has an awscc resource, which only the
@@ -34,17 +45,23 @@ AWSCC_BLOCK = """    awscc = {
 """
 
 
-def versions_tf(awscc_version: str | None) -> str:
+def versions_tf(awscc_version: str | None, uses_random: bool = False) -> str:
     """``versions.tf``; ``awscc_version`` is None for a module with no awscc
-    resource anywhere in its tree."""
+    resource anywhere in its tree, and ``uses_random`` is whether its tree has a
+    ``random_password``."""
     block = AWSCC_BLOCK.replace("AWSCC_VERSION", awscc_version) if awscc_version else ""
-    return VERSIONS_TF.replace("AWSCC_BLOCK", block)
+    return VERSIONS_TF.replace("AWSCC_BLOCK", block).replace(
+        "RANDOM_BLOCK", RANDOM_BLOCK if uses_random else ""
+    )
 
 
 def bridge_tf(
     boundary_var: str | None = None,
     kms_key: str | None = None,
     access_log_bucket: str | None = None,
+    vpc: tuple[str, str] | None = None,
+    eni_release: str | None = None,
+    access_log_optional: bool = False,
 ) -> str:
     """Bridge Lambda, its role and its response bucket.
 
@@ -75,7 +92,24 @@ def bridge_tf(
     actions; a deployer able to create the key has them. With a bucket, the
     bridge bucket's server access logs go to it under
     ``cfn-bridge-logs/<stack_name>/``. None leaves that setting off: without a
-    key the bucket is SSE-S3.
+    key the bucket is SSE-S3. ``access_log_optional`` (an extension module, whose
+    bucket is the host's logging bucket, a root variable that is null on a host
+    that does not publish it) puts a ``count`` on the logging resource, so a null
+    or empty value leaves the bridge bucket unlogged.
+
+    ``vpc`` is ``Translator.bridge_vpc_config``: the ``vpc_config`` the
+    template's own functions carry, and the guard it renders under. With it the
+    bridge is attached to the same subnets and security groups under the same
+    condition, and its role is given AWS's managed Lambda VPC access policy
+    under that guard, as the template's roles get it (under ``DeployInVPC``, or
+    from SAM for a function with no ``Role``), so Lambda can create and delete
+    the function's network interfaces. The function waits for the attachment:
+    Lambda refuses a VPC function whose role cannot manage them.
+
+    ``eni_release`` is the address of the module's destroy-time wait for
+    Lambda's network interfaces (``Translator.eni_release``), which the bridge
+    function, when it is in the VPC, depends on like the template's functions,
+    so a destroy keeps its role until Lambda has released its interfaces.
     """
     role_lines = [f"name = {default_name('CfnBridge', 64, global_name=True)}"]
     if boundary_var:
@@ -107,9 +141,15 @@ def bridge_tf(
       sse_algorithm = "AES256"
     }"""
         bucket_key_grant = ""
+    log_count = (
+        "\n  # The host's logging bucket, when the installer passed it."
+        f'\n  count = {access_log_bucket} == null ? 0 : ({access_log_bucket} == "" ? 0 : 1)'
+        if access_log_bucket and access_log_optional
+        else ""
+    )
     access_logging = (
         f"""
-resource "aws_s3_bucket_logging" "cfn_bridge" {{
+resource "aws_s3_bucket_logging" "cfn_bridge" {{{log_count}
   bucket        = aws_s3_bucket.cfn_bridge.id
   target_bucket = {access_log_bucket}
   target_prefix = "cfn-bridge-logs/${{var.{STACK_NAME_VAR}}}/"
@@ -118,6 +158,35 @@ resource "aws_s3_bucket_logging" "cfn_bridge" {{
         if access_log_bucket
         else ""
     )
+    # The function waits for its role too, not only its permissions do: Lambda
+    # refuses CreateFunction while the role cannot be passed yet.
+    function_deps = ["aws_iam_role_policy.cfn_bridge", "time_sleep.cfn_bridge_iam"]
+    if vpc:
+        vpc_blocks, guard = vpc
+        vpc_config = "\n" + "\n".join(f"  {line}" for line in vpc_blocks.splitlines())
+        # Keyed by the policy's name, as the translated roles' attachments are,
+        # so an instance never moves to another index.
+        policies = (
+            'tomap({ "AWSLambdaVPCAccessExecutionRole" = "arn:${local.pseudo.partition}'
+            ':iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole" })'
+        )
+        each = policies if guard == "true" else f"({guard}) ? {policies} : tomap({{}})"
+        vpc_access = f"""
+# The bridge is in the VPC under the same condition as the template's
+# functions (see its vpc_config), so its role can manage the function's
+# network interfaces under that condition too.
+resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{
+  for_each   = {each}
+  role       = aws_iam_role.cfn_bridge.name
+  policy_arn = each.value
+}}
+"""
+        function_deps.append("aws_iam_role_policy_attachment.cfn_bridge_vpc")
+        if eni_release:
+            function_deps.append(eni_release)
+    else:
+        vpc_config = ""
+        vpc_access = ""
     return f"""# Runs CloudFormation custom-resource handlers for Terraform. See
 # terraform/bridge/index.py in the source repository.
 
@@ -219,9 +288,13 @@ resource "aws_iam_role_policy" "cfn_bridge" {{
 }}
 
 # IAM is eventually consistent: Lambda refuses a permission naming a role it
-# cannot see yet ("The provided principal was invalid").
+# cannot see yet ("The provided principal was invalid"), and a principal whose
+# iam:PassRole is conditioned on the role's tags is refused CreateFunction until
+# the tags propagate, which the provider does not retry. That took 9 to 14 s in
+# us-west-2, for a new role and for a name created again; the function and the
+# permissions wait twice that.
 resource "time_sleep" "cfn_bridge_iam" {{
-  create_duration = "15s"
+  create_duration = "30s"
   depends_on      = [aws_iam_role.cfn_bridge, aws_iam_role_policy.cfn_bridge]
 }}
 
@@ -229,7 +302,7 @@ resource "aws_cloudwatch_log_group" "cfn_bridge" {{
   name_prefix       = "/${{var.{STACK_NAME_VAR}}}/lambda/CfnBridge-"
   retention_in_days = 30{log_group_kms}
 }}
-
+{vpc_access}
 resource "aws_lambda_function" "cfn_bridge" {{
   function_name    = "${{substr(var.{STACK_NAME_VAR}, 0, 40)}}-cfn-bridge"
   role             = aws_iam_role.cfn_bridge.arn
@@ -246,8 +319,8 @@ resource "aws_lambda_function" "cfn_bridge" {{
   logging_config {{
     log_format = "Text"
     log_group  = aws_cloudwatch_log_group.cfn_bridge.name
-  }}
-  depends_on = [aws_iam_role_policy.cfn_bridge]
+  }}{vpc_config}
+  depends_on = [{", ".join(function_deps)}]
 }}
 """
 
@@ -311,7 +384,9 @@ def label_tf(
     location of its resource directory, which is how idp-cli and the SDK find a
     Terraform deployment's resources by --stack-name. Set to false to skip it, for
     example where the deploying role may not use CloudFormation; idp-cli then
-    cannot address this deployment.
+    finds this deployment through its Parameter Store values (/idp/<name>/), which
+    serve the commands that work on documents and, from contract revision 3, the
+    configuration, Test Studio, chat, attributes and tenancy commands.
   EOT
 }}
 
@@ -403,6 +478,13 @@ locals {{
           Version = {hcl.string(version)}
           Iac     = "terraform"
           Purpose = {hcl.string(purpose)}
+          # CloudFormation performs no update when only parameter values or
+          # outputs change ("No updates are to be performed", which the aws
+          # provider reports as success). Without this the label would keep the
+          # values of its first apply, and a later deploy would read them back
+          # as the values in effect. A hash of both makes every such change a
+          # change to this resource.
+          Settings = md5(jsonencode([local.cfn_label_parameter_values, local.cfn_label_outputs]))
         }}
       }}
     }}

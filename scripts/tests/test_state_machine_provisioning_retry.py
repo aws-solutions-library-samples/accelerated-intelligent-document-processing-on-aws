@@ -40,6 +40,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Every state machine in the tree that defines Lambda Task states. Hard-coded on
@@ -99,13 +103,14 @@ def _load_asl_json(path: Path) -> dict[str, Any]:
     return json.loads(text)
 
 
-class _CfnTagLoader(yaml.SafeLoader):
-    """SafeLoader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
+class _CfnTagLoader(_YamlLoaderBase):
+    """A safe loader (never the unsafe ``yaml.Loader``) plus CFN short-form tags.
 
-    A dedicated subclass, not ``yaml.SafeLoader`` itself — ``add_constructor``
-    mutates the class it is called on, and registering on the shared base leaks
-    the constructors into every other SafeLoader user in the process (see the
-    sibling ``test_metric_namespace_alignment.py`` for the incident).
+    A dedicated subclass, not the shared ``yaml.CSafeLoader`` or ``yaml.SafeLoader``
+    — ``add_constructor`` mutates the class it is called on, and registering on
+    the shared base leaks the constructors into every other user of that base in
+    the process (see the sibling ``test_metric_namespace_alignment.py`` for the
+    incident).
     """
 
 
@@ -148,7 +153,7 @@ def _cfn_tag_loader() -> Any:
 def _definitions() -> dict[str, dict[str, Any]]:
     """All five state machine definitions, keyed by a stable id."""
     defs = {name: _load_asl_json(path) for name, path in ASL_JSON_PATHS.items()}
-    template = yaml.load(  # nosec B506 - SafeLoader subclass, see _CfnTagLoader
+    template = yaml.load(  # nosec B506 - safe-loader subclass, see _CfnTagLoader
         CONFBENCH_TEMPLATE.read_text(), Loader=_cfn_tag_loader()
     )
     inline = {

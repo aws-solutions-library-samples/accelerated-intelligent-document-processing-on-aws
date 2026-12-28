@@ -46,27 +46,26 @@ vi.mock('../../../hooks/use-configuration-versions', () => ({
 
 vi.mock('../../../hooks/use-configuration', async () => {
   const { useEffect, useState } = await import('react');
-  return {
-    default: (versionName: string | null) => {
-      const [hook, setHook] = useState<{ mergedConfig: Record<string, unknown> | null; loading: boolean; error: string | null }>({
-        mergedConfig: null,
-        loading: true,
-        error: null,
-      });
-      useEffect(() => {
-        if (versionName === null) return undefined;
-        setHook((prev) => ({ ...prev, loading: true, error: null }));
-        const timer = setTimeout(() => {
-          const config = state.configs[versionName];
-          setHook((prev) =>
-            config ? { mergedConfig: config, loading: false, error: null } : { ...prev, loading: false, error: 'read failed' },
-          );
-        }, 10);
-        return () => clearTimeout(timer);
-      }, [versionName]);
-      return hook;
-    },
+  const useConfigurationMock = (versionName: string | null) => {
+    const [hook, setHook] = useState<{ mergedConfig: Record<string, unknown> | null; loading: boolean; error: string | null }>({
+      mergedConfig: null,
+      loading: true,
+      error: null,
+    });
+    useEffect(() => {
+      if (versionName === null) return undefined;
+      setHook((prev) => ({ ...prev, loading: true, error: null }));
+      const timer = setTimeout(() => {
+        const config = state.configs[versionName];
+        setHook((prev) =>
+          config ? { mergedConfig: config, loading: false, error: null } : { ...prev, loading: false, error: 'read failed' },
+        );
+      }, 10);
+      return () => clearTimeout(timer);
+    }, [versionName]);
+    return hook;
   };
+  return { default: useConfigurationMock };
 });
 
 vi.mock('../ConfigRevisionSelector', () => ({ default: () => null }));

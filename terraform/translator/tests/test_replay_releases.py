@@ -167,7 +167,9 @@ def test_a_commit_missing_from_the_clone_fails_the_check_and_is_not_replayed(
     replay, monkeypatch
 ):
     replayed = []
-    monkeypatch.setattr(replay, "replay", lambda tag, rev=None: replayed.append(tag))
+    monkeypatch.setattr(
+        replay, "replay", lambda tag, rev=None, renames=None: replayed.append(tag)
+    )
     results, problems = replay.run_check({"v0.6.15": "0" * 40}, jobs=1)
     assert replayed == []
     assert problems and "not in this clone" in problems[0]
@@ -179,7 +181,7 @@ def test_each_release_is_replayed_at_its_recorded_commit(replay, monkeypatch):
     monkeypatch.setattr(
         replay,
         "replay",
-        lambda tag, rev=None: seen.setdefault(tag, rev) and _result(tag),
+        lambda tag, rev=None, renames=None: seen.setdefault(tag, rev) and _result(tag),
     )
     replay.run_check({"v0.6.14": "b" * 40, "v0.6.15": "c" * 40}, jobs=2)
     assert seen == {"v0.6.14": "b" * 40, "v0.6.15": "c" * 40}
@@ -189,11 +191,15 @@ def test_the_cli_exits_1_on_a_problem_and_0_on_none(replay, monkeypatch, capsys)
     monkeypatch.setattr(replay, "load_releases", lambda: {"v0.6.15": "c" * 40})
     monkeypatch.setattr(replay, "_hand_mapped", lambda: set())
     monkeypatch.setattr(
-        replay, "run_check", lambda releases, jobs: ([_result()], ["v0.6.15: broke"])
+        replay,
+        "run_check",
+        lambda releases, jobs, renames=None: ([_result()], ["v0.6.15: broke"]),
     )
     assert replay.main(["--check"]) == 1
     assert "❌ v0.6.15: broke" in capsys.readouterr().out
-    monkeypatch.setattr(replay, "run_check", lambda releases, jobs: ([_result()], []))
+    monkeypatch.setattr(
+        replay, "run_check", lambda releases, jobs, renames=None: ([_result()], [])
+    )
     assert replay.main(["--check"]) == 0
 
 
@@ -215,6 +221,99 @@ def test_the_newest_listed_release_replays_cleanly_today(replay):
         pytest.skip(f"{releases[tag]} is not in this clone")
     result = replay.replay(tag, releases[tag])
     assert len(result["types"]) > 50
+    assert replay.check_problems([result]) == []
+
+
+# -- the rename table, as it applies to each release ------------------------------------
+
+
+def _table(tmp_path: Path, *entries: dict) -> Path:
+    path = tmp_path / "renames.yaml"
+    path.write_text(yaml.safe_dump({"renames": list(entries)}))
+    return path
+
+
+def _g2(since: str | None, **kw) -> dict:
+    """A synthetic G2 rename of a custom resource of the root template."""
+    entry = {
+        "from": "TestSetBucketAutoDelete",
+        "to": "TestSetBucketAutoDeleteG2",
+        "forget_old": True,
+        "reason": "synthetic, for the replay test",
+        **kw,
+    }
+    if since is not None:
+        entry["since"] = since
+    return entry
+
+
+def test_a_release_gets_only_the_renames_since_it_or_earlier(replay, tmp_path):
+    table = _table(
+        tmp_path,
+        _g2("0.6.15"),
+        {**_g2("0.7.0"), "from": "B", "to": "BG2"},
+        {**_g2(None), "from": "C", "to": "CG2"},
+    )
+    assert [e["from"] for e in replay.renames_for("v0.6.15", table)["renames"]] == [
+        "TestSetBucketAutoDelete"
+    ]
+    assert replay.renames_for("v0.6.14", table) == {"renames": []}
+    # 0.6.10 sorts after 0.6.9 as a version, not as a string.
+    assert replay.renames_for("v0.6.10", _table(tmp_path, _g2("0.6.9")))["renames"]
+    assert replay.renames_for("v0.6.9", _table(tmp_path, _g2("0.6.10"))) == {
+        "renames": []
+    }
+
+
+def test_a_since_that_is_not_a_release_number_is_refused(replay, tmp_path):
+    with pytest.raises(ValueError, match="not a release number"):
+        replay.renames_for("v0.6.15", _table(tmp_path, _g2("0.7.0-rc1")))
+
+
+def test_the_committed_table_is_what_the_replay_reads_by_default(replay):
+    assert replay.RENAMES_FILE == REPO / "terraform" / "translator" / "renames.yaml"
+
+
+@pytest.fixture(scope="module")
+def newest(replay):
+    releases = replay.load_releases()
+    tag = max(releases, key=lambda t: int(t.rsplit(".", 1)[1]))
+    if not replay.commit_present(releases[tag]):
+        pytest.skip(f"{releases[tag]} is not in this clone")
+    return tag, releases[tag]
+
+
+def test_a_g2_rename_newer_than_a_release_does_not_fail_its_replay(
+    replay, newest, tmp_path
+):
+    """One G2 entry in the table, as WP6 will add them: the replay of a release
+    that predates it passes, where replaying with the whole table failed twice
+    (the template has no ``…G2`` and still has the old id)."""
+    tag, commit = newest
+    table = _table(tmp_path, _g2("99.0.0"))
+    result = replay.replay(tag, commit, table)
+    assert replay.check_problems([result]) == []
+
+
+def test_a_rename_that_applies_to_a_release_is_still_checked_against_it(
+    replay, newest, tmp_path
+):
+    """The same entry dated at or before the release is checked against that
+    release's template, and fails it, so the filter is what passes the test
+    above. And an entry that does hold for the release (its ``to`` exists, its
+    ``from`` does not) passes through the forget path of the real translator."""
+    tag, commit = newest
+    stale = replay.replay(tag, commit, _table(tmp_path, _g2(tag.lstrip("v"))))
+    assert replay.check_problems([stale])
+    lines = " ".join(line for ls in stale["failures"].values() for line in ls)
+    assert "has no TestSetBucketAutoDeleteG2" in lines
+    assert "the template still has it" in lines
+    holds = {
+        **_g2("0.6.0"),
+        "from": "TestSetBucketAutoDeleteG1",
+        "to": "TestSetBucketAutoDelete",
+    }
+    result = replay.replay(tag, commit, _table(tmp_path, holds))
     assert replay.check_problems([result]) == []
 
 

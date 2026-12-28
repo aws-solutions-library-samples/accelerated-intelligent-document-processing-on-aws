@@ -275,7 +275,11 @@ class TruncateOverNRows(FakeAssessmentService):
                 metering={"Assessment/bedrock/model": {"outputTokens": 10000}},
             )
         enhanced = {
-            self.list_field: [{"amount": {"confidence": 0.9}} for _ in rows],
+            # Every column of each row, as a real answer scores them: an
+            # omitted column now reads as unscored and is asked for again.
+            self.list_field: [
+                {col: {"confidence": 0.9} for col in row} for row in rows
+            ],
             "account_holder": {"confidence": 0.95},
         }
         return AssessmentCoreResult(

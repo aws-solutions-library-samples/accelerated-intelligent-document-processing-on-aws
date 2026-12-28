@@ -15,6 +15,18 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundStatusSuccess,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderStatusSuccess,
+  colorBorderStatusWarning,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 import { stripPromptCommentsInConfig } from './promptComments';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -498,7 +510,7 @@ const messages = defineMessages<{
   divergenceProbe: {
     id: 'configuration.promptPreview.divergence.probe',
     defaultMessage:
-      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.',
+      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.',
     description:
       "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
   },
@@ -1411,10 +1423,12 @@ export const classPromptConfidenceFallback = (
  * - `probe` applies to the EXTRACTION step ONLY, in BOTH modes. Simple mode adds
  *   it in `ExtractionService._build_wire_schema`; Advanced mode adds it to the
  *   transport model of the single-agent call in
- *   `ExtractionService._agentic_probe_model` (#772). Advanced does NOT add it to a
- *   section split into page-range shards, and the preview cannot know whether a
- *   section will be sharded (that depends on its page count), so the bullet says
- *   so rather than the flag being dropped. Claiming it on the confidence step
+ *   `ExtractionService._agentic_probe_model`, and to every shard's model in
+ *   `ExtractionService._agentic_shard_model` when a section is split into
+ *   page-range shards (#772). A shard counts only its own pages, so the section
+ *   reports the largest shard answer as a lower bound, and the preview cannot know
+ *   whether a section will be sharded (that depends on its size), so the bullet
+ *   says both. Claiming it on the confidence step
  *   (assessment wraps but never augments) would state something false. It applies
  *   to every class when detection is on, not just a flagged one, which is why it
  *   comes from the config rather than the class.
@@ -1471,6 +1485,11 @@ const modelCanBeForced = (modelId: unknown): boolean => {
   if (id.includes('openai.gpt-5')) return false;
   if (id.includes('claude-opus-5-5')) return false;
   if (id.includes('claude-sonnet-5-5')) return false;
+  // Sonnet 5.6 and Opus 5.6 reject forcing too (verified live on Converse, us.
+  // profiles, us-east-1, 2026-12-21; their model cards allow tool_choice auto and
+  // none only), and the same substring reasoning applies to them.
+  if (id.includes('claude-opus-5-6')) return false;
+  if (id.includes('claude-sonnet-5-6')) return false;
   return true;
 };
 
@@ -1492,6 +1511,8 @@ export const STRUCTURED_OUTPUT_MODEL_STEMS = [
   'claude-opus-4-8',
   'claude-opus-5',
   'claude-opus-5-5',
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
 ];
 
 export const modelTakesStructuredOutput = (modelId: unknown): boolean => {
@@ -1777,34 +1798,34 @@ const promptPreviewStyles = `
     line-height: 1.6;
     white-space: pre-wrap;
     word-wrap: break-word;
-    background-color: #fafafa;
-    border: 1px solid #e0e0e0;
+    background-color: ${colorBackgroundCellShaded};
+    border: 1px solid ${colorBorderDividerDefault};
     border-radius: 8px;
     padding: 16px;
     min-height: 200px;
     height: 50vh;
     overflow-y: auto;
     overflow-x: auto;
-    color: #1a1a1a;
+    color: ${colorTextBodyDefault};
     resize: vertical;
   }
 
   .prompt-preview-content .runtime-placeholder {
-    background-color: #fff3cd;
-    border: 1px solid #ffc107;
+    background-color: ${colorBackgroundStatusWarning};
+    border: 1px solid ${colorBorderStatusWarning};
     border-radius: 4px;
     padding: 2px 6px;
     font-style: italic;
-    color: #856404;
+    color: ${colorTextStatusWarning};
     display: inline;
   }
 
   .prompt-preview-content .config-value {
-    background-color: #d4edda;
-    border: 1px solid #28a745;
+    background-color: ${colorBackgroundStatusSuccess};
+    border: 1px solid ${colorBorderStatusSuccess};
     border-radius: 4px;
     padding: 2px 6px;
-    color: #155724;
+    color: ${colorTextStatusSuccess};
   }
 
   .prompt-stats-row {
@@ -1819,7 +1840,7 @@ const promptPreviewStyles = `
     align-items: center;
     gap: 6px;
     font-size: 13px;
-    color: #545b64;
+    color: ${colorTextBodySecondary};
   }
 `;
 
@@ -1959,7 +1980,7 @@ const PromptStats = ({
         <Badge color="green">{intl.formatMessage(messages.statTotal)}</Badge>
         <span>{tokens(totalTokens)}</span>
       </div>
-      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>
+      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: colorTextBodySecondary }}>
         {intl.formatMessage(covers)}
       </div>
     </div>
@@ -2488,12 +2509,26 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
               {...messages.aboutBody}
               values={{
                 green: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusSuccess,
+                      border: `1px solid ${colorBorderStatusSuccess}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
                 yellow: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusWarning,
+                      border: `1px solid ${colorBorderStatusWarning}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
@@ -2625,7 +2660,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     variant="icon"
                   />
                 </Box>
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawTaskPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>
@@ -2656,7 +2691,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     <FormattedMessage {...messages.rawSystemNotSent} />
                   </Box>
                 )}
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawSystemPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>

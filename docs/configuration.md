@@ -1,5 +1,6 @@
 ---
 title: "Configuration and Customization"
+description: "Configuration and customization options"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -57,7 +58,9 @@ The stack automatically deploys **managed configuration profiles** for each pre-
 | `lending-package-bda` | Blueprint mode on Amazon Bedrock Data Automation |
 | `lending-package-textract-insights` | Blueprint mode on [Amazon Textract Insights](./textract-insights.md), in the Regions it serves |
 
-The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
+The three have the same classes as the `lending-package-sample` preset; only the mode differs. They are deployed in the commercial partition only: they name commercial model IDs, and Textract Insights is not offered in AWS GovCloud (US), whose stacks use the `lending-package-sample-govcloud` preset instead. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
+
+A test set turned off with its stack parameter (see [Choosing which test sets a stack deploys](test-studio.md#choosing-which-test-sets-a-stack-deploys)) has no managed profile loaded; the three lending profiles have no test set and are always loaded.
 
 Managed profiles are marked with `managed: true` and have the following behavior:
 
@@ -87,7 +90,7 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
     - **Dual Format Support**: Automatically detects and imports both `config.yaml` and `config.json` formats
     - **README Preview**: View markdown-formatted documentation before importing to understand configuration purpose and features
     - **Format Indicators**: Visual badges show file format (YAML/JSON) and README availability
-    - **Library Contents**: Includes sample configurations like lending-package-sample, bank-statement-sample and rvl-cdip
+    - **Library Contents**: Includes sample configurations like bank-statement-sample and rvl-cdip. The lending package preset (`lending-package-sample`) is not listed, because every stack already has it as the stack-managed `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights` profiles; to edit one, use **Create profile** on it
   - **Existing profiles are untouched**: the imported configuration becomes a new profile you name in the import dialog.
 
 Configuration changes are validated and applied immediately; to roll back a save, restore an earlier revision from **Configuration revisions…**. See [web-ui.md](web-ui.md) for details on using the administration interface.
@@ -145,8 +148,10 @@ The GenAI IDP Accelerator uses a **system defaults** architecture where configur
    - `pattern-2.yaml` - Pipeline mode defaults
 
    Which of the two is used comes from the caller's explicit pattern argument. Where
-   that is omitted, the tools that auto-detect it (the SDK's config download and
-   upload, and the `update_configuration` Lambda) read the top-level **`use_aws_blueprints`**
+   that is omitted, the tools that auto-detect it (the SDK's config download, upload
+   and validate, so `idp-cli config-download`, `config-upload` and `config-validate`,
+   `deploy --custom-config`, and the `update_configuration` Lambda) read the top-level
+   **`use_aws_blueprints`**
    flag: `pattern-1.yaml` when it is set, `pattern-2.yaml` otherwise. That is the same
    flag that routes the workflow at run time, so the defaults merged underneath a
    configuration match the branch it will actually take. In Blueprint mode,
@@ -344,6 +349,29 @@ The `config_library/` directory contains example configurations demonstrating th
 - **Overrides** - Only settings that differ from system defaults
 
 See the [config_library README](../config_library/README.md) for available configurations and usage examples.
+
+### Model IDs a Region cannot call
+
+A cross-Region inference profile can be called only from its geography's Regions, so
+a configuration that names `eu.amazon.nova-2-lite-v1:0` for a stack in `us-east-1`
+fails every call with `ValidationException: The provided model identifier is
+invalid`. In a `us-` Region only `us.` and `us-gov.` profiles pass, in an `eu-`
+Region only `eu.` profiles, and in a `ca-` Region only `us.` and `ca.` profiles.
+`global.` profiles and unprefixed model IDs are never judged, and neither is any
+Region outside those three families. This is the same rule that decides which
+models a stack's picklists offer, so in a GovCloud Region (`us-gov-*`) a `us.`
+profile is not refused, although GovCloud cannot call one.
+
+- `idp-cli config-validate --region <region>` and `client.config.validate(region=...)`
+  report such an ID as an error. Without a Region the check does not run.
+- `idp-cli config-upload` and `client.config.upload()` run it against the Region the
+  stack is found in, so the file is refused before it is stored.
+- A save from the web UI, or any other save through the configuration API, is
+  accepted and returns a warning naming the field, because a Save as copies a whole
+  profile and refusing would block copying one that already holds such an ID.
+
+Only the model fields the file or save itself sets are checked, not the defaults
+it inherits.
 
 ### Retired and legacy Bedrock models
 
@@ -746,6 +774,7 @@ Key parameters that can be configured during CloudFormation deployment:
 ### General Parameters
 - `AdminEmail`: Administrator email for web UI access
 - `AllowedSignUpEmailDomain`: Optional domain(s) allowed for web UI user signup
+- `CognitoEmailSesIdentityArn` and `CognitoEmailFromAddress`: Optional Amazon SES identity (and From address) that the user pool sends invitation, verification and password-reset emails through instead of Cognito's default email and its low daily quota (default: empty, Cognito's email). See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)
 - `MaxConcurrentWorkflows`: Control concurrent document processing (default: 100)
 - `DataRetentionInDays`: Set retention period for documents and tracking records (default: 365 days)
 - `ErrorThreshold`: Number of workflow errors that trigger alerts (default: 1)
@@ -853,6 +882,28 @@ returned by the model, so a malicious PDF or Office document — whose payload i
 the file's structure, not its extracted text — is invisible to them. Scanning the
 file itself is a separate, optional control: see
 [Malware Scanning](#malware-scanning) below.
+
+## Hook-only profiles
+
+`model_routing.require_lambda_hook` (**Model routing** on the Configuration page,
+default `false`) makes a profile hook-only: every model call it selects must go to a
+[LambdaHook](lambda-hook-inference.md) rather than to Bedrock.
+
+```yaml
+model_routing:
+  require_lambda_hook: true
+```
+
+With it on, the Configuration page offers only `LambdaHook` in model choices and
+shows the options and class-schema overrides that have no hook path as disabled,
+with the reason. A save that selects any of them is refused with a message naming
+each setting, on every save path: the Configuration page, the API,
+`idp-cli config-validate` and `idp-cli config-upload`. While the active profile is
+hook-only, the features that cannot use a hook (Quick Start, the agent companion
+chat, the error analyzer, multi-document discovery, the Knowledge Base query and
+workflow agent steps) are not offered and their routes refuse. With it off, nothing
+changes. The full rules are in
+[Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
 
 ## Malware Scanning
 
@@ -995,6 +1046,17 @@ carries the single-attempt timeout retrier, which previously only `EvaluationSte
 had. Throttling and Lambda service errors keep the full ladder — the split narrows
 what is retried, it does not weaken retrying for genuinely transient faults.
 
+`AssessmentStep` is the one exception, in both directions. Its timeout retrier has
+`MaxAttempts: 0`, because the confidence pass saves nothing until it completes, so a
+second attempt repeats the first one's whole run and its model calls. And it has a
+Catch on the same three codes that routes to `RecordAssessmentTimeoutStep`, which
+runs the Assessment function in a branch that makes no model call: it records the
+error-severity `assessment_failed_confidence_unavailable` issue on the section and
+the section completes with its extraction, so the document is not failed over the
+missing confidence. The function also bounds itself: it gives the pass a deadline
+45 s before its own and stops waiting for it then, taking the same degrade, so the Catch is the backstop
+for a timeout the function could not avoid (for example an S3 or DynamoDB stall).
+
 ```json
 {
   "Retry": [
@@ -1059,11 +1121,126 @@ If a future state genuinely must not retry — an idempotency hazard, for instan
 it to a named, commented exemption set in that test file rather than deleting the
 assertion.
 
+#### The section Maps: inline for most documents, child executions for large ones
+
+Two loops iterate a document's sections: extraction and assessment, and policy rule
+validation. Each is a pair of Maps behind a size gate. A Pass state counts the
+sections and a Choice routes on the count:
+
+| Sections | Extraction and assessment | Policy rule validation |
+|---|---|---|
+| Up to 30, zero included | `ProcessSections` (INLINE) | `ValidatePolicyRulesBySection` (INLINE) |
+| More than 30 | `ProcessSectionsDistributed` (DISTRIBUTED) | `ValidatePolicyRulesBySectionDistributed` (DISTRIBUTED) |
+
+**Why there is a gate.** An INLINE Map spends two limits of the document's own
+execution. Every iteration's events count toward its 25,000-event history, about 31
+per section for extraction and assessment, and every result counts toward its 256 KiB
+state, up to about 2 KB per section per loop, most of it the document
+reference. With no gate, a document of about 800
+sections failed with `States.Runtime: The execution reached the maximum number of
+history events (25000)`
+([#2498](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2498)),
+and the result arrays would have passed the payload limit at a few hundred. In a
+DISTRIBUTED Map each section is a **child execution** with a history of its own, and
+the results go to the working bucket under `map_results/` (`ResultWriter`), so
+neither limit grows with the section count. One section's child execution writes at
+most a few hundred events, even with every retrier exhausted, because the shards of a
+sharded section are child executions of a further Distributed Map (below).
+
+**Why 30.** It is the largest round count that keeps the INLINE branch inside both
+limits on the worst run the definition allows, and the bound covers exactly these
+assumptions:
+
+- **History:** every retrier on every section's longest path exhausted, about 290
+  events for an extraction section and 50 for a rule-validation section (about 48 and
+  9 with no retries), and every other state of the execution exhausted too, all of
+  its exclusive branches counted.
+- **Payload:** both result arrays at their largest at once. Every path out of a
+  section returns only `{section_id, document}`, and the largest `document` is the
+  reference the extraction and rule-validation skip branches return, which lists
+  every section id. It is sized for a 63-character bucket name, a 200-character
+  object key, a configuration mapping prefix as long as the key, the longest
+  configuration source and the longest configuration profile name, and for the
+  document identity the reference carries: the longest execution ARN, a 50-character
+  test set id and the longest submission source. Half of the 256 KiB is kept for the
+  rest of the state. Review result references, a few dozen bytes each on a run that
+  follows a review, are not counted.
+
+Those bounds come out at about 69 sections for the history and 31 for the payload.
+`patterns/unified/tests/test_workflow_map_scaling.py` recomputes both from the
+definition and fails if the threshold passes either.
+
+The payload bound is the one that shrinks with the object key, by about one section
+for every 25 characters past 200 under the same assumptions. Up to about 700
+characters the 30 sections' results still fit in the whole 256 KiB, though they eat
+into the half kept for the rest of the state. Past that, with every other assumption
+at its worst at once, a document of 30 sections or fewer can pass the limit, and its
+execution then fails with `States.DataLimitExceeded` rather than processing the
+document. Keys that long are rare, since the key is the input object's path.
+
+An ordinary document therefore runs as it always has: one execution history, no Map
+Run, no S3 export. Both Maps of a pair run at most 10 sections at once, write their
+result at the same path (`$.ExtractionResults`, `$.RuleValidationResults`) and go on
+to the same step, which reads an inline list or an export the same way through
+`idp_common.s3.read_map_results`. Neither retries as a whole, and a failed section
+fails the document on both: the INLINE Map with the section's own error, the
+DISTRIBUTED one (`ToleratedFailurePercentage` `0`) at `ProcessSectionsFailed` or
+`ValidatePolicyRulesBySectionFailed`, whose cause gives the section count and the
+Map's error.
+
+Three things are particular to the DISTRIBUTED branch:
+
+- **Its states carry the word `Child`.** A state machine may not hold two states of
+  one name, so the DISTRIBUTED processor is the INLINE one with every state renamed
+  (`ExtractionStep` is `ChildExtractionStep`, `PostExtractionHook` is
+  `PostChildExtractionHook`). A Fail state's error code is not renamed, so a shard
+  failure reports `ExtractionShardMapFailed` on both branches. The two processors are
+  otherwise identical, and the test above fails if they drift: change one and make the
+  same change to the other.
+- **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the child's
+  ARN and its `Input` is the section's input, so `ProcessSectionsDistributed` passes
+  the document execution's ARN and input in each section's input as `execution_arn` and
+  `execution_input`, and its states read `$$.Execution.Input.execution_arn` and
+  `$$.Execution.Input.execution_input.runPlan` where the INLINE states read
+  `$$.Execution.Id` and `$$.Execution.Input.runPlan`.
+- **Open Map Runs are a per-account quota.** An account holds at most 1,000 open Map
+  Runs in each Region, a hard quota; a Map Run past it waits at its `MapRunStarted`
+  event until one closes. A document opens one Map Run for each section loop it runs
+  on the DISTRIBUTED branch (`ProcessSectionsDistributed`, and
+  `ValidatePolicyRulesBySectionDistributed` when it runs policy rule validation), plus
+  one for each sharded section on either branch, because the shard Map is DISTRIBUTED
+  in both processors (`ExtractionShardMap`, `ChildExtractionShardMap`); a document of
+  30 sections or fewer therefore opens one per sharded section too. The two loops run
+  one after the other, and each runs at most 10 sections at once, so one document holds
+  at most 11 open Map Runs at a time: its extraction stage and the shard Map Runs of 10
+  sharded sections. About 90 large documents with sharded extraction running at once,
+  fewer than the default `MaxConcurrentWorkflows` of 100, can therefore fill the quota,
+  and the section stages then hold their Map Runs open while their shards wait to
+  start.
+
+The failing step of a DISTRIBUTED section is in its child execution. The web UI's
+flow view, the Error Analyzer, the monitoring timeline and the deployment test
+harness read the child through `idp_common.stepfunctions_history` (`failed_child`,
+`child_executions`); in the Step Functions console, open the **Map Run** from the
+Map's entry in the document's execution history, then the failed child execution.
+
 #### Sharded extraction: the shard Map, and the budget inside one shard
 
 Advanced (agentic) extraction splits a section into shards and runs each in its own
-Lambda invocation through a Distributed Map, `ExtractionShardMap`. Three things about
-how that Map handles failure, because they interact:
+Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document shows
+`EXTRACTING` while its shards run, as it does on the single-request path: the plan
+step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
+
+**Rows several shards each extract.** A record that several shards each extract,
+for example on detail pages and again on a summary page of the same records, is one
+row per shard after the merge unless the list declares which field identifies a row.
+Set `x-aws-idp-row-key` on the list (**Row key** in the schema editor) and the merge
+combines the rows that share a key, field by field; without it the rows are kept and,
+when rows from different shards look like the same record, the section carries an
+`extraction_suspected_duplicate_rows` warning
+([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+
+Three things about how that Map handles failure, because they interact:
 
 **No shard failure is tolerated, on purpose.** The Map sets neither
 `ToleratedFailurePercentage` nor `ToleratedFailureCount`, so Step Functions' default
@@ -1093,12 +1270,13 @@ deterministic shard failure multiplies whole ladders rather than attempts.
 same single-attempt rule as the Lambda task states.
 
 **A failed Map names the section and the cause.** The `Catch` on
-`ExtractionShardMap` routes to a `Fail` state, so the execution reports
+`ExtractionShardMap` routes to a `Fail` state, so the section's child execution reports
 `ExtractionShardMapFailed` with a cause carrying the section id and the Map's error
-output rather than a bare `States.ExceedToleratedFailureThreshold`. The failing shard's
-individual error lives in the **Map Run**, reachable from the `ExtractionShardMap`
-entry in the execution history — a Distributed Map records per-iteration failures there
-rather than on the parent execution. The catcher names that one error rather than
+output rather than a bare `States.ExceedToleratedFailureThreshold`, and the document's
+execution then fails with `ProcessSectionsFailed`. The failing shard's individual error
+lives in the shard Map's **Map Run**, reachable from the `ExtractionShardMap` entry in
+the section's child execution history — a Distributed Map records per-iteration
+failures there rather than on the execution that holds it. The catcher names that one error rather than
 `States.ALL`, because the Map's other failure modes (`States.DataLimitExceeded`,
 `States.Runtime`) already report a specific and differently-actionable condition.
 
@@ -1107,7 +1285,7 @@ Inside one shard, several durations draw on the same invocation:
 | | Value | What it bounds |
 |---|---|---|
 | Agentic `read_timeout` | 600 s | One socket read on the **streamed** extraction call — time to first response event, then each inter-event gap |
-| Confidence `read_timeout` | 300 s | One **non-streamed** `converse`, which bounds the whole response rather than a gap, so it is legitimately larger. Inside the shard invocation whenever confidence runs in `separate` mode |
+| Bedrock client `read_timeout` | 300 s | One socket read on the `BedrockClient` call. For a **non-streamed** `converse` (assessment, and confidence in `separate` mode, inside the shard invocation) that is the whole response. For simple-mode extraction, which **streams**, it is the time to the first event and then each gap between events, and the Lambda deadline bounds the call as a whole (the call stops `DEADLINE_RESERVE_SECONDS` before it, with a retryable error). A 22-page ExtractBench Pro document whose streamed call ran 324 s completed under it; the time to its first event was not measured |
 | botocore attempts per call | 1 | botocore retries a read timeout *itself*, multiplying either timeout above inside a single call, where no deadline check can see it |
 | Strands attempts per model call | 1 | Strands' default retry strategy sleeps up to 124 s on a throttle inside a single model call, and starts again after every successful one, where neither the allowance below nor the deadline can see it |
 | Retry backoff allowance | 90 s | Total time the retry ladder around the agent call may spend asleep, across all attempts |
@@ -1175,8 +1353,8 @@ reading the resolved client configurations rather than the source, so botocore's
 attempt count is inside the bound, along with the ladder's stop behaviour and the Map's
 `Retry`, `Catch` and zero tolerance.
 
-**The `BedrockClient` ladder is bounded the same way, not by the table.** The client
-used for the non-streamed call makes 7 retries backing off 2 s doubling to 300 s, with
+**The `BedrockClient` ladder is bounded the same way, not by the table.** The client's
+ladder, used for both its non-streamed and its streamed calls, makes 7 retries backing off 2 s doubling to 300 s, with
 no cumulative allowance, so its own worst case is far outside one invocation whatever
 the table says — eight attempts at a 300 s read timeout is 2,400 s, and three fill a
 900 s function exactly. It consults the invocation deadline at every retry decision and
@@ -1617,7 +1795,7 @@ extraction:
     {DOCUMENT_TEXT}
 ```
 
-Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
+Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
 
 #### Best Practices
 
@@ -1627,7 +1805,7 @@ Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across
 
 #### Benefits
 
-- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5 and Opus 5.5, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
+- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
 - **Share of the bill**: Only the prefix is discounted. On the `ocr-benchmark` corpus the prefix was about 1,000–2,900 of roughly 7,800 input tokens per document, so the discount applies to that fraction of the input rather than to the whole bill ([prompt caching study §6](./benchmarking/studies/prompt-caching.md#6-end-to-end-effect-on-cost))
 - **Where it matters most**: long system prompts or few-shot examples, where the prefix is a large share of each request
 
@@ -1640,7 +1818,7 @@ request. The minimum is model-dependent and **newer is not safer**:
 
 | Model | Minimum cacheable prefix |
 |---|---:|
-| Claude Opus 5, Opus 5.5, Fable 5, **Haiku 5.5**, **Sonnet 5.5** | 512 tokens |
+| Claude Opus 5, Opus 5.5, **Opus 5.6**, Fable 5, **Haiku 5.5**, **Sonnet 5.5**, **Sonnet 5.6** | 512 tokens |
 | Claude **Sonnet 5**, Sonnet 4.6, Sonnet 4.5, Sonnet 4, Opus 4.8, Opus 4.1, Opus 4, 3.7 Sonnet | 1,024 tokens |
 | Claude Opus 4.7 | 2,048 tokens |
 | Claude Opus 4.6, Opus 4.5, **Haiku 4.5** | **4,096 tokens** |
@@ -2371,6 +2549,7 @@ limit binds on the images in one *request*, not on the section:
 | Advanced, `max_concurrent_batches: 5` | about 51 or more pages |
 | Advanced, `max_concurrent_batches: 2` | about 21 or more pages |
 | Advanced, `max_concurrent_batches: 1` (sharding off) | 11 or more pages |
+| Advanced, a section that goes to one agent (its text within `single_agent_token_limit`, default 12,000, and its pages within the page rules in [Extraction and confidence](extraction-and-confidence.md)) | 11 or more pages, as with sharding off, because that section is not sharded |
 | Advanced, `max_images_per_agent: 10` or lower | never — the request cannot reach 11 attached images |
 
 Advanced mode halves whatever the per-request figure is, because the agent re-sends
@@ -2411,7 +2590,9 @@ there. **We have not measured extraction accuracy with and without it.** If you
 process dense small print on a high-resolution-tier model, prefer keeping requests
 under the threshold rather than relying on the clamp. `agentic.max_images_per_agent`
 is the only hard ceiling on images per agent request, so it is the lever that always
-works; raising `max_concurrent_batches` splits a section across more, smaller
+works (it bounds the pages attached up front and, separately, how many different
+pages the agent's `view_image` tool may open; that tool can reach any page of the
+section); raising `max_concurrent_batches` splits a section across more, smaller
 requests; lowering `max_pages_per_shard` also closes shards earlier, which on the
 shipped defaults is what bounds any section up to 50 pages; and splitting the
 documents themselves works in any mode.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -150,7 +151,9 @@ def _block(tr: Translator, name: str, spec: Spec, v: Any, where: str) -> str:
     return hcl.block(name, render_spec(tr, spec, v, where)).rstrip()
 
 
-def default_name(logical_id: str, limit: int, global_name: bool = False) -> str:
+def default_name(
+    logical_id: str, limit: int, global_name: bool = False, hash_suffix: str = ""
+) -> str:
     """Deterministic name for a type whose Terraform resource requires one.
 
     ``<stack>-<LogicalId>`` cut to fit, then an 8-character hash of the full
@@ -161,9 +164,14 @@ def default_name(logical_id: str, limit: int, global_name: bool = False) -> str:
     a region (IAM roles): the region joins the hash, so the same stack name in
     two regions of one account does not collide. Only the hash changes, so the
     prefix scoped deploy roles match on is the same.
+
+    ``hash_suffix`` joins the hash only, for a resource whose generated name must
+    differ from the one an earlier form of it had (see
+    ``LambdaMapper.name_hash_suffix``).
     """
     pair = f"${{var.{STACK_NAME_VAR}}}-{logical_id}"
     hashed = f"{pair}-${{local.pseudo.region}}" if global_name else pair
+    hashed += hash_suffix
     return f'"${{substr("{pair}", 0, {limit - 9})}}-${{substr(md5("{hashed}"), 0, 8)}}"'
 
 
@@ -180,7 +188,9 @@ class SpecMapper:
     force_new: tuple[str, ...] = ()
     #: Provider arguments emitted with ``ignore_changes``, and why. Only for an
     #: argument the service cannot change after creation, where a difference
-    #: could only ever replace the resource and lose what it holds.
+    #: could only ever replace the resource and lose what it holds, or one the
+    #: service writes itself that the template leaves unset and the provider
+    #: cannot set back.
     ignore_changes: tuple[str, ...] = ()
     ignore_reason: str = ""
     #: The import id of this mapper's one resource, as a template over the state
@@ -199,6 +209,10 @@ class SpecMapper:
     def plan(self, tr: Translator, plan: Plan) -> None:
         return None
 
+    def name_hash_suffix(self, plan: Plan) -> str:
+        """What joins the hash of a generated name (``default_name``); none here."""
+        return ""
+
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = dict(plan.props)
         lines = render_spec(tr, self.spec, props, plan.logical_id)
@@ -206,11 +220,13 @@ class SpecMapper:
         if self.required_name:
             cfn_prop, tf_attr, limit = self.required_name
             if cfn_prop not in props:
-                lines.insert(
-                    0,
-                    f"{tf_attr} = "
-                    f"{default_name(plan.logical_id, limit, self.global_name)}",
+                name = default_name(
+                    plan.logical_id,
+                    limit,
+                    self.global_name,
+                    hash_suffix=self.name_hash_suffix(plan),
                 )
+                lines.insert(0, f"{tf_attr} = {name}")
                 generated_name_lifecycle(tr, plan, tf_attr, life)
         head, tail = tr.meta_lines(plan, res)
         if self.ignore_changes:
@@ -372,9 +388,60 @@ ROLE_SLEEP_SUFFIX = "_iam_wait"
 ROLE_SLEEP_LIFECYCLE = "lifecycle {\n  create_before_destroy = true\n}"
 
 
+#: How long a role's dependants wait after the role and its policies are created.
+#: Measured in December 2026 (74 trials in us-west-2 and us-east-1, a fresh role
+#: passed to Lambda's CreateFunction by a principal with a plain and with a
+#: tag-conditioned ``iam:PassRole``): the first accepted call came 7.5 s after the
+#: role was created at the earliest, 9.0 s at the median, 9.9 s at the 95th
+#: percentile and 10.0 s at the latest, and an earlier tag-conditioned probe saw
+#: 14.2 s. Until then Lambda refuses the call (the role "cannot be assumed",
+#: and for the tag-conditioned principal also a PassRole denial, which the
+#: provider does not retry), so 10 s left no margin and 20 s clears every
+#: measurement. Changing it updates every role's wait in place on the next apply
+#: after an upgrade, which takes no time and replaces nothing (measured with
+#: hashicorp/time 0.9.0, the lowest version the module accepts, and 0.14.2,
+#: and pinned by test_upgrade_safety); a wait sleeps again only when replaced.
+ROLE_SLEEP_DURATION = "20s"
+
+
 def role_sleep_label(role_label: str) -> str:
     """The label of the IAM-propagation sleep of the role labelled ``role_label``."""
     return f"{role_label}{ROLE_SLEEP_SUFFIX}"
+
+
+_POLICY_ARN_LITERAL = re.compile(r'^"[^"]*?([^"/:]+)"$')
+_POLICY_REFERENCE = re.compile(
+    r"^(?:one\()?(?:awscc_|aws_)[a-z0-9_]+\.([a-z0-9_]+)(?:\[[^\]]*\])*\.(?:arn|id)\)?$"
+)
+_POLICY_VARIABLE = re.compile(r"^var\.([a-z0-9_]+)$")
+
+
+def managed_policy_key(expr: str) -> str | None:
+    """The ``for_each`` key of one managed-policy attachment of a role, read from
+    the HCL expression of its ARN; ``None`` for an expression of no known shape.
+
+    IAM identifies an attachment by its role and its policy ARN, so the key
+    follows the policy rather than its place in ``ManagedPolicyArns``. Keyed by
+    position (``{ for i, a in [...] : tostring(i) => a }``, which releases up to
+    0.6.18 wrote), inserting an ARN ahead of others gave each later ARN a new
+    key: the upgrade replaced the old key's attachment and created the new
+    key's, both naming the same policy. Terraform does not order one instance's
+    destroy against another's create, so the old key's detach could run after
+    the new key's attach and remove it, and the re-plan after upgrading a
+    0.6.18 deployment to a develop build wanted to create six such
+    attachments again.
+
+    The key must be known at plan time, so it is read from the expression and
+    not from the value: a literal ARN gives its policy name (the last segment of
+    its path), a reference to a policy resource gives that resource's label, and
+    a variable gives the variable's name. The awscc and hashicorp/aws forms of
+    one policy resource give the same key, as both keep the resource's label.
+    """
+    for pattern in (_POLICY_ARN_LITERAL, _POLICY_REFERENCE, _POLICY_VARIABLE):
+        m = pattern.match(expr.strip())
+        if m:
+            return re.sub(r"[^A-Za-z0-9_-]", "_", m.group(1))
+    return None
 
 
 def inline_policy_label(role_label: str, role_logical_id: str, policy_name: Any) -> str:
@@ -499,11 +566,74 @@ class IamRoleMapper:
             labels.append(label)
         return labels
 
+    @staticmethod
+    def _managed_policy_map(tr: Translator, plan: Plan) -> str:
+        """The ``for_each`` map of the role's managed-policy attachments, keyed
+        by policy (:func:`managed_policy_key`) so that inserting, removing or
+        reordering an ARN leaves every other attachment's key unchanged. An
+        ``Fn::If`` element contributes its branches under its condition."""
+        arns = plan.props["ManagedPolicyArns"]
+        if not isinstance(arns, list):
+            raise TranslationError(
+                f"{plan.logical_id}: ManagedPolicyArns must be a list, so each "
+                "attachment can be keyed by its policy"
+            )
+        entries: list[tuple[str | None, str, str]] = []
+        for element in arns:
+            branches: list[tuple[str | None, Any]] = [(None, element)]
+            if isinstance(element, dict) and set(element) == {"Fn::If"}:
+                cond, then, other = element["Fn::If"]
+                ref = tr.cond_ref(cond)
+                branches = [(ref, then), (f"!{ref}", other)]
+            for cond, value in branches:
+                if value == NO_VALUE:
+                    continue
+                expr = tr.expr(value)
+                key = managed_policy_key(expr)
+                if key is None:
+                    raise TranslationError(
+                        f"{plan.logical_id}: managed policy {expr} has no stable "
+                        "attachment key (a literal policy ARN, a policy resource "
+                        "or a parameter)"
+                    )
+                entries.append((cond, key, expr))
+        keys = [k for _, k, _ in entries]
+        dupes = sorted({k for k in keys if keys.count(k) > 1})
+        if dupes:
+            raise TranslationError(
+                f"{plan.logical_id}: managed policies {dupes} would share an "
+                "attachment key"
+            )
+        # tomap() on each literal: a conditional between two object types with
+        # different attributes is a type error, and between maps it is not.
+        plain = [(k, v) for c, k, v in entries if c is None]
+        parts = [f"tomap({hcl.obj(plain, quote_keys=True)})"] if plain else []
+        parts += [
+            f"({c} ? tomap({hcl.obj([(k, v)], quote_keys=True)}) : tomap({{}}))"
+            for c, k, v in entries
+            if c is not None
+        ]
+        if not parts:
+            return "tomap({})"
+        return parts[0] if len(parts) == 1 else "merge(" + ", ".join(parts) + ")"
+
     def _policy_addresses(self, plan: Plan) -> list[str]:
         out = [f"aws_iam_role_policy.{label}" for label in self._policy_labels(plan)]
         if self._has_managed(plan):
             out.append(f"aws_iam_role_policy_attachment.{plan.name}")
         return out
+
+    def retained_with(self, plan: Plan) -> list[str]:
+        """The addresses a retained role keeps with it (``retainedAddresses``).
+
+        CloudFormation's ``DeletionPolicy: Retain`` on a role keeps its inline
+        and managed policies, which are properties of the role. Here each is its
+        own resource, so a delete that kept only the role would destroy them and
+        leave a role that can do nothing: for ``ApiGatewayCloudWatchRole``, the
+        role the Region's API Gateway account setting still names, which then
+        stops execution and access logging for every REST API in the Region.
+        """
+        return self._policy_addresses(plan)
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = {
@@ -592,16 +722,15 @@ class IamRoleMapper:
                     if plan.condition
                     else []
                 )
-                + ['create_duration = "10s"']
+                + [f'create_duration = "{ROLE_SLEEP_DURATION}"']
                 + ([trigger] if trigger else [])
                 + ["depends_on = " + hcl.lst(sleep_deps), ROLE_SLEEP_LIFECYCLE],
             )
         )
         if self._has_managed(plan):
-            arns = tr.expr(plan.props["ManagedPolicyArns"])
-            each = f"{{ for i, a in {arns} : tostring(i) => a }}"
+            each = self._managed_policy_map(tr, plan)
             if plan.condition:
-                each = f"{tr.cond_ref(plan.condition)} ? {each} : {{}}"
+                each = f"{tr.cond_ref(plan.condition)} ? {each} : tomap({{}})"
             out.append(
                 hcl.block(
                     f'resource "aws_iam_role_policy_attachment" "{plan.name}"',
@@ -619,6 +748,28 @@ class LambdaMapper(SpecMapper):
     """``Code.ZipFile`` (inline source) has no provider equivalent; it becomes
     an ``archive_file`` holding the source under the file name CloudFormation
     uses (``index.py`` / ``index.js``)."""
+
+    #: Joins the hash of an image function's generated name.
+    IMAGE_NAME_HASH_SUFFIX = "-image"
+
+    def name_hash_suffix(self, plan: Plan) -> str:
+        """An image function's generated name differs from a zip function's.
+
+        ``package_type`` forces a new function, and a function name is unique, so
+        an upgrade that turns a zip function into an image one must give the new
+        function a new name, as CloudFormation does when it replaces a function it
+        named. Under the same name it either fails with ``ResourceConflictException``
+        (Terraform creates the replacement before destroying the original whenever
+        a dependant is ``create_before_destroy``) or destroys the original first,
+        which also removes every permission granted on it without Terraform knowing,
+        so its ``aws_lambda_permission`` resources are left in the state but gone.
+        Only the hash changes, so the name keeps its ``<stack>-<LogicalId>`` prefix.
+        A function that was already an image (the pattern stack's) is renamed, and
+        so replaced, once.
+        """
+        if str(plan.props.get("PackageType", "")) == "Image":
+            return self.IMAGE_NAME_HASH_SUFFIX
+        return ""
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         body = self._tagged_emit(tr, plan, res)
@@ -903,7 +1054,9 @@ class PerTargetPolicyMapper:
                 plan.extra_deps.append(f"{tf_type}.{plan.name}_{prop.lower()}_{i}")
         if self.tf_type.startswith("aws_iam_"):
             # A new IAM grant takes seconds to propagate; a dependant (often a
-            # custom resource) that uses it at once is otherwise refused.
+            # custom resource) that uses it at once is otherwise refused. It waits
+            # as long as a role does (ROLE_SLEEP_DURATION, and the measurement
+            # recorded there).
             plan.extra_deps.append(f"time_sleep.{plan.name}_iam")
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
@@ -946,7 +1099,10 @@ class PerTargetPolicyMapper:
                 hcl.block(
                     f'resource "time_sleep" "{plan.name}_iam"',
                     head
-                    + ['create_duration = "15s"', "depends_on = " + hcl.lst(created)],
+                    + [
+                        f'create_duration = "{ROLE_SLEEP_DURATION}"',
+                        "depends_on = " + hcl.lst(created),
+                    ],
                 )
             )
         return "\n".join(out)

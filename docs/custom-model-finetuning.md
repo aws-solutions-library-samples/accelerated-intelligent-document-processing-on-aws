@@ -1,5 +1,6 @@
 ---
 title: "Custom Model Fine-Tuning"
+description: "Fine-tuning Nova models for document classification with the accelerator"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
