@@ -22,6 +22,9 @@ not start with it. Such a code needs its label added by hand. The one such site 
 reaches the web UI today is Process Changes (``process_changes_resolver/index.py``,
 ``f"{answer.code}: {answer.message}"``), whose codes from ``run_plan.eligibility``
 for that request, ``MALWARE_GATE`` and ``RUN_IN_PROGRESS``, are labelled by hand.
+
+The UI reads a line's code with ``CODED_LINE`` in the same file; a test below fails
+when that pattern would not read a code ``CODE`` accepts.
 """
 
 from __future__ import annotations
@@ -112,12 +115,28 @@ def _review_error_classes() -> dict[str, str | None]:
     return found
 
 
+def _last_name(node: ast.expr) -> str:
+    """The last name of a call's receiver: ``logger`` for ``self.logger``, ``getLogger``
+    for ``logging.getLogger(__name__)``."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Call):
+        return _last_name(node.func)
+    return ""
+
+
 def _is_log_call(call: ast.Call) -> bool:
+    """``print(...)``, ``log(...)``, or a call on a logger: ``logger.warning``,
+    ``self._logger.info``, ``logging.error``, ``logging.getLogger(...).debug``. A
+    receiver that only contains the letters, such as ``catalog`` or ``dialog``, is read."""
     func = call.func
     if isinstance(func, ast.Name):
         return func.id in {"print", "log"}
     if isinstance(func, ast.Attribute):
-        return "log" in ast.unparse(func.value).lower()
+        name = _last_name(func.value).lower().lstrip("_")
+        return name in {"logger", "log", "logging", "getlogger"}
     return False
 
 
@@ -215,6 +234,52 @@ def test_every_backend_error_code_has_a_label_in_the_web_ui():
         "These codes reach the API as 'CODE: text' but have no message in apiErrorCodeMessages "
         "(src/ui/src/hooks/utils/graphql-error.ts) and are not in EXCLUDED: "
         f"{missing}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "skipped"),
+    [
+        ('logger.warning("X")', True),
+        ('self._logger.info("X")', True),
+        ('LOGGER.error("X")', True),
+        ('logging.error("X")', True),
+        ('logging.getLogger(__name__).debug("X")', True),
+        ('print("X")', True),
+        ('catalog.add("X")', False),
+        ('self.dialog.show("X")', False),
+        ('changelog.write("X")', False),
+    ],
+)
+def test_only_a_call_on_a_logger_is_skipped(source: str, skipped: bool):
+    call = ast.parse(source, mode="eval").body
+    assert isinstance(call, ast.Call)
+    assert _is_log_call(call) is skipped
+
+
+def _ui_code_pattern() -> re.Pattern[str]:
+    """The code part of ``CODED_LINE`` in graphql-error.ts."""
+    text = GRAPHQL_ERROR.read_text(encoding="utf-8")
+    match = re.search(r"const CODED_LINE = /\^\((.+?)\): \(\.\*\)\$/;", text)
+    assert match, (
+        "CODED_LINE was not found in graphql-error.ts in the form this test reads"
+    )
+    return re.compile(match.group(1))
+
+
+def test_the_ui_reads_every_code_the_scan_can_find():
+    """A code that fits ``CODE`` and not ``CODED_LINE`` (one with a digit, say) would
+    pass the label test once labelled and still show raw, so the UI must read every
+    shape ``CODE`` accepts, and every code found and labelled."""
+    ui = _ui_code_pattern()
+    shapes = ("ABC", "A_B", "A1B", "AB9", "S3_FAILED")
+    unread = sorted(
+        code
+        for code in {*shapes, *backend_codes(), *_label_keys()}
+        if re.fullmatch(CODE, code) and not ui.fullmatch(code)
+    )
+    assert not unread, (
+        f"CODED_LINE in graphql-error.ts does not read these codes: {unread}"
     )
 
 

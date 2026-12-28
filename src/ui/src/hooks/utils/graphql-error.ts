@@ -735,8 +735,11 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
 /** The server's generic text for an unexpected error, which carries the id its log lines are found by. */
 const INTERNAL_ERROR_TEXT = /^An unexpected server error occurred\. Request ID: (.+)$/;
 
-/** A line of server text that starts with a code: `CODE: detail`. */
-const CODED_LINE = /^([A-Z][A-Z_]+): (.*)$/;
+/**
+ * A line of server text that starts with a code: `CODE: detail`. scripts/tests/test_server_error_code_labels.py
+ * reads this pattern and fails when it would not read a code the backend can send, such as one with a digit.
+ */
+const CODED_LINE = /^([A-Z][A-Z0-9_]+): (.*)$/;
 
 const serverErrorMessages = defineMessages<{ internal: { readonly requestId: string } }>({
   internal: {
