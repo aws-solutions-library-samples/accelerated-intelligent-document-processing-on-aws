@@ -246,8 +246,9 @@ export interface GeometryCoverage {
    *
    * A value the assessment recorded nothing for counts too: it is a value that
    * is not highlighted, and its row names its own cause ("the assessment step
-   * skipped this field"), as an unmatched value's row does. What the line is
-   * kept off is a cause shared by the whole section, which the renderer gates.
+   * skipped this field"), as an unmatched value's row does. The renderer keeps
+   * the line off a section with no assessment data at all, or with no box
+   * anywhere, where every value would be counted for one shared reason.
    */
   unlocatedWithValue: number;
 }

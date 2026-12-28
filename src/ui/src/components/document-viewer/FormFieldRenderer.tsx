@@ -1733,9 +1733,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       looking into; a value with no box is the one a reader asks
                       about, and on a long section it is a handful of rows among
                       hundreds. A count rather than a cause, for the reason below.
-                      Not when the rows give a cause shared by the whole section
-                      (nothing recorded, or no box anywhere in it): every value would
-                      be counted for it. Gated on the predicate the rows use. */}
+                      Not for a section with no assessment data at all, where nothing
+                      was ever looked for, nor for one with no box anywhere, where
+                      every row gives the section-wide cause: in both, every value
+                      would be counted for one reason the whole section shares. */}
                   {Boolean(explainabilityInfo) && geometryAvailable && coverage.located < coverage.total && (
                     <div>
                       {/* Scoped to the section under a filter, like the line above:

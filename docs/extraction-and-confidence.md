@@ -2045,10 +2045,10 @@ the count is always of the whole section. Most fields without a box are empty,
 which is the first cause above and needs no looking into. A value with no box is
 the case worth asking about, and in a long section it can be one row among
 hundreds, so the count tells you whether there is one to look for before you read
-every row. It counts any value with no box whose row gives a cause of its own,
-so a value the assessment recorded nothing for counts as well as one that could
-not be matched to the page. Open that field's **Why _field_ has no bounding box**
-control to see which cause applies.
+every row. It counts every value with no box, so a value the assessment
+recorded nothing for counts as well as one that could not be matched to the page,
+except in the two section-wide cases below. Open that field's **Why _field_ has
+no bounding box** control to see which cause applies.
 
 There is no second line when no bounding box was recorded for the section at
 all, or no assessment data was recorded for it: that is a section-wide outcome
