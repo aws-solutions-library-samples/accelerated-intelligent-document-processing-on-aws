@@ -23259,6 +23259,278 @@
     "defaultMessage": "Will be replaced",
     "description": "Generate draft labels dialog's document table, last column: the document's machine draft will be replaced. Short."
   },
+  "testStudio.generateSyntheticDataModal.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Generate synthetic documents dialog that closes it without starting anything."
+  },
+  "testStudio.generateSyntheticDataModal.generate": {
+    "defaultMessage": "Generate",
+    "description": "Button of the Generate synthetic documents dialog that starts the generation job. Short."
+  },
+  "testStudio.generateSyntheticDataModal.header": {
+    "defaultMessage": "Generate synthetic documents",
+    "description": "Heading of the dialog that generates synthetic documents, opened from the Schema Builder or from a test set page when the Test Set Generator extension is installed."
+  },
+  "testStudio.generateSyntheticDataModal.intro": {
+    "defaultMessage": "Generate labeled synthetic documents (PDF + ground-truth JSON) with the Test Set Generator. This starts a background job; the resulting test set appears here when it completes.",
+    "description": "Introduction at the top of the Generate synthetic documents dialog. Test Set Generator is the name of the extension; keep PDF and JSON as they are."
+  },
+  "testStudio.generateSyntheticForm.augmentCheckbox": {
+    "defaultMessage": "Apply scan/fax-style effects",
+    "description": "Check box of the \"Image augmentation\" option of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.augmentDescription": {
+    "defaultMessage": "Ages documents with scan/fax/photocopy artifacts (noise, skew, ink bleed) to test how your pipeline handles low-quality inputs. Leave off for clean, digital-native documents; adds time and cost.",
+    "description": "Help under the \"Image augmentation\" option of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.augmentLabel": {
+    "defaultMessage": "Image augmentation",
+    "description": "Label of the option of the Generate synthetic documents form that ages the documents with scan and fax artifacts."
+  },
+  "testStudio.generateSyntheticForm.augmentOff": {
+    "defaultMessage": "Off",
+    "description": "Value of \"Scan/fax effects\" on the review step of synthetic document generation: the effects are not applied."
+  },
+  "testStudio.generateSyntheticForm.augmentOn": {
+    "defaultMessage": "On",
+    "description": "Value of \"Scan/fax effects\" on the review step of synthetic document generation: the effects are applied."
+  },
+  "testStudio.generateSyntheticForm.calculating": {
+    "defaultMessage": "calculating…",
+    "description": "Value of \"Estimated cost and time\" on the review step of synthetic document generation while the estimate has not arrived. Lower case in English."
+  },
+  "testStudio.generateSyntheticForm.classDescription": {
+    "defaultMessage": "Which class from that profile to generate documents for.",
+    "description": "Help under the \"Document class\" drop-down of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.classEmpty": {
+    "defaultMessage": "No document classes in this profile",
+    "description": "Text of the open \"Document class\" drop-down of the Generate synthetic documents form when the profile defines no class."
+  },
+  "testStudio.generateSyntheticForm.classLabel": {
+    "defaultMessage": "Document class",
+    "description": "Label of the document class drop-down of the Generate synthetic documents form (\"From a configuration\")."
+  },
+  "testStudio.generateSyntheticForm.classLoading": {
+    "defaultMessage": "Loading document classes",
+    "description": "Text of the open \"Document class\" drop-down of the Generate synthetic documents form while the classes load."
+  },
+  "testStudio.generateSyntheticForm.classPlaceholder": {
+    "defaultMessage": "Select a document class",
+    "description": "Placeholder of the \"Document class\" drop-down of the Generate synthetic documents form once a profile is chosen."
+  },
+  "testStudio.generateSyntheticForm.classPlaceholderNoProfile": {
+    "defaultMessage": "Select a configuration profile first",
+    "description": "Placeholder of the disabled \"Document class\" drop-down of the Generate synthetic documents form while no profile is chosen."
+  },
+  "testStudio.generateSyntheticForm.costNote": {
+    "defaultMessage": "Generation uses Amazon Bedrock and incurs cost proportional to the document count and quality.",
+    "description": "Note at the bottom of the Generate synthetic documents form while no estimate is known. Keep Amazon Bedrock as it is."
+  },
+  "testStudio.generateSyntheticForm.costNoteWithEstimate": {
+    "defaultMessage": "Generation uses Amazon Bedrock and incurs cost proportional to the document count and quality. Estimated {estimate}.",
+    "description": "Note at the bottom of the Generate synthetic documents form once the generator estimated the job. {estimate} is the cost and time, for example \"US$2–US$4 · ~3–6 min\". Keep Amazon Bedrock as it is."
+  },
+  "testStudio.generateSyntheticForm.countDescription": {
+    "defaultMessage": "Between {min, number} and {max, number}.",
+    "description": "Help under the \"Number of documents\" field of the Generate synthetic documents form. {min} and {max} are the limits (1 and 50)."
+  },
+  "testStudio.generateSyntheticForm.countError": {
+    "defaultMessage": "Enter a whole number from {min, number} to {max, number}",
+    "description": "Error under the \"Number of documents\" field of the Generate synthetic documents form. {min} and {max} are the limits (1 and 50)."
+  },
+  "testStudio.generateSyntheticForm.countLabel": {
+    "defaultMessage": "Number of documents",
+    "description": "Label of the field of the Generate synthetic documents form that sets how many documents to generate."
+  },
+  "testStudio.generateSyntheticForm.destinationDescription": {
+    "defaultMessage": "Create a new test set, or add the generated documents to an existing one.",
+    "description": "Help under the \"Test set destination\" choice of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.destinationExisting": {
+    "defaultMessage": "Add to \"{name}\"",
+    "description": "Destination value on the review step of synthetic document generation when the documents go to an existing test set. {name} is that set’s name, or a dash when none is chosen."
+  },
+  "testStudio.generateSyntheticForm.destinationExistingOption": {
+    "defaultMessage": "Add to existing test set",
+    "description": "Radio button of the \"Test set destination\" choice of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.destinationLabel": {
+    "defaultMessage": "Test set destination",
+    "description": "Label of the destination choice of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.destinationNew": {
+    "defaultMessage": "New test set \"{name}\"",
+    "description": "Destination value on the review step of synthetic document generation when a new test set is created. {name} is the name entered, or a dash when none is."
+  },
+  "testStudio.generateSyntheticForm.destinationNewOption": {
+    "defaultMessage": "Create new test set",
+    "description": "Radio button of the \"Test set destination\" choice of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.estimate": {
+    "defaultMessage": "{costLow}–{costHigh} · ~{minutesLow, number}–{minutesHigh, number} min",
+    "description": "Estimated cost and time of synthetic document generation, for example \"US$2–US$4 · ~3–6 min\". {costLow} and {costHigh} are US dollar amounts, already formatted; {minutesLow} and {minutesHigh} are numbers of minutes. ~ means about; min abbreviates minutes."
+  },
+  "testStudio.generateSyntheticForm.existingEmpty": {
+    "defaultMessage": "No completed test sets",
+    "description": "Text of the open existing test set drop-down of the Generate synthetic documents form when no set is completed."
+  },
+  "testStudio.generateSyntheticForm.existingLoading": {
+    "defaultMessage": "Loading test sets",
+    "description": "Text of the open existing test set drop-down of the Generate synthetic documents form while the sets load."
+  },
+  "testStudio.generateSyntheticForm.existingPlaceholder": {
+    "defaultMessage": "Select a test set",
+    "description": "Placeholder of the existing test set drop-down of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.generationFailed": {
+    "defaultMessage": "Generation failed",
+    "description": "Heading of the error at the bottom of the Generate synthetic documents form when starting the generation job failed."
+  },
+  "testStudio.generateSyntheticForm.modeConfig": {
+    "defaultMessage": "From a configuration",
+    "description": "Title of a tile of the Generate synthetic documents form, and the Source value on review: the documents are based on a document class of a configuration profile."
+  },
+  "testStudio.generateSyntheticForm.modeConfigDescription": {
+    "defaultMessage": "Use an existing configuration profile's document class, so labels match your extraction schema.",
+    "description": "Description of the \"From a configuration\" tile of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.modePrompt": {
+    "defaultMessage": "From a description",
+    "description": "Title of a tile of the Generate synthetic documents form, and the Source value on review: the documents are based on a description the user writes."
+  },
+  "testStudio.generateSyntheticForm.modePromptDescription": {
+    "defaultMessage": "Describe the document type in words. Best when you have no configuration for it yet.",
+    "description": "Description of the \"From a description\" tile of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.modeQuestion": {
+    "defaultMessage": "What should the generator base documents on?",
+    "description": "Label above the two source tiles of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.nameRules": {
+    "defaultMessage": "Letters, numbers, spaces, hyphens, and underscores only (max 50 chars)",
+    "description": "Error under the new test set name of the Generate synthetic documents form when the name breaks the naming rules. Letters means unaccented letters a to z only."
+  },
+  "testStudio.generateSyntheticForm.nameTaken": {
+    "defaultMessage": "A test set with this name already exists. Choose a different name, or use \"Add to existing\".",
+    "description": "Error under the new test set name of the Generate synthetic documents form when a set with that name exists. \"Add to existing\" refers to the \"Add to existing test set\" radio button."
+  },
+  "testStudio.generateSyntheticForm.newNamePlaceholder": {
+    "defaultMessage": "New test set name (e.g. W2 Synthetic)",
+    "description": "Placeholder of the new test set name field of the Generate synthetic documents form. W2 is a US tax form; keep it."
+  },
+  "testStudio.generateSyntheticForm.profileDescription": {
+    "defaultMessage": "The profile whose document class defines the fields to generate.",
+    "description": "Help under the \"Configuration profile\" drop-down of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.profileLabel": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of the configuration profile drop-down of the Generate synthetic documents form (\"From a configuration\")."
+  },
+  "testStudio.generateSyntheticForm.profilePlaceholder": {
+    "defaultMessage": "Select a configuration profile",
+    "description": "Placeholder of the \"Configuration profile\" drop-down of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.promptClassDescription": {
+    "defaultMessage": "Defaults to a name inferred from the description.",
+    "description": "Help under the \"Document class name\" field of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.promptClassLabel": {
+    "defaultMessage": "Document class name — optional",
+    "description": "Label of the optional document class name field of the Generate synthetic documents form (\"From a description\")."
+  },
+  "testStudio.generateSyntheticForm.promptClassPlaceholder": {
+    "defaultMessage": "Payslip",
+    "description": "Placeholder of the \"Document class name\" field of the Generate synthetic documents form: an example class name that matches the example description (a payslip)."
+  },
+  "testStudio.generateSyntheticForm.promptDescription": {
+    "defaultMessage": "Describe the document type and the fields to extract.",
+    "description": "Help under the \"Document type description\" text area of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.promptLabel": {
+    "defaultMessage": "Document type description",
+    "description": "Label of the text area of the Generate synthetic documents form where the user describes the document type."
+  },
+  "testStudio.generateSyntheticForm.promptPlaceholder": {
+    "defaultMessage": "e.g. Employee payslips with employee name, pay period, gross pay, and net pay",
+    "description": "Placeholder of the \"Document type description\" text area of the Generate synthetic documents form: an example description."
+  },
+  "testStudio.generateSyntheticForm.qualityDescription": {
+    "defaultMessage": "Higher quality runs more generation/critique passes — slower and more expensive.",
+    "description": "Help under the Quality control of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.qualityFaster": {
+    "defaultMessage": "Faster",
+    "description": "Option of the Quality control of the Generate synthetic documents form, and its value on review: fewer passes, quicker and cheaper. Short: a segmented control button."
+  },
+  "testStudio.generateSyntheticForm.qualityHigher": {
+    "defaultMessage": "Higher quality",
+    "description": "Option of the Quality control of the Generate synthetic documents form, and its value on review: more generation and critique passes. Short: a segmented control button."
+  },
+  "testStudio.generateSyntheticForm.qualityLabel": {
+    "defaultMessage": "Quality",
+    "description": "Label of the quality control (faster or higher quality) of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.scenarioDescription": {
+    "defaultMessage": "A high-level theme the generator diversifies into distinct documents (e.g. small-business owners in retail, or travel-heavy expense reports).",
+    "description": "Help under the Scenario field of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.scenarioLabel": {
+    "defaultMessage": "Scenario — optional",
+    "description": "Label of the optional scenario field of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.scenarioPlaceholder": {
+    "defaultMessage": "Leave blank for a general mix, or describe a theme to focus the documents.",
+    "description": "Placeholder of the Scenario field of the Generate synthetic documents form."
+  },
+  "testStudio.generateSyntheticForm.suggest": {
+    "defaultMessage": "Suggest",
+    "description": "Button beside the Scenario field of the Generate synthetic documents form that asks the generator to suggest scenarios. Short."
+  },
+  "testStudio.generateSyntheticForm.suggestions": {
+    "defaultMessage": "Suggestions (click to use):",
+    "description": "Heading above the scenarios the generator suggested, under the Scenario field of the Generate synthetic documents form; each suggestion is a link that fills the field."
+  },
+  "testStudio.generateSyntheticForm.summaryAugment": {
+    "defaultMessage": "Scan/fax effects",
+    "description": "Label of a value on the review step of synthetic document generation: whether the documents are aged with scan, fax or photocopy artifacts."
+  },
+  "testStudio.generateSyntheticForm.summaryClass": {
+    "defaultMessage": "Document class",
+    "description": "Label of a value on the review step of synthetic document generation: the document class chosen."
+  },
+  "testStudio.generateSyntheticForm.summaryDescription": {
+    "defaultMessage": "Description",
+    "description": "Label of a value on the review step of synthetic document generation: the description of the document type entered."
+  },
+  "testStudio.generateSyntheticForm.summaryDestination": {
+    "defaultMessage": "Destination",
+    "description": "Label of a value on the review step of synthetic document generation: the test set the documents go to."
+  },
+  "testStudio.generateSyntheticForm.summaryDocuments": {
+    "defaultMessage": "Documents",
+    "description": "Label of a value on the review step of synthetic document generation: the number of documents to generate."
+  },
+  "testStudio.generateSyntheticForm.summaryEstimate": {
+    "defaultMessage": "Estimated cost and time",
+    "description": "Label of a value on the review step of synthetic document generation: the cost and time the generator estimates."
+  },
+  "testStudio.generateSyntheticForm.summaryProfile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of a value on the review step of synthetic document generation: the configuration profile chosen."
+  },
+  "testStudio.generateSyntheticForm.summaryQuality": {
+    "defaultMessage": "Quality",
+    "description": "Label of a value on the review step of synthetic document generation: the quality chosen (faster or higher quality)."
+  },
+  "testStudio.generateSyntheticForm.summarySource": {
+    "defaultMessage": "Source",
+    "description": "Label of a value on the review step of synthetic document generation: what the documents are based on."
+  },
+  "testStudio.generateSyntheticForm.testSetsLoadFailed": {
+    "defaultMessage": "Could not load existing test sets. You can still create a new one; retry by reopening this form.",
+    "description": "Warning under the destination choice of the Generate synthetic documents form when the list of test sets failed to load."
+  },
   "testStudio.header.back": {
     "defaultMessage": "Back to Test Results",
     "description": "Button in the header of a Test Studio page that returns to the list of test runs."
@@ -25342,6 +25614,18 @@
   "testStudio.selectedRuns.showOnlySelected": {
     "defaultMessage": "Show only selected",
     "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
+  },
+  "testStudio.syntheticGenerator.noJobId": {
+    "defaultMessage": "Generation request did not return a job id",
+    "description": "Error shown under \"Generation failed\" on the Generate synthetic documents form when the Test Set Generator accepted the request but sent back no job id."
+  },
+  "testStudio.syntheticGenerator.notInstalled": {
+    "defaultMessage": "The Test Set Generator extension is not installed",
+    "description": "Error shown under \"Generation failed\" on the Generate synthetic documents form when the Test Set Generator extension is not installed. Test Set Generator is the name of the extension."
+  },
+  "testStudio.syntheticGenerator.requestFailed": {
+    "defaultMessage": "Generation request failed ({status})",
+    "description": "Error shown under \"Generation failed\" on the Generate synthetic documents form when the Test Set Generator refused the request without saying why. {status} is the HTTP status code, for example 500."
   },
   "testStudio.testDocPages.fetchFailed": {
     "defaultMessage": "S3 fetch failed: {status} {statusText}",

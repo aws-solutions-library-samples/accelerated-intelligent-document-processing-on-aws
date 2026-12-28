@@ -3,7 +3,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { fetchSharedAuthSession } from '../api/auth-session';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import useInstalledFeatures from './use-installed-features';
+import { getErrorMessage } from '../utils/errorUtils';
 
 const logger = new ConsoleLogger('useSyntheticDataGenerator');
 
@@ -71,9 +73,61 @@ export interface JobStatus {
   configVersion?: string;
 }
 
+const messages = defineMessages<{
+  notInstalled: NoMessageValues;
+  requestFailed: { readonly status: number };
+  noJobId: NoMessageValues;
+}>({
+  notInstalled: {
+    id: 'testStudio.syntheticGenerator.notInstalled',
+    defaultMessage: 'The Test Set Generator extension is not installed',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator extension is not installed. Test Set Generator is the name of the extension.',
+  },
+  requestFailed: {
+    id: 'testStudio.syntheticGenerator.requestFailed',
+    defaultMessage: 'Generation request failed ({status})',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator refused the request without saying why. {status} is the HTTP status code, for example 500.',
+  },
+  noJobId: {
+    id: 'testStudio.syntheticGenerator.noJobId',
+    defaultMessage: 'Generation request did not return a job id',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator accepted the request but sent back no job id.',
+  },
+});
+
+/** Why a generation request failed, when the generator gave no reason of its own. */
+export type GenerationFailureKind = 'notInstalled' | 'requestFailed' | 'noJobId';
+
+/**
+ * What `generateFromPrompt` and `generateFromConfig` reject with when a request failed for a
+ * reason of the UI's own (no extension, a status with no reason, no job id): the
+ * failure as data, worded by {@link generationErrorText} in the language the screen shows.
+ * `message` is the kind, for logs. A reason the generator sent is thrown as a plain `Error`
+ * holding that text, shown as it came.
+ */
+export class GenerationRequestError extends Error {
+  constructor(
+    readonly kind: GenerationFailureKind,
+    readonly status?: number,
+  ) {
+    super(status === undefined ? kind : `${kind} ${status}`);
+  }
+}
+
+/** The text a screen shows for a failed generation request, in the language of `intl`. */
+export const generationErrorText = (intl: IntlShape, err: unknown): string => {
+  if (!(err instanceof GenerationRequestError)) return getErrorMessage(err);
+  if (err.kind === 'requestFailed') return intl.formatMessage(messages.requestFailed, { status: err.status ?? 0 });
+  return intl.formatMessage(messages[err.kind]);
+};
+
 async function _authToken(): Promise<string> {
   const session = await fetchSharedAuthSession();
   const jwt = session.tokens?.idToken?.toString();
+  // shortcut: thrown outside React, so it stays English for now; the lead moves it to UiError after PR 1.
   if (!jwt) throw new Error('No Cognito idToken available');
   return jwt;
 }
@@ -96,7 +150,7 @@ const useSyntheticDataGenerator = () => {
   const _post = useCallback(
     async (path: string, body: Record<string, unknown>): Promise<string> => {
       if (!endpoint) {
-        throw new Error('The Test Set Generator extension is not installed');
+        throw new GenerationRequestError('notInstalled');
       }
       setSubmitting(true);
       try {
@@ -108,10 +162,11 @@ const useSyntheticDataGenerator = () => {
         });
         const data = (await resp.json().catch(() => ({}))) as GenerateResponse;
         if (!resp.ok || data.error) {
-          throw new Error(data.error || `Generation request failed (${resp.status})`);
+          // The generator's own reason is shown as it came; without one, the status is worded at render.
+          throw data.error ? new Error(data.error) : new GenerationRequestError('requestFailed', resp.status);
         }
         if (!data.jobId) {
-          throw new Error('Generation request did not return a job id');
+          throw new GenerationRequestError('noJobId');
         }
         return data.jobId;
       } catch (err) {
