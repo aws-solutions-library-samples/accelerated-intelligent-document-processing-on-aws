@@ -21211,6 +21211,10 @@
     "message": "Modifier la règle d’acheminement {id}",
     "sourceHash": "32162dca2ec17be3"
   },
+  "routing.layout.emptyAtReviewRouting": {
+    "message": "Chaque document reçoit le résultat par défaut. Cette table remplace les règles d’acheminement intégrées, qui ne s’exécutent donc pas.",
+    "sourceHash": "cbcf7c165041c74a"
+  },
   "routing.layout.emptyDescription": {
     "message": "Chaque document reçoit le résultat par défaut.",
     "sourceHash": "dd57bf340a880236"

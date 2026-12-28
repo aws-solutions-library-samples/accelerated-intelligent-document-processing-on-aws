@@ -21211,6 +21211,10 @@
     "defaultMessage": "Edit routing rule {id}",
     "description": "Button in the error on the Routing Rules tab that opens the routing rule the server named. {id} is the id of the routing rule."
   },
+  "routing.layout.emptyAtReviewRouting": {
+    "defaultMessage": "Every document gets the default outcome. This table replaces the built-in routing rules, so they do not run.",
+    "description": "Text shown in the routing table of the Review Routing step when it has no routing rule. A button under it restores the built-in routing rules."
+  },
   "routing.layout.emptyDescription": {
     "defaultMessage": "Every document gets the default outcome.",
     "description": "Text shown in the routing table when it has no routing rule."
