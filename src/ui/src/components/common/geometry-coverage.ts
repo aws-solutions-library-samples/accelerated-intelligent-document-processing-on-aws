@@ -233,6 +233,17 @@ export interface GeometryCoverage {
   located: number;
   /** Fields the extraction reported at all, box or no box. */
   total: number;
+  /**
+   * Fields with no bounding box that still hold a value.
+   *
+   * The rest of the fields without a box are empty, and an empty field is the
+   * common case and the uninteresting one: there is nothing to locate. A reader
+   * asking why a value is not highlighted needs these, and on a long section
+   * they are a handful among hundreds of rows, so the count says whether there
+   * is any to look for. "Value" is `isAbsentValue`, the test the row's own
+   * control applies, so a field counted here never shows "No value extracted".
+   */
+  unlocatedWithValue: number;
 }
 
 /**
@@ -258,6 +269,7 @@ export interface GeometryCoverage {
 export const summariseGeometryCoverage = (value: unknown, explainabilityInfo: unknown): GeometryCoverage => {
   let located = 0;
   let total = 0;
+  let unlocatedWithValue = 0;
 
   const root = Array.isArray(explainabilityInfo) ? explainabilityInfo[0] : explainabilityInfo;
 
@@ -283,9 +295,10 @@ export const summariseGeometryCoverage = (value: unknown, explainabilityInfo: un
     // A leaf: one displayed field.
     total += 1;
     if (hasDrawableGeometry(entryAt(path)?.geometry)) located += 1;
+    else if (!isAbsentValue(node)) unlocatedWithValue += 1;
   };
 
   // The root itself must be a container; a bare primitive is not a section.
   if (value !== null && typeof value === 'object') walk(value, []);
-  return { located, total };
+  return { located, total, unlocatedWithValue };
 };

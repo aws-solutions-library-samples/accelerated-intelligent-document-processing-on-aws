@@ -2038,6 +2038,14 @@ fields the section **displays**, which is not always the number the assessment
 recorded data for: a field with no entry still has a row, still carries a control,
 and still counts.
 
+When some fields have no box, a second line says how many of them still hold a
+value — *"Fields with a value but no bounding box: 1"*. Most fields without a box
+are empty, which is the first cause above and needs no looking into. A value with
+no box is the case worth asking about, and in a long section it can be one row
+among hundreds, so the count tells you whether there is one to look for before you
+read every row. Open that field's **Why _field_ has no bounding box** control to
+see which cause applies.
+
 ### `ocr_only` (default) — OCR grounding via `pageData.json`
 
 In `ocr_only` mode the model is **not** asked for boxes at all. Each field's

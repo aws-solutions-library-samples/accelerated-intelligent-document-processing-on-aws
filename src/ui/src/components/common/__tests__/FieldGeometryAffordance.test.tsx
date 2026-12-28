@@ -26,7 +26,7 @@ import { join } from 'node:path';
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -189,6 +189,30 @@ describe('a section that can only partly be shown on the page', () => {
     expect(source).toContain('hasFieldData={Boolean(confidenceInfo.hasEntry)}');
     expect(source).not.toMatch(/hasFieldData=\{confidence !== undefined/);
     expect(source).not.toMatch(/hasFieldData=\{confidenceInfo\.hasConfidenceInfo\}/);
+  });
+
+  it('says how many fields without a box hold a value, so a reader knows whether to look', async () => {
+    // A reader asking why a value is not highlighted needs a field that has a
+    // value and no box. On a long section most fields without a box are empty,
+    // and the one with a value can be the last of hundreds of rows, so without
+    // this count the only way to learn there is none is to read every row.
+    renderSection();
+    expect(screen.getByText('Fields with a value but no bounding box: 0')).toBeInTheDocument();
+
+    cleanup();
+    renderSection({ value: { ...INFERENCE_RESULT, SubmitterName: '24 AUG 11' } });
+    expect(screen.getByText('Fields with a value but no bounding box: 1')).toBeInTheDocument();
+    // The field it counts is the one whose control says the value was not found.
+    await userEvent.click(screen.getByRole('button', { name: /Why SubmitterName has no bounding box/i }));
+    expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
+  });
+
+  it('leaves out the value count when every field has a box', () => {
+    const everyFieldBoxed = [Object.fromEntries(Object.keys(INFERENCE_RESULT).map((k) => [k, { confidence: 0.9, geometry: box() }]))];
+    renderSection({ explainabilityInfo: everyFieldBoxed });
+
+    expect(screen.getByText(/^10 of 10 fields have a bounding box$/)).toBeInTheDocument();
+    expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
   });
 
   it('omits the count when the section displays no fields at all', () => {

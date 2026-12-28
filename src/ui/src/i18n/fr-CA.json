@@ -10127,6 +10127,10 @@
     "message": "{total, plural, one {{located} champ sur # a une zone de délimitation dans cette section} other {{located} champs sur # ont une zone de délimitation dans cette section}}",
     "sourceHash": "3ba475b04d059541"
   },
+  "documents.formField.coverageUnlocatedValues": {
+    "message": "Champs avec une valeur, mais sans zone de délimitation : {count}",
+    "sourceHash": "630c8766c789c7c6"
+  },
   "documents.formField.edited": {
     "message": "✏️ Modifié",
     "sourceHash": "65885306fd099228"
