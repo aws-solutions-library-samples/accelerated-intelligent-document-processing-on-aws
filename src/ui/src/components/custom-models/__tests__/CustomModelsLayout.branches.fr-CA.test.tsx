@@ -14,6 +14,7 @@ import { I18n } from 'aws-amplify/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
+import { formatDateTime } from '../../../i18n/format';
 
 const { mockGraphql } = vi.hoisted(() => ({ mockGraphql: vi.fn() }));
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
@@ -163,7 +164,9 @@ describe('Custom Models page under fr-CA, notifications and states the main test
     await screen.findByText('invoice-extraction-v1');
     const badge = createWrapper(document.body).findTable()!.findRows()[0].findAllBadges();
     expect(badge.map((b) => b.getElement().textContent)).toContain('⟦Pending⟧');
-    expect(textOutsideCatalog(container, { allowed: [...DATA, '2026-12-01 00 h 00 min 00 s'], attributes: ['aria-label'] })).toEqual([]);
+    expect(
+      textOutsideCatalog(container, { allowed: [...DATA, formatDateTime(new Date(JOB.createdAt), 'fr-CA')], attributes: ['aria-label'] }),
+    ).toEqual([]);
   });
 
   it('shows the catalog sentence when the test sets cannot be loaded', async () => {
