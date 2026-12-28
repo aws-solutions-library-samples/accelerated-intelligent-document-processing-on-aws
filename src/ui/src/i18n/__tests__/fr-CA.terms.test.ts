@@ -119,6 +119,17 @@ describe('the fr-CA terms one glossary row settles', () => {
     }
   });
 
+  it('writes a French ellipsis in prose as the one character …, on the screens this change translates', () => {
+    // An ellipsis inside an example ARN stays as the English writes it.
+    const examples = new Set(['configuration.bdaSync.arnPlaceholder', 'configuration.bdaSync.arnPlaceholderTextractInsights']);
+    const prose = Object.keys(french).filter(
+      (id) => /^(configuration|discovery|schemaBuilder|common\.pageGrouping|routing\.layout)\./.test(id) && !examples.has(id),
+    );
+    expect(prose.length).toBeGreaterThan(0);
+    expect(prose.filter((id) => french[id].message.includes('...'))).toEqual([]);
+    for (const id of examples) expect(french[id].message, id).toMatch(/\/\.\.\.$/);
+  });
+
   it('words each Discovery and schema text as the catalog words its older siblings (second review of PR 3)', () => {
     const say = (id: string): string => french[id].message;
     // The Add Attribute option keeps the stored type keyword, as the inspector's option for the same choice does.

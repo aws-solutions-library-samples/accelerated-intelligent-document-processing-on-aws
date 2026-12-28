@@ -6908,7 +6908,7 @@
     "sourceHash": "f948c293a851622a"
   },
   "configuration.blueprints.creatingBody": {
-    "message": "Création d’un projet {service} et synchronisation des plans... Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
+    "message": "Création d’un projet {service} et synchronisation des plans… Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
     "sourceHash": "98276c5d72852f73"
   },
   "configuration.blueprints.creatingHeader": {
@@ -7388,7 +7388,7 @@
     "sourceHash": "633cc3c87464f353"
   },
   "configuration.layout.descriptionPlaceholder": {
-    "message": "Entrez une description pour ce profil...",
+    "message": "Entrez une description pour ce profil…",
     "sourceHash": "af99ece69dd5bcef"
   },
   "configuration.layout.descriptionTooLong": {
@@ -7448,7 +7448,7 @@
     "sourceHash": "08baf6d20f873910"
   },
   "configuration.layout.loading": {
-    "message": "Chargement de la configuration...",
+    "message": "Chargement de la configuration…",
     "sourceHash": "457bcd55bcceba8d"
   },
   "configuration.layout.menuExport": {
@@ -7656,7 +7656,7 @@
     "sourceHash": "56c57d3bb5e2cb39"
   },
   "configuration.layout.syncingHeader": {
-    "message": "Synchronisation de la configuration...",
+    "message": "Synchronisation de la configuration…",
     "sourceHash": "794afbae6aaa7f9c"
   },
   "configuration.layout.tooltipActive": {
