@@ -22723,9 +22723,233 @@
     "defaultMessage": "N/A",
     "description": "Shown in place of a configuration profile name (in Test Studio, the document list and panel, and Discovery) when the document, run or job records none. Not applicable; keep it as short."
   },
+  "testStudio.createTestSetWizard.backgroundJobBody": {
+    "defaultMessage": "Generation runs on Amazon Bedrock and takes a few minutes. The test set appears in the list when it completes; you can close this and keep working.",
+    "description": "Body of the \"This starts a background job\" note on the Review step of the Create test set wizard. Keep Amazon Bedrock as it is."
+  },
+  "testStudio.createTestSetWizard.backgroundJobHeader": {
+    "defaultMessage": "This starts a background job",
+    "description": "Heading of a note on the Review step of the Create test set wizard for the \"Generate synthetic documents\" source."
+  },
+  "testStudio.createTestSetWizard.bucketDescription": {
+    "defaultMessage": "Where to look for the documents.",
+    "description": "Help under the Bucket drop-down of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.bucketLabel": {
+    "defaultMessage": "Bucket",
+    "description": "Label of the S3 bucket drop-down on the Configure step of the Create test set wizard (\"From files in S3\" source)."
+  },
+  "testStudio.createTestSetWizard.cancelButton": {
+    "defaultMessage": "Cancel",
+    "description": "Button in the footer of the Create test set wizard that closes it without creating anything."
+  },
+  "testStudio.createTestSetWizard.checkFailed": {
+    "defaultMessage": "Could not check files: {reason}",
+    "description": "Error on the Configure step of the Create test set wizard when \"Check matching files\" failed. {reason} is the error text, usually from the server, untranslated."
+  },
+  "testStudio.createTestSetWizard.checkMatchingFiles": {
+    "defaultMessage": "Check matching files",
+    "description": "Button on the Configure step of the Create test set wizard that counts the files the pattern matches, before the set is created."
+  },
+  "testStudio.createTestSetWizard.chooseDate": {
+    "defaultMessage": "Choose date",
+    "description": "Screen-reader label of the calendar button of the custom date field in the Create test set wizard, when no date is chosen."
+  },
+  "testStudio.createTestSetWizard.chooseDateSelected": {
+    "defaultMessage": "Choose date, selected date is {date}",
+    "description": "Screen-reader label of the calendar button of the custom date field in the Create test set wizard once a date is chosen. {date} is that date as the calendar reports it."
+  },
+  "testStudio.createTestSetWizard.chooseZip": {
+    "defaultMessage": "Choose a zip file",
+    "description": "Error in the Create test set wizard when the user creates an upload test set with no zip file chosen."
+  },
+  "testStudio.createTestSetWizard.chooseZipButton": {
+    "defaultMessage": "Choose zip file",
+    "description": "Button of the zip upload control of the Create test set wizard that opens the file picker. Keep it short."
+  },
+  "testStudio.createTestSetWizard.chooseZipToContinue": {
+    "defaultMessage": "Choose a zip file to continue",
+    "description": "Error in the Create test set wizard when the user presses Next on an upload source with no zip file chosen."
+  },
+  "testStudio.createTestSetWizard.classTypeDescription": {
+    "defaultMessage": "Metadata describing the mix of documents in this set.",
+    "description": "Help under the \"Document classification type\" drop-down of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.classTypeLabel": {
+    "defaultMessage": "Document classification type — optional",
+    "description": "Label of the optional drop-down on the Configure step of the Create test set wizard that records whether the set holds one document class, several, or packets to split."
+  },
+  "testStudio.createTestSetWizard.collapsedSteps": {
+    "defaultMessage": "Step {stepNumber} of {stepsCount}",
+    "description": "Progress label of the Create test set wizard on a narrow screen, where the step list is collapsed. {stepNumber} is the current step, {stepsCount} the number of steps."
+  },
+  "testStudio.createTestSetWizard.completeRequiredFields": {
+    "defaultMessage": "Complete the required fields to continue",
+    "description": "Error in the Create test set wizard when the user presses Next on the generation form with a required field missing."
+  },
+  "testStudio.createTestSetWizard.createButton": {
+    "defaultMessage": "Create",
+    "description": "Submit button on the last step of the Create test set wizard: creates the test set. Deliberately not \"Create test set\", the label of the page button that opens the wizard. Keep it short."
+  },
+  "testStudio.createTestSetWizard.createFailed": {
+    "defaultMessage": "Could not create the test set: {reason}",
+    "description": "Error on the Review step of the Create test set wizard when creating the set failed. {reason} is the error text, from the server (untranslated) or one of the upload errors of this wizard."
+  },
+  "testStudio.createTestSetWizard.createdEmpty": {
+    "defaultMessage": "Test set \"{name}\" created as {id}, with no documents yet. Open it and use Add documents.",
+    "description": "Success message on the Test Sets page after the Create test set wizard created an empty set. {name} is the name entered, {id} the test set id the server created. \"Add documents\" is the name of a menu on the test set page."
+  },
+  "testStudio.createTestSetWizard.createdForLabeling": {
+    "defaultMessage": "Test set \"{name}\" created as {id}. Once the zip is processed, use \"Generate draft labels\" to label it.",
+    "description": "Success message on the Test Sets page after the Create test set wizard created a set from a zip of documents without labels. {name} is the name entered, {id} the test set id the server created. \"Generate draft labels\" is the name of a button on the test set page."
+  },
+  "testStudio.createTestSetWizard.createdFromPattern": {
+    "defaultMessage": "Test set \"{name}\" created from {count, plural, one {# matching file} other {# matching files}}.",
+    "description": "Success message on the Test Sets page after the Create test set wizard created a set from files matching a pattern. {name} is the name entered; {count} is the number of matching files counted by the check (0 when no check was run)."
+  },
+  "testStudio.createTestSetWizard.createdFromUpload": {
+    "defaultMessage": "Test set \"{name}\" created as {id}. The zip is being processed.",
+    "description": "Success message on the Test Sets page after the Create test set wizard created a set from a zip of documents with ground truth. {name} is the name entered, {id} the test set id the server created."
+  },
+  "testStudio.createTestSetWizard.dateLabel": {
+    "defaultMessage": "Date",
+    "description": "Label of the custom date field of the \"Modified after\" filter in the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of the custom date field of the \"Modified after\" filter in the Create test set wizard: the date format, year/month/day. Translate the letters (year, month, day), keep the order and the slashes."
+  },
+  "testStudio.createTestSetWizard.descriptionLabel": {
+    "defaultMessage": "Description — optional",
+    "description": "Label of the optional description field on the Configure step of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.descriptionPlaceholder": {
+    "defaultMessage": "What this set covers",
+    "description": "Placeholder of the Description field of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.descriptionTooLong": {
+    "defaultMessage": "Description cannot exceed 500 characters",
+    "description": "Error in the Create test set wizard when the description entered is longer than 500 characters."
+  },
+  "testStudio.createTestSetWizard.descriptionTooLongShort": {
+    "defaultMessage": "Too long",
+    "description": "Short error under the Description field of the Create test set wizard when it is longer than 500 characters."
+  },
+  "testStudio.createTestSetWizard.dropZip": {
+    "defaultMessage": "Drop a zip file to upload",
+    "description": "Text of the drop zone of the zip upload control of the Create test set wizard, shown while a file is dragged over it."
+  },
+  "testStudio.createTestSetWizard.emptyNextStep": {
+    "defaultMessage": "This set is created with no documents. Open it and use <strong>Add documents</strong> to bring some in: processed documents, files in a bucket, a zip upload, or generated documents.",
+    "description": "Body of the \"Next step after this\" note on the Review step of the Create test set wizard, for the \"Start empty\" source. <strong> wraps the name of the \"Add documents\" menu on the test set page."
+  },
+  "testStudio.createTestSetWizard.enterPatternFirst": {
+    "defaultMessage": "Enter a file pattern first",
+    "description": "Error on the Configure step of the Create test set wizard (\"From files in S3\" source) when the user presses \"Check matching files\" with no file pattern."
+  },
+  "testStudio.createTestSetWizard.enterPatternToContinue": {
+    "defaultMessage": "Enter a file pattern to continue",
+    "description": "Error in the Create test set wizard when the user presses Next on the \"From files in S3\" source with no file pattern."
+  },
+  "testStudio.createTestSetWizard.enterValidName": {
+    "defaultMessage": "Enter a valid name to continue",
+    "description": "Error in the Create test set wizard when the user presses Next with no name or a name that breaks the rules."
+  },
+  "testStudio.createTestSetWizard.errorIcon": {
+    "defaultMessage": "Error",
+    "description": "Screen-reader label of the error icon beside a file of the zip upload control of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.existingFilesConfigurationNote": {
+    "defaultMessage": "Documents without an existing baseline arrive unlabeled. Generating draft labels for those needs a configuration that says what to extract: the fields you care about, per document class.",
+    "description": "Body of the \"Labeling needs a configuration\" note on the Configure step of the Create test set wizard, for the \"From files in S3\" source. A baseline is the ground truth of a document."
+  },
+  "testStudio.createTestSetWizard.filePatternDescription": {
+    "defaultMessage": "* matches within one folder, ** matches any depth, ? matches one character; the folder path before the first wildcard is exact, the rest ignores case. For example *.pdf, invoices/2024-*.pdf, or invoices/**/*.pdf",
+    "description": "Help under the File pattern field of the Create test set wizard. Keep the wildcards *, ** and ? and the example patterns exactly as they are."
+  },
+  "testStudio.createTestSetWizard.filePatternLabel": {
+    "defaultMessage": "File pattern",
+    "description": "Label of the file pattern field on the Configure step of the Create test set wizard (\"From files in S3\" source)."
+  },
+  "testStudio.createTestSetWizard.generateConfigurationNote": {
+    "defaultMessage": "Synthetic documents are generated from a configuration — the document classes and fields it defines are what gets created and labeled.",
+    "description": "Body of the \"Generation needs a configuration\" note on the Configure step of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.generateDocumentsButton": {
+    "defaultMessage": "Generate documents",
+    "description": "Submit button on the last step of the Create test set wizard for the \"Generate synthetic documents\" source: starts the generation job. Keep it short."
+  },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
     "description": "Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered."
+  },
+  "testStudio.createTestSetWizard.generationFailed": {
+    "defaultMessage": "Generation failed",
+    "description": "Heading of the error on the Review step of the Create test set wizard when starting synthetic generation failed."
+  },
+  "testStudio.createTestSetWizard.generationNeedsConfiguration": {
+    "defaultMessage": "Generation needs a configuration",
+    "description": "Heading of a note on the Configure step of the Create test set wizard, for the \"Generate synthetic documents\" source."
+  },
+  "testStudio.createTestSetWizard.generatorNotInstalled": {
+    "defaultMessage": "Synthetic generation needs the data-generator extension installed.",
+    "description": "Note under the source tiles of the Create test set wizard when the Test Set Generator extension is not installed, so the generate source is not offered."
+  },
+  "testStudio.createTestSetWizard.inputBucketNote": {
+    "defaultMessage": "Documents without ground truth in the evaluation baseline bucket are added unlabeled, so a broad pattern brings in every file it matches. One unlabeled document makes the set read as unlabeled until it is draft-labeled.",
+    "description": "Note on the Configure step of the Create test set wizard when the Input Bucket is chosen."
+  },
+  "testStudio.createTestSetWizard.invalidName": {
+    "defaultMessage": "Invalid name",
+    "description": "Short error under the Name field of the Create test set wizard when the name breaks the naming rules."
+  },
+  "testStudio.createTestSetWizard.labelingNeedsConfiguration": {
+    "defaultMessage": "Labeling needs a configuration",
+    "description": "Heading of a note on the Configure step of the Create test set wizard, for the sources whose documents may arrive without labels."
+  },
+  "testStudio.createTestSetWizard.modalHeader": {
+    "defaultMessage": "Create or update test set",
+    "description": "Heading of the dialog that holds the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.modifiedAfterDescription": {
+    "defaultMessage": "Useful for picking up only recently reviewed documents.",
+    "description": "Help under the \"Modified after\" drop-down of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.modifiedAfterLabel": {
+    "defaultMessage": "Modified after — optional",
+    "description": "Label of the optional time filter drop-down on the Configure step of the Create test set wizard: only files modified after a time match."
+  },
+  "testStudio.createTestSetWizard.nameCheckFailed": {
+    "defaultMessage": "Could not validate the name: {reason}",
+    "description": "Error in the Create test set wizard when the server check of the test set name failed. {reason} is the error text, usually from the server, untranslated."
+  },
+  "testStudio.createTestSetWizard.nameDescription": {
+    "defaultMessage": "Letters, numbers, spaces, hyphens and underscores. Becomes the test set id.",
+    "description": "Help under the Name field of the Create test set wizard. Letters means unaccented letters a to z only."
+  },
+  "testStudio.createTestSetWizard.nameLabel": {
+    "defaultMessage": "Name",
+    "description": "Label of the test set name field on the Configure step of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.nameRequired": {
+    "defaultMessage": "A name is required",
+    "description": "Error in the Create test set wizard when the user creates a test set without a name."
+  },
+  "testStudio.createTestSetWizard.nameRules": {
+    "defaultMessage": "Name can only contain letters, numbers, spaces, hyphens and underscores (max 50 characters)",
+    "description": "Error in the Create test set wizard when the name entered breaks the naming rules. Letters means unaccented letters a to z only."
+  },
+  "testStudio.createTestSetWizard.nameTaken": {
+    "defaultMessage": "A test set with the id \"{id}\" already exists. Choose a different name, or delete the existing set first.",
+    "description": "Error in the Create test set wizard when the name entered gives the id of a test set that already exists. {id} is that test set id (derived from the name)."
+  },
+  "testStudio.createTestSetWizard.nextButton": {
+    "defaultMessage": "Next",
+    "description": "Button in the footer of the Create test set wizard that goes on to the next step."
+  },
+  "testStudio.createTestSetWizard.nextStepHeader": {
+    "defaultMessage": "Next step after this",
+    "description": "Heading of a note on the Review step of the Create test set wizard that says what to do once the set is created."
   },
   "testStudio.createTestSetWizard.noConfiguration": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents.",
@@ -22734,6 +22958,138 @@
   "testStudio.createTestSetWizard.noConfigurationWithQuickStart": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents, or open Quick Start from the side navigation to describe them in your own words.",
     "description": "Hint under the configuration prerequisite of the create-test-set wizard, shown to a user who is offered Quick Start. <link> wraps a link to the Discovery page."
+  },
+  "testStudio.createTestSetWizard.noFilesMatched": {
+    "defaultMessage": "No files matched that pattern",
+    "description": "Error on the Configure step of the Create test set wizard when \"Check matching files\" found no file for the pattern."
+  },
+  "testStudio.createTestSetWizard.noUploadUrl": {
+    "defaultMessage": "The server did not return an upload URL",
+    "description": "Reason shown after \"Could not create the test set:\" in the Create test set wizard when the server gave no address to upload the zip to."
+  },
+  "testStudio.createTestSetWizard.notChecked": {
+    "defaultMessage": "not checked",
+    "description": "Value of \"Files to add\" on the Review step of the Create test set wizard when the user did not run \"Check matching files\". Lower case in English."
+  },
+  "testStudio.createTestSetWizard.optional": {
+    "defaultMessage": "optional",
+    "description": "Marker the Create test set wizard shows beside the title of an optional step. Lower case in English."
+  },
+  "testStudio.createTestSetWizard.patternAdminsOnly": {
+    "defaultMessage": "Importing by file pattern from a bucket is available to administrators.",
+    "description": "Note under the source tiles of the Create test set wizard for a user who is not an Admin, so the \"From files in S3\" source is not offered."
+  },
+  "testStudio.createTestSetWizard.previousButton": {
+    "defaultMessage": "Previous",
+    "description": "Button in the footer of the Create test set wizard that goes back one step."
+  },
+  "testStudio.createTestSetWizard.removeFile": {
+    "defaultMessage": "Remove file {fileNumber}",
+    "description": "Screen-reader label of the button that removes a chosen file from the zip upload control of the Create test set wizard. {fileNumber} is its position in the list, from 1."
+  },
+  "testStudio.createTestSetWizard.requiredZipStructure": {
+    "defaultMessage": "Required zip structure",
+    "description": "Heading of an expandable section under the zip upload of the Create test set wizard that shows the folder tree a zip must have."
+  },
+  "testStudio.createTestSetWizard.reviewBucket": {
+    "defaultMessage": "Bucket",
+    "description": "Label of a value on the Review step of the Create test set wizard: the S3 bucket chosen."
+  },
+  "testStudio.createTestSetWizard.reviewClassType": {
+    "defaultMessage": "Classification type",
+    "description": "Label of a value on the Review step of the Create test set wizard: the document classification type chosen."
+  },
+  "testStudio.createTestSetWizard.reviewDescription": {
+    "defaultMessage": "Description",
+    "description": "Label of a value on the Review step of the Create test set wizard: the description entered."
+  },
+  "testStudio.createTestSetWizard.reviewFilesToAdd": {
+    "defaultMessage": "Files to add",
+    "description": "Label of a value on the Review step of the Create test set wizard: the number of files the check counted."
+  },
+  "testStudio.createTestSetWizard.reviewName": {
+    "defaultMessage": "Name",
+    "description": "Label of a value on the Review step of the Create test set wizard: the test set name entered."
+  },
+  "testStudio.createTestSetWizard.reviewOutcome": {
+    "defaultMessage": "You will have",
+    "description": "Label of a value on the Review step of the Create test set wizard: what the user has once the wizard finishes (for example \"Ready to publish\")."
+  },
+  "testStudio.createTestSetWizard.reviewPattern": {
+    "defaultMessage": "Pattern",
+    "description": "Label of a value on the Review step of the Create test set wizard: the file pattern entered."
+  },
+  "testStudio.createTestSetWizard.reviewSource": {
+    "defaultMessage": "Source",
+    "description": "Label of a value on the Review step of the Create test set wizard: the source chosen on the first step."
+  },
+  "testStudio.createTestSetWizard.reviewZipFile": {
+    "defaultMessage": "Zip file",
+    "description": "Label of a value on the Review step of the Create test set wizard: the name of the zip file chosen."
+  },
+  "testStudio.createTestSetWizard.sourceQuestion": {
+    "defaultMessage": "How do you want to create this test set?",
+    "description": "Label above the source tiles on the first step of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.sourceTileDescription": {
+    "defaultMessage": "{description} → {outcome}",
+    "description": "Text under the title of a source tile on the first step of the Create test set wizard. {description} says what the source is, {outcome} what the user has once the wizard finishes (for example \"Ready to publish\"). The arrow reads \"which gives\"."
+  },
+  "testStudio.createTestSetWizard.stepChooseSource": {
+    "defaultMessage": "Choose a source",
+    "description": "Title of the first step of the Create test set wizard: how the test set gets its documents."
+  },
+  "testStudio.createTestSetWizard.stepConfigure": {
+    "defaultMessage": "Configure",
+    "description": "Title of the second step of the Create test set wizard: the name, description and the fields of the chosen source."
+  },
+  "testStudio.createTestSetWizard.stepNumber": {
+    "defaultMessage": "Step {stepNumber}",
+    "description": "Small label above each step title of the Create test set wizard. {stepNumber} is the step number, from 1."
+  },
+  "testStudio.createTestSetWizard.stepReview": {
+    "defaultMessage": "Review and create",
+    "description": "Title of the last step of the Create test set wizard, which shows what was entered before creating the set."
+  },
+  "testStudio.createTestSetWizard.timeLabel": {
+    "defaultMessage": "Time",
+    "description": "Label of the custom time field of the \"Modified after\" filter in the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.uploadDocumentsConfigurationNote": {
+    "defaultMessage": "These documents arrive without ground truth. Generating draft labels for them needs a configuration that says what to extract: the fields you care about, per document class.",
+    "description": "Body of the \"Labeling needs a configuration\" note on the Configure step of the Create test set wizard, for the \"Upload documents only\" source."
+  },
+  "testStudio.createTestSetWizard.uploadDocumentsNextStep": {
+    "defaultMessage": "This set arrives without ground truth. Open it and choose <strong>Generate draft labels</strong>, then review the documents with the most confidence alerts.",
+    "description": "Body of the \"Next step after this\" note on the Review step of the Create test set wizard, for the \"Upload documents only\" source. <strong> wraps the name of the \"Generate draft labels\" button on the test set page."
+  },
+  "testStudio.createTestSetWizard.uploadFailed": {
+    "defaultMessage": "Upload failed: {status} {statusText}",
+    "description": "Reason shown after \"Could not create the test set:\" in the Create test set wizard when the zip upload failed. {status} is the HTTP status code (for example 403) and {statusText} the HTTP status text from the storage service (for example Forbidden), untranslated."
+  },
+  "testStudio.createTestSetWizard.warningIcon": {
+    "defaultMessage": "Warning",
+    "description": "Screen-reader label of the warning icon beside a file of the zip upload control of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.zipConstraint": {
+    "defaultMessage": "Single .zip file",
+    "description": "Constraint under the zip upload control of the Create test set wizard: one file, of type .zip."
+  },
+  "testStudio.createTestSetWizard.zipDocumentsOnlyDescription": {
+    "defaultMessage": "A zip with an input/ folder. No baseline/ folder is needed — you will generate draft labels next.",
+    "description": "Help under the Zip file field of the Create test set wizard for the \"Upload documents only\" source. Keep the folder names input/ and baseline/ as they are."
+  },
+  "testStudio.createTestSetWizard.zipFileLabel": {
+    "defaultMessage": "Zip file",
+    "description": "Label of the zip upload field on the Configure step of the Create test set wizard."
+  },
+  "testStudio.createTestSetWizard.zipLabeledDescription": {
+    "defaultMessage": "A zip with input/ and matching baseline/ folders.",
+    "description": "Help under the Zip file field of the Create test set wizard for the \"Upload documents with ground truth\" source. Keep the folder names input/ and baseline/ as they are."
+  },
+  "testStudio.createTestSetWizard.zipStructureBaselineNote": {
+    "defaultMessage": "(omit for \"documents only\")",
+    "description": "Note at the end of the baseline/ line of the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the \"Upload documents only\" source. Keep the parentheses."
   },
   "testStudio.deleteTestModal.cancel": {
     "defaultMessage": "Cancel",
@@ -25478,6 +25834,118 @@
   "testStudio.testSetDetail.waitForLabeling": {
     "defaultMessage": "Wait for draft labeling to finish",
     "description": "Tooltip of the disabled Remove button above the Documents table: draft labeling is running."
+  },
+  "testStudio.testSetOptions.bucketInput": {
+    "defaultMessage": "Input Bucket",
+    "description": "Option of the Bucket drop-down when picking files for a test set by file pattern: the bucket documents are uploaded to for processing."
+  },
+  "testStudio.testSetOptions.bucketTestSet": {
+    "defaultMessage": "Test Set Bucket",
+    "description": "Option of the Bucket drop-down when picking files for a test set by file pattern: the bucket that holds test set files."
+  },
+  "testStudio.testSetOptions.classTypeMultiClass": {
+    "defaultMessage": "Multi Class",
+    "description": "Document classification type of a test set: the documents are of several document classes. A drop-down option and a short badge in the Test Sets table."
+  },
+  "testStudio.testSetOptions.classTypePacketSplitting": {
+    "defaultMessage": "Packet Splitting",
+    "description": "Document classification type of a test set: each file is a packet of several documents to split apart. A drop-down option and a short badge in the Test Sets table."
+  },
+  "testStudio.testSetOptions.classTypeSingleClass": {
+    "defaultMessage": "Single Class",
+    "description": "Document classification type of a test set: every document is of one document class. A drop-down option and a short badge in the Test Sets table."
+  },
+  "testStudio.testSetOptions.classTypeUnspecified": {
+    "defaultMessage": "Unspecified",
+    "description": "Option of the \"Document classification type\" drop-down of a test set, and its value on review: no type is recorded for the set."
+  },
+  "testStudio.testSetOptions.sourceEmptyDescription": {
+    "defaultMessage": "Create the set now and add documents later from its page: processed documents, files in a bucket, a zip, or generated documents.",
+    "description": "Description of the \"Start empty\" source tile of the Create test set wizard."
+  },
+  "testStudio.testSetOptions.sourceEmptyLabel": {
+    "defaultMessage": "Start empty",
+    "description": "Title of a source tile on the first step of the Create test set wizard: create a test set with no documents."
+  },
+  "testStudio.testSetOptions.sourceEmptyOutcome": {
+    "defaultMessage": "Empty",
+    "description": "What the user has once the wizard finishes with the \"Start empty\" source (a test set with no documents): shown after an arrow on the source tile and as the \"You will have\" value on the review step."
+  },
+  "testStudio.testSetOptions.sourceExistingFilesDescription": {
+    "defaultMessage": "Match documents already in the input bucket (files you have already processed) or files you have uploaded to the test set bucket, by file pattern.",
+    "description": "Description of the \"From files in S3\" source tile of the Create test set wizard."
+  },
+  "testStudio.testSetOptions.sourceExistingFilesLabel": {
+    "defaultMessage": "From files in S3",
+    "description": "Title of a source tile on the first step of the Create test set wizard: pick files already in an S3 bucket by file pattern. Keep S3 as it is."
+  },
+  "testStudio.testSetOptions.sourceExistingFilesOutcome": {
+    "defaultMessage": "Labeled where baselines exist",
+    "description": "What the user has once the wizard finishes with the \"From files in S3\" source (documents with ground truth are labeled, the others are not): shown after an arrow on the source tile and as the \"You will have\" value on the review step."
+  },
+  "testStudio.testSetOptions.sourceGenerateDescription": {
+    "defaultMessage": "Create documents and matching ground truth from a configuration or a description.",
+    "description": "Description of the \"Generate synthetic documents\" source tile of the Create test set wizard."
+  },
+  "testStudio.testSetOptions.sourceGenerateLabel": {
+    "defaultMessage": "Generate synthetic documents",
+    "description": "Title of a source tile on the first step of the Create test set wizard: have the Test Set Generator create documents and their labels."
+  },
+  "testStudio.testSetOptions.sourceGenerateOutcome": {
+    "defaultMessage": "Synthetic, labeled",
+    "description": "What the user has once the wizard finishes with the \"Generate synthetic documents\" source (generated documents that come with labels): shown after an arrow on the source tile."
+  },
+  "testStudio.testSetOptions.sourceUploadDocumentsDescription": {
+    "defaultMessage": "A zip of documents with no labels. Generate draft labels afterwards and review the least confident.",
+    "description": "Description of the \"Upload documents only\" source tile of the Create test set wizard."
+  },
+  "testStudio.testSetOptions.sourceUploadDocumentsLabel": {
+    "defaultMessage": "Upload documents only",
+    "description": "Title of a source tile on the first step of the Create test set wizard: upload a zip of documents with no labels."
+  },
+  "testStudio.testSetOptions.sourceUploadDocumentsOutcome": {
+    "defaultMessage": "Needs labeling",
+    "description": "What the user has once the wizard finishes with the \"Upload documents only\" source: shown after an arrow on the source tile and as the \"You will have\" value on the review step."
+  },
+  "testStudio.testSetOptions.sourceUploadLabeledDescription": {
+    "defaultMessage": "A zip containing input/ and baseline/ folders. Use this when you already have verified labels.",
+    "description": "Description of the \"Upload documents with ground truth\" source tile of the Create test set wizard. Keep the folder names input/ and baseline/ as they are."
+  },
+  "testStudio.testSetOptions.sourceUploadLabeledLabel": {
+    "defaultMessage": "Upload documents with ground truth",
+    "description": "Title of a source tile on the first step of the Create test set wizard: upload a zip of documents and their labels."
+  },
+  "testStudio.testSetOptions.sourceUploadLabeledOutcome": {
+    "defaultMessage": "Ready to publish",
+    "description": "What the user has once the wizard finishes with the \"Upload documents with ground truth\" source: shown after an arrow on the source tile and as the \"You will have\" value on the review step."
+  },
+  "testStudio.testSetOptions.timeCustom": {
+    "defaultMessage": "Custom date/time",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: shows a date and a time field to enter the cutoff."
+  },
+  "testStudio.testSetOptions.timeLast24Hours": {
+    "defaultMessage": "Last 24 hours",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: only files modified in the last 24 hours match."
+  },
+  "testStudio.testSetOptions.timeLast30Days": {
+    "defaultMessage": "Last 30 days",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: only files modified in the last 30 days match."
+  },
+  "testStudio.testSetOptions.timeLast4Hours": {
+    "defaultMessage": "Last 4 hours",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: only files modified in the last 4 hours match."
+  },
+  "testStudio.testSetOptions.timeLast7Days": {
+    "defaultMessage": "Last 7 days",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: only files modified in the last 7 days match."
+  },
+  "testStudio.testSetOptions.timeLastHour": {
+    "defaultMessage": "Last 1 hour",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set: only files modified in the last hour match."
+  },
+  "testStudio.testSetOptions.timeNoFilter": {
+    "defaultMessage": "No filter",
+    "description": "Option of the \"Modified after\" drop-down when picking files for a test set by file pattern: files of any age match."
   },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",
