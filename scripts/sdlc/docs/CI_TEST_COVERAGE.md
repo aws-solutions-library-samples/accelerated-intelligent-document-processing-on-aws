@@ -1336,7 +1336,8 @@ manual button that only a person on the GovCloud access list can press: a projec
 access token or a bot account is refused before the clone. The test therefore cannot
 start itself. `govcloud_test_request` tells the GovCloud testers which pipeline needs
 it: it posts to Slack, with a link to that exact pipeline, as soon as the pipeline
-starts (`needs: []`). It runs on the standard runner and holds no AWS credentials. It
+starts (`needs: []`). It runs on the standard runner and declares no `environment`
+and no `AWS_CREDS_TARGET_ROLE`, so it is never vended the GovCloud role. It
 is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` exits
 0 whatever Slack answers) and absent from `SHARED_GATES`. The result still comes from
 `govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once

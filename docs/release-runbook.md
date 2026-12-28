@@ -364,11 +364,6 @@ the CI/CD Slack channel when a pipeline needs one:
   this is the one post per release. Tagging by hand as Step 5 shows pushes no `main`,
   so it starts no such pipeline.
 
-Before tagging, wait for the **GovCloud integration tests (PASS)** post for the
-release candidate's commit. A FAIL is a reason to stop and fix before Step 5. The
-request and the Slack setup it needs are described in
-[CI/CD Automated Test Coverage](../scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
-
 ⚠️ **`govcloud_deploy` cannot complete on its current runner.** Its image build needs
 the docker-in-docker service, which must run privileged, and the GovCloud runner is
 not privileged, so the job fails before it publishes or deploys anything and no PASS
@@ -377,6 +372,12 @@ as the prompt to run the same test by hand from a host with Docker and GovCloud
 credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
 `.claude/skills/transform-deploy-test/SKILL.md`), and wait for that run to pass
 instead.
+
+Before tagging, wait for a passing GovCloud test of the release candidate's commit:
+the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
+the hand-run test above until then. A FAIL is a reason to stop and fix before
+Step 5. The request and the Slack setup it needs are described in
+[CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
 
 ### Step 5 — Tag and push
 

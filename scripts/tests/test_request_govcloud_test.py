@@ -25,7 +25,7 @@ if str(SCRIPTS / "sdlc") not in sys.path:
     sys.path.insert(0, str(SCRIPTS / "sdlc"))
 
 import request_govcloud_test as rgt  # noqa: E402
-from test_ux_test_stories_ci_jobs import _predicate  # noqa: E402
+from gitlab_rules import predicate  # noqa: E402
 
 REQUEST_HOOK = "https://hooks.example.invalid/request/SECRET-REQUEST-TOKEN"
 RESULT_HOOK = "https://hooks.example.invalid/result/SECRET-RESULT-TOKEN"
@@ -355,13 +355,13 @@ def _ci() -> dict:
 def _outcome(rules: list[dict], env: dict[str, str], changed: set[str]) -> str:
     """The first matching rule's `when`, as GitLab picks it.
 
-    `rules:if` is read by the evaluator the story-job tests already pin against
-    GitLab's grammar. `changes:` is read against ``changed``, the paths the
+    `rules:if` is read by :mod:`gitlab_rules`, whose grammar the story-job tests
+    pin. `changes:` is read against ``changed``, the paths the
     pipeline's comparison covers: an MR's diff, a push's diff, or, for a source
     GitLab treats `changes` as always true for (web, api), every path a case names.
     """
     for rule in rules:
-        if "if" in rule and not _predicate(str(rule["if"]))(env):
+        if "if" in rule and not predicate(str(rule["if"]))(env):
             continue
         if "changes" in rule and not set(rule["changes"]) & changed:
             continue

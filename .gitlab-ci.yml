@@ -1734,9 +1734,10 @@ load_probe:
 # the GovCloud test cannot start itself, and the people who can press the button
 # are not the people who stamp the version or run the release. This job tells
 # them, with a link to the exact pipeline, instead of leaving them to find it. It
-# runs on the standard runner, never the GovCloud one, and holds no AWS
-# credentials, so the GovCloud runners' one-hour credentials play no part: the
-# hour starts only when someone presses the button.
+# runs on the standard runner, never the GovCloud one, declares no environment
+# and no AWS_CREDS_TARGET_ROLE, and so is never vended the GovCloud role; the
+# GovCloud runners' one-hour credentials play no part, because the hour starts
+# only when someone presses the button.
 #
 # It asks at two points of a release, told apart in the post's `status` and
 # `reason` ("release candidate v1.2.3" against "release v1.2.3"):
