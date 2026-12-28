@@ -38,6 +38,7 @@ import type { ExportErrorEntry, ExportProgress, ExportScope } from '../document-
 import { hydrationErrorEntry } from './DocumentList.export';
 import { DownloadOptionsModal, DownloadProgressModal } from '../document-panel/DocumentDownloadModals';
 import { claimReview, releaseReview } from '../../graphql/generated';
+import { UiError } from '../../hooks/utils/graphql-error';
 import { claimSelectedReviews, type ClaimedReview } from './claim-selected-reviews';
 import { releaseSelectedReviews, type ReleasedReview } from './release-selected-reviews';
 
@@ -499,6 +500,7 @@ const DocumentList = (): React.JSX.Element => {
         logger.debug('Claimed review for', objectKey, result);
         return (result as { data: { claimReview: ClaimedReview } }).data.claimReview;
       },
+      intl,
     );
     if (failures.length) logger.error('Error claiming review', failures);
 
@@ -539,6 +541,7 @@ const DocumentList = (): React.JSX.Element => {
         logger.debug('Released review for', objectKey, result);
         return (result as { data: { releaseReview: ReleasedReview } }).data.releaseReview;
       },
+      intl,
     );
     if (failures.length) logger.error('Error releasing review', failures);
 
@@ -652,7 +655,9 @@ const DocumentList = (): React.JSX.Element => {
       } else {
         logger.error('Bulk document export failed:', err);
         setErrorMessage(
-          intl.formatMessage(messages.downloadFailed, { error: (err as Error).message || intl.formatMessage(messages.unknownError) }),
+          intl.formatMessage(messages.downloadFailed, {
+            error: (err instanceof UiError ? err.wordedWith(intl) : (err as Error).message) || intl.formatMessage(messages.unknownError),
+          }),
         );
       }
     } finally {

@@ -25,6 +25,7 @@ import { fetchSharedAuthSession } from './auth-session';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { apiBaseUrl } from '../aws-exports';
+import { raisedErrorMessages, UiError } from '../hooks/utils/graphql-error';
 
 const logger = new ConsoleLogger('restClient');
 
@@ -94,7 +95,7 @@ const getIdToken = async (): Promise<string> => {
   const session = await fetchSharedAuthSession();
   const token = session.tokens?.idToken?.toString();
   if (!token) {
-    throw new Error('restClient: no Cognito id token available');
+    throw new UiError(raisedErrorMessages.noIdToken, { client: 'restClient' });
   }
   return token;
 };

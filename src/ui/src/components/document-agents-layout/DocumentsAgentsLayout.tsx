@@ -9,6 +9,7 @@ import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessa
 import { submitAgentQuery, getAgentJobStatus, onAgentJobComplete } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import type { AnalyticsError } from '../../types/analytics';
+import { UiError } from '../../hooks/utils/graphql-error';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
@@ -30,6 +31,7 @@ const messages = defineMessages<{
   invalidNotification: NoMessageValues;
   subscriptionError: { readonly error: string };
   subscriptionSetupFailed: { readonly error: string };
+  noJob: NoMessageValues;
   submitFailed: NoMessageValues;
   unknownError: NoMessageValues;
 }>({
@@ -75,6 +77,11 @@ const messages = defineMessages<{
     defaultMessage: 'Failed to set up job status subscription: {error}',
     description:
       "Error on the agents page when following the agents' job could not start. {error} is the error's own text, as it arrives, or the unknown-error text.",
+  },
+  noJob: {
+    id: 'agents.page.noJob',
+    defaultMessage: 'Failed to create analytics job - received null response',
+    description: 'Error on the agents page when the server accepted the question but started no job for it and sent no reason.',
   },
   submitFailed: {
     id: 'agents.page.submitFailed',
@@ -248,7 +255,9 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       logger.debug('Job created:', job);
 
       if (!job) {
-        throw new Error('Failed to create analytics job - received null response');
+        logger.error('submitAgentQuery returned no job');
+        updateAnalyticsState({ error: { message: messages.noJob }, jobStatus: 'FAILED' });
+        return;
       }
 
       updateAnalyticsState({
@@ -296,8 +305,11 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       let errorMessage: AnalyticsError = { message: messages.submitFailed };
 
       const typedErr = err as Record<string, unknown>;
-      // Extract error message from GraphQL error structure
-      if (
+      // An error the UI raised itself (no sign-in token, say) is worded in the UI's language;
+      // otherwise, the message from the GraphQL error structure.
+      if (err instanceof UiError) {
+        errorMessage = err.wordedWith(intl);
+      } else if (
         typedErr.errors &&
         (typedErr.errors as Array<Record<string, unknown>>).length > 0 &&
         (typedErr.errors as Array<Record<string, unknown>>)[0].message

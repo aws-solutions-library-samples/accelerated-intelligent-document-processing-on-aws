@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 92,
-    "findings": 2714
+    "files": 91,
+    "findings": 2712
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -33,8 +33,7 @@
     "2026-11-12: develop's Quick Start tour fix, merged while this PR was open, added one hardcoded string to src/ui/src/contexts/guidedTour.tsx (42 -> 43). Recorded at merge time rather than converted: the foundation PR converts no screens; the tour is converted with the app-shell conversion PR (#1770).",
     "Bringing develop into backlog/staging-ab: the MCP Configuration page (McpConfigurationLayout.tsx), its navigation entry (navigation.tsx, 2 strings) and one Agent Chat string (AgentChatLayout.tsx) were written on the staging branch before the string-debt ratchet reached it, so they predate the gate on that branch. Converting them to react-intl messages is follow-up work, not part of a merge.",
     "useSchemaValidation.ts: the class-shape messages (must be object, must be string, must have required property) were already shown to users untranslated, as Ajv's own English messages; they became literals when the check was rewritten as plain code so it runs under a CSP without unsafe-eval. Converting this file's messages to react-intl is separate work.",
-    "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md",
-    "src/ui/src/components/document-list/DocumentList.export.ts: the bulk export manifest's entry for a document whose details could not be fetched, English by design (issue #2267)"
+    "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md"
   ],
   "stringDebt": {
     "src/ui/src/api/rest-client.ts": 1,
@@ -65,7 +64,6 @@
     "src/ui/src/components/discovery/job-tools-panel.tsx": 9,
     "src/ui/src/components/discovery/tools-panel.tsx": 12,
     "src/ui/src/components/document-agents-layout/AgentMessagesDisplay.tsx": 1,
-    "src/ui/src/components/document-list/DocumentList.export.ts": 2,
     "src/ui/src/components/document-panel/TroubleshootModal.tsx": 1,
     "src/ui/src/components/document-viewer/EvaluationReport.tsx": 6,
     "src/ui/src/components/document-viewer/MarkdownViewer.tsx": 4,

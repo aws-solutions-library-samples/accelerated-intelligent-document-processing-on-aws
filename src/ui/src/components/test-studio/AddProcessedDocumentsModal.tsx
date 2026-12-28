@@ -504,7 +504,7 @@ const AddProcessedDocumentsModal = ({
         setNextToken(null);
       } else {
         logger.error('Could not load processed documents', err);
-        setLoadError(getErrorMessage(err));
+        setLoadError(getErrorMessage(err, intl));
       }
     } finally {
       setLoading(false);
@@ -537,7 +537,7 @@ const AddProcessedDocumentsModal = ({
       })
       .catch((err) => {
         logger.warn('Could not read the test sets', err);
-        if (!cancelled) setTestSetsError(getErrorMessage(err));
+        if (!cancelled) setTestSetsError(getErrorMessage(err, intl));
       });
     return () => {
       cancelled = true;
@@ -596,7 +596,7 @@ const AddProcessedDocumentsModal = ({
       });
     } catch (err) {
       logger.error('Add processed documents failed', err);
-      setError(getErrorMessage(err));
+      setError(getErrorMessage(err, intl));
     } finally {
       setSubmitting(false);
     }

@@ -8,6 +8,7 @@ import { generateClient } from '../../api/client-shim';
 import { uploadDiscoveryZip } from '../../api/discovery-zip-upload';
 import { startMultiDocDiscovery, listDiscoveryJobs, uploadDiscoveryDocument } from '../../graphql/generated';
 import useSettingsContext from '../../contexts/settings';
+import { UiError } from '../../hooks/utils/graphql-error';
 
 const logger = new ConsoleLogger('useQuickStartUpload');
 const client = generateClient();
@@ -20,6 +21,12 @@ const messages = defineMessages<{
   packaging: NoMessageValues;
   uploadFailed: NoMessageValues;
   policyUnconfirmed: NoMessageValues;
+  uploadHttpError: { readonly status: string; readonly statusText: string };
+  uploadHttpStatus: { readonly status: string };
+  noDiscoveryBucket: NoMessageValues;
+  noUploadUrl: NoMessageValues;
+  unsupportedUploadMethod: NoMessageValues;
+  discoveryNotStarted: NoMessageValues;
 }>({
   discoveryFailed: {
     id: 'agentChat.quickStartUpload.discoveryFailed',
@@ -48,6 +55,41 @@ const messages = defineMessages<{
       "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
     description:
       'Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed.',
+  },
+  uploadHttpError: {
+    id: 'agentChat.quickStartUpload.uploadHttpError',
+    defaultMessage: 'Upload failed: HTTP {status} {statusText}',
+    description:
+      "Error under the Quick Start input when the storage refused the upload of the attached documents. Keep HTTP as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is.",
+  },
+  uploadHttpStatus: {
+    id: 'agentChat.quickStartUpload.uploadHttpStatus',
+    defaultMessage: 'Upload failed: HTTP {status}',
+    description:
+      'Error under the Quick Start input when the storage refused the upload of the attached documents and gave no text. Keep HTTP as it is. {status} is the HTTP status code, such as 403.',
+  },
+  noDiscoveryBucket: {
+    id: 'agentChat.quickStartUpload.noDiscoveryBucket',
+    defaultMessage: 'Discovery bucket is not configured',
+    description:
+      'Error under the Quick Start input when the deployment has no storage bucket for document discovery, so the attached document cannot be uploaded. "Discovery" is the name of the feature that finds the document classes.',
+  },
+  noUploadUrl: {
+    id: 'agentChat.quickStartUpload.noUploadUrl',
+    defaultMessage: 'Failed to get an upload URL',
+    description: 'Error under the Quick Start input when the server gave no address to upload the attached document to.',
+  },
+  unsupportedUploadMethod: {
+    id: 'agentChat.quickStartUpload.unsupportedUploadMethod',
+    defaultMessage: 'Server returned an unsupported upload method',
+    description:
+      'Error under the Quick Start input when the server asked for a way of uploading the attached document that the UI does not support.',
+  },
+  discoveryNotStarted: {
+    id: 'agentChat.quickStartUpload.discoveryNotStarted',
+    defaultMessage: 'Failed to start document discovery',
+    description:
+      'Error under the Quick Start input when the server did not start the discovery of the attached documents and gave no reason.',
   },
 });
 
@@ -132,7 +174,10 @@ const postFileToPresignedUrl = async (file: File, presignedUrl: string): Promise
   formData.append('file', file);
   const postResult = await fetch(presignedPost.url, { method: 'POST', body: formData });
   if (!postResult.ok) {
-    throw new Error(`Upload failed: HTTP ${postResult.status}${postResult.statusText ? ` ${postResult.statusText}` : ''}`);
+    const status = String(postResult.status);
+    throw postResult.statusText
+      ? new UiError(messages.uploadHttpError, { status, statusText: postResult.statusText })
+      : new UiError(messages.uploadHttpStatus, { status });
   }
 };
 
@@ -213,7 +258,7 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
     async (file: File, configVersion: string) => {
       const bucket = settings.DiscoveryBucket as string | undefined;
       if (!bucket) {
-        throw new Error('Discovery bucket is not configured');
+        throw new UiError(messages.noDiscoveryBucket);
       }
       const uploadResponse = await client.graphql({
         query: uploadDiscoveryDocument,
@@ -231,10 +276,10 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
         }
       )?.data?.uploadDiscoveryDocument;
       if (!uploadData?.presignedUrl || !uploadData?.objectKey) {
-        throw new Error('Failed to get an upload URL');
+        throw new UiError(messages.noUploadUrl);
       }
       if (uploadData.usePostMethod && uploadData.usePostMethod.toLowerCase() !== 'true') {
-        throw new Error('Server returned an unsupported upload method');
+        throw new UiError(messages.unsupportedUploadMethod);
       }
 
       await postFileToPresignedUrl(file, uploadData.presignedUrl);
@@ -264,7 +309,7 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
       });
       const job = (startResponse as { data?: { startMultiDocDiscovery?: QuickStartUploadStatus } })?.data?.startMultiDocDiscovery;
       if (!job?.jobId) {
-        throw new Error('Failed to start document discovery');
+        throw new UiError(messages.discoveryNotStarted);
       }
       setStatus({ ...job });
       const jobId = job.jobId;
@@ -291,9 +336,10 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
       } catch (err) {
         const refusal = refusalOf(err);
         const retryable = refusal.errorType === POLICY_UNCONFIRMED_ERROR_TYPE;
+        // The screen shows an error raised here in the UI's language; the agent's note keeps its English (reason).
         const message = retryable
           ? intl.formatMessage(messages.policyUnconfirmed)
-          : refusal.message || intl.formatMessage(messages.uploadFailed);
+          : (err instanceof UiError ? err.wordedWith(intl) : refusal.message) || intl.formatMessage(messages.uploadFailed);
         logger.error('startUpload failed', err);
         setStatus(null);
         onError?.(message);

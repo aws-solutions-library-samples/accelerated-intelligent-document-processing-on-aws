@@ -993,7 +993,7 @@ const McpConfigurationLayout = (): React.JSX.Element => {
       setItems(((result.data?.listMcpCredentials ?? []) as (McpCredential | null)[]).filter((c): c is McpCredential => Boolean(c)));
     } catch (err) {
       logger.error('Failed to load MCP credentials', err);
-      setError(intl.formatMessage(messages.loadFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.loadFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -1064,7 +1064,7 @@ const McpConfigurationLayout = (): React.JSX.Element => {
       await fn();
     } catch (err) {
       logger.error(`Failed to ${action} the MCP credential`, err);
-      setError(intl.formatMessage(FAILURE_MESSAGES[action], { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(FAILURE_MESSAGES[action], { error: getErrorMessage(err, intl) }));
     } finally {
       setBusy(false);
     }

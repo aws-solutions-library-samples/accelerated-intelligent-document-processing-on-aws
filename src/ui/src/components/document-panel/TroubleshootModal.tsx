@@ -22,6 +22,7 @@ import './TroubleshootModal.css';
 import useDeploymentContext from '../../hooks/use-deployment-context';
 import { buildBugReportUrl, buildFullDetailsText, feedbackNotes, type DocumentContext } from '../../utils/github-feedback';
 import { extractFindingsText } from './troubleshootFindings';
+import { UiError } from '../../hooks/utils/graphql-error';
 
 interface DocumentItem {
   objectKey: string;
@@ -78,6 +79,8 @@ const logger = new ConsoleLogger('TroubleshootModal');
 
 const messages = defineMessages<{
   submitFailed: NoMessageValues;
+  agentUnavailable: { readonly agents: string };
+  noJob: NoMessageValues;
   jobFailed: NoMessageValues;
   restoreAriaLabel: NoMessageValues;
   running: NoMessageValues;
@@ -97,6 +100,18 @@ const messages = defineMessages<{
     id: 'documents.troubleshoot.submitFailed',
     defaultMessage: 'Failed to submit troubleshoot query',
     description: 'Error in the Troubleshoot dialog when the troubleshooting request could not be sent and gave no reason.',
+  },
+  agentUnavailable: {
+    id: 'documents.troubleshoot.agentUnavailable',
+    defaultMessage: 'Error-Analyzer-Agent agent is not available. Available agents: {agents}',
+    description:
+      'Error in the Troubleshoot dialog when the deployment has no Error Analyzer agent, which does the troubleshooting. Error-Analyzer-Agent is the id of that agent; keep it as it is. {agents} is the comma-separated list of the ids of the agents the deployment has, shown as they are.',
+  },
+  noJob: {
+    id: 'documents.troubleshoot.noJob',
+    defaultMessage: 'Failed to create troubleshoot job',
+    description:
+      'Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason.',
   },
   jobFailed: {
     id: 'documents.troubleshoot.jobFailed',
@@ -283,7 +298,7 @@ const TroubleshootModal = ({
       const errorAnalyzer = agents.find((agent) => agent.agent_id === 'Error-Analyzer-Agent');
 
       if (!errorAnalyzer) {
-        throw new Error(`Error-Analyzer-Agent agent is not available. Available agents: ${agents.map((a) => a.agent_id).join(', ')}`);
+        throw new UiError(messages.agentUnavailable, { agents: agents.map((a) => a.agent_id).join(', ') });
       }
 
       logger.debug('Submitting troubleshoot query for document:', documentItem?.objectKey);
@@ -307,7 +322,7 @@ const TroubleshootModal = ({
       logger.debug('Job created:', job);
 
       if (!job) {
-        throw new Error('Failed to create troubleshoot job');
+        throw new UiError(messages.noJob);
       }
 
       setJobId(job.jobId);
@@ -316,7 +331,7 @@ const TroubleshootModal = ({
       subscribeToJobCompletion(job.jobId);
     } catch (err) {
       logger.error('Error submitting troubleshoot query:', err);
-      setError((err as Error).message || { message: messages.submitFailed });
+      setError(err instanceof UiError ? err.wordedWith(intl) : (err as Error).message || { message: messages.submitFailed });
       setJobStatus('FAILED');
     } finally {
       setIsSubmitting(false);

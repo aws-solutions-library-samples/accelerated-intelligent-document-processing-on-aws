@@ -467,7 +467,7 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
       setCheckedCutoff({ modifiedAfter });
       setShowFilesModal(true);
     } catch (err) {
-      if (isCurrent()) setError(intl.formatMessage(messages.checkFailed, { error: getErrorMessage(err) }));
+      if (isCurrent()) setError(intl.formatMessage(messages.checkFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -505,7 +505,7 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
         testSet: updated,
       });
     } catch (err) {
-      setError(intl.formatMessage(messages.addFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.addFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -545,7 +545,7 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
         testSet: { id: testSet.id, status: 'UPDATING' },
       });
     } catch (err) {
-      setError(intl.formatMessage(messages.addFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.addFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }

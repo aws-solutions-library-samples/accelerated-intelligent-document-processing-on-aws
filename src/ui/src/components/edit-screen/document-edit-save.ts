@@ -14,6 +14,7 @@ import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
 import { saveDocumentSectionEdits, saveSectionReviewEdits } from '../../graphql/generated';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import type { SaveDocumentSectionEditsMutation } from '../../graphql/generated/operation-types';
 import { reviewErrorCode } from '../review-queues/review-api';
 import { EditPageError } from './edit-messages';
@@ -143,7 +144,7 @@ export const saveDirectSectionEdits = async ({
           query: saveSectionReviewEdits,
           variables: { objectKey, sectionId, editedData: JSON.stringify(prediction) },
         });
-        if (!response?.data?.saveSectionReviewEdits) throw new Error('saveSectionReviewEdits returned no data');
+        if (!response?.data?.saveSectionReviewEdits) throw new UiError(raisedErrorMessages.noData, { operation: 'saveSectionReviewEdits' });
       } catch (err) {
         throw refusal(err);
       }
@@ -170,7 +171,7 @@ export const saveDirectSectionEdits = async ({
   } catch (err) {
     throw refusal(err);
   }
-  if (!saved) throw new Error('saveDocumentSectionEdits returned no data');
+  if (!saved) throw new UiError(raisedErrorMessages.noData, { operation: 'saveDocumentSectionEdits' });
   return {
     prediction: JSON.parse(saved.savedData) as Record<string, unknown>,
     baseline: saved.baselineData ? (JSON.parse(saved.baselineData) as Record<string, unknown>) : baseline,

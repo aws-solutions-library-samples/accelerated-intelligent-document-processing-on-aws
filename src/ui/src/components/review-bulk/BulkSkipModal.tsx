@@ -245,7 +245,7 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
             if (id === request.current) setDryRun(result);
           })
           .catch((e) => {
-            if (id === request.current) setError(intl.formatMessage(messages.countFailed, { error: getErrorMessage(e) }));
+            if (id === request.current) setError(intl.formatMessage(messages.countFailed, { error: getErrorMessage(e, intl) }));
           })
           .finally(() => {
             if (id === request.current) setCounting(false);
@@ -265,7 +265,7 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
       if (result.runMode === 'ASYNC' && result.jobId) onJobStarted(result.jobId);
       else onFinished(result);
     } catch (e) {
-      setError(intl.formatMessage(messages.runFailed, { error: getErrorMessage(e) }));
+      setError(intl.formatMessage(messages.runFailed, { error: getErrorMessage(e, intl) }));
     } finally {
       setRunning(false);
     }

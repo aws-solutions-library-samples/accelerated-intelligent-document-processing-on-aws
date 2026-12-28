@@ -522,7 +522,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       setSuccessMessage(intl.formatMessage(messages.pageTextSaved, { pageId: unfinishedText.pageId, name }));
       void refresh();
     } catch (error) {
-      setErrorMessage(intl.formatMessage(messages.pageTextReprocessFailed, { name, error: getErrorMessage(error) }));
+      setErrorMessage(intl.formatMessage(messages.pageTextReprocessFailed, { name, error: getErrorMessage(error, intl) }));
     } finally {
       setRetryingText(false);
     }
@@ -555,7 +555,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         void refresh();
       } catch (error) {
         logger.error('Failed to claim review:', error);
-        setErrorMessage(intl.formatMessage(messages.reviewClaimFailed, { error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.reviewClaimFailed, { error: getErrorMessage(error, intl) }));
       }
     });
 
@@ -569,7 +569,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         await refresh();
       } catch (error) {
         logger.error('Error initiating copy to evaluation baseline:', error);
-        setErrorMessage(intl.formatMessage(messages.baselineUseFailed, { name, error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.baselineUseFailed, { name, error: getErrorMessage(error, intl) }));
       } finally {
         setBaselineRequestInFlight(false);
       }
@@ -606,7 +606,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         void refresh();
       } catch (error) {
         logger.error('Failed to skip all sections review:', error);
-        setErrorMessage(intl.formatMessage(messages.skipAllFailed, { error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.skipAllFailed, { error: getErrorMessage(error, intl) }));
       }
     });
 

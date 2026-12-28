@@ -13,7 +13,8 @@ import { createIntl, defineMessages, type NoMessageValues } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import { onIntlError } from '../../../i18n/LocaleProvider';
-import { describeApiError, describeServerText } from '../graphql-error';
+import { getErrorMessage } from '../../../utils/errorUtils';
+import { describeApiError, describeServerText, extractGraphQLErrorMessage, raisedErrorMessages, UiError } from '../graphql-error';
 
 /** Each known code with the id of its message and a French label, as a fixture fr-CA catalog. */
 const CODES: ReadonlyArray<readonly [code: string, id: string, label: string]> = [
@@ -118,5 +119,40 @@ describe('the generic server error', () => {
 
   it('leaves a different internal-error text alone', () => {
     expect(describeServerText('An unexpected server error occurred.', french)).toBe('An unexpected server error occurred.');
+  });
+});
+
+describe('extractGraphQLErrorMessage and getErrorMessage, given intl', () => {
+  const coded = envelope('PROTECTED_QUEUE: the Default queue cannot be deleted');
+  const internal = envelope(SERVER_ERROR);
+  const helpers = [
+    ['extractGraphQLErrorMessage', extractGraphQLErrorMessage],
+    ['getErrorMessage', getErrorMessage],
+  ] as const;
+
+  it.each(helpers)('%s words a coded line and the generic error in French under fr-CA', (_name, helper) => {
+    expect(helper(coded, french)).toBe('File protégée : the Default queue cannot be deleted');
+    expect(helper(new Error('PROTECTED_QUEUE: the Default queue cannot be deleted'), french)).toBe(
+      'File protégée : the Default queue cannot be deleted',
+    );
+    expect(helper(internal, french)).toBe(
+      'Une erreur serveur inattendue s’est produite. ID de requête : 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+    );
+  });
+
+  it.each(helpers)('%s returns the same text under en as without intl', (_name, helper) => {
+    for (const err of [coded, internal, new Error('PROTECTED_QUEUE: x'), 'BAD_ARGUMENT: y']) {
+      expect(helper(err, english)).toBe(helper(err));
+    }
+    expect(helper(coded)).toBe('PROTECTED_QUEUE: the Default queue cannot be deleted');
+    expect(helper(internal)).toBe(SERVER_ERROR);
+  });
+
+  it.each(helpers)('%s words a UiError once, never as server text', (_name, helper) => {
+    // Its text reads like a coded line ("ROLE: …"); worded by its own message only, it is not
+    // read again as the server's ROLE code. The fixture has no French for it, so it stays English.
+    const err = new UiError(raisedErrorMessages.noIdToken, { client: 'ROLE' });
+    expect(helper(err, french)).toBe('ROLE: no Cognito id token available');
+    expect(helper(err)).toBe('ROLE: no Cognito id token available');
   });
 });

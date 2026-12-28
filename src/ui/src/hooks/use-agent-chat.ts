@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef } from 'react';
-import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
@@ -12,6 +12,7 @@ import { streamChat, type StreamCredentials, type StreamEvent } from '../api/str
 import { pollForAssistantReply, fetchAssistantKeys } from '../api/chat-poll';
 import { streamUrl } from '../aws-exports';
 import useCurrentSessionCreds from './use-current-session-creds';
+import { UiError } from './utils/graphql-error';
 import { findAgentResponseJson, textAroundAgentResponse } from '../utils/agent-response-json';
 import {
   SESSION_DATA_RESULTS_EVENT,
@@ -80,15 +81,6 @@ const uiMessages = defineMessages<{
   },
 });
 
-/** An error the hook raises itself: its `message` is the English, and the hook words it in the UI's language when it reports it. */
-class ChatRaisedError extends Error {
-  readonly descriptor: TypedMessageDescriptor<NoMessageValues>;
-
-  constructor(descriptor: TypedMessageDescriptor<NoMessageValues>) {
-    super(String(descriptor.defaultMessage));
-    this.descriptor = descriptor;
-  }
-}
 const client = generateClient();
 // Chat responses are delivered by streaming from the Lambda Function URL when
 // one is configured (runtime config streamUrl). When it is absent — e.g. AWS GovCloud,
@@ -998,7 +990,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         // stream ends (final/error already applied via addMessage).
         const creds = credentialsRef.current as StreamCredentials | undefined;
         if (!creds?.accessKeyId) {
-          throw new ChatRaisedError(uiMessages.noStreamingCredentials);
+          throw new UiError(uiMessages.noStreamingCredentials);
         }
         await streamChat({
           path: '/chat/agent',
@@ -1072,7 +1064,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
               id: `assistant-${reply.timestamp}`,
             } as unknown as ChatMessage);
           } else {
-            throw new ChatRaisedError(uiMessages.replyTimedOut);
+            throw new UiError(uiMessages.replyTimedOut);
           }
         } catch (pollErr) {
           // A cancelled/aborted poll (session switch, unmount, cancel) is not an
@@ -1100,8 +1092,9 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
       // Extract detailed error message from GraphQL errors
       const gqlErr = err as { errors?: { message: string; errorType?: string }[]; message?: string };
       let errorMessage = intl.formatMessage(uiMessages.sendFailed);
-      if (err instanceof ChatRaisedError) {
-        errorMessage = intl.formatMessage(err.descriptor);
+      if (err instanceof UiError) {
+        // Raised by the hook or the stream client: worded in the UI's language.
+        errorMessage = err.wordedWith(intl);
       } else if (gqlErr.errors && gqlErr.errors.length > 0) {
         const firstError = gqlErr.errors[0];
         if (firstError.errorType === 'Unauthorized') {

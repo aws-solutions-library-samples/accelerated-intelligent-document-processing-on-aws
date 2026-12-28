@@ -247,6 +247,18 @@
     "defaultMessage": "Document discovery failed",
     "description": "Error under the Quick Start input when discovery of the attached documents failed and the server gave no reason."
   },
+  "agentChat.quickStartUpload.discoveryNotStarted": {
+    "defaultMessage": "Failed to start document discovery",
+    "description": "Error under the Quick Start input when the server did not start the discovery of the attached documents and gave no reason."
+  },
+  "agentChat.quickStartUpload.noDiscoveryBucket": {
+    "defaultMessage": "Discovery bucket is not configured",
+    "description": "Error under the Quick Start input when the deployment has no storage bucket for document discovery, so the attached document cannot be uploaded. \"Discovery\" is the name of the feature that finds the document classes."
+  },
+  "agentChat.quickStartUpload.noUploadUrl": {
+    "defaultMessage": "Failed to get an upload URL",
+    "description": "Error under the Quick Start input when the server gave no address to upload the attached document to."
+  },
   "agentChat.quickStartUpload.packaging": {
     "defaultMessage": "Packaging documents",
     "description": "Progress step under the Quick Start input while the attached documents are packaged for upload."
@@ -255,9 +267,21 @@
     "defaultMessage": "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
     "description": "Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed."
   },
+  "agentChat.quickStartUpload.unsupportedUploadMethod": {
+    "defaultMessage": "Server returned an unsupported upload method",
+    "description": "Error under the Quick Start input when the server asked for a way of uploading the attached document that the UI does not support."
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "defaultMessage": "Upload failed",
     "description": "Error under the Quick Start input when uploading the attached documents failed with no error message."
+  },
+  "agentChat.quickStartUpload.uploadHttpError": {
+    "defaultMessage": "Upload failed: HTTP {status} {statusText}",
+    "description": "Error under the Quick Start input when the storage refused the upload of the attached documents. Keep HTTP as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is."
+  },
+  "agentChat.quickStartUpload.uploadHttpStatus": {
+    "defaultMessage": "Upload failed: HTTP {status}",
+    "description": "Error under the Quick Start input when the storage refused the upload of the attached documents and gave no text. Keep HTTP as it is. {status} is the HTTP status code, such as 403."
   },
   "agentChat.quickStartWidget.close": {
     "defaultMessage": "Close",
@@ -450,6 +474,10 @@
   "agents.page.jobFailed": {
     "defaultMessage": "Job processing failed",
     "description": "Error on the agents page when the agents' job failed and the server sent no reason."
+  },
+  "agents.page.noJob": {
+    "defaultMessage": "Failed to create analytics job - received null response",
+    "description": "Error on the agents page when the server accepted the question but started no job for it and sent no reason."
   },
   "agents.page.submitFailed": {
     "defaultMessage": "Failed to submit query",
@@ -1167,6 +1195,30 @@
     "defaultMessage": "An unexpected server error occurred. Request ID: {requestId}",
     "description": "Error text the server sends when a call failed for a reason it does not describe, shown in the message for a failed call. {requestId} is the id the support team finds the failure in the logs by; keep it as it is."
   },
+  "common.apiError.noData": {
+    "defaultMessage": "{operation} returned no data",
+    "description": "Error shown when the server answered the saving of edits with no data and no error of its own, alone or after \"Failed to <action>:\". {operation} is the name of the API operation, such as saveDocumentSectionEdits; keep it as it is."
+  },
+  "common.apiError.noDocument": {
+    "defaultMessage": "{operation} returned no document",
+    "description": "Error shown when the server answered a claim or a release of a review with no document and no error of its own, in the list of reviews that could not be claimed or released. {operation} is the name of the API operation, such as claimReview; keep it as it is."
+  },
+  "common.apiError.noIdToken": {
+    "defaultMessage": "{client}: no Cognito id token available",
+    "description": "Error shown when a call could not be sent because the browser holds no sign-in token, as when the session has ended; signing in again fixes it. {client} is the name of the module that sends the call (restClient, streamClient); keep it as it is. Cognito is the Amazon sign-in service."
+  },
+  "common.apiError.noPayload": {
+    "defaultMessage": "{operation} returned no payload",
+    "description": "Error shown when the server answered a subscription change of an extension with nothing and no error of its own. {operation} is the name of the API operation, such as subscribeFeature; keep it as it is."
+  },
+  "common.apiError.noResult": {
+    "defaultMessage": "{operation} returned no result",
+    "description": "Error shown when the server answered a call with no result and no error of its own, alone or after \"Failed to <action>:\". {operation} is the name of the API operation, such as listDocumentHistory; keep it as it is."
+  },
+  "common.apiError.noRun": {
+    "defaultMessage": "No run returned from the server",
+    "description": "Error in the extension Terraform dialog when the server answered the start or the reading of a Terraform run (an install, update or uninstall of the extension) with no run and gave no reason."
+  },
   "common.apiError.pageTokenRefused": {
     "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
     "description": "Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
@@ -1359,6 +1411,10 @@
     "defaultMessage": "A copy to the evaluation baseline is in progress",
     "description": "Why Use As Evaluation Baseline is unavailable: a copy of the document's results to the evaluation baseline is running."
   },
+  "common.copyToBaseline.notStarted": {
+    "defaultMessage": "The copy to the evaluation baseline could not be started",
+    "description": "Error shown after Use As Evaluation Baseline when the server refused to copy the document's results to the evaluation baseline and gave no reason."
+  },
   "common.createIssueButton.label": {
     "defaultMessage": "Create GitHub issue",
     "description": "Text and screen-reader label of the menu button under an Agent Chat answer that opens a pre-filled GitHub issue form."
@@ -1438,6 +1494,14 @@
   "common.dateRangeModal.title": {
     "defaultMessage": "Select custom date range",
     "description": "Title of the dialog that picks a custom date range for a list."
+  },
+  "common.documentGrouping.notSaved": {
+    "defaultMessage": "The page grouping could not be saved.",
+    "description": "Error in the Edit Page Grouping dialog when the server refused to save the page grouping and gave no reason."
+  },
+  "common.documentGrouping.saveFailed": {
+    "defaultMessage": "Could not save the page grouping: {error}",
+    "description": "Error in the Edit Page Grouping dialog of the document page and of a document's edit page when the page grouping could not be saved. {error} is why, as the request reported it, shown as is."
   },
   "common.fileAccess.denied": {
     "defaultMessage": "You do not have permission to view this file. If your account is new, ask an administrator to assign it a role.",
@@ -1694,6 +1758,14 @@
   "common.pagination.previous": {
     "defaultMessage": "Previous page",
     "description": "Screen-reader label of the previous-page button of a table's pagination."
+  },
+  "common.processChanges.noResponse": {
+    "defaultMessage": "Failed to process changes - no response received",
+    "description": "Error shown when the server refused to reprocess a document (Process Changes, Re-extract, Edit Page Text, Reset Page Class) and gave no reason."
+  },
+  "common.processChanges.timedOut": {
+    "defaultMessage": "Request timed out after 30 seconds",
+    "description": "Error shown when the request to reprocess a document (Process Changes, Re-extract, Edit Page Text, Reset Page Class) got no answer within 30 seconds; the document may still be reprocessed."
   },
   "common.processChangesModal.cancel": {
     "defaultMessage": "Cancel",
@@ -2242,6 +2314,18 @@
   "common.sectionGrouping.pagesNotInSection": {
     "defaultMessage": "{count, plural, one {Page {pageIds} is not in any section. Every page has to belong to one.} other {Pages {pageIds} are not in any section. Every page has to belong to one.}}",
     "description": "A problem with the grouping, listed in the alert above the Edit Page Grouping board, when pages of the document are in no section. {count} is how many; {pageIds} lists their numbers, separated by commas."
+  },
+  "common.streamClient.httpError": {
+    "defaultMessage": "streamClient: HTTP {status} {text}",
+    "description": "Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502; {text} is the server's own answer, shown as it is."
+  },
+  "common.streamClient.httpStatus": {
+    "defaultMessage": "streamClient: HTTP {status}",
+    "description": "Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer and sent no text. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502."
+  },
+  "common.streamClient.requestFailed": {
+    "defaultMessage": "streamClient: request failed: {message}",
+    "description": "Error shown in the document chat and in Agent Chat when the browser could not send the question for a streamed answer, as when the network is down. streamClient is the name of the module that sends it; keep it as it is. {message} is the browser's own error text, shown as it is."
   },
   "common.summaryReport.empty": {
     "defaultMessage": "Summary report not available for this document",
@@ -10311,6 +10395,26 @@
     "defaultMessage": "TIMED_OUT",
     "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. TIMED_OUT: the evaluation step ran out of time."
   },
+  "documents.export.credentialsRequired": {
+    "defaultMessage": "exportDocuments: credentials are required",
+    "description": "Why a download could not start, after \"Download failed:\": the browser does not hold the AWS credentials of the session yet. exportDocuments is the name of the function that builds the download; keep it as it is."
+  },
+  "documents.export.detailsPath": {
+    "defaultMessage": "(document details)",
+    "description": "In the list of what could not be downloaded, in the download dialog: stands where a file path goes, for the details of a document, which are not a file. Keep the parentheses."
+  },
+  "documents.export.detailsUnavailable": {
+    "defaultMessage": "Could not fetch document details — only document attributes were exported for this document",
+    "description": "In the list of what could not be downloaded, in the download dialog: the document's details could not be read, so the download holds only the document's attributes (its columns in the document list)."
+  },
+  "documents.export.noPresignedUrl": {
+    "defaultMessage": "getFilePresignedUrl returned no URL for {uri}",
+    "description": "Why a file could not be added to a download (listed in the download dialog): the server gave no address to read it from. getFilePresignedUrl is the name of the API operation; keep it as it is. {uri} is the file's S3 address, shown as it is."
+  },
+  "documents.export.presignFailed": {
+    "defaultMessage": "Could not presign {uri}",
+    "description": "Why a file could not be added to a download (listed in the download dialog): the server could not issue a temporary address to read it. {uri} is the file's S3 address, shown as it is."
+  },
   "documents.fileViewer.cannotDisplay": {
     "defaultMessage": "Unable to display document.",
     "description": "Shown in the source view when the document cannot be shown."
@@ -12439,9 +12543,17 @@
     "defaultMessage": "Baseline data not found. The baseline may not have been set for this document yet.",
     "description": "Error notice when a section row's Download Baseline finds no baseline to download."
   },
+  "documents.sections.download.fetchFailed": {
+    "defaultMessage": "S3 fetch failed: {status} {statusText}",
+    "description": "Why a section row's Download Data failed, after \"Failed to download ... data:\": the storage (Amazon S3) refused to send the data. Keep S3 as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is."
+  },
   "documents.sections.download.noFileUri": {
     "defaultMessage": "File URI not available",
     "description": "Error notice when a section row's Download Data or Download Baseline finds no file location to download from."
+  },
+  "documents.sections.download.noUrl": {
+    "defaultMessage": "No presigned URL returned",
+    "description": "Why a section row's Download Data failed, after \"Failed to download ... data:\": the server gave no address to download the data from."
   },
   "documents.sections.download.predictionFailed": {
     "defaultMessage": "Failed to download prediction data",
@@ -12919,6 +13031,10 @@
     "defaultMessage": "Test Studio",
     "description": "Document source option: documents submitted by Test Studio runs."
   },
+  "documents.troubleshoot.agentUnavailable": {
+    "defaultMessage": "Error-Analyzer-Agent agent is not available. Available agents: {agents}",
+    "description": "Error in the Troubleshoot dialog when the deployment has no Error Analyzer agent, which does the troubleshooting. Error-Analyzer-Agent is the id of that agent; keep it as it is. {agents} is the comma-separated list of the ids of the agents the deployment has, shown as they are."
+  },
   "documents.troubleshoot.analyzing": {
     "defaultMessage": "Analyzing document: <strong>{objectKey}</strong>",
     "description": "Notice at the top of the Troubleshoot dialog. {objectKey} is the document key, shown as is."
@@ -12946,6 +13062,10 @@
   "documents.troubleshoot.minimize": {
     "defaultMessage": "Minimize",
     "description": "Button of the Troubleshoot dialog that collapses it to a chip while the analysis runs."
+  },
+  "documents.troubleshoot.noJob": {
+    "defaultMessage": "Failed to create troubleshoot job",
+    "description": "Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason."
   },
   "documents.troubleshoot.ready": {
     "defaultMessage": "Troubleshoot results ready",
@@ -13158,6 +13278,14 @@
   "documents.upload.sample.loading": {
     "defaultMessage": "Loading samples...",
     "description": "Placeholder and loading text of the sample document selector while the samples load."
+  },
+  "documents.upload.samples.listFailed": {
+    "defaultMessage": "Failed to list sample documents",
+    "description": "Error when the list of sample documents could not be read and the server gave no reason."
+  },
+  "documents.upload.samples.uploadFailed": {
+    "defaultMessage": "Failed to upload sample document",
+    "description": "Error in the upload results on the Upload page when the chosen sample document could not be uploaded and the server gave no reason."
   },
   "documents.upload.selectionWins": {
     "defaultMessage": "Your selection overrides the mapping",
@@ -13686,6 +13814,10 @@
   "editScreen.history.tab.reviewActivity": {
     "defaultMessage": "Review Activity",
     "description": "Tab of the edit page's History dialog that lists who claimed, was assigned, skipped or completed the item, and why."
+  },
+  "editScreen.mode.notRead": {
+    "defaultMessage": "The review item was not read",
+    "description": "Why the edit page of a document in a review queue could not open its review item, after \"Failed to load the review item:\": the item was not read from the server."
   },
   "editScreen.page.claim": {
     "defaultMessage": "Claim",
@@ -14255,6 +14387,14 @@
     "defaultMessage": "You have unsaved changes. Leave this document and discard them?",
     "description": "Confirmation the browser shows when the user follows a link in the app away from the edit page with unsaved edits in its section editor."
   },
+  "editScreen.sectionResult.fetchFailed": {
+    "defaultMessage": "S3 fetch failed: {status}",
+    "description": "Why a section's data could not be loaded on an edit page, after the sentence that says what failed: the storage (Amazon S3) refused to send it. Keep S3 as it is. {status} is the HTTP status code, such as 403."
+  },
+  "editScreen.sectionResult.noUrl": {
+    "defaultMessage": "No presigned URL returned by server",
+    "description": "Why a section's data could not be loaded on an edit page, after the sentence that says what failed: the server gave no address to read the data from."
+  },
   "editScreen.shared.assignedTo": {
     "defaultMessage": "Assigned to {assignee}",
     "description": "Why an action of the edit page, such as Process Changes or Edit Page Grouping, is unavailable: the item is assigned to another user. {assignee} is that user's e-mail address."
@@ -14447,6 +14587,14 @@
     "defaultMessage": "Could not re-extract this section: {error}",
     "description": "Error in the section editor of a test-set item's edit page when Re-extract failed on one section of a document with several sections. {error} is why, as the request reported it, shown as is."
   },
+  "editScreen.testSetSlots.reextractNoJob": {
+    "defaultMessage": "No job returned",
+    "description": "Why Re-extract failed in the section editor of a test-set item's edit page, after \"Could not re-extract this section:\" or \"Could not re-extract this document:\": the server started no re-extraction job and gave no reason."
+  },
+  "editScreen.testSetSlots.reextractNoReason": {
+    "defaultMessage": "Re-extraction failed",
+    "description": "Why Re-extract failed in the section editor of a test-set item's edit page, after \"Could not re-extract this section:\" or \"Could not re-extract this document:\": the re-extraction job failed and the server gave no reason."
+  },
   "editScreen.testSetSlots.reextractSectionAria": {
     "defaultMessage": "Re-extract section {sectionId}",
     "description": "Accessible name of Re-extract, in the section editor of a test-set item's edit page, on a document with several sections. {sectionId} is the number of the section it extracts again."
@@ -14610,6 +14758,18 @@
   "editScreen.toolsPanel.title": {
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
+  },
+  "featurePage.bundle.loadFailed": {
+    "defaultMessage": "Failed to load feature bundle from {url}",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the browser could not load the extension's code. {url} is the address of that code; keep it as it is."
+  },
+  "featurePage.bundle.notRegistered": {
+    "defaultMessage": "Feature bundle at {url} loaded but did not call window.IdpFeatures.register(''{featureId}'', ...)",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the extension's code loaded but did not register itself, so its page cannot be shown. {url} is the address of the code; window.IdpFeatures.register('{featureId}', ...) is the call it should have made, with the extension's id; keep them as they are."
+  },
+  "featurePage.bundle.timedOut": {
+    "defaultMessage": "Timed out waiting for {featureId} bundle to register ({ms}ms)",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the extension's code did not start within the time allowed. {featureId} is the extension's id; {ms} is that time in milliseconds, such as 30000; keep both, and ms, as they are."
   },
   "featurePage.catalog.availableIn": {
     "defaultMessage": "Available in {regions}. Deploy the accelerator in one of those Regions to install it.",
@@ -14866,6 +15026,18 @@
   "featurePage.loader.loading": {
     "defaultMessage": "Loading feature…",
     "description": "Text under the spinner while an installed extension's user interface loads on its page."
+  },
+  "featurePage.noIdToken": {
+    "defaultMessage": "No Cognito idToken available",
+    "description": "Error an installed extension's page can show when it asked for the user's sign-in token and the browser holds none, as when the session has ended. Cognito is the Amazon sign-in service and idToken the name of the token; keep both as they are."
+  },
+  "featurePage.noLaunchUrl": {
+    "defaultMessage": "No launch URL returned from the server",
+    "description": "Error on an installed extension's page when the server gave no address to open the extension at and gave no reason."
+  },
+  "featurePage.noMarketplaceUrl": {
+    "defaultMessage": "subscribeFeature did not return a marketplaceUrl — server cannot build a redirect target",
+    "description": "Error on an extension's page after Subscribe when the server gave no AWS Marketplace address to send the user to. subscribeFeature is the name of the API operation and marketplaceUrl the name of the address it should have returned; keep both as they are."
   },
   "featurePage.state.activeHeader": {
     "defaultMessage": "Subscription active ({source})",
@@ -15262,6 +15434,10 @@
   "featurePage.terraform.moduleSource": {
     "defaultMessage": "Module source",
     "description": "Label of the URL the published Terraform module of the extension is downloaded from."
+  },
+  "featurePage.terraform.noConfiguration": {
+    "defaultMessage": "No Terraform configuration returned from the server",
+    "description": "Error in the extension Terraform dialog when the server answered with no Terraform configuration for the extension and gave no reason. Terraform is a product name; keep it as it is."
   },
   "featurePage.terraform.noFiles": {
     "defaultMessage": "The server returned no files for this action. Use the commands and the command-line equivalent below.",

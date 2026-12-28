@@ -1,7 +1,14 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createIntl, defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
+import {
+  createIntl,
+  defineMessages,
+  type IntlShape,
+  type MessageDescriptor,
+  type NoMessageValues,
+  type TypedMessageDescriptor,
+} from 'react-intl';
 
 /**
  * Extract a human-readable error message from whatever shape Amplify / AppSync
@@ -23,8 +30,19 @@ import { createIntl, defineMessages, type IntlShape, type NoMessageValues, type 
  * banners. This helper drills into the common shapes and returns a sensible
  * multi-line message; falls back to `JSON.stringify` as a last resort so the
  * UI never shows `[object Object]` again.
+ *
+ * With `intl`, the text is for the screen, in the UI's language: a `UiError` is worded with
+ * `wordedWith`, and the server's text through `describeServerText` (its codes and its generic
+ * error). Without `intl`, the text is as raised or as sent, English: the form a caller that reads
+ * a code out of it, or matches it, needs.
  */
-export function extractGraphQLErrorMessage(err: unknown): string {
+export function extractGraphQLErrorMessage(err: unknown, intl?: Pick<IntlShape, 'formatMessage'>): string {
+  if (!intl) return errorTextAsSent(err);
+  return err instanceof UiError ? err.wordedWith(intl) : describeServerText(errorTextAsSent(err), intl);
+}
+
+/** The text of an error as raised or as the server sent it. */
+function errorTextAsSent(err: unknown): string {
   // Native Error or anything with a usable .message
   if (err instanceof Error && err.message) {
     return err.message;
@@ -211,6 +229,78 @@ const apiErrorMessages = defineMessages<{
 
 /** Words the English form, for the screens not translated yet. */
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * An error the UI's own code raises where `intl` does not reach, such as an API module: it
+ * carries its message, and the code that shows it words it in the UI's language, through
+ * `extractGraphQLErrorMessage`, `describeApiError` or `getErrorMessage` given `intl`. Its
+ * `message` is the English, for the log and for a screen not translated yet.
+ */
+export class UiError extends Error {
+  readonly descriptor: MessageDescriptor;
+  readonly values: Readonly<Record<string, string | number>> | undefined;
+
+  constructor(descriptor: MessageDescriptor, values?: Readonly<Record<string, string | number>>) {
+    super(englishIntl.formatMessage(descriptor, values));
+    this.descriptor = descriptor;
+    this.values = values;
+  }
+
+  /** The message in the language of `intl`. */
+  wordedWith(intl: Pick<IntlShape, 'formatMessage'>): string {
+    return intl.formatMessage(this.descriptor, this.values);
+  }
+}
+
+/**
+ * The errors several API modules raise themselves, for `UiError`. Each English is the text the
+ * error has always had; a name in it (`{operation}`, `{client}`) is code and stays as it is.
+ */
+export const raisedErrorMessages = defineMessages<{
+  noResult: { readonly operation: string };
+  noDocument: { readonly operation: string };
+  noData: { readonly operation: string };
+  noPayload: { readonly operation: string };
+  noIdToken: { readonly client: string };
+  noRun: NoMessageValues;
+}>({
+  noResult: {
+    id: 'common.apiError.noResult',
+    defaultMessage: '{operation} returned no result',
+    description:
+      'Error shown when the server answered a call with no result and no error of its own, alone or after "Failed to <action>:". {operation} is the name of the API operation, such as listDocumentHistory; keep it as it is.',
+  },
+  noDocument: {
+    id: 'common.apiError.noDocument',
+    defaultMessage: '{operation} returned no document',
+    description:
+      'Error shown when the server answered a claim or a release of a review with no document and no error of its own, in the list of reviews that could not be claimed or released. {operation} is the name of the API operation, such as claimReview; keep it as it is.',
+  },
+  noData: {
+    id: 'common.apiError.noData',
+    defaultMessage: '{operation} returned no data',
+    description:
+      'Error shown when the server answered the saving of edits with no data and no error of its own, alone or after "Failed to <action>:". {operation} is the name of the API operation, such as saveDocumentSectionEdits; keep it as it is.',
+  },
+  noPayload: {
+    id: 'common.apiError.noPayload',
+    defaultMessage: '{operation} returned no payload',
+    description:
+      'Error shown when the server answered a subscription change of an extension with nothing and no error of its own. {operation} is the name of the API operation, such as subscribeFeature; keep it as it is.',
+  },
+  noIdToken: {
+    id: 'common.apiError.noIdToken',
+    defaultMessage: '{client}: no Cognito id token available',
+    description:
+      'Error shown when a call could not be sent because the browser holds no sign-in token, as when the session has ended; signing in again fixes it. {client} is the name of the module that sends the call (restClient, streamClient); keep it as it is. Cognito is the Amazon sign-in service.',
+  },
+  noRun: {
+    id: 'common.apiError.noRun',
+    defaultMessage: 'No run returned from the server',
+    description:
+      'Error in the extension Terraform dialog when the server answered the start or the reading of a Terraform run (an install, update or uninstall of the extension) with no run and gave no reason.',
+  },
+});
 
 /**
  * One message per error code the server puts before its text (`CODE: detail`), keyed by the code as
@@ -421,5 +511,5 @@ export function describeApiError(
   if (isAuthorizationError(err)) {
     return intl.formatMessage(apiErrorMessages.permissionDenied, { action: phrase });
   }
-  return intl.formatMessage(apiErrorMessages.failed, { action: phrase, error: describeServerText(extractGraphQLErrorMessage(err), intl) });
+  return intl.formatMessage(apiErrorMessages.failed, { action: phrase, error: extractGraphQLErrorMessage(err, intl) });
 }

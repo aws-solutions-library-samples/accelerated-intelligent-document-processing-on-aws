@@ -17,6 +17,7 @@ import { streamUrl } from '../../aws-exports';
 import SafeMarkdown from '../common/SafeMarkdown';
 import { LAMBDA_HOOK_MODEL, configuredChatModel, usesLambdaHook } from './chat-config';
 import { useFormatters } from '../../i18n/format';
+import { UiError } from '../../hooks/utils/graphql-error';
 import './ChatPanel.css';
 
 const useHttpApiTransport = true;
@@ -65,6 +66,7 @@ type StatusType = 'loading' | 'info' | 'error' | 'success';
  */
 type PanelError =
   | string
+  | UiError
   | { message: TypedMessageDescriptor<NoMessageValues> }
   | { message: TypedMessageDescriptor<{ readonly error: string }>; values: { readonly error: string } };
 
@@ -195,16 +197,6 @@ const messages = defineMessages<{
       'Error in the document chat panel when the answer did not arrive in time; the answer may still come, and reopening the document shows it.',
   },
 });
-
-/** An error the panel raises itself: its `message` is the English, and the panel words it in the UI's language where it shows it. */
-class PanelRaisedError extends Error {
-  readonly descriptor: TypedMessageDescriptor<NoMessageValues>;
-
-  constructor(descriptor: TypedMessageDescriptor<NoMessageValues>) {
-    super(String(descriptor.defaultMessage));
-    this.descriptor = descriptor;
-  }
-}
 
 /**
  * Generate a RFC-4122 v4 UUID. Uses the browser's crypto API when available
@@ -337,6 +329,7 @@ const defaultStatusLabel = (status?: string, intl?: IntlShape): string => {
 /** The panel's error in the UI language. */
 const errorText = (error: PanelError, intl: IntlShape): string => {
   if (typeof error === 'string') return error;
+  if (error instanceof UiError) return error.wordedWith(intl);
   return 'values' in error ? intl.formatMessage(error.message, error.values) : intl.formatMessage(error.message);
 };
 
@@ -592,7 +585,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
         // stream ends (final/error already applied via handleUpdate).
         const creds = currentCredentials as StreamCredentials | undefined;
         if (!creds?.accessKeyId) {
-          throw new PanelRaisedError(messages.noStreamingCredentials);
+          throw new UiError(messages.noStreamingCredentials);
         }
         await streamChat({
           path: '/chat/document',
@@ -645,7 +638,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             modelId: lambdaHook ? LAMBDA_HOOK_MODEL : effectiveModelId,
           } as ChatDocumentUpdate);
         } else {
-          throw new PanelRaisedError(messages.replyTimedOut);
+          throw new UiError(messages.replyTimedOut);
         }
       } else {
         await client.graphql({
@@ -666,8 +659,9 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
       // Extract a useful error message.
       const gqlErr = err as { errors?: { message: string; errorType?: string }[]; message?: string };
       let errorMessage: PanelError = { message: messages.sendFailed };
-      if (err instanceof PanelRaisedError) {
-        errorMessage = { message: err.descriptor };
+      if (err instanceof UiError) {
+        // Raised by the panel or the stream client: worded in the UI's language where it is shown.
+        errorMessage = err;
       } else if (gqlErr.errors && gqlErr.errors.length > 0) {
         const firstError = gqlErr.errors[0];
         if (firstError.errorType === 'Unauthorized') {

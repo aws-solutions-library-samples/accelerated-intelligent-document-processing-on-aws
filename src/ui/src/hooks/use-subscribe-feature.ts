@@ -4,12 +4,22 @@
 import { useCallback, useState } from 'react';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { SUBSCRIBE_FEATURE } from '../graphql/feature-platform';
 import type { FeatureEntitlement } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, raisedErrorMessages, UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useSubscribeFeature');
+
+const messages = defineMessages<{ noMarketplaceUrl: NoMessageValues }>({
+  noMarketplaceUrl: {
+    id: 'featurePage.noMarketplaceUrl',
+    defaultMessage: 'subscribeFeature did not return a marketplaceUrl — server cannot build a redirect target',
+    description:
+      "Error on an extension's page after Subscribe when the server gave no AWS Marketplace address to send the user to. subscribeFeature is the name of the API operation and marketplaceUrl the name of the address it should have returned; keep both as they are.",
+  },
+});
 
 interface UseSubscribeFeatureReturn {
   /**
@@ -61,10 +71,10 @@ export default function useSubscribeFeature(): UseSubscribeFeatureReturn {
       })) as { data?: { subscribeFeature?: FeatureEntitlement } };
       const entitlement = resp.data?.subscribeFeature;
       if (!entitlement) {
-        throw new Error('subscribeFeature returned no payload');
+        throw new UiError(raisedErrorMessages.noPayload, { operation: 'subscribeFeature' });
       }
       if (!entitlement.marketplaceUrl) {
-        throw new Error('subscribeFeature did not return a marketplaceUrl — server cannot build a redirect target');
+        throw new UiError(messages.noMarketplaceUrl);
       }
       return entitlement;
     } catch (e) {
@@ -73,7 +83,8 @@ export default function useSubscribeFeature(): UseSubscribeFeatureReturn {
       // UI surfaces an actionable message.
       const message = extractGraphQLErrorMessage(e);
       logger.error(`subscribeFeature failed for ${featureId}: ${message}`, e);
-      const err = new Error(message);
+      // An error raised here is kept as it is, so the screen words it in the UI's language.
+      const err = e instanceof UiError ? e : new Error(message);
       setError(err);
       throw err;
     } finally {

@@ -6,7 +6,8 @@ import { IntlProvider } from 'react-intl';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import useQuickStartUpload from '../useQuickStartUpload';
+import { onIntlError } from '../../../i18n/LocaleProvider';
+import useQuickStartUpload, { type QuickStartUploadOutcome } from '../useQuickStartUpload';
 
 const { graphqlMock } = vi.hoisted(() => ({ graphqlMock: vi.fn() }));
 vi.mock('../../../api/client-shim', () => ({
@@ -110,6 +111,37 @@ describe('useQuickStartUpload', () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: '' });
     const onError = await upload([pdf('paystub.pdf')]);
     expect(onError).toHaveBeenCalledWith('Upload failed: HTTP 403');
+  });
+
+  it('shows its own error in the UI language and keeps the English for the agent', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
+    const onError = vi.fn();
+    const hook = renderHook(() => useQuickStartUpload({ onError }), {
+      wrapper: ({ children }) =>
+        React.createElement(
+          IntlProvider,
+          {
+            locale: 'fr-CA',
+            defaultLocale: 'en',
+            onError: onIntlError,
+            messages: { 'agentChat.quickStartUpload.uploadHttpError': 'Échec du téléversement : HTTP {status} {statusText}' },
+          },
+          children,
+        ),
+    });
+    let outcome: QuickStartUploadOutcome | undefined;
+    await act(async () => {
+      outcome = await hook.result.current.startUpload([pdf('paystub.pdf')], 'quickstart');
+    });
+    hook.unmount();
+
+    expect(onError).toHaveBeenCalledWith('Échec du téléversement : HTTP 403 Forbidden');
+    // The note the Quick Start agent reads keeps the English.
+    expect(outcome).toMatchObject({
+      started: false,
+      message: 'Échec du téléversement : HTTP 403 Forbidden',
+      reason: 'Upload failed: HTTP 403 Forbidden',
+    });
   });
 });
 

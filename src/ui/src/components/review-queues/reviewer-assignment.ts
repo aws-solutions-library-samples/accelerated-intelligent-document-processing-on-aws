@@ -6,6 +6,7 @@
 // with reassignReviewItem and unassigned with forceReleaseReviewItem (review-api.ts).
 // A queue is worked by the Annotators listed on it; Annotators claim its documents.
 import { generateClient } from '../../api/client-shim';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import {
   assignTestSetDocuments as assignTestSetDocumentsMutation,
   claimTestSetDocument as claimTestSetDocumentMutation,
@@ -85,14 +86,14 @@ export const listReviewQueues = async (): Promise<ReviewQueueDefinition[]> => {
 export const createReviewQueue = async (input: ReviewQueueDefinitionInput): Promise<ReviewQueueDefinition> => {
   const r = await client.graphql({ query: createReviewQueueMutation, variables: { input } });
   const q = r.data?.createReviewQueue;
-  if (!q) throw new Error('createReviewQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'createReviewQueue' });
   return q;
 };
 
 export const updateReviewQueue = async (input: ReviewQueueDefinitionInput): Promise<ReviewQueueDefinition> => {
   const r = await client.graphql({ query: updateReviewQueueMutation, variables: { input } });
   const q = r.data?.updateReviewQueue;
-  if (!q) throw new Error('updateReviewQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'updateReviewQueue' });
   return q;
 };
 
@@ -140,7 +141,7 @@ export const unassignTestSetDocuments = async (testSetId: string, objectKeys: st
 export const claimTestSetDocument = async (testSetId: string, objectKey: string): Promise<TestSetDocumentAssignment> => {
   const r = await client.graphql({ query: claimTestSetDocumentMutation, variables: { testSetId, objectKey } });
   const a = r.data?.claimTestSetDocument;
-  if (!a) throw new Error('claimTestSetDocument returned no result');
+  if (!a) throw new UiError(raisedErrorMessages.noResult, { operation: 'claimTestSetDocument' });
   return a;
 };
 
@@ -163,6 +164,6 @@ export const listMyTestSetTasks = async (): Promise<TestSetTask[]> => {
 export const updateTestSetQueue = async (input: TestSetQueueSettingsInput): Promise<TestSetQueueSettings> => {
   const r = await client.graphql({ query: updateTestSetQueueMutation, variables: { input } });
   const q = r.data?.updateTestSetQueue;
-  if (!q) throw new Error('updateTestSetQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'updateTestSetQueue' });
   return q;
 };
