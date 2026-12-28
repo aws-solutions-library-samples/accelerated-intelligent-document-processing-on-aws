@@ -76,12 +76,19 @@ export const testSetItemPath = (testSetId: string, objectKey: string): string =>
  * server-side against the user's allowedTestSets, so it grants nothing on its own
  * and is safe to share with a scoped annotator.
  */
+/** Query pieces of the hash links below: technical text, never shown. */
+const FROM_QUERY = '?from=';
+const SHOW_QUERY = '?show=';
+const TAB_QUERY = '?tab=';
+const RESULTS_TAB_RUN_QUERY = '?tab=results&testRunId=';
+const EXECUTIONS_TAB_QUERY = '?tab=executions';
+const TEST_VIEW_QUERY = '?view=test';
 export const testSetAnnotateHref = (testSetId: string, objectKey?: string, from?: EditOrigin): string =>
-  `#${objectKey ? testSetItemPath(testSetId, objectKey) : testSetQueuePath(testSetId)}${objectKey && from ? `?from=${from}` : ''}`;
+  `#${objectKey ? testSetItemPath(testSetId, objectKey) : testSetQueuePath(testSetId)}${objectKey && from ? `${FROM_QUERY}${from}` : ''}`;
 /** `?show=` value that opens a test set's queue with its reviewed documents listed. */
 export const SHOW_REVIEWED = 'reviewed';
 /** Hash-link helper: a test set's queue with its reviewed documents shown, so each can be opened and corrected. */
-export const testSetReviewedHref = (testSetId: string): string => `${testSetAnnotateHref(testSetId)}?show=${SHOW_REVIEWED}`;
+export const testSetReviewedHref = (testSetId: string): string => `${testSetAnnotateHref(testSetId)}${SHOW_QUERY}${SHOW_REVIEWED}`;
 /**
  * Landing page for an annotator assigned to more than one test set (or before
  * their scope has resolved). Lists their queues; a single-set annotator is sent
@@ -93,9 +100,9 @@ export const ANNOTATE_LANDING_PATH = `${TEST_STUDIO_PATH}/annotate`;
  * route with tabs selected by ?tab=, so a deep link needs both params.
  */
 export const testRunResultsHref = (testRunId: string): string =>
-  `#${TEST_STUDIO_PATH}?tab=results&testRunId=${encodeURIComponent(testRunId)}`;
+  `#${TEST_STUDIO_PATH}${RESULTS_TAB_RUN_QUERY}${encodeURIComponent(testRunId)}`;
 /** Hash-link helper: href for the Test Executions tab. */
-export const testExecutionsHref = (): string => `#${TEST_STUDIO_PATH}?tab=executions`;
+export const testExecutionsHref = (): string => `#${TEST_STUDIO_PATH}${EXECUTIONS_TAB_QUERY}`;
 export const CUSTOM_MODELS_PATH = `${DOCUMENTS_PATH}/custom-models`;
 
 // --- Feature Platform ---
@@ -108,7 +115,7 @@ export const featureDetailHref = (featureId: string): string => `#${FEATURES_PAT
 // --- Inbox (host notifications) ---
 export const INBOX_PATH = '/inbox';
 /** Hash-link helper: href for the inbox, optionally preselecting a tab. */
-export const inboxHref = (tab?: 'messages' | 'preferences'): string => (tab ? `#${INBOX_PATH}?tab=${tab}` : `#${INBOX_PATH}`);
+export const inboxHref = (tab?: 'messages' | 'preferences'): string => (tab ? `#${INBOX_PATH}${TAB_QUERY}${tab}` : `#${INBOX_PATH}`);
 /**
  * Hash-link helper: href for one document's detail page. The whole object key is
  * encoded as one segment, matching the documents table and the Python
@@ -191,7 +198,8 @@ export const REVIEW_QUEUES_PATH = '/review-queues';
 /** Which table Review Management shows (`?view=`): the Production queues, or the Test Studio queues. */
 export type ReviewManagementView = 'production' | 'test';
 /** Hash-link helper: Review Management, on the Production (default) or Test Studio queues. */
-export const reviewManagementHref = (view?: ReviewManagementView): string => `#${REVIEW_QUEUES_PATH}${view === 'test' ? '?view=test' : ''}`;
+export const reviewManagementHref = (view?: ReviewManagementView): string =>
+  `#${REVIEW_QUEUES_PATH}${view === 'test' ? TEST_VIEW_QUERY : ''}`;
 /** Home: every user's Inbox, and an Annotator's Tasks (assigned items) and Queues. */
 export const MY_WORK_PATH = '/my-work';
 export const MY_TASKS_PATH = `${MY_WORK_PATH}/tasks`;

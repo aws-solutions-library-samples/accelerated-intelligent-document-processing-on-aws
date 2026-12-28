@@ -35,6 +35,7 @@ import DateRangeModal from '../common/DateRangeModal';
 import { isPendingForReviewer } from './reviewer-pending-filter';
 import { exportDocuments, triggerBrowserDownload } from '../document-panel/document-export';
 import type { ExportErrorEntry, ExportProgress, ExportScope } from '../document-panel/document-export';
+import { hydrationErrorEntry } from './DocumentList.export';
 import { DownloadOptionsModal, DownloadProgressModal } from '../document-panel/DocumentDownloadModals';
 import { claimReview, releaseReview } from '../../graphql/generated';
 import { claimSelectedReviews, type ClaimedReview } from './claim-selected-reviews';
@@ -618,12 +619,7 @@ const DocumentList = (): React.JSX.Element => {
       // document's predictions while reporting a clean export.
       const preflightErrors: ExportErrorEntry[] = selected
         .filter((row) => !detailByKey.has(row.objectKey))
-        .map((row) => ({
-          // English on purpose: this entry is written into the archive's manifest.json.
-          path: '(document details)',
-          document: row.objectKey,
-          message: 'Could not fetch document details — only document attributes were exported for this document',
-        }));
+        .map((row) => hydrationErrorEntry(row.objectKey));
       if (preflightErrors.length > 0) {
         logger.warn(
           'Hydration failed for documents',

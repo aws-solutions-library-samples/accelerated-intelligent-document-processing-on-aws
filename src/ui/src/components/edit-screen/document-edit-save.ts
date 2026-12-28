@@ -40,9 +40,12 @@ const messages = defineMessages<{ inReviewSaveRefused: NoMessageValues; staleSav
 export const IN_REVIEW_SAVE_REFUSED = String(messages.inReviewSaveRefused.defaultMessage);
 export const STALE_SAVE_REFUSED = String(messages.staleSaveRefused.defaultMessage);
 
+/** The Web Crypto name of the hashing algorithm: technical, never shown. */
+const SHA_ALGORITHM = 'SHA-256';
+
 /** The lowercase hex sha256 of `text`'s UTF-8 bytes: the `baseHash` of a section result's text. */
 export const sha256Hex = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const digest = await crypto.subtle.digest(SHA_ALGORITHM, new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 };
 

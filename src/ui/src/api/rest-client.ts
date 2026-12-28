@@ -160,6 +160,7 @@ const doGraphqlRequest = async ({ query, variables }: GraphqlRequest): Promise<G
     if (body && typeof body === 'object' && 'errors' in body) {
       throw body;
     }
+    // English by design: it stands where the server's own English error text goes (docs/web-ui.md, What stays English).
     throw {
       errors: [{ message: `Request failed (${response.status})`, errorType: 'HttpError' }],
     };

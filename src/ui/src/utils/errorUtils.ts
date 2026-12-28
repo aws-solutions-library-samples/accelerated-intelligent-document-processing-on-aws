@@ -6,6 +6,7 @@ interface GraphQLError {
   errors?: { message?: string }[];
 }
 
+// `Unknown error` is English by design: it stands where the server's own English error text goes (docs/web-ui.md, What stays English).
 export const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) return err.message;
   const gqlErr = err as GraphQLError;
