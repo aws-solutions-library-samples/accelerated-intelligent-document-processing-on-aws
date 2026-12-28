@@ -4,7 +4,8 @@
 /**
  * A queue is worked by the Annotators listed on it; an empty list means none (Admins
  * still work every queue). Review Management's Annotators column shows how many are
- * listed, and Assign offers only those.
+ * listed. Assign offers only those the selected items can go to, which the server decides
+ * (assign-eligible-annotators.test.tsx).
  */
 
 import React from 'react';
@@ -17,7 +18,6 @@ vi.mock('../../../api/client-shim', () => ({
 }));
 
 import { AnnotatorsCell } from '../QueuesPage';
-import { eligibleAnnotators } from '../reviewer-assignment';
 
 const English = ({ children }: { children: React.ReactNode }) => (
   <IntlProvider locale="en" defaultLocale="en">
@@ -40,18 +40,5 @@ describe('the Annotators column', () => {
   it('treats a missing list as none listed', () => {
     render(<AnnotatorsCell eligible={null} />, { wrapper: English });
     expect(screen.getByText('0')).toBeTruthy();
-  });
-});
-
-describe('eligibleAnnotators', () => {
-  const all = ['a@example.com', 'B@example.com', 'c@example.com'];
-
-  it('offers only the Annotators listed on the queue, case-insensitively', () => {
-    expect(eligibleAnnotators(all, { eligibleAnnotators: ['b@example.com'] })).toEqual(['B@example.com']);
-  });
-
-  it('offers no one when the queue lists no Annotator', () => {
-    expect(eligibleAnnotators(all, { eligibleAnnotators: [] })).toEqual([]);
-    expect(eligibleAnnotators(all, null)).toEqual([]);
   });
 });

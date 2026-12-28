@@ -29,12 +29,24 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import boto3
 from botocore.exceptions import ClientError
 
 from idp_common import bedrock, image, s3, utils
+from idp_common.classification import schema_enforcement
 from idp_common.classification.class_confidence import (
     add_confidence_key_to_output_format,
     append_class_confidence_block,
@@ -71,6 +83,7 @@ from idp_common.config.schema_constants import (
     TYPE_OBJECT,
     UNCLASSIFIED_CLASS,
     X_AWS_IDP_CLASSIFICATION,
+    X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
     X_AWS_IDP_DOCUMENT_NAME_REGEX,
     X_AWS_IDP_DOCUMENT_TYPE,
     X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
@@ -203,6 +216,36 @@ def apply_modality_to_prompt(task_prompt: str, classification: Any, stage: str) 
     return result
 
 
+#: (model, mode, call, reason) of each packet schema-enforcement skip already
+#: logged as a warning, so a repeated skip is logged once per container.
+_SCHEMA_SKIP_WARNED: set = set()
+
+
+def _class_confidence_block(confidence_cfg: Any, packet: bool) -> str:
+    """The class-confidence instruction block for ``confidence_cfg.mode``, or "".
+
+    The packet variant names the key it goes in and scopes the instruction per
+    segment; the page one speaks about "this page". Falling back to the page block
+    keeps a custom configuration written before packet granularity working rather
+    than silently dropping the request. An empty result means no confidence is
+    requested, which the packet schema follows too (#2041).
+    """
+    if confidence_cfg.mode == "topk":
+        return (
+            confidence_cfg.task_prompt_topk_packet or confidence_cfg.task_prompt_topk
+            if packet
+            else confidence_cfg.task_prompt_topk
+        ) or ""
+    if confidence_cfg.mode == "verbalized":
+        return (
+            confidence_cfg.task_prompt_verbalized_packet
+            or confidence_cfg.task_prompt_verbalized
+            if packet
+            else confidence_cfg.task_prompt_verbalized
+        ) or ""
+    return ""
+
+
 def compose_class_confidence_prompt(
     task_prompt: str, classification: Any, stage: str, num_classes: int
 ) -> str:
@@ -241,26 +284,12 @@ def compose_class_confidence_prompt(
         and stage != STAGE_SECTION_CLASSIFICATION
     )
 
-    if mode == "topk":
-        top_k = resolve_top_k(confidence_cfg.top_k_candidates, num_classes)
-        # The packet variant names the key it goes in and scopes the
-        # instruction per segment; the page one speaks about "this page".
-        # Falling back to the page block keeps a custom configuration
-        # written before packet granularity working rather than silently
-        # dropping the request.
-        block = (
-            confidence_cfg.task_prompt_topk_packet or confidence_cfg.task_prompt_topk
-            if packet
-            else confidence_cfg.task_prompt_topk
-        )
-    else:  # verbalized
-        top_k = None
-        block = (
-            confidence_cfg.task_prompt_verbalized_packet
-            or confidence_cfg.task_prompt_verbalized
-            if packet
-            else confidence_cfg.task_prompt_verbalized
-        )
+    block = _class_confidence_block(confidence_cfg, packet)
+    top_k = (
+        resolve_top_k(confidence_cfg.top_k_candidates, num_classes)
+        if mode == "topk"
+        else None
+    )
 
     if not block:
         logger.warning(
@@ -600,6 +629,60 @@ class UnusablePacketReply(ValueError):
     """
 
 
+class UnusableSegments(UnusablePacketReply):
+    """A packet reply that parsed as JSON and is not usable as segments.
+
+    Either the JSON was not an object holding a ``segments`` array (a bare array,
+    a string, a number), or every segment was rejected by
+    ``_parse_model_segments``: not an object, a required key missing, unreadable
+    or reversed page ordinals, a ``type`` that is not a string, or no page of the
+    document covered. Unlike an empty or cut-off reply this is a slip in the
+    reply's format, so the window loop re-prompts for it once, on the same budget
+    as a reply that is not JSON (#2695).
+    """
+
+    # Defaulted so the exception survives pickling and copying, which rebuild
+    # it from ``args`` (the message) alone.
+    def __init__(self, message: str, required_keys: Sequence[str] = ()):
+        super().__init__(message)
+        self.required_keys = tuple(required_keys)
+
+
+#: How much of a rejected segment's key names a warning may show. The names come
+#: from the model's reply, which can quote document text, so they are cut and
+#: capped, and the values are never logged. The bound is the one
+#: ``idp_common.utils`` applies to every value a classification log line takes
+#: from a reply.
+_LOGGED_KEY_NAME_CHARS = utils.LOGGED_REPLY_TEXT_CHARS
+_LOGGED_KEY_NAMES = utils.LOGGED_REPLY_VALUES
+
+
+def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
+    """The keys every segment of a packet reply must carry."""
+    return ("ordinal_start_page", "ordinal_end_page") + (
+        ("type",) if require_class else ()
+    )
+
+
+def _capped(names: List[str]) -> List[str]:
+    """Cut each name and cap how many a log line shows."""
+    return utils.logged_reply_values(names)
+
+
+def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
+    """The key names of a rejected segment, cut and capped for a log line."""
+    return _capped([str(k) for k in segment])
+
+
+def _logged_class_names(classes: Iterable[Any]) -> List[str]:
+    """Class names a reply reported, cut and capped for a log line.
+
+    A class outside the vocabulary is text the model wrote, which can quote the
+    document, so it is bounded like a key name.
+    """
+    return _capped(sorted({str(c) if c else "(empty)" for c in classes}))
+
+
 class ClassificationService:
     """Service for classifying documents using various backends."""
 
@@ -855,6 +938,9 @@ class ClassificationService:
                     document_page_content_regex=document_page_content_regex,
                     excluded=excluded,
                     exclusion_reason=exclusion_reason,
+                    decision_model_description=(
+                        schema.get(X_AWS_IDP_DECISION_MODEL_DESCRIPTION) or None
+                    ),
                 )
             )
 
@@ -2965,7 +3051,7 @@ class ClassificationService:
         #
         # Deliberately NOT gated on the text modality, unlike the image load
         # below. The page-content regex shortcut
-        # (``x-aws-idp-page-content-regex``) runs against this text and can
+        # (``x-aws-idp-document-page-content-regex``) runs against this text and can
         # decide the page's class with no inference at all, so an images-only
         # configuration still needs it read. It is also the cheap half: one S3
         # GET against an image's GET plus a Pillow resize. The modality decides
@@ -3185,8 +3271,12 @@ class ClassificationService:
                         reason = classification_data.get("classification_reason")
                         if isinstance(reason, str) and reason.strip():
                             classification_reason = reason.strip()
+                        # The keys and the class only: the values are the
+                        # model's text (a reason can quote the page).
                         logger.info(
-                            f"Parsed classification response as {detected_format}: {classification_data}"
+                            f"Parsed classification response as {detected_format}: "
+                            f"class {utils.logged_reply_value(doc_type)}, keys "
+                            f"{_logged_key_names(classification_data)}"
                         )
                     else:
                         # If parsing failed, try to extract classification directly from text
@@ -3213,8 +3303,10 @@ class ClassificationService:
                         )
                     else:
                         logger.warning(
-                            f"Unknown document type '{doc_type}' for page {page_id}, "
-                            f"valid types are: {', '.join(self.valid_doc_types)}"
+                            f"Unknown document type "
+                            f"{utils.logged_reply_value(doc_type)} for page "
+                            f"{page_id}, valid types are: "
+                            f"{', '.join(self.valid_doc_types)}"
                         )
                         # Still use the classification, it might be a new valid type
                     break
@@ -3223,9 +3315,9 @@ class ClassificationService:
                 invalid_value = doc_type or "(empty)"
                 if attempt < max_retries:
                     logger.warning(
-                        f"Invalid class '{invalid_value}' for page {page_id} "
-                        f"(attempt {attempt + 1}/{max_retries + 1}); re-prompting "
-                        f"with valid classes."
+                        f"Invalid class {utils.logged_reply_value(invalid_value)} for "
+                        f"page {page_id} (attempt {attempt + 1}/"
+                        f"{max_retries + 1}); re-prompting with valid classes."
                     )
                     attempt_content = self._build_validation_retry_content(
                         content, invalid_value
@@ -3238,7 +3330,13 @@ class ClassificationService:
                         f"{max_retries + 1} attempt(s); assigned fallback "
                         f"'{fallback}'."
                     )
-                    logger.error(f"Page {page_id}: {validation_error}")
+                    # Logged with the class cut; the stored error keeps it whole.
+                    logger.error(
+                        f"Page {page_id}: model returned invalid class "
+                        f"{utils.logged_reply_value(invalid_value)} after "
+                        f"{max_retries + 1} attempt(s); assigned fallback "
+                        f"'{fallback}'."
+                    )
                     doc_type = fallback
                     # The class is now ours, not the model's, so neither its
                     # confidence, its reasoning nor its ranked alternatives
@@ -3252,7 +3350,9 @@ class ClassificationService:
                 f"Time taken for classification of page {page_id}: {t1 - t0:.2f} seconds"
             )
 
-            logger.info(f"Page {page_id} classified as {doc_type}")
+            logger.info(
+                f"Page {page_id} classified as {utils.logged_reply_value(doc_type)}"
+            )
 
             # Create and return classification result
             metadata: Dict[str, Any] = {
@@ -3534,7 +3634,10 @@ class ClassificationService:
         return list(original_content) + [{"text": correction}]
 
     def _invoke_bedrock_model(
-        self, content: List[Dict[str, Any]], config: Dict[str, Any]
+        self,
+        content: List[Dict[str, Any]],
+        config: Dict[str, Any],
+        enforcement: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Invoke Bedrock model (or LambdaHook) with standard parameters.
@@ -3542,12 +3645,19 @@ class ClassificationService:
         Args:
             content: Content to send to the model
             config: Configuration with model parameters
+            enforcement: Extra ``invoke_model`` arguments that put the reply's
+                shape on the request (``tool_config`` and ``tool_choice``, or
+                ``output_config``), from
+                :func:`schema_enforcement.plan_request`. Only the packet calls
+                pass it, and only when ``packet.schema_enforcement`` applies;
+                otherwise nothing is added, so the request is unchanged.
 
         Returns:
             Dictionary with response and metering data
         """
         try:
             response = bedrock.invoke_model(
+                **(enforcement or {}),
                 model_id=config["model_id"],
                 system_prompt=config["system_prompt"],
                 content=content,
@@ -5717,9 +5827,11 @@ class ClassificationService:
         With no window given, an ordinal is read as a page ID directly, which is
         what the unwindowed packet path has always assumed.
 
-        A segment missing any required field is skipped with a warning rather
-        than failing the document, and a segment whose range covers no page of
-        this document is dropped the same way: a model that invents page 40 of a
+        A segment missing any required field, or whose ``type`` is not a string,
+        is skipped with a warning rather than failing the document (the splitting
+        call, which asks for no class, drops such a ``type`` and keeps the range),
+        and a segment whose range covers no page of this document is dropped the
+        same way: a model that invents page 40 of a
         12-page packet should not take the other eleven segments down with it.
 
         Args:
@@ -5741,9 +5853,7 @@ class ClassificationService:
             least one page of ``document``.
         """
         parsed: List[Segment] = []
-        required_keys = ("ordinal_start_page", "ordinal_end_page") + (
-            ("type",) if require_class else ()
-        )
+        required_keys = _required_segment_keys(require_class)
 
         def resolve(ordinal: int) -> Optional[str]:
             if window_page_ids is None:
@@ -5753,35 +5863,65 @@ class ClassificationService:
                 return window_page_ids[ordinal - 1]
             return None
 
+        # The ordinals resolve() can map to a page: 1..N for a window, and the
+        # span of the document's integer page IDs without one.
+        resolvable: Tuple[int, int]
+        if window_page_ids is not None:
+            resolvable = (1, len(window_page_ids))
+        else:
+            numbered = [int(p) for p in document.pages if p.isdigit() and p.isascii()]
+            resolvable = (min(numbered), max(numbered)) if numbered else (1, 0)
+
         for i, segment in enumerate(raw_segments):
             if not isinstance(segment, dict):
                 logger.warning(f"Segment {i} is not an object; skipping")
                 continue
-            if not all(k in segment for k in required_keys):
-                logger.warning(f"Segment {i} is missing required fields")
+            missing = [k for k in required_keys if k not in segment]
+            if missing:
+                logger.warning(
+                    f"Segment {i} is missing required fields {missing}; keys "
+                    f"present: {_logged_key_names(segment)}; skipping"
+                )
                 continue
 
             try:
                 start_ordinal = int(segment["ordinal_start_page"])
                 end_ordinal = int(segment["ordinal_end_page"])
-            except (TypeError, ValueError):
+            # OverflowError: JSON's Infinity, or 1e400, is a float int() refuses.
+            except (TypeError, ValueError, OverflowError):
+                # By type only: the values are the model's text.
                 logger.warning(
                     f"Segment {i} has unreadable page ordinals "
-                    f"({segment.get('ordinal_start_page')!r}, "
-                    f"{segment.get('ordinal_end_page')!r}); skipping"
+                    f"({type(segment['ordinal_start_page']).__name__}, "
+                    f"{type(segment['ordinal_end_page']).__name__}); skipping"
                 )
                 continue
 
             if end_ordinal < start_ordinal:
                 logger.warning(
                     f"Segment {i} ends before it starts "
-                    f"({start_ordinal}-{end_ordinal}); skipping"
+                    f"({utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}); skipping"
                 )
                 continue
 
             doc_type = segment.get("type")
+            if doc_type is not None and not isinstance(doc_type, str):
+                # A list or object here used to raise from the vocabulary lookup
+                # below and fail the window without a re-prompt.
+                if require_class:
+                    logger.warning(
+                        f"Segment {i} has a type that is not a string "
+                        f"({type(doc_type).__name__}); skipping"
+                    )
+                    continue
+                # The splitting call never asked for a class, so drop it.
+                doc_type = None
             if doc_type is not None and doc_type not in self.valid_doc_types:
-                logger.warning(f"Unknown document type '{doc_type}', using anyway")
+                logger.warning(
+                    f"Unknown document type {_logged_class_names([doc_type])}, "
+                    f"using anyway"
+                )
 
             # Resolved exactly as on the page-level path, and through the same
             # function, because the two must not disagree about what counts as a
@@ -5809,18 +5949,27 @@ class ClassificationService:
                     valid_classes=self.valid_doc_types,
                 )
 
+            # The walk is clamped to the ordinals that can resolve, so its cost
+            # is the document's size and not the reply's numbers: an end page
+            # of 3e7 used to cost seconds, and a larger one could outlast the
+            # function. Ordinals outside that span resolve to nothing anyway.
+            lowest, highest = resolvable
             page_ids = [
                 page_id
                 for page_id in (
                     resolve(ordinal)
-                    for ordinal in range(start_ordinal, end_ordinal + 1)
+                    for ordinal in range(
+                        max(start_ordinal, lowest), min(end_ordinal, highest) + 1
+                    )
                 )
                 if page_id is not None and page_id in document.pages
             ]
             if not page_ids:
                 logger.warning(
-                    f"Segment {i} (ordinals {start_ordinal}-{end_ordinal}) covers "
-                    f"no page of this document; skipping"
+                    f"Segment {i} (ordinals "
+                    f"{utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}) covers no page of "
+                    f"this document; skipping"
                 )
                 continue
 
@@ -5846,7 +5995,9 @@ class ClassificationService:
 
         return parsed
 
-    def _packet_text_verdict(self, document: Document) -> tuple[str, Optional[str]]:
+    def _packet_text_verdict(
+        self, document: Document
+    ) -> tuple[str, Optional[str], Dict[str, str]]:
         """Decide whether a packet call has text to send, before it is sent.
 
         Packet classification sends text. When no page has any, every page is
@@ -5876,22 +6027,32 @@ class ClassificationService:
         refused earlier, at configuration load
         (``IDPConfig.refuse_classification_with_no_content``); this is the
         residual where ``images`` is inferred from the prompt.
+
+        Returns:
+            ``(verdict, message, pages_content)``. ``pages_content`` is the page
+            text the verdict was decided from, as
+            :meth:`_read_page_text_coverage` returns it. A caller that goes on to
+            send the packet passes it to :meth:`_packet_segments`, so each page's
+            text is read once and the request carries the same text the verdict
+            saw.
         """
         if not document.pages:
-            return self.PACKET_TEXT_SEND, None
-        _, pages_with_text, pages_unread = self._read_page_text_coverage(document)
+            return self.PACKET_TEXT_SEND, None, {}
+        pages_content, pages_with_text, pages_unread = self._read_page_text_coverage(
+            document
+        )
         if pages_with_text > 0:
-            return self.PACKET_TEXT_SEND, None
+            return self.PACKET_TEXT_SEND, None, pages_content
 
         _, send_images = self._resolve_modality()
         if send_images:
             # Images carry the content; a packet call with images and no OCR
             # text is a legitimate image-only configuration.
-            return self.PACKET_TEXT_SEND, None
+            return self.PACKET_TEXT_SEND, None, pages_content
 
         backend = str(self.config.ocr.backend or "").strip().lower()
         if backend == "none":
-            return self.PACKET_TEXT_REFUSE, (
+            message = (
                 f"Packet classification has no text to classify: none of the "
                 f"{len(document.pages)} pages has OCR text, and the classification "
                 f"prompt is text-only. This is what an OCR backend of 'none' "
@@ -5899,8 +6060,9 @@ class ClassificationService:
                 f"(Textract/Bedrock), or enable Classification > Modality > images "
                 f"so the page images are sent instead."
             )
+            return self.PACKET_TEXT_REFUSE, message, pages_content
         if pages_unread:
-            return self.PACKET_TEXT_REFUSE, (
+            message = (
                 f"Packet classification has no text to classify: none of the "
                 f"{len(document.pages)} pages has OCR text, and the text of "
                 f"{pages_unread} of them could not be read (no OCR text output, or "
@@ -5909,7 +6071,8 @@ class ClassificationService:
                 f"for this document, or enable Classification > Modality > images "
                 f"so the page images are sent instead."
             )
-        return self.PACKET_TEXT_BLANK, None
+            return self.PACKET_TEXT_REFUSE, message, pages_content
+        return self.PACKET_TEXT_BLANK, None, pages_content
 
     def _blank_packet_document(
         self, document: Document, forced_class: Optional[str] = None
@@ -6401,6 +6564,7 @@ class ClassificationService:
         document: Document,
         stage: str = STAGE_CLASSIFICATION,
         forced_class: Optional[str] = None,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """Run every packet window and merge the result into one segment list.
 
@@ -6408,6 +6572,9 @@ class ClassificationService:
         packet granularity: the two differ only in which prompt and model the
         stage resolves and whether a class comes back, both of which are
         properties of ``stage``.
+
+        ``pages_content`` is the page text :meth:`_packet_text_verdict` already
+        read; when it is not given, the text is read here.
 
         Returns:
             ``(segments, metering, errors)``. ``segments`` is empty only when
@@ -6425,7 +6592,8 @@ class ClassificationService:
             is_input_token_overflow,
         )
 
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         config = self._get_classification_config(stage)
         _, send_images = self._resolve_modality()
 
@@ -6954,7 +7122,7 @@ class ClassificationService:
         )
 
         try:
-            verdict, no_text_error = self._packet_text_verdict(document)
+            verdict, no_text_error, pages_content = self._packet_text_verdict(document)
             if verdict == self.PACKET_TEXT_REFUSE:
                 logger.error(no_text_error)
                 return self._update_document_status(
@@ -6967,6 +7135,7 @@ class ClassificationService:
                 document,
                 stage=self.STAGE_CLASSIFICATION,
                 forced_class=forced_class,
+                pages_content=pages_content,
             )
 
             document.metering = utils.merge_metering_data(document.metering, metering)
@@ -7066,7 +7235,10 @@ class ClassificationService:
         # A reply that is not JSON at all gets one re-prompt asking for the JSON
         # only, on this same loop and whatever the validation settings, so the
         # splitting call gets it too. It used to fail the window, and with it a
-        # one-window document, on the first such reply (#2035).
+        # one-window document, on the first such reply (#2035). A reply that is
+        # JSON but whose every segment was rejected is the same kind of slip and
+        # draws on the same single re-prompt (#2695), so a window makes at most
+        # one format re-prompt whichever way its replies were malformed.
         parse_retries = 1
 
         attempt_content = content
@@ -7139,7 +7311,36 @@ class ClassificationService:
                         f"the reply to the validation re-prompt was unusable ({e})"
                     )
                     break
-                raise utils.attach_failure_metering(e, window_metering)
+                # Only a reply of the wrong shape, or whose segments were all
+                # rejected, is re-prompted.
+                # An empty reply, one with no segments, and one cut off at
+                # max_tokens are not: nothing in them says what to ask for, or
+                # the re-prompt would be cut off the same way.
+                if not isinstance(e, UnusableSegments) or not parse_retries:
+                    raise utils.attach_failure_metering(e, window_metering)
+                parse_retries -= 1
+                logger.warning(
+                    "Packet window %s: the model's reply for document %s held "
+                    "no usable segment; re-prompting with the required keys.",
+                    window_label,
+                    document.id,
+                )
+                # Single-turn: the model never sees the reply that failed, so the
+                # instruction states the contract rather than citing the reply.
+                attempt_content = content + [
+                    {
+                        "text": (
+                            f"Every segment must be a JSON object carrying each "
+                            f"of these keys: {', '.join(e.required_keys)}. Its "
+                            f"start page must not come after its end page, and "
+                            f"both must fall within the {len(window_page_ids)} "
+                            f"page(s) shown, numbered from 1. Reply with only the "
+                            f"JSON object, in the format asked for above, with no "
+                            f"other text before or after it."
+                        )
+                    }
+                ]
+                continue
             except Exception as e:
                 from idp_common.utils.bedrock_utils import is_input_token_overflow
 
@@ -7176,7 +7377,7 @@ class ClassificationService:
                     "Packet window %s returned invalid class(es) %s (attempt %d/%d); "
                     "re-prompting with valid classes.",
                     window_label,
-                    bad,
+                    _logged_class_names(bad),
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -7221,6 +7422,111 @@ class ClassificationService:
             seg.unscored_reply_pages = {}
         return segments, window_metering
 
+    def _packet_schema_enforcement_request(
+        self, config: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """The enforcement arguments for this packet call, or ``{}`` (#2041).
+
+        ``{}`` under the default ``none``, and also when the configured mode
+        cannot apply to the call's model, in which case the call runs as under
+        ``none`` and the reason is logged.
+        """
+        mode = self._page_input().packet.schema_enforcement
+        if mode == schema_enforcement.SCHEMA_ENFORCEMENT_NONE:
+            return {}
+        stage = config.get("stage", self.STAGE_CLASSIFICATION)
+        require_class = stage != self.STAGE_SPLITTING
+        # Required in the schema only when the prompt asks for it: a mode whose
+        # prompt block is empty requests no confidence (see
+        # compose_class_confidence_prompt), so requiring one would make the model
+        # invent it. The splitting call reports no class and has no confidence.
+        confidence_mode = "off"
+        if require_class:
+            confidence_cfg = _stage_llm(self.config.classification, stage).confidence
+            if _class_confidence_block(confidence_cfg, packet=True):
+                confidence_mode = confidence_cfg.mode
+        request, skip = schema_enforcement.plan_request(
+            mode,
+            config["model_id"],
+            # A forced class is written over every segment's type after the
+            # reply, so the vocabulary still describes what the model may say.
+            schema_enforcement.class_names_in_order(self.document_types),
+            require_class=require_class,
+            confidence_mode=confidence_mode,
+        )
+        if skip:
+            # Once per model, mode, call and reason for the life of the container:
+            # a remembered rejection would otherwise warn on every window call.
+            key = (config["model_id"], mode, stage, skip)
+            log = logger.warning if key not in _SCHEMA_SKIP_WARNED else logger.debug
+            _SCHEMA_SKIP_WARNED.add(key)
+            log(
+                "Packet schema enforcement '%s' was not applied to the %s call; "
+                "it runs as under 'none': %s",
+                mode,
+                stage,
+                skip,
+            )
+        return request
+
+    def _invoke_packet_request(
+        self, content: List[Dict[str, Any]], config: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        """Send one packet request, with schema enforcement when it applies.
+
+        Returns ``(response_with_metering, enforcement)``, where
+        ``enforcement`` is what the answered request actually carried (``{}``
+        when it carried none).
+
+        A ``ValidationException`` on an enforced request is retried once without
+        the enforcement and remembered for the container, because Bedrock
+        rejecting a schema must not fail a packet that would succeed under
+        ``none``. A content-filter block, an input overflow and an image
+        rejection are not retried: without the schema the request carries the
+        same pages and is refused the same way, so they are raised as they are,
+        for the window loop to handle exactly as it does today.
+        """
+        enforcement = self._packet_schema_enforcement_request(config)
+        if not enforcement:
+            return self._invoke_bedrock_model(content=content, config=config), {}
+        try:
+            return (
+                self._invoke_bedrock_model(
+                    content=content, config=config, enforcement=enforcement
+                ),
+                enforcement,
+            )
+        except ClientError as exc:
+            from idp_common.utils.bedrock_utils import (
+                is_content_filter_block,
+                is_image_request_rejection,
+                is_input_token_overflow,
+            )
+
+            code = exc.response.get("Error", {}).get("Code")
+            if (
+                code != "ValidationException"
+                or is_content_filter_block(exc)
+                or is_input_token_overflow(exc)
+                or is_image_request_rejection(exc)
+            ):
+                raise
+            message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
+            logger.warning(
+                "Bedrock rejected packet schema enforcement '%s' for model %s (%s); "
+                "retrying without it",
+                schema_enforcement.requested_mode(enforcement),
+                config["model_id"],
+                message,
+            )
+            response = self._invoke_bedrock_model(content=content, config=config)
+            # Remembered only once the retry succeeded, i.e. once the schema is
+            # known to have been the cause.
+            schema_enforcement.record_rejection(
+                config["model_id"], enforcement, message
+            )
+            return response, {}
+
     def _run_packet_window_call(
         self,
         content: List[Dict[str, Any]],
@@ -7237,8 +7543,8 @@ class ClassificationService:
         that cannot be used, including one cut off at ``max_tokens``, raises
         :class:`UnusablePacketReply`.
         """
-        response_with_metering = self._invoke_bedrock_model(
-            content=content, config=config
+        response_with_metering, enforcement = self._invoke_packet_request(
+            content, config
         )
 
         response = response_with_metering["response"]
@@ -7269,9 +7575,35 @@ class ClassificationService:
             if isinstance(item, dict) and isinstance(item.get("text"), str)
         )
 
-        classification_json = extract_json_from_text(classification_text)
+        # The splitting call is asked for ranges only — requiring a type here
+        # would reject every segment it correctly returns.
+        require_class = config.get("stage") != self.STAGE_SPLITTING
+
+        # A schema-shaped answer (the forced tool's input, or a structured-outputs
+        # reply that ended normally) is used as the parsed JSON directly. Anything
+        # else, including a model that accepted the tool and answered in prose,
+        # goes through the text parse below exactly as under `none`, and from
+        # here on both are checked by the same shape, segment and coverage rules.
+        structured = (
+            schema_enforcement.structured_reply(response_with_metering, enforcement)
+            if enforcement
+            else None
+        )
+        if enforcement:
+            logger.info(
+                "Packet schema enforcement '%s': the reply %s",
+                schema_enforcement.requested_mode(enforcement),
+                "carried the schema-shaped answer"
+                if structured is not None
+                else "did not carry the schema-shaped answer; parsing its text",
+            )
+
         try:
-            classification_data = json.loads(classification_json)
+            if structured is not None:
+                classification_data = structured
+            else:
+                classification_json = extract_json_from_text(classification_text)
+                classification_data = json.loads(classification_json)
         except json.JSONDecodeError as e:
             from idp_common.utils.bedrock_utils import is_output_token_truncation
 
@@ -7283,7 +7615,59 @@ class ClassificationService:
                     f"complete"
                 ) from e
             raise utils.attach_failure_metering(e, window_metering)
-        raw_segments = classification_data.get("segments", [])
+        except (ValueError, RecursionError) as e:
+            # Well-formed JSON the decoder still refuses: an integer longer than
+            # sys.get_int_max_str_digits() (4300 by default) raises a plain
+            # ValueError, and nesting deeper than the recursion limit raises
+            # RecursionError, from the extractor or from json.loads. Either used
+            # to fail the window unmetered and with no re-prompt. It is a slip in
+            # the reply's format, so it gets the format re-prompt, unless the
+            # reply was cut off, which a re-prompt would repeat. The message
+            # names the limit, never the reply's text.
+            from idp_common.utils.bedrock_utils import is_output_token_truncation
+
+            if is_output_token_truncation(response_with_metering):
+                raise unusable(
+                    f"Document {document.id}: the model's reply was cut off at "
+                    f"max_tokens ({config.get('max_tokens')}) before its JSON was "
+                    f"complete"
+                ) from e
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply held JSON that could not be read "
+                    f"({type(e).__name__}: {str(e)[:120]})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            ) from e
+
+        # JSON that is not an object holding a `segments` array (a bare array
+        # in a code fence, a string, a number) used to raise AttributeError or
+        # TypeError here and fail the window. It is the same slip as a reply
+        # whose every segment is rejected, so it gets the same re-prompt. So is
+        # an object with other keys and no `segments`: an unfenced bare array
+        # arrives here as its first element, because extract_json_from_text
+        # returns the first balanced `{...}` in the text.
+        if isinstance(classification_data, dict):
+            raw_segments = classification_data.get("segments")
+            # A falsy value (null, [], {}, "", 0) or an empty object is "no
+            # segments", below.
+            wrong_shape = (
+                bool(raw_segments) and not isinstance(raw_segments, list)
+            ) or ("segments" not in classification_data and bool(classification_data))
+        else:
+            raw_segments, wrong_shape = None, True
+        if wrong_shape:
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply was JSON but not an object holding a "
+                    f"segments array (top level: "
+                    f"{type(classification_data).__name__}, segments: "
+                    f"{type(raw_segments).__name__})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            )
 
         if not raw_segments:
             raise unusable("No segments found in the classification result")
@@ -7303,13 +7687,16 @@ class ClassificationService:
             document,
             forced_class=forced_class,
             window_page_ids=window_page_ids,
-            # The splitting call is asked for ranges only — requiring a type
-            # here would reject every segment it correctly returns.
-            require_class=config.get("stage") != self.STAGE_SPLITTING,
+            require_class=require_class,
         )
         if not segments:
-            raise unusable(
-                "Every segment the model returned was unusable (see warnings above)"
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    "Every segment the model returned was unusable (see warnings "
+                    "above)",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
             )
         return segments, window_metering
 
@@ -7438,6 +7825,10 @@ class ClassificationService:
         # failure in section classification raises it with its own (#2122).
         splitting_metering: Dict[str, Any] = {}
         try:
+            # The page text, once something has read it: the packet verdict
+            # reads every page, and the splitting call and section
+            # classification are handed what it read instead of reading again.
+            pages_content: Optional[Dict[str, str]] = None
             known = self._segments_from_document_shape(document)
             if known is not None:
                 # The document's shape is asserted, so the splitting call has
@@ -7452,10 +7843,10 @@ class ClassificationService:
                 )
                 segments, metering, errors = known, {}, []
             else:
-                verdict, no_text_error = (
+                verdict, no_text_error, pages_content = (
                     self._packet_text_verdict(document)
                     if self.granularity == self.GRANULARITY_PACKET
-                    else (self.PACKET_TEXT_SEND, None)
+                    else (self.PACKET_TEXT_SEND, None, None)
                 )
                 if verdict == self.PACKET_TEXT_BLANK:
                     _, section_images = self._resolve_modality(
@@ -7485,7 +7876,9 @@ class ClassificationService:
                 if verdict == self.PACKET_TEXT_REFUSE:
                     segments, metering, errors = [], {}, [str(no_text_error)]
                 else:
-                    segments, metering, errors = self._detect_boundaries(document)
+                    segments, metering, errors = self._detect_boundaries(
+                        document, pages_content
+                    )
             splitting_metering = metering
             document.metering = utils.merge_metering_data(document.metering, metering)
             document.errors.extend(errors)
@@ -7524,6 +7917,7 @@ class ClassificationService:
                         document,
                         segments,
                         content_filter_fails_document=content_filter_fails_document,
+                        pages_content=pages_content,
                     )
                 )
                 document.metering = utils.merge_metering_data(
@@ -7623,7 +8017,7 @@ class ClassificationService:
         return [Segment(page_ids=[page_id]) for page_id in page_ids]
 
     def _detect_boundaries(
-        self, document: Document
+        self, document: Document, pages_content: Optional[Dict[str, str]] = None
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """The splitting call: find where each document starts, with no class
         vocabulary.
@@ -7634,11 +8028,16 @@ class ClassificationService:
         form still makes N calls, but each one drops the class list, the
         descriptions and the few-shot examples, which is the dominant per-call
         cost at that granularity.
+
+        ``pages_content`` is the page text the packet verdict read, passed on so
+        the splitting call does not read it again; the page form ignores it.
         """
         if self.granularity == self.GRANULARITY_PACKET:
             # The caller has already asked _packet_text_verdict whether there is
             # text to send, and does not get here when there is none.
-            return self._packet_segments(document, stage=self.STAGE_SPLITTING)
+            return self._packet_segments(
+                document, stage=self.STAGE_SPLITTING, pages_content=pages_content
+            )
         return self._detect_page_boundaries(document)
 
     def _detect_page_boundaries(
@@ -7802,6 +8201,7 @@ class ClassificationService:
         document: Document,
         segments: List[Segment],
         content_filter_fails_document: bool = False,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str], Dict[int, Dict[str, str]]]:
         """Section classification: one call per segment to decide its class.
 
@@ -7830,10 +8230,14 @@ class ClassificationService:
         the decision-model method only a failure its client reports as
         ``retry_later`` is transient; ``DecisionModelSectionLabeler`` raises those
         as ``TransientError``.
+
+        ``pages_content`` is page text the caller already read (the packet
+        verdict's); when it is not given, the text is read here.
         """
         config = self._get_classification_config(self.STAGE_SECTION_CLASSIFICATION)
         _, send_images = self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         section_cfg = (
             self.config.classification.split_then_classify.section_classification
         )
@@ -8066,6 +8470,7 @@ class ClassificationService:
         confidence: Optional[float] = None
         candidates: List[Dict[str, Any]] = []
         reason: Optional[str] = None
+        logged_error = ""
         validation_error: Optional[str] = None
 
         for attempt in range(max_retries + 1):
@@ -8113,10 +8518,15 @@ class ClassificationService:
             validation_error = (
                 f"Model returned invalid class '{doc_type or '(empty)'}' for {label}"
             )
+            # Logged with the class cut; the returned error keeps it whole.
+            logged_error = (
+                f"Model returned invalid class "
+                f"{utils.logged_reply_value(doc_type or '(empty)')} for {label}"
+            )
             if attempt < max_retries:
                 logger.warning(
                     "%s (attempt %d/%d); re-prompting with valid classes.",
-                    validation_error,
+                    logged_error,
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -8135,7 +8545,7 @@ class ClassificationService:
         fallback = self._fallback_class()
         logger.error(
             "%s after %d attempt(s); assigned fallback '%s'.",
-            validation_error,
+            logged_error,
             max_retries + 1,
             fallback,
         )

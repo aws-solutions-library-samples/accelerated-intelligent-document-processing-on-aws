@@ -1,5 +1,6 @@
 ---
 title: "MLflow Experiment Tracking"
+description: "Optional logging of test-run metrics and configuration to Amazon SageMaker with MLflow"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -229,7 +230,7 @@ When `EnableMLflow` is `true`, the following resources are created in the unifie
 | `MLflowLoggerFunction` | `AWS::Serverless::Function` | Lambda function (container image, arm64, 512MB, 5min timeout) that logs to MLflow |
 | `MLflowLoggerFunctionLogGroup` | `AWS::Logs::LogGroup` | CloudWatch log group for the Lambda function |
 
-The Lambda function is built as a Docker container image using `Dockerfile.optimized` with the `sagemaker-mlflow` Python package and `git` installed (required by MLflow for artifact logging).
+The function's container image is built when the solution is published, like every other function's, from `patterns/unified/src/mlflow_logger_function/` and the `sagemaker-mlflow` package its `requirements.txt` names. The image has no `git` binary; it sets `GIT_PYTHON_REFRESH=quiet`, and MLflow logs runs without one.
 
 Additionally, the `TestResultsResolverFunction` in the API-resolvers nested stack (`nested/api-resolvers/`, logical id `APIRESOLVERSTACK`) receives:
 - `MLFLOW_LOGGER_FUNCTION_ARN` environment variable (conditional)
@@ -245,7 +246,7 @@ The MLflow Logger Lambda has the following permissions:
 |------------|----------|---------|
 | `sagemaker-mlflow:*` | `*` | Full access to SageMaker MLflow APIs |
 | `kms:GenerateDataKey`, `kms:Decrypt` | Customer managed key | Encryption for CloudWatch logs |
-| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | Log group | CloudWatch logging |
+| `logs:CreateLogStream`, `logs:PutLogEvents`; `logs:CreateLogGroup` denied on the function's own log group | Log group | CloudWatch logging, without recreating a deleted log group with no retention or key |
 | `s3:PutObject`, `s3:PutObjectAcl` | `sagemaker-<region>-<account>/mlflow-artifacts/*` | MLflow artifact storage in the SageMaker-managed S3 bucket |
 
 ## Configuration
@@ -272,4 +273,4 @@ To change which MLflow tracking server is used, update the `MlflowTrackingURI` s
 | MLflow Logger Lambda errors | Invalid tracking server ARN or permissions | Check CloudWatch logs at `/<stack-name>/lambda/MLflowLoggerFunction` |
 | Missing config params in MLflow | Config not found in DynamoDB for the test run | Verify the test run has a metadata record with `Config` in the tracking table |
 | Partial metrics logged | Some metric values are non-numeric (null, string) | Non-numeric values are skipped during flattening — this is expected behavior |
-| `sagemaker-mlflow` import error | Container image build issue | Verify `requirements.txt` includes `sagemaker-mlflow` and the Docker build completed successfully |
+| `sagemaker-mlflow` import error | The published image lacks the package | Verify `patterns/unified/src/mlflow_logger_function/requirements.txt` includes `sagemaker-mlflow`, then publish and update the stack again |

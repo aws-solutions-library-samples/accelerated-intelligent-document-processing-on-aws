@@ -15,7 +15,10 @@ import boto3
 from aws_xray_sdk.core import patch_all, xray_recorder
 from idp_common import get_config, metrics, ocr
 from idp_common.docs_service import create_document_service
-from idp_common.models import Document, Page, Status
+from idp_common.lambda_deadline import lambda_deadline_scope, set_lambda_deadline_epoch
+from idp_common.models import Document, Status
+from idp_common.ocr.recovery import completed_pages
+from idp_common.run_plan.mode import blueprint_fallback_error
 from idp_common.utils import calculate_lambda_metering, merge_metering_data
 from idp_common.utils.transient_errors import (
     TransientError,
@@ -120,16 +123,11 @@ def discover_existing_ocr_pages(output_bucket, input_key):
     Discover OCR page results that already exist in S3 from a previous (throttled) attempt.
 
     On Step Functions retry, the document object is reloaded from the original compressed
-    state with pages={}, losing all progress from the failed attempt. This function scans
-    S3 for existing page results so the service can skip already-completed pages.
+    state with pages={}, losing all progress from the failed attempt. This scans S3 for
+    existing page results so the service can skip already-completed pages.
 
-    Expected S3 layout per page:
-      {input_key}/pages/{page_id}/image.jpg
-      {input_key}/pages/{page_id}/rawText.json
-      {input_key}/pages/{page_id}/result.json
-      {input_key}/pages/{page_id}/textConfidence.json
-
-    A page is considered complete if it has all 4 files (image, rawText, result, textConfidence).
+    The scan is ``idp_common.ocr.recovery.completed_pages``, shared with every other
+    caller that retries OCR, so they agree on what a finished page is.
 
     Args:
         output_bucket: S3 bucket where OCR results are stored
@@ -138,53 +136,7 @@ def discover_existing_ocr_pages(output_bucket, input_key):
     Returns:
         dict: Mapping of page_id -> Page object for completed pages, empty dict if none found
     """
-    s3_client = boto3.client("s3")
-    prefix = f"{input_key}/pages/"
-    completed_pages = {}
-
-    try:
-        # Single list-objects call to discover all existing page files
-        paginator = s3_client.get_paginator("list_objects_v2")
-        page_files = {}  # page_id -> set of file types found
-
-        for page in paginator.paginate(Bucket=output_bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                key = obj["Key"]
-                # Parse: {input_key}/pages/{page_id}/{filename}
-                parts = key[len(prefix):].split("/", 1)
-                if len(parts) == 2:
-                    page_id = parts[0]
-                    filename = parts[1]
-                    if page_id not in page_files:
-                        page_files[page_id] = {}
-                    page_files[page_id][filename] = f"s3://{output_bucket}/{key}"
-
-        # A page is complete if it has all required files
-        required_files = {"rawText.json", "result.json", "textConfidence.json"}
-        for page_id, files in page_files.items():
-            # Check for required files (image can be .jpg, .png, etc.)
-            image_uri = None
-            for fname, uri in files.items():
-                if fname.startswith("image."):
-                    image_uri = uri
-                    break
-
-            if image_uri and required_files.issubset(files.keys()):
-                completed_pages[page_id] = Page(
-                    page_id=page_id,
-                    image_uri=image_uri,
-                    raw_text_uri=files["rawText.json"],
-                    parsed_text_uri=files["result.json"],
-                    text_confidence_uri=files["textConfidence.json"],
-                    # pageData.json is optional — older pages predate it
-                    ocr_page_data_uri=files.get("pageData.json"),
-                )
-
-    except Exception as e:
-        logger.warning(f"Failed to discover existing OCR pages from S3: {e}")
-        # Non-fatal — proceed with full OCR processing
-
-    return completed_pages
+    return completed_pages(output_bucket, input_key, s3_client=boto3.client("s3"))
 
 @xray_recorder.capture('ocr_function')  # pyright: ignore[reportCallIssue] - aws-xray-sdk types capture() as the wrapped function, not the decorator factory
 def handler(event, context):
@@ -197,12 +149,25 @@ def handler(event, context):
     raised in the handler itself and one the OCR service recorded on a page
     instead of raising (``OcrService.failure_causes``). Hard errors keep their
     own name and are not retried.
+
+    The invocation's deadline is published for the whole call, as the extraction,
+    assessment and evaluation handlers do, so the retry ladders OCR reaches stop
+    before the function is killed on its timeout (which ``OCRStep`` does not
+    retry). The Textract Insights backend's wait for a job slot under the
+    account's concurrent-job limit is one of them (#2662).
     """
-    try:
-        return _handle(event, context)
-    except Exception as e:
-        raise_if_transient(e, where="ocr")
-        raise
+    with lambda_deadline_scope():
+        try:
+            remaining_seconds = context.get_remaining_time_in_millis() / 1000.0
+            deadline_epoch = time.time() + remaining_seconds
+        except Exception:  # noqa: BLE001 - context may be absent in local/test runs
+            deadline_epoch = None
+        set_lambda_deadline_epoch(deadline_epoch)
+        try:
+            return _handle(event, context)
+        except Exception as e:
+            raise_if_transient(e, where="ocr")
+            raise
 
 
 def _handle(event, context):
@@ -276,6 +241,19 @@ def _handle(event, context):
     config_version = getattr(document, 'config_version', None)
     config_revision = getattr(document, 'config_revision', None)
     config = get_config(as_model=True, version=config_version, revision=config_revision)
+    # A Blueprint-mode profile with no blueprint project linked falls back to this
+    # branch; when it has no Pipeline classification prompt either, the run cannot
+    # succeed, so it fails here, before any OCR is paid for, with the profile, the
+    # service and the remedy rather than a missing-prompt error at classification
+    # (#2891). Not when every page is already classified: then nothing needs one.
+    # A document arriving at OCR usually has no pages yet (OCR creates them), and
+    # that is the case this is for.
+    pages = list(document.pages.values())
+    if not pages or any(not (page.classification or "").strip() for page in pages):
+        fallback_error = blueprint_fallback_error(config, config_version)
+        if fallback_error is not None:
+            logger.error(str(fallback_error))
+            raise fallback_error
     backend = config.ocr.backend
     
     logger.info(f"Initializing OCR with backend: {backend}")

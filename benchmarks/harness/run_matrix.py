@@ -247,8 +247,12 @@ def prepare_native_configs(cells, release):
     it produces a complete set of numbers for a configuration that never ran.
 
     When ``release`` declares the nested v0.9 blocks itself (v0.6.13 onward), the
-    cell's file is uploaded unchanged and checked for dropped keys only: adding the
-    flat keys there would make that release convert them on read and let them win.
+    cell's file is uploaded without the flat keys and checked for dropped keys only:
+    adding them there would make that release convert them on read and let them win.
+
+    Either way, when ``release`` predates ``use_aws_blueprints`` (before 0.7.0) the
+    config also carries ``use_bda`` with the same value, which that release reads
+    and the current reader ignores in favour of the new name.
     """
     if _COMPAT not in sys.path:
         sys.path.insert(0, _COMPAT)
@@ -277,6 +281,12 @@ def prepare_native_configs(cells, release):
             except classification_flat.CompatError as exc:
                 problems.append(f"{c['version']}: {exc}")
                 continue
+        # Blueprint mode is use_aws_blueprints from 0.7.0; an earlier release reads
+        # only use_bda and would run a Blueprint mode cell in Pipeline mode.
+        compat, mode_notes = release_model_check.with_legacy_blueprint_mode_key(
+            compat, lib_root
+        )
+        notes = list(notes) + mode_notes
         for note in notes:
             print(f"  !! {c['version']} on {release}: {note}")
         for err in release_model_check.check_config(compat, lib_root):

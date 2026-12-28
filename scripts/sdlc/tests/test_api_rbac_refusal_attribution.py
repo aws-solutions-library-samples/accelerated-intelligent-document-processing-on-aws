@@ -733,6 +733,29 @@ def test_the_three_operations_still_send_the_argument_that_reaches_the_floor(op_
 # inside the bound (#1478); its own existence is asserted further down, so this
 # list and the run that exercises it cannot drift apart.
 #
+# `ddb_direct._delete_discovery_job` was inside the bound when it was converted:
+# the matrix drove `deleteDiscoveryJob` with a job id that names no job, and the
+# Author cell read the unlabelled ownership refusal as a group-check failure. The
+# matrix now drives it with a running job the Author started
+# (`test_api_rbac.seed_discovery_job`), so that the group floor is what the cell
+# measures, and no live arm provokes either refusal. It stays declared because
+# `docs/rbac.md` states the label as part of the API contract for that refusal,
+# and this entry is what keeps a revert to a bare `PermissionError` from passing.
+#
+# The shared one-document rules in `idp_common.document_scope` and
+# `ddb_direct._get_document` were inside the bound the same way: the matrix drove the
+# document reads with a key no document has, which a Viewer or Reviewer is refused.
+# The review resolvers' and the MCP read's Test Studio checks apply the same rule,
+# `refuse_withheld_document`, rather than raising their own refusal
+# (`_WITHHELD_DOCUMENT_DELEGATES`); process_changes's is declared too, for the
+# refusal it raises when the tracking row cannot be read.
+# It now drives them with a document every role may read
+# (`test_api_rbac.seed_matrix_document`), so the group matrix no longer provokes
+# those refusals; the document-bytes arm and the scope suite still reach the scope
+# branch for a scoped caller. They stay declared for the reason above: the label is
+# part of the API contract `docs/rbac.md` states, and a site declared on only some of
+# its branches would say which rule refused.
+#
 # ⚠️ Several refusal sites in that resolver are deliberately NOT here — no figure,
 # because `_UNATTRIBUTED_REFUSAL_SITES` and `_MIXED_REFUSAL_SITES` carry the set and a
 # number here would drift from them. The line is the same one those lists draw: `document_scope`'s throttled
@@ -758,7 +781,72 @@ _DECLARED_RESOURCE_REFUSALS = (
         "process_changes_resolver/index.py",
         "_assert_production_document_in_profile_scope",
     ),
+    ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
+    # The shared one-document rules every document read applies (getDocument and
+    # the version and history operations among them), and getDocument's own two.
+    ("idp_common/document_scope.py", "assert_profile_in_scope"),
+    ("idp_common/document_scope.py", "assert_document_in_scope"),
+    ("idp_common/document_scope.py", "refuse_withheld_document"),
+    ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
+    ("http_api_dispatcher/ddb_direct.py", "_get_document"),
+    ("process_changes_resolver/index.py", "_refuse_withheld_document"),
 )
+
+
+#: The converted sites in which EVERY refusal decides about the object named, so
+#: no branch may stay a bare ``PermissionError``: one that did would label one rule
+#: ``resolver`` beside another's ``resource``, and the label would say which rule
+#: refused a key whose message is the same either way. A presence assertion cannot
+#: hold that, because it is satisfied by converting one branch of several.
+_UNIFORMLY_PER_OBJECT_SITES = (
+    ("idp_common/document_scope.py", "assert_profile_in_scope"),
+    ("idp_common/document_scope.py", "assert_document_in_scope"),
+    ("idp_common/document_scope.py", "refuse_withheld_document"),
+    ("idp_common/document_scope.py", "assert_test_runs_in_scope"),
+    ("http_api_dispatcher/ddb_direct.py", "_get_document"),
+    ("http_api_dispatcher/ddb_direct.py", "_delete_discovery_job"),
+    ("process_changes_resolver/index.py", "_refuse_withheld_document"),
+)
+
+#: The callers that apply the Test Studio and untracked-key rule by delegating to
+#: ``document_scope.refuse_withheld_document`` rather than raising a refusal of
+#: their own, so the label and the message are the shared rule's. A bare
+#: ``PermissionError`` added to one of them would label a withheld document
+#: ``resolver`` there and ``resource`` everywhere else.
+_WITHHELD_DOCUMENT_DELEGATES = (
+    (_RESOLVERS / "review_queues_resolver/index.py", "_refuse_withheld_document"),
+    (_RESOLVERS / "process_changes_resolver/index.py", "_refuse_withheld_document"),
+    (
+        _REPO / "src/lambda/complete_section_review/index.py",
+        "_refuse_withheld_document",
+    ),
+    (
+        _REPO / "lib/idp_common_pkg/idp_common/mcp_access.py",
+        "require_document_keys_not_withheld",
+    ),
+    (
+        _REPO / "lib/idp_common_pkg/idp_common/document_scope.py",
+        "assert_not_hidden_test_run_document",
+    ),
+)
+
+#: The shared document-scope helpers whose refusal is about the caller or the
+#: deployment rather than an object, so they stay unattributed beside the converted
+#: ones in the same module: no verified identity, a scope that cannot be resolved,
+#: and an operation no scoped caller may use at all.
+_UNATTRIBUTED_LIBRARY_SITES = (
+    ("idp_common/document_scope.py", "caller_claims"),
+    ("idp_common/document_scope.py", "resolve_caller_scope"),
+    ("idp_common/document_scope.py", "refuse_if_scoped"),
+)
+
+
+def _site_path(relative: str) -> Path:
+    return (
+        _REPO / "lib" / "idp_common_pkg" / relative
+        if relative.startswith("idp_common/")
+        else _RESOLVERS / relative
+    )
 
 
 def _raise_class_names(node) -> list:
@@ -813,6 +901,65 @@ def _raised_names(path: Path, function: str) -> set:
 
 def test_the_declared_resource_refusal_list_is_not_empty():
     assert len(_DECLARED_RESOURCE_REFUSALS) >= 4
+    assert len(_UNIFORMLY_PER_OBJECT_SITES) >= 1
+    assert set(_UNIFORMLY_PER_OBJECT_SITES) <= set(_DECLARED_RESOURCE_REFUSALS)
+    assert len(_UNATTRIBUTED_LIBRARY_SITES) >= 1
+
+
+@pytest.mark.parametrize(
+    "relative,function",
+    _UNIFORMLY_PER_OBJECT_SITES,
+    ids=[f"{r.split('/')[-1]}:{f}" for r, f in _UNIFORMLY_PER_OBJECT_SITES],
+)
+def test_a_per_object_site_has_no_unattributed_branch_left(relative, function):
+    raised = _raised_names(_site_path(relative), function)
+
+    assert "ResourceAccessDenied" in raised, (
+        f"{relative}:{function} no longer declares its per-object refusal; raised "
+        f"{sorted(raised)}"
+    )
+    assert "PermissionError" not in raised, (
+        f"{relative}:{function} refuses one branch with a bare PermissionError, so "
+        "the dispatcher labels that rule `resolver` and the others `resource`, and "
+        f"the label says which rule refused; raised {sorted(raised)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "path,function",
+    _WITHHELD_DOCUMENT_DELEGATES,
+    ids=[f"{p.parent.name}:{f}" for p, f in _WITHHELD_DOCUMENT_DELEGATES],
+)
+def test_a_withheld_document_is_refused_by_the_shared_rule(path, function):
+    node = _top_level(path, function, _FUNCTION_KINDS)
+    called = {
+        getattr(sub.func, "attr", None) or getattr(sub.func, "id", None)
+        for sub in ast.walk(node)
+        if isinstance(sub, ast.Call)
+    }
+    assert "refuse_withheld_document" in called, (
+        f"{path.name}:{function} no longer applies "
+        "document_scope.refuse_withheld_document"
+    )
+    assert "PermissionError" not in _raise_class_names(node), (
+        f"{path.name}:{function} refuses with a bare PermissionError beside the "
+        "shared rule, so the label would say which rule refused"
+    )
+
+
+@pytest.mark.parametrize(
+    "relative,function",
+    _UNATTRIBUTED_LIBRARY_SITES,
+    ids=[f"{r.split('/')[-1]}:{f}" for r, f in _UNATTRIBUTED_LIBRARY_SITES],
+)
+def test_a_library_refusal_about_the_caller_stays_unattributed(relative, function):
+    raised = _raised_names(_site_path(relative), function)
+
+    assert raised == {"PermissionError"}, (
+        f"{relative}:{function} refuses for a reason about the caller or the "
+        "deployment, not an object, so it must stay the unattributed class; raised "
+        f"{sorted(raised)}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -825,12 +972,7 @@ def test_a_converted_per_object_control_still_declares_itself(relative, function
     attribution for that operation silently — the dispatcher would label it
     ``resolver``, the harness would apply the strict verdict, and the cell would go
     back to reading as a group-check failure."""
-    base = (
-        _REPO / "lib" / "idp_common_pkg"
-        if relative.startswith("idp_common/")
-        else _RESOLVERS
-    )
-    raised = _raised_names(base / relative, function)
+    raised = _raised_names(_site_path(relative), function)
 
     assert "ResourceAccessDenied" in raised, (
         f"{relative}:{function} no longer declares its per-object refusal; raised "
@@ -916,11 +1058,12 @@ def test_the_document_bytes_fields_declare_no_object_scoped_roles(field):
     """The axis is ``allowedConfigVersions``, so the matrix key cannot express it.
 
     ``object_scoped_roles:`` names a ROLE the field's policy admits and a per-object
-    control refuses for the declared ``args``. Every principal the matrix drives is
-    unscoped, and ``document_scope.assert_document_in_scope`` is a documented no-op
-    for an unscoped caller, so the declared nonexistent-key argument never reaches
-    the control: the call returns a 400 ``File not found`` and
-    ``classify_object_scoped`` scores a cell that was not refused as a FAIL.
+    control refuses for the declared ``args``. The matrix drives these fields with
+    the document the harness seeds for the run, which is in scope for every
+    principal it drives (unscoped, or scoped to every profile), so the per-document
+    control admits them: the call returns a 400 ``File not found`` (the seeded
+    document has no object) and ``classify_object_scoped`` would score a cell that
+    was correctly not refused as a FAIL.
 
     Declaring it here is therefore not the second half of the attribution fix — it
     would red-line three fields on a correct deployment. The live assertion lives in
@@ -929,9 +1072,10 @@ def test_the_document_bytes_fields_declare_no_object_scoped_roles(field):
     entry = _expectations()[field]
 
     assert not entry.get("object_scoped_roles"), (
-        f"{field} declares object_scoped_roles, but the matrix drives only unscoped "
-        "principals and the per-document control is a no-op for them — the cell "
-        "would fail as NOT REFUSED. Assert this in run_document_bytes_scope_suite."
+        f"{field} declares object_scoped_roles, but the matrix drives it with a "
+        "document in scope for every principal, so the per-document control admits "
+        "them — the cell would fail as NOT REFUSED. Assert this in "
+        "run_document_bytes_scope_suite."
     )
 
 

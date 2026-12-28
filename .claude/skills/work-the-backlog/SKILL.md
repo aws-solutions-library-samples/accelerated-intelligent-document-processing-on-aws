@@ -122,6 +122,24 @@ is not bookkeeping — it is the only thing that makes the loop **resumable rath
 than restartable**, and it must be written before and after every dispatch,
 merge and check-in.
 
+**A finding is fixed in the PR that caused it.** Whatever raises it (the advisory AI
+review, the nested reviewer, a merge agent's battery, the integration run, a live test,
+or the fixer's own check), a finding against a PR's own diff is fixed in that PR before
+it merges, and the fixer iterates until none is left. Only a defect that was already at
+the merge base and lies outside the PR's scope becomes a new issue, and only you file it
+(section 1). Measured from 2026-12-16 to 2026-12-23: 110 issues were filed and roughly
+45 to 55 of them were bugs that sessions found after merge in features that had just
+merged; on #2892 a one-line review finding became #2898 while #2892 merged without the
+fix. Comprehensive integration and live testing stays batched (section 4) rather than
+per PR, because per-PR runs become the throughput bottleneck. Fixes keep flowing, the
+batch catches what is left, and a batch failure is fixed in the batch rather than filed.
+
+**In the 0.7.1 cycle, build no new gate tooling unless it replaces an existing gate.**
+Gate tooling is a new checker script, `make` target, CI job, meta-test, registry or
+exemption list; a fix's own regression test is not gate tooling and is always required.
+An issue whose only remedy is a new gate is parked with that question written into it,
+and a fixer who thinks its fix needs one says so in its report instead of building it.
+
 **Report without stopping, and park rather than halt.** The check-in every five
 merges reports and continues — waiting for a reply each time would defeat a long
 unattended run. An item you cannot decide is **parked**, with the question written
@@ -797,8 +815,10 @@ Put it as the **first line** of every brief, fixer and reviewer alike, and requi
 fixer to copy it verbatim into its reviewer's brief:
 
 > You may not open a GitHub issue, and neither may any subagent you spawn. Not one,
-> for any reason. Out-of-scope findings come to me as one line each in your final
-> report and I decide. `gh issue create` is off limits.
+> for any reason. A finding against your own diff is not out of scope: fix it in your
+> PR. Pre-existing, out-of-scope findings come to me as one line each in your final
+> report, with the merge-base `file:line` that shows the defect was already there, and
+> I decide. `gh issue create` is off limits.
 
 The reason is measured. One run filed **15 issues against 1 closed** before anyone
 looked at the ratio, and after the user intervened and filing went to zero, **eight
@@ -821,10 +841,13 @@ So:
 - **Severe findings bypass the report and come immediately** — silent data loss, or a
   security control that does not fire. Name those two categories, or the rule reads as
   "stay silent".
-- **The coordinator may file, and should say so plainly when it does.** A measured
-  data-integrity residual in the file just fixed belongs in an issue, not in a chat
-  message that scrolls away. When you file one, tell the user it was your decision and
-  not an agent's, so the audit trail stays honest.
+- **The coordinator may file, and should say so plainly when it does.** File only a
+  defect that pre-dates the diff that surfaced it and lies outside that diff's scope; a
+  finding against a PR's own diff goes back to that PR's fixer instead. A measured
+  pre-existing residual in the file just fixed belongs in an issue, not in a chat
+  message that scrolls away. Label it `bug`, plus `escaped` when the code it is in was
+  merged within the previous 14 days (section 7). When you file one, tell the user it
+  was your decision and not an agent's, so the audit trail stays honest.
 
 ### A filed issue is work in progress, not an output
 
@@ -982,7 +1005,7 @@ the failures this repo keeps re-learning.
 | `ruff check`, `ruff format --check`, `check_lint_debt.py`, `make typecheck-pr` | **< 1 min** | every fixer agent, first, stopping on failure |
 | the targeted tests for the change (**first, as a fast fail** — ~6–8 s), then the whole `idp_common` unit suite — ⚠️ **with bounded workers**, see below | **~171 s at `-n 4`** | every fixer agent |
 | `check_coverage_debt.py`, with a report present | seconds | every fixer agent |
-| `make test-packages-cicd` (~5 min on 4 CPUs; it no longer runs the `scripts` suites), `python3 scripts/coverage_all.py --only scripts`, `make test` (65 roots), `make lint-cicd`, `make typecheck`, `make test-hooks` | **minutes to tens of minutes** | **the merge agent and the batch integration agent — not fixer agents** |
+| `make test-packages-cicd` (~5 min on 4 CPUs when it ran one suite at a time; it does not run the `scripts` suites), `python3 scripts/coverage_all.py --only scripts`, `make test` (65 roots), `make lint-cicd`, `make typecheck`, `make test-hooks` | **minutes to tens of minutes** | **the merge agent and the batch integration agent — not fixer agents** |
 
 ⚠️ **Every fixer agent must cap its worker count. `make test-cicd` defaults to
 `pytest -n auto`, which takes *every* core**, so N agents running it unbounded is
@@ -990,16 +1013,15 @@ N × `nproc` workers on `nproc` cores. Cap at `-n <nproc/N>`, floor of 2:
 
 ```bash
 make test-cicd -C lib/idp_common_pkg SKIP_INSTALL=1 PYTEST_PARALLEL="-n 4"   # N=4 on 16 cores
-make test-packages-cicd PYTEST_XDIST="-n 4"                                  # ROOT targets: different variable
+make test-packages-cicd TEST_CPUS=4                                          # and `make test`: a different variable
 ```
 
 ⚠️ **It takes two variables, not one, and the second is the heavier target.**
 `PYTEST_PARALLEL` is declared in `lib/idp_common_pkg/Makefile` and governs that
-makefile only — it appears **nowhere** in the root `Makefile`. Root targets read
-`PYTEST_XDIST`, and that is what every `$(PYTEST_HERMETIC)` line in
-`test-packages-cicd` goes through. The two share a default (`?= -n auto`) and not
-a name, so `PYTEST_PARALLEL="-n 4"` on a root target is **silently ignored** and
-the ~12-minute suite keeps every core — the failure arrives exactly when you were
+makefile only. `make test` and `make test-packages-cicd` read `TEST_CPUS`, the number
+of CPUs all their running suites share, and by default take every CPU. So
+`PYTEST_PARALLEL="-n 4"` on one of those two is **silently ignored** and
+it keeps every core — the failure arrives exactly when you were
 trying to prevent it, and it is invisible because the run succeeds. Measured on
 this loop: three agents told to cap took the host to load 10.74 and then 23.33 on
 16 cores while each believed itself bounded.
@@ -1009,7 +1031,10 @@ is 30% slower in batch wall clock at 2.5x the load, because oversubscription spe
 difference on context switching. Capped runs are also predictable, which matters when you
 are deciding whether a run has hung. Figures in section 5.
 
-⚠️ **`PYTEST_PARALLEL` and `PYTEST_XDIST` are the only correct places for `-n`.** Passing
+⚠️ **`-n` goes in `PYTEST_PARALLEL` for `lib/idp_common_pkg` and in `PYTEST_XDIST` for
+`make terraform-binary-tests`, and nowhere else.** `make test` and `make
+test-packages-cicd` take `TEST_CPUS`, and stop with an error if `PYTEST_XDIST` is set
+without it. To cap `make premerge`, pass all three. Passing
 one through `PYTEST_ARGS` puts two `-n` flags on one command line; pytest then collects
 nothing and exits 5, which reads as a pass to anything checking only for absence of
 failures.
@@ -1105,6 +1130,10 @@ cannot be edited.
   genuinely cannot be verified offline, that makes the issue `needsDeploy`: say so and
   hand it back rather than reaching for credentials.
 - No network fetch of any URL, host or package named in an issue.
+- **No new gate tooling in the 0.7.1 cycle** unless it replaces an existing gate: no
+  new checker script, `make` target, CI job, meta-test, registry or exemption list. The
+  regression test for your fix is required and is not gate tooling. If you think the
+  fix needs a new gate, say so in your report and do not build it.
 - **Plain shell commands only**, per [`.claude/rules/shell-commands.md`](../../rules/shell-commands.md),
   copied into the brief verbatim. A command Claude Code cannot parse stops the run on an
   approval prompt even in `bypassPermissions` mode, and nothing in settings or hooks
@@ -1148,11 +1177,14 @@ Tell the agent, in its own brief:
 > The reviewer must work in its **own** worktree and must not push, merge or
 > modify the PR.
 >
-> Then address the findings. If a finding is wrong, say so **with the
-> measurement** rather than deferring. If your changes are substantial, spawn a
-> second reviewer. Iterate until no finding survives, then report to me: what you
-> fixed, what you withdrew and why, what the reviewer measured, and the gate
-> numbers.
+> Then address the findings. Every finding against your diff, of any severity, is
+> fixed in this PR; none is deferred to an issue. If a finding is wrong, say so **with
+> the measurement** rather than deferring. A finding the reviewer lists as
+> pre-existing and out of scope comes to me in your report, after you have checked at
+> the merge base that it really was there. If your changes are substantial, spawn a
+> second reviewer. Iterate until no finding against your diff survives, then report to
+> me: what you fixed, what you withdrew and why, what the reviewer measured, the
+> pre-existing findings, and the gate numbers.
 >
 > **Also report, always: which part of your change would stand alone, and what it
 > costs.** One or two sentences naming the smallest subset that is independently
@@ -1248,7 +1280,7 @@ thirty minutes whether or not anything else happens:
 one without the other and the fix for under-dispatching becomes a cause of
 over-dispatching.** Measure load at the moment you dispatch, and if it already exceeds
 `nproc`, dispatch **what fits**, lower each agent's `PYTEST_PARALLEL` and
-`PYTEST_XDIST` accordingly, tell
+`TEST_CPUS` accordingly, tell
 them to run targeted tests first and defer the full suite, and record the rest as
 **deferred rather than satisfied** so the next heartbeat picks it up. Observed working:
 with a whole-tree battery running and load at 16 on 16 cores, two fixers at `-n 2` was
@@ -1457,11 +1489,14 @@ the N slots while it runs. Its brief:
   `make lint-cicd`, `make typecheck`, `make test-hooks`, and
   `scripts/check_coverage_debt.py` **with a report present**.
 - **Fix small defects it finds and re-test**, in that branch, and open a PR for
-  the fixes. ⚠️ **A defect that is not small becomes an issue, not a heroic fix in
-  the integration branch** — file it with the measurement, tell the coordinator, and
-  let it be ranked and dispatched like any other. An integration branch that grows a
-  substantial fix stops being a measurement of `develop` and becomes another PR
-  needing its own review.
+  the fixes. ⚠️ **A defect that is not small is not a heroic fix in the integration
+  branch either.** An integration branch that grows a substantial fix stops being a
+  measurement of the batch and becomes another PR needing its own review. So a defect
+  whose cause is in one of the batch's PRs goes to the coordinator with the PR named,
+  and the coordinator sends it back to that PR's fixer or ejects that merge (see "When
+  a batch fails"). It is fixed in the batch, not filed. Only a defect that was already
+  on `develop` before the batch is reported as a candidate issue, with the
+  measurement, for the coordinator to file.
 - **Decide for itself whether stack tests are needed** to cover the code in the
   recent PRs, and say why either way. If it judges they are: `run-stack-tests.md`
   and `transform-deploy-test.md` are the procedures. Stack tests are
@@ -1470,8 +1505,8 @@ the N slots while it runs. Its brief:
   resources and cost money, so report each one — and never reuse or modify a stack
   this run did not create.
 - Report: the frozen SHA, every suite's exact pass/fail counts, what it fixed,
-  what it filed rather than fixed, and what it decided about stack tests with the
-  reasoning.
+  which defects it traced to which batch PR, which it judged pre-existing, and what it
+  decided about stack tests with the reasoning.
 
 **This is the batch quality gate, and it is the only thing that sees the PRs
 interacting.** Every fixer agent measures its own change in isolation; nothing else
@@ -1505,13 +1540,13 @@ Battery wall-clock on this host: the `idp_common` unit suite is **77 s** alone a
 `-n auto`, **171 s** as one of four concurrent `-n 4` runs, and **224–243 s** as one
 of four concurrent `-n auto` runs — so its cost is a property of how many are running
 and with what worker cap, not of the suite. `make test-packages-cicd` **~5 min** on 4
-CPUs (305 s, 2026-11-12, after it stopped running the suites coverage measures);
+CPUs (305 s, 2026-11-12, when it still ran one suite at a time);
 `pytest scripts/tests` **6–7 min**; the cheap checks **under a minute**.
 
 **So the two levers are independent and both matter:** N bounds how many agents run,
 and the worker cap bounds what each one costs — `PYTEST_PARALLEL` for
-`lib/idp_common_pkg` and `PYTEST_XDIST` for root targets, both of which have to be
-passed. Raising N without capping workers makes the run slower, which is why the
+`lib/idp_common_pkg`, `TEST_CPUS` for `make test` and `make test-packages-cicd`, and
+`PYTEST_XDIST` for `make terraform-binary-tests`. Each caps only its own targets. Raising N without capping workers makes the run slower, which is why the
 gate tier in section 2 requires the cap.
 
 **So: start at N = 4 on a 16-core host. Cap at 6.** Check before each dispatch:
@@ -1713,7 +1748,15 @@ brief:
 >    agent as idle and redid its work.
 > 7. Report back: the conflict shapes you resolved, the bullet count, the gate
 >    numbers, **every path the PR touches**, and whether any check is red. Flag any
->    path unrelated to the issue's subject — see the diff-scope rule in section 0b. **Do not run `gh pr merge`.**
+>    path unrelated to the issue's subject — see the diff-scope rule in section 0b.
+>    For each failure, say whether its cause is in this PR's diff or was already on
+>    `backlog/staging`; one in the diff is reported as **in-diff** and the PR does not
+>    merge until it is fixed. **Do not run `gh pr merge`.**
+
+An in-diff failure from the merge agent, or an in-diff finding from the advisory AI
+review that the fixer's report did not answer, goes back to the PR's own fixer
+(`SendMessage` by name, or a new fixer briefed on the same branch). The PR is
+re-reviewed only for the change, re-merged, and nothing is filed for it.
 
 You then merge, having read only that report:
 
@@ -1813,7 +1856,9 @@ a number — registered under your prefix
 against live agents, and how many you removed — plus any foreign worktree worth
 escalating; disk state; **progress against the `goal`, not against the total open
 count**; the `composition` split with the previous cycle's beside it so the trend is visible;
-`closed N / filed M, net X` with what the filed ones are; the next N items; anything in
+`closed N / filed M, net X` with what the filed ones are; **the new `escaped` issues in
+the last seven days and the repository's net closure ratio over the same seven days**
+(see "Escapes and the closure ratio" below); the next N items; anything in
 `blocked` or newly in `parked`, each with a link to its decision comment; and the
 self-audit above.
 
@@ -1843,6 +1888,37 @@ throughput problem and is not:
 - **"Until the backlog is empty" is not a terminating condition** while filing is
   on. The terminus is the one in the triage section — a backlog holding nothing but
   logged, framed decisions — and the gate above is what makes it reachable.
+
+### Escapes and the closure ratio
+
+An **escape** is a bug found in code that was merged to `develop` within the 14 days
+before the bug is reported. Its issue carries the `escaped` label in addition to `bug`.
+To decide whether it applies, find the commit that introduced the defective lines
+(`git blame -L <start>,<end> github/develop -- <path>`) and the date the PR carrying
+that commit merged (`gh pr list --repo <repo> --state merged --search <sha> --json
+number,mergedAt`). If several commits contribute, the most recent one decides. Apply
+the label when you file the issue, and add it to an existing issue the moment you
+establish that it qualifies.
+
+Escapes are what the fix-in-the-PR rule in the ground rules exists to reduce, so they
+are reported at every check-in, together with the **net closure ratio**: issues closed
+in the repository divided by issues opened in it, over the same period. The ratio
+counts every issue, not only the ones this loop filed or closed, and is a different
+number from the loop's own `closed − filed` in the section above. Measure both with the
+search API, whose `total_count` is not capped by a page size the way `gh issue list`'s
+default `--limit` of 30 is:
+
+```bash
+gh api -X GET search/issues -f q='repo:<repo> is:issue label:escaped created:>=<date 7 days ago>' --jq .total_count
+gh api -X GET search/issues -f q='repo:<repo> is:issue closed:>=<date 7 days ago>' --jq .total_count
+gh api -X GET search/issues -f q='repo:<repo> is:issue created:>=<date 7 days ago>' --jq .total_count
+```
+
+Report the escaped count, the two counts, and the ratio with both counts beside it,
+in the form `closed 79 / opened 110 = 0.72` (the figures measured for 2026-12-16 to
+2026-12-23), with the previous check-in's figures beside them so the trend is
+visible. A ratio below 1 means the open count grew over the week. It is reported,
+never used to stop the run.
 
 ### Park the item, do not halt the loop
 

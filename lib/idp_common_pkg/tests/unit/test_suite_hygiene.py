@@ -560,6 +560,41 @@ def test_the_reconciliation_drops_cached_boto3_clients():
 
 
 @pytest.mark.unit
+def test_every_per_stack_cache_is_emptied_between_tests():
+    """Each listed cache exists, is filled by real use, and the reset empties it.
+
+    A name in ``PER_STACK_CACHES`` that no longer matches its module would be
+    skipped silently by the reset, so each one is imported and checked here, and
+    a real entry is put in each before the reset runs.
+    """
+    conftest = importlib.import_module("tests.conftest")
+
+    modules = {}
+    for module_name, attr in conftest.PER_STACK_CACHES:
+        module = importlib.import_module(module_name)
+        assert isinstance(getattr(module, attr, None), dict), (
+            f"{module_name}.{attr} is not a dict cache any more; update "
+            "PER_STACK_CACHES in tests/conftest.py"
+        )
+        modules[(module_name, attr)] = module
+
+    for (module_name, attr), module in modules.items():
+        getattr(module, attr)[("probe-region", "probe")] = object()
+    logs = importlib.import_module("idp_common.monitoring.cloudwatch_logs_service")
+    logs._get_settings_cache()
+
+    cleared = conftest.reset_per_stack_caches()
+
+    assert cleared == len(conftest.PER_STACK_CACHES) + 1
+    for (module_name, attr), module in modules.items():
+        assert getattr(module, attr) == {}, f"{module_name}.{attr} kept its entry"
+    assert logs._settings_cache is None
+    fixture = _root_conftest_fixture("isolated_per_stack_caches")
+    assert fixture is not None
+    assert ast.unparse(fixture).count("reset_per_stack_caches()") == 2
+
+
+@pytest.mark.unit
 def test_unit_tests_still_run_under_sentinel_credentials():
     """The live negative for the two above: this test is not integration-marked,
     so the reconciliation must have left the sentinels alone."""

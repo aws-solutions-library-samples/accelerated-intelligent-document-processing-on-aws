@@ -143,7 +143,8 @@ in-process from DynamoDB. See `docs/migration-appsync-to-rest.md`.
   left unchanged:
   `import { generateClient } from '@/api/client-shim'`, then
   `await client.graphql({ query, variables })`. The shim parses the field name
-  out of the query document and POSTs to `${VITE_API_BASE_URL}/op/<field>`.
+  out of the query document and POSTs to `${apiBaseUrl}/op/<field>`, with `apiBaseUrl`
+  read from `runtime-config.json` (`src/ui/src/runtime-config.ts`).
   Do **not** import `generateClient` from `aws-amplify/api` — no GraphQL
   endpoint is configured in Amplify, so it throws. Amplify is used for Cognito
   token retrieval only.
@@ -191,6 +192,10 @@ in-process from DynamoDB. See `docs/migration-appsync-to-rest.md`.
 - **Components**: Arrow functions enforced (`react/function-component-definition`)
 - **Unused vars**: Warn (ignore `_` prefixed)
 - **No explicit any**: Warn
+- **react-hooks/rules-of-hooks**: error. Call every hook before any early return and
+  never inside a callback; a component inside a `vi.mock` factory needs a capitalised
+  name (`const SchemaBuilderMock = () => ...`), not an anonymous `default`, for the rule to
+  read it as a component
 - **react-hooks/exhaustive-deps**: OFF (intentionally disabled)
 - **Linebreak**: Unix only
 

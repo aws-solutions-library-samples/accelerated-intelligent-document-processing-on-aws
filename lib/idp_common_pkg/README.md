@@ -31,6 +31,7 @@ This README provides a high-level overview of the package. For detailed document
 - **Summarization**: Document summary generation
 - **DynamoDB**: Document tracking writes/reads against the TrackingTable, reached through the `docs_service` factory
 - **API adapter**: `idp_common.api_adapter`, which normalizes an API Gateway request into the resolver event shape for the UI's REST dispatcher, and holds the error shapes it answers with: an unexpected error becomes a generic 500 with a request id (`internal_error_payload`), and `ReportedServerError` is the 500 whose message a resolver wrote for the caller
+- **Group claim**: `idp_common.cognito_groups.groups_from_claim`, the one parser for the `cognito:groups` claim in every form a transport delivers (a list, the REST API's `Admin,Reviewer`, the HTTP API's `[Admin Reviewer]`, a JSON-encoded list), reading a malformed claim as no groups; `is_unreadable_claim` tells a malformed claim from an empty one. Every reader of the claim calls it, and a Lambda or extension backend without `idp_common` imports a byte-identical committed copy of `cognito_groups.py` (kept in step by `scripts/tests/test_cognito_groups_vendored.py`), so the module stays standard-library only. Group names must not contain a comma, whitespace, a square bracket or a double quote ([RBAC](../../docs/rbac.md#group-names))
 - **Reporting**: Analytics data storage
 - **Discovery**: Automated document class schema generation using LLMs
 - **Document deletion**: `idp_common.delete_documents`, the one implementation the Web

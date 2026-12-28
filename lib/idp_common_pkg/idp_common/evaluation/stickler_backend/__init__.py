@@ -46,9 +46,11 @@ from stickler import StructuredModel
 from idp_common.evaluation.stickler_backend.comparators import (
     IDPSemanticComparator,
     LLMComparator,
+    ModelCallFailed,
     cache_evaluation_embeddings,
     collect_evaluation_metering,
     register_idp_comparators,
+    surface_model_call_errors,
 )
 from idp_common.evaluation.stickler_backend.doc_split import (
     DocSplitClassificationMetrics,
@@ -65,6 +67,7 @@ __all__ = [
     "DocSplitClassificationMetrics",
     "IDPSemanticComparator",
     "LLMComparator",
+    "ModelCallFailed",
     "SticklerConfigMapper",
     "StructuredModel",
     "attach_page_confidence",
@@ -75,5 +78,6 @@ __all__ = [
     "get_stickler_model",
     "load_sections_for_doc_split",
     "register_idp_comparators",
+    "surface_model_call_errors",
     "transform_stickler_result",
 ]

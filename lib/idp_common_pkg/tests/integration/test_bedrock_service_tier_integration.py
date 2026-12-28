@@ -1,7 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Integration tests for BedrockClient serviceTier with model ID suffixes."""
+"""Integration tests for BedrockClient serviceTier with model ID suffixes.
+
+The global-profile test skips when that profile is unavailable, unless
+``IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1``, which the nightly GitLab job sets
+because the CI account has the model enabled.
+"""
+
+import os
 
 import pytest
 
@@ -111,6 +118,8 @@ class TestBedrockClientServiceTierIntegration:
                 max_tokens=5,
             )
         except Exception as e:
+            if os.environ.get("IDP_INTEGRATION_REQUIRE_MODEL_ACCESS") == "1":
+                raise
             pytest.skip(f"Global model not available: {e}")
 
         assert_converse_envelope(response)

@@ -2333,11 +2333,13 @@ class TestSyncDirectionAndMode:
         service.config_manager.get_configuration.return_value = None
         _wire_project(service, [_bda_blueprint("Invoice")])
 
-        result = service.create_blueprints_from_custom_configuration(
-            version="ghost", sync_direction="idp_to_bda"
-        )
+        with pytest.raises(Exception, match="'ghost' does not exist"):
+            service.create_blueprints_from_custom_configuration(
+                version="ghost", sync_direction="idp_to_bda"
+            )
 
-        assert result == []
+        service.blueprint_creator.list_blueprints.assert_not_called()
+        service.config_manager.handle_update_custom_configuration.assert_not_called()
         service.blueprint_creator.delete_blueprint.assert_not_called()
         service.blueprint_creator.create_blueprint.assert_not_called()
 
@@ -2373,7 +2375,7 @@ class TestSyncDirectionAndMode:
         """The delete is attempted only after the project's blueprint list has been
         rewritten without it — BDA refuses to delete a blueprint a project still
         associates — so a failure leaves one that no project-scoped read can see and
-        that only the account-wide cleanup will remove. It used to be logged and
+        that only the orphaned-blueprint cleanup will remove. It used to be logged and
         nothing else, so the sync reported success and the user was never told that
         cleanup was outstanding."""
         self._config(service, [_idp_class(class_id="Invoice")])
@@ -2514,19 +2516,39 @@ class TestSyncDirectionAndMode:
 
 @pytest.mark.unit
 class TestCleanupOrphanedBlueprints:
-    """This deletes account-wide by name prefix, so the classification of "orphan" is
-    the only thing standing between a stale blueprint and a live one."""
+    """The classification of "orphan" is the only thing standing between a stale
+    blueprint and a live one, and ownership is what keeps it inside this stack.
+
+    The fixture's project is one this stack's configuration table records, and no
+    other project in the account associates anything, so each test changes only
+    the condition it is about."""
 
     @pytest.fixture
     def service(self) -> Any:
         service = _service()
         service.blueprint_creator.delete_blueprint.return_value = True
+        service.config_manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
+        service.blueprint_creator.blueprints_associated_by_projects.return_value = set()
+        # A profile that exists and declares no classes; tests that need classes
+        # set them with `_config`.
+        self._config(service, [])
         return service
 
     def _config(self, service: Any, classes: list[dict]) -> None:
         config = MagicMock()
         config.classes = classes
         service.config_manager.get_configuration.return_value = config
+
+    def _account(self, service: Any, blueprints: list[dict]) -> None:
+        """``blueprints`` are named for this stack and the project associates them."""
+        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = (
+            blueprints
+        )
+        service.blueprint_creator.list_blueprints.return_value = {
+            "blueprints": [{"blueprintArn": bp["blueprintArn"]} for bp in blueprints]
+        }
 
     def test_an_orphan_is_disassociated_then_deleted_and_a_live_one_is_not(
         self, service
@@ -2542,16 +2564,7 @@ class TestCleanupOrphanedBlueprints:
             "blueprintArn": "arn:aws:x:::b/orphan",
             "blueprintVersion": "5",
         }
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            live,
-            orphan,
-        ]
-        service.blueprint_creator.list_blueprints.return_value = {
-            "blueprints": [
-                {"blueprintArn": "arn:aws:x:::b/live"},
-                {"blueprintArn": "arn:aws:x:::b/orphan"},
-            ]
-        }
+        self._account(service, [live, orphan])
 
         result = service.cleanup_orphaned_blueprints("v1")
 
@@ -2576,10 +2589,10 @@ class TestCleanupOrphanedBlueprints:
 
     def test_an_orphan_without_a_version_is_deleted_at_version_one(self, service):
         self._config(service, [])
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {"blueprintName": "idp-Receipt-bbbb", "blueprintArn": "arn:aws:x:::b/o"}
-        ]
-        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        self._account(
+            service,
+            [{"blueprintName": "idp-Receipt-bbbb", "blueprintArn": "arn:aws:x:::b/o"}],
+        )
 
         service.cleanup_orphaned_blueprints("v1")
 
@@ -2587,10 +2600,10 @@ class TestCleanupOrphanedBlueprints:
             "arn:aws:x:::b/o", "1"
         )
 
-    def test_nothing_is_written_to_the_project_when_no_orphan_is_associated(
-        self, service
-    ):
-        """An unnecessary rewrite of the blueprint list is itself a risk."""
+    def test_a_named_blueprint_no_owned_project_associates_is_kept(self, service):
+        """A name prefix is not ownership: `idp-` also starts every blueprint of a
+        stack named `idp-tf`, and nothing that can be read says which stack an
+        unassociated one belongs to (#3101)."""
         self._config(service, [])
         service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
             {
@@ -2603,24 +2616,179 @@ class TestCleanupOrphanedBlueprints:
             "blueprints": [{"blueprintArn": "arn:aws:x:::b/unrelated"}]
         }
 
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["success"] is True
+        service.blueprint_creator.update_project_with_custom_configurations.assert_not_called()
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_a_project_this_stack_did_not_record_offers_no_candidate(self, service):
+        """A profile can link any project in the account (`syncBdaIdp` takes an
+        explicit ARN), so its associations say nothing about this stack."""
+        self._config(service, [])
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Receipt-bbbb",
+                    "blueprintArn": "arn:aws:x:::b/o",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+        service.config_manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": RECORDED_ARN}]
+        }
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        # Refused rather than answered as "nothing to clean up": the sync told
+        # the user to run this, and it examined nothing.
+        assert result["success"] is False
+        assert "was not created by this stack" in result["message"]
+        service.blueprint_creator.list_blueprints.assert_not_called()
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_a_recorded_orphan_is_deleted_and_its_record_cleared(self, service):
+        """The sync records what it disassociated but could not delete, which is
+        the one route to such a blueprint once no project associates it."""
+        self._config(service, [])
+        orphan = "arn:aws:x:::b/recorded"
+        service.config_manager.table.scan.return_value = {
+            "Items": [
+                {
+                    "Configuration": "BdaProject#v1",
+                    "ProjectArn": PROJECT_ARN,
+                    "OrphanedBlueprintArns": {orphan},
+                }
+            ]
+        }
+        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
+            {"blueprintName": "idp-Old-1", "blueprintArn": orphan}
+        ]
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["deleted_count"] == 1
+        service.blueprint_creator.delete_blueprint.assert_called_once_with(orphan, "1")
+        service.config_manager.table.update_item.assert_called_once_with(
+            Key={"Configuration": "BdaProject#v1"},
+            UpdateExpression="DELETE #o :a",
+            ExpressionAttributeNames={"#o": "OrphanedBlueprintArns"},
+            ExpressionAttributeValues={":a": {orphan}},
+        )
+
+    def test_a_recorded_orphan_the_project_does_not_list_rewrites_nothing(
+        self, service
+    ):
+        """An unnecessary rewrite of the project's blueprint list is itself a risk:
+        here it would write an empty list to a live project."""
+        self._config(service, [])
+        orphan = "arn:aws:x:::b/recorded"
+        service.config_manager.table.scan.return_value = {
+            "Items": [
+                {
+                    "Configuration": "BdaProject#v1",
+                    "ProjectArn": PROJECT_ARN,
+                    "OrphanedBlueprintArns": {orphan},
+                }
+            ]
+        }
+        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
+            {"blueprintName": "idp-Old-1", "blueprintArn": orphan}
+        ]
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["deleted_count"] == 1
+        service.blueprint_creator.update_project_with_custom_configurations.assert_not_called()
+
+    def test_a_blueprint_another_project_associates_is_kept(self, service):
+        self._config(service, [])
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Receipt-bbbb",
+                    "blueprintArn": "arn:aws:x:::b/o",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+        service.blueprint_creator.blueprints_associated_by_projects.return_value = {
+            "arn:aws:x:::b/o"
+        }
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["success"] is True
+        service.blueprint_creator.blueprints_associated_by_projects.assert_called_once_with(
+            except_live_of=PROJECT_ARN
+        )
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_unreadable_use_by_other_projects_deletes_nothing(self, service):
+        self._config(service, [])
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Receipt-bbbb",
+                    "blueprintArn": "arn:aws:x:::b/o",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+        service.blueprint_creator.blueprints_associated_by_projects.side_effect = (
+            _client_error("AccessDeniedException", "ListDataAutomationProjects")
+        )
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["success"] is False
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_an_unreadable_configuration_table_deletes_nothing(self, service):
+        self._config(service, [])
+        service.config_manager.table.scan.side_effect = _client_error(
+            "AccessDeniedException", "Scan"
+        )
+
+        result = service.cleanup_orphaned_blueprints("v1")
+
+        assert result["success"] is False
+        assert result["message"].startswith("Cleanup failed:")
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+
+    def test_an_aws_managed_blueprint_is_never_deleted(self, service):
+        self._config(service, [])
+        managed = "arn:aws:bedrock:us-west-2:aws:blueprint/idp-Payslip"
+        self._account(
+            service, [{"blueprintName": "idp-Payslip", "blueprintArn": managed}]
+        )
+
         service.cleanup_orphaned_blueprints("v1")
 
-        service.blueprint_creator.update_project_with_custom_configurations.assert_not_called()
-        service.blueprint_creator.delete_blueprint.assert_called_once()
+        service.blueprint_creator.delete_blueprint.assert_not_called()
 
-    def test_a_delete_reported_as_unsuccessful_is_counted_and_surfaced(self, service):
+    def test_a_delete_reported_as_unsuccessful_is_counted_and_recorded(self, service):
         """`delete_blueprint` answers a bool rather than raising, so a `False` that is
         read as success leaves the blueprint in the account and the caller told the
-        cleanup worked."""
+        cleanup worked. It is out of the project by then, so it is recorded for the
+        next cleanup."""
         self._config(service, [])
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {
-                "blueprintName": "idp-Receipt-bbbb",
-                "blueprintArn": "arn:aws:x:::b/o",
-                "blueprintVersion": "1",
-            }
-        ]
-        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Receipt-bbbb",
+                    "blueprintArn": "arn:aws:x:::b/o",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
         service.blueprint_creator.delete_blueprint.return_value = False
 
         result = service.cleanup_orphaned_blueprints("v1")
@@ -2630,21 +2798,23 @@ class TestCleanupOrphanedBlueprints:
         assert result["failed_count"] == 1
         assert result["details"][0]["status"] == "failed"
         assert result["message"] == "Deleted 0 orphaned blueprints, 1 failed"
+        kwargs = service.config_manager.table.update_item.call_args.kwargs
+        assert kwargs["UpdateExpression"] == "ADD #o :a"
+        assert kwargs["ExpressionAttributeValues"][":a"] == {"arn:aws:x:::b/o"}
 
     def test_a_delete_that_raises_records_the_reason_and_continues(self, service):
         self._config(service, [])
-        blueprints = [
-            {
-                "blueprintName": f"idp-Receipt{i}-bbbb",
-                "blueprintArn": f"arn:aws:x:::b/o{i}",
-                "blueprintVersion": "1",
-            }
-            for i in (1, 2)
-        ]
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = (
-            blueprints
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": f"idp-Receipt{i}-bbbb",
+                    "blueprintArn": f"arn:aws:x:::b/o{i}",
+                    "blueprintVersion": "1",
+                }
+                for i in (1, 2)
+            ],
         )
-        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
         service.blueprint_creator.delete_blueprint.side_effect = [
             _client_error("ConflictException", "DeleteBlueprint"),
             True,
@@ -2658,23 +2828,26 @@ class TestCleanupOrphanedBlueprints:
 
     def test_failing_to_disassociate_does_not_stop_the_deletion(self, service):
         self._config(service, [])
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {
-                "blueprintName": "idp-Receipt-bbbb",
-                "blueprintArn": "arn:aws:x:::b/o",
-                "blueprintVersion": "1",
-            }
-        ]
-        service.blueprint_creator.list_blueprints.side_effect = _client_error(
-            "AccessDenied", "ListBlueprints"
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Receipt-bbbb",
+                    "blueprintArn": "arn:aws:x:::b/o",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+        service.blueprint_creator.update_project_with_custom_configurations.side_effect = _client_error(
+            "AccessDenied", "UpdateDataAutomationProject"
         )
 
         result = service.cleanup_orphaned_blueprints("v1")
 
         assert result["deleted_count"] == 1
 
-    def test_no_blueprints_with_the_prefix_is_reported_as_nothing_to_do(self, service):
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = []
+    def test_nothing_owned_is_reported_as_nothing_to_do(self, service):
+        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
 
         result = service.cleanup_orphaned_blueprints("v1")
 
@@ -2685,21 +2858,47 @@ class TestCleanupOrphanedBlueprints:
             "failed_count": 0,
             "details": [],
         }
-        service.config_manager.get_configuration.assert_not_called()
+        # The profile is read first, so a missing one is refused before anything.
+        service.config_manager.get_configuration.assert_called_once()
         service.blueprint_creator.delete_blueprint.assert_not_called()
 
-    def test_a_version_with_no_classes_makes_every_prefixed_blueprint_an_orphan(
+    def test_a_version_that_does_not_exist_deletes_nothing(self, service):
+        """Not a version with no classes: read as one, every blueprint the stack
+        owns was an orphan and was deleted with success=True."""
+        service.config_manager.get_configuration.return_value = None
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Invoice-aaaa",
+                    "blueprintArn": "arn:aws:x:::b/a",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
+
+        result = service.cleanup_orphaned_blueprints("ghost")
+
+        assert result["success"] is False
+        assert result["deleted_count"] == 0
+        assert "'ghost' does not exist" in result["message"]
+        service.blueprint_creator.list_blueprints.assert_not_called()
+        service.blueprint_creator.delete_blueprint.assert_not_called()
+        service.config_manager.table.scan.assert_not_called()
+
+    def test_a_version_with_no_classes_makes_every_owned_blueprint_an_orphan(
         self, service
     ):
-        service.config_manager.get_configuration.return_value = None
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {
-                "blueprintName": "idp-Invoice-aaaa",
-                "blueprintArn": "arn:aws:x:::b/a",
-                "blueprintVersion": "1",
-            }
-        ]
-        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Invoice-aaaa",
+                    "blueprintArn": "arn:aws:x:::b/a",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
 
         result = service.cleanup_orphaned_blueprints("v1")
 
@@ -2709,20 +2908,26 @@ class TestCleanupOrphanedBlueprints:
         """An empty prefix would match every name and protect every blueprint,
         turning cleanup into a no-op."""
         self._config(service, [{"description": "class with no id"}])
-        service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {
-                "blueprintName": "idp-Invoice-aaaa",
-                "blueprintArn": "arn:aws:x:::b/a",
-                "blueprintVersion": "1",
-            }
-        ]
-        service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+        self._account(
+            service,
+            [
+                {
+                    "blueprintName": "idp-Invoice-aaaa",
+                    "blueprintArn": "arn:aws:x:::b/a",
+                    "blueprintVersion": "1",
+                }
+            ],
+        )
 
         result = service.cleanup_orphaned_blueprints("v1")
 
         assert result["deleted_count"] == 1
 
     def test_a_listing_failure_is_reported_as_a_failed_cleanup(self, service):
+        self._account(
+            service,
+            [{"blueprintName": "idp-Invoice-aaaa", "blueprintArn": "arn:aws:x:::b/a"}],
+        )
         service.blueprint_creator.list_all_blueprints_with_prefix.side_effect = (
             _client_error("AccessDeniedException", "ListBlueprints")
         )
@@ -2850,7 +3055,7 @@ class TestSynchronizeDeletes:
         """`BDABlueprintCreator.delete_blueprint` reports failure by returning `False`
         rather than raising, so the return value is the only signal there is — and it
         was discarded. An orphan left behind here is disassociated already, so the
-        caller has to be told to run the account-wide cleanup."""
+        caller has to be told to run the orphaned-blueprint cleanup."""
         service.blueprint_creator.list_blueprints.return_value = {
             "blueprints": [{"blueprintArn": bp["blueprintArn"]} for bp in orphans]
         }
@@ -2966,7 +3171,11 @@ class TestProjectArnIsRequiredWhereItIsUsed:
         """
         service = _service()
         service.dataAutomationProjectArn = None
-        service.config_manager.get_configuration.return_value = None
+        # A profile that exists, so a sync gets past the missing-profile refusal
+        # and the missing project ARN is what stops it.
+        config = MagicMock()
+        config.classes = [_idp_class()]
+        service.config_manager.get_configuration.return_value = config
         service.blueprint_creator.create_blueprint.return_value = {
             "status": "success",
             "blueprint": {
@@ -3007,7 +3216,9 @@ class TestProjectArnIsRequiredWhereItIsUsed:
             # straight: reverting phase 2's call site to the raw attribute also leaves
             # this green, but there the behaviour is genuinely preserved, by
             # `_retrieve_all_blueprints` raising `ValueError` on a falsy ARN. Two
-            # independent guards on one path is the reason, not an untested one.
+            # independent guards on one path is the reason, not an untested one. The
+            # profile exists (`_armless_service`), so the missing-profile refusal at
+            # the top of the method is not what stops it.
             pytest.param(
                 lambda s: s.create_blueprints_from_custom_configuration(
                     version="v1", sync_direction="idp_to_bda", sync_mode="replace"

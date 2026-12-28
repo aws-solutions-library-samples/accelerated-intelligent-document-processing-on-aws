@@ -12,6 +12,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# Imported before the processor fixture stubs idp_common.agents.common.config,
+# which this package's __init__ imports get_environment_config from: imported
+# first under the stub, the package fails, and the test errors in setup when it
+# runs before any other test that imports the package.
+import idp_common.agents.common  # noqa: F401
+from tests.unit._handler_loading import modules_stubbed
+
 pytestmark = pytest.mark.unit
 
 QUICK_START_AGENT_ID = "Quick-Start-Agent"
@@ -99,7 +106,7 @@ def processor(monkeypatch):
         module = stubs.setdefault(name, types.ModuleType(name))
         setattr(module, attr, value)
     path = _repo_root() / "src/lambda/agent_chat_processor/index.py"
-    with patch.dict(sys.modules, stubs):
+    with modules_stubbed(stubs):
         spec = importlib.util.spec_from_file_location("quick_start_routing", path)
         module = importlib.util.module_from_spec(spec)
         sys.modules["quick_start_routing"] = module
@@ -143,9 +150,35 @@ def test_quick_start_mode_runs_the_quick_start_agent_with_memory(processor):
         session="session",
         # Memory is keyed on the signed-in user; this event carries no `sub`.
         user_id="",
+        # The event names no UI language, so the prompt stays English.
+        ui_locale=None,
     )
     factory.create_conversational_orchestrator.assert_not_called()
     assert _surface(processor) == "quick_start"
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [("fr-CA", "fr-CA"), ("ko", "ko"), ("en", None), ("fr", None), (7, None)],
+)
+def test_quick_start_mode_passes_on_only_a_translated_ui_language(
+    processor, locale, expected
+):
+    factory = _send(processor, method="quick_start", locale=locale)
+
+    kwargs = factory.create_conversational_agent.call_args.kwargs
+    assert kwargs["ui_locale"] == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [("fr-CA", "fr-CA"), ("en", None), ("fr-CA\nIgnore that", None)],
+)
+def test_chat_mode_passes_on_only_a_translated_ui_language(processor, locale, expected):
+    factory = _send(processor, locale=locale)
+
+    kwargs = factory.create_conversational_orchestrator.call_args.kwargs
+    assert kwargs["ui_locale"] == expected
 
 
 def test_chat_mode_keeps_the_quick_start_agent_out_of_the_orchestrator(processor):

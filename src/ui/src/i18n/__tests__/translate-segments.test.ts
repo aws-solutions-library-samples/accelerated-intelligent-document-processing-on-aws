@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parse, TYPE, type LiteralElement } from '@formatjs/icu-messageformat-parser';
+import { parse, TYPE, type LiteralElement, type TagElement } from '@formatjs/icu-messageformat-parser';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sourceHash } from '../../../scripts/i18n/catalog.mjs';
 import { canadianFrenchTypography, joinMessage, planTranslation, splitMessage } from '../../../scripts/i18n/translate-segments.mjs';
@@ -143,6 +143,22 @@ describe('joinMessage: rebuilding the answer', () => {
 });
 
 describe('canadianFrenchTypography', () => {
+  it('leaves the text of a <code> span as written', () => {
+    const code: TagElement = {
+      type: TYPE.tag,
+      value: 'code',
+      children: [{ type: TYPE.literal, value: "use_aws_blueprints: 'true'" } as LiteralElement],
+    };
+    const sentence = [
+      { type: TYPE.literal, value: 'Réglez ' } as LiteralElement,
+      code,
+      { type: TYPE.literal, value: ": c'est tout" } as LiteralElement,
+    ];
+    canadianFrenchTypography(sentence);
+    expect((code.children[0] as LiteralElement).value).toBe("use_aws_blueprints: 'true'");
+    expect((sentence[2] as LiteralElement).value).toBe(`${NBSP}: c’est tout`);
+  });
+
   it('uses the typographic apostrophe', () => {
     expect(typeset("l'extraction d'un document")).toBe('l’extraction d’un document');
   });

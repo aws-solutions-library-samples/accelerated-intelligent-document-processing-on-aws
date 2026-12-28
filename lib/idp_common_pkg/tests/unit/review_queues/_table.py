@@ -24,6 +24,7 @@ TABLE_ATTRIBUTE_DEFINITIONS = [
         "OwnerSK",
         "SweepPK",
         "SweepSK",
+        "QueueProfilePK",
     )
 ]
 TABLE_KEY_SCHEMA = [
@@ -48,6 +49,7 @@ TABLE_GSIS = [
     _gsi("OpenIndex", "OpenPK", "QueueSK"),
     _gsi("OwnerIndex", "OwnerPK", "OwnerSK"),
     _gsi("SweepIndex", "SweepPK", "SweepSK"),
+    _gsi("QueueProfileIndex", "QueueProfilePK", "QueueSK"),
 ]
 
 

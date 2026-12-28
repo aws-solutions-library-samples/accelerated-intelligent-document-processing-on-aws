@@ -1,5 +1,6 @@
 ---
 title: "Document Attributes"
+description: "Attach caller-supplied key-value attributes (account id, claim number) at upload and get them back with the results"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -133,18 +133,18 @@ def _inference(result: Any) -> Any:
 
 
 def diff_fields(before: Any, after: Any) -> dict[str, dict[str, Any]]:
-    """Leaf path → ``{originalValue, newValue}`` for every value that differs,
-    over the two results' ``inference_result`` (``draft_diff.leaf_values`` paths).
-    A leaf only one side has is a change from or to ``None``."""
-    from idp_common.review_queues.draft_diff import leaf_values
+    """Field path → ``{originalValue, newValue}`` for every value that differs,
+    over the two results' ``inference_result``.
 
-    a = leaf_values(_inference(before))
-    b = leaf_values(_inference(after))
-    return {
-        path: {"originalValue": a.get(path), "newValue": b.get(path)}
-        for path in sorted(set(a) | set(b))
-        if a.get(path) != b.get(path)
-    }
+    :func:`idp_common.field_diff.diff_field_values`, the diff the Test Studio label
+    edit history uses too. A leaf only one side has is a change from or to
+    ``None``. List rows are matched by content, so a row removed or added is one
+    change at the row's path carrying the whole row (``Lines[3]``), and only a row
+    paired with a differing row is diffed value by value: compared by position,
+    removing one row recorded every value of every later row as changed."""
+    from idp_common.field_diff import diff_field_values
+
+    return diff_field_values(_inference(before), _inference(after))
 
 
 #: Top-level keys :func:`other_changed_keys` does not report: the extracted values

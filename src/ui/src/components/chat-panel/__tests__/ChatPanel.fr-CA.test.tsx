@@ -97,6 +97,8 @@ describe('the document chat panel under fr-CA', () => {
     await sendMessage('What is this document about?', 'Envoyer');
 
     expect(state.streamChat).toHaveBeenCalledTimes(1);
+    // The UI's language goes with the request, so the answer is written in it.
+    expect(state.streamChat.mock.calls[0][0].body).toMatchObject({ locale: 'fr-CA' });
     expect(statusText()).toBe('Diffusion de la réponse…');
     expect(screen.getByText('Partial answer')).toBeInTheDocument();
   });
@@ -120,6 +122,7 @@ describe('the document chat panel under en', () => {
     await sendMessage('What is this document about?', 'Send');
 
     expect(state.streamChat).toHaveBeenCalledTimes(1);
+    expect(state.streamChat.mock.calls[0][0].body).toMatchObject({ locale: 'en' });
     expect(statusText()).toBe('Streaming response…');
     expect(screen.getByText('Partial answer')).toBeInTheDocument();
   });

@@ -29,7 +29,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from idp_common.config_scope import (  # noqa: F401 - grant-source names re-exported
     GRANT_SOURCE_API,
@@ -227,13 +227,22 @@ def find_user_row(
                     SCOPE_SUB_CLAIM,
                 )
     if email:
-        items = (
-            table.query(
+        # Every page, so a second row for the address is never missed: the
+        # ``unique`` refusal and the preference for this account's row both need
+        # the whole set.
+        items: List[Dict[str, Any]] = []
+        start: Dict[str, Any] = {}
+        while True:
+            page = table.query(
                 IndexName=USERS_TABLE_SCOPE_INDEX,
                 KeyConditionExpression=Key(USERS_TABLE_SCOPE_KEY).eq(email),
-            ).get("Items")
-            or []
-        )
+                **start,
+            )
+            items.extend(page.get("Items") or [])
+            last_key = page.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            start = {"ExclusiveStartKey": last_key}
         # Pointer items carry no email (see record_cognito_sub), so every item here
         # is a user row.
         if cognito_sub:

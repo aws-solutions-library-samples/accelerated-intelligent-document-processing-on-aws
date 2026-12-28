@@ -1,3 +1,1 @@
-# idp_common provided by Lambda Layer 1 (base)
-# Layer 1 includes: core + docs_service + image
-# model_finetuning module is part of idp_common
+# No dependencies beyond boto3, which the Lambda base image provides.

@@ -67,6 +67,14 @@ on:
         description: "PR number to review (blank = sweep every open non-draft PR)"
         required: false
         type: string
+      # Re-review a head that already carries a review marker, for instance one
+      # whose review was withheld. Paid like any review, so it applies only with a
+      # PR number: a forced sweep would re-review every open PR.
+      force:
+        description: "Review the PR again even if its head was already reviewed (needs a PR number)"
+        required: false
+        type: boolean
+        default: false
 
 # Least-privilege floor, as in the other workflows here. The job widens it.
 permissions:
@@ -240,6 +248,8 @@ jobs:
           # model's environment by SECRET_ENV_KEYS in ai_mr_review.py.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          # Only a dispatch carries inputs; on any other event this is empty.
+          FORCE_REVIEW: ${{ inputs.force }}
           # The role github-oidc-review-role.yml creates. The script asks STS which
           # role it holds and refuses to review on any other.
           REVIEW_ROLE_NAME: idp-sdlc-GitHubReview
@@ -253,10 +263,17 @@ jobs:
           fi
           REVIEW="python3 -I $RUNNER_TEMP/review-harness/scripts/sdlc/ai_mr_review.py --checkout $GITHUB_WORKSPACE --require-aws-role $REVIEW_ROLE_NAME"
           if [ -n "$PR_NUMBER" ]; then
+            FORCE_FLAG=""
+            if [ "$FORCE_REVIEW" = "true" ]; then
+              FORCE_FLAG="--force"
+            fi
             $REVIEW \
               --forge github --mr "$PR_NUMBER" \
-              --target-branch "$TARGET_BRANCH"
+              --target-branch "$TARGET_BRANCH" $FORCE_FLAG
           else
+            if [ "$FORCE_REVIEW" = "true" ]; then
+              echo "force is ignored without a PR number: a forced sweep would re-review every open PR."
+            fi
             # --max-mrs 3, not the script's default of 10: at --timeout 1200 a
             # batch of ten has a 200-minute worst case against this job's 45m
             # limit, so the sweep's own bound would never be the one that fires

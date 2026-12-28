@@ -4,6 +4,11 @@
   "region": "us-east-1",
   "source": "Test Studio runs DocSplit-Poly-Seq-20261118-160211, DocSplit-Poly-Seq-20261118-160158, DocSplit-Poly-Seq-20261118-160233, DocSplit-Poly-Seq-20261119-163847, DocSplit-Poly-Seq-20261119-163857, DocSplit-Poly-Seq-20261119-163907, DocSplit-Poly-Seq-20261119-170734, DocSplit-Poly-Seq-20261119-170340, DocSplit-Poly-Seq-20261119-171927 (2 failed documents left out of the scores)",
   "verdict": "Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 75% with page images as well and 65% with images alone. It also cost a tenth as much: $2.58 against $26 of classification per 1,000 packets. Test it on your own packets.",
+  "finding": {
+    "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
+    "measured": "November 2026",
+    "data": "sha256:d65e3cbc02a5"
+  },
   "cells": {
     "docsplit_100|Text and images (baseline)|weighted_accuracy": {
       "mean": 0.324771,

@@ -1,5 +1,6 @@
 ---
 title: "Reporting SQL Layer"
+description: "Athena rollup tables over the raw metering data for cost and volume questions across wide time ranges"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -227,7 +228,7 @@ one-shot snapshot of the old-layout key list. Anything written at
 emitting the new layout is unreachable by the new `date=X/hour=HH/` projection
 — not an error, just silently absent from `metering` and every rollup built on
 it. `SaveReportingDataFunctionV2` is the sole writer of `metering/` parquet, so
-`MeteringHourMigrationCustomResource` declares
+`MeteringHourMigrationCustomResourceG2` declares
 `DependsOn: SaveReportingDataFunctionV2` and the full ordering is:
 
 ```
@@ -431,8 +432,9 @@ Every hour, for the sealed hour N-1:
    `aws:cloudformation:stack-name` tag, not the root's, and a
    pure-tag query on the root name would miss most of the fleet);
    then `resourcegroupstaggingapi:GetResources` on the
-   `aws:cloudformation:stack-name` key alone, keeping values that
-   start with `<root>-feature-`, to add the feature stacks
+   `aws:cloudformation:stack-name` key and on the `idp:stack-name` key
+   (which an extension installed by its Terraform module carries),
+   keeping values that start with `<root>-feature-`, to add the feature stacks
    (`_feature_stack_names` — an installed feature is its own *root*
    stack, so the walk above cannot reach it); then
    `GetResources` again, filtered on all the discovered stack names
@@ -614,8 +616,12 @@ don't touch either.
 
 **Stack scoping** uses the CloudFormation-native
 `aws:cloudformation:stack-name` tag (present on every stack-created
-resource — no custom tagging work required). No custom `idp:stack`
-tag is defined or maintained.
+resource — no custom tagging work required) on a CloudFormation
+deployment. On a Terraform deployment the deployment's own functions
+carry `idp:stack-name` instead, with the same values, and an extension
+installed by its Terraform module carries `idp:stack-name` too, so
+stack scoping and feature discovery also use that key there (see
+[Differences from CloudFormation](terraform.md#differences-from-cloudformation-and-current-limitations)).
 
 **Component attribution for a Feature Platform extension** uses the
 `idp:feature-id` tag the feature's own template applies, read from the
@@ -705,7 +711,7 @@ passes a naive test — while matching nothing a real deployment emits.
 its trigger is a schedule rather than a document arrival; `test-results`
 component),
 `MLflowLoggerFunction` (per-run write-up),
-`CodeBuildTrigger` / `BDAOCRProjectFunction` (one-shot CFN custom
+`BDAOCRProjectFunction` / `TextractInsightsOCRProjectFunction` (one-shot CFN custom
 resources), `TestFileCopierFunction` (test-run seeding — scales with
 test volume, not prod docs — `test-runner` component),
 `CircuitBreakerManagerFunction` (alarm/health-check),
@@ -1008,19 +1014,6 @@ dependency-sensitive; tracks are independent.
   the follow-up OK notification. Real outages of ≥ 4 h are still caught
   — and any real outage of that duration is separately visible via the
   DLQ alarm. See the alarm's own block comment for the same rationale.
-- **Rollup-Lambda layer swap-in-place guard.** Both the rollup and the
-  migration Lambdas now use `IDPCommonReportingLayer` for pyarrow +
-  `idp_common`. External customers install this feature via
-  CreateFunction so the layer attaches
-  cleanly under the 250 MB "combined code + layers" limit. A *future*
-  release that swaps the rollup Lambda's runtime shape in-place
-  (bundled ↔ layer, or a much larger layer) risks the same
-  update-stack size trap seen once during dev iteration — CFN's
-  `UpdateFunctionConfiguration` call validates old-code + new-layer
-  before `UpdateFunctionCode` runs. If Phase 2 changes the layer
-  materially, deliver the swap via a custom resource that
-  delete-then-recreates the function rather than an in-place
-  configuration update.
 
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description

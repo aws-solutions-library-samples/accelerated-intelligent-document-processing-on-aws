@@ -470,8 +470,10 @@ def test_required_arg_count_is_stable(spec):
     answers), getReviewResult (objectKey, cycleId), getReviewQuestionnaire
     (queueId, version) and listDocumentReviewResults (objectKey) 170-173).
     revealProtectedValues (objectKey, content) and protectReviewEdits (objectKey,
-    edits) 174-175."""
+    edits) 174-175; the extension Terraform ops getExtensionTerraformConfiguration
+    (featureId, action), startExtensionTerraformRun (featureId, action) and
+    getExtensionTerraformRun (featureId) 176-178."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 175
+    assert len(required) == 178

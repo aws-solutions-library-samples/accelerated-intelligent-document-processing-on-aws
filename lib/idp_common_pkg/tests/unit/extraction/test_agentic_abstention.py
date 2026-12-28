@@ -711,8 +711,14 @@ def test_service_source_has_no_transport_or_shard_site_outside_the_helpers():
     # for a required list, which is the #666 loss rather than a shard boundary.
     assert src.count("nullable_required_containers_for_shard(") == 1
     assert shard_helper.count("nullable_required_containers_for_shard(") == 1
-    # Both shard fan-out sites take their model from the shard helper.
-    assert src.count("self._shard_transport_model(") == 2
+    # Both shard fan-out sites take their model from `_agentic_shard_model`, which
+    # adds the multi-instance probe when detection is on (#772) and builds the model
+    # through the shard helper, its only caller.
+    assert src.count("self._agentic_shard_model(") == 2
+    assert src.count("self._shard_transport_model(") == 1
+    assert "self._shard_transport_model(" in inspect.getsource(
+        svc_mod.ExtractionService._agentic_shard_model
+    )
     # The shard-scoped validator is built exactly once — inside
     # _shard_schema_validator — and no fan-out site builds its own.
     assert src.count("return self._build_schema_validator(shard_scoped=True)") == 1

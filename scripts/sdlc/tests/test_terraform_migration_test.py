@@ -21,6 +21,7 @@ import re
 import secrets
 import string
 import subprocess
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 import cognito_srp as srp
@@ -751,6 +752,9 @@ class _FakeClients:
     def describe_log_groups(self, **kwargs):
         return {"logGroups": []}
 
+    def describe_network_interfaces(self, **kwargs):
+        return {"NetworkInterfaces": []}
+
     def delete_bucket(self, Bucket):
         self.deleted.append(Bucket)
 
@@ -974,6 +978,51 @@ def test_a_failing_terraform_command_reports_its_log_tail(tmp_path):
         and "line 71" in tail
         and "line 70" not in tail
     )
+
+
+def _fake_cli(run, monkeypatch, returncode, stdout, stderr=""):
+    """Stand in for Run.sh as idp_cli calls it: stderr goes to the log, stdout is
+    returned, which is what the real sh does."""
+
+    def sh(cmd, log, timeout=0, check=True):
+        with (run.work / "logs" / log).open("a") as err:
+            err.write(stderr)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout)
+
+    monkeypatch.setattr(run, "sh", sh)
+
+
+def test_a_failing_idp_cli_command_reports_what_it_printed(tmp_path, monkeypatch):
+    # The weekly no-CloudFormation run's destroy failed with only "exited 1; see
+    # logs/delete.log" and the log was never uploaded, so nothing said why. The
+    # CLI prints its errors on stdout, which the wrapper used to keep out of the
+    # log; the failure now carries the log's tail, stdout included.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(
+        run,
+        monkeypatch,
+        1,
+        stdout="Destroying...\nError: deleting security group: DependencyViolation\n",
+        stderr="a warning on stderr\n",
+    )
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.idp_cli("delete", "--terraform", "--stack-name", "x", log="delete.log")
+    message = str(failed.value)
+    assert "exited 1" in message and "see logs/delete.log" in message
+    assert message.endswith("Error: deleting security group: DependencyViolation")
+    assert "a warning on stderr" in message
+    log = (tmp_path / "logs" / "delete.log").read_text()
+    assert "DependencyViolation" in log and "a warning on stderr" in log
+
+
+def test_a_succeeding_idp_cli_command_still_returns_its_parsed_json(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 0, stdout='note\n{"ok": true}')
+    code, parsed = run.idp_cli("status", "--json", log="status.log")
+    assert (code, parsed) == (0, {"ok": True})
+    assert (tmp_path / "logs" / "status.log").read_text() == 'note\n{"ok": true}\n'
 
 
 def test_private_files_are_owner_only_even_when_they_existed(tmp_path):
@@ -1514,8 +1563,9 @@ def test_the_new_deployment_gets_the_runs_boundary(tmp_path, monkeypatch, bounda
 
 
 def test_the_reason_for_a_failure_survives_the_chat_posts_cut():
-    """The GitLab job keeps the first 2000 characters for Slack; a run that
-    failed late fills that with its phase table unless the findings come first."""
+    """A reader of the summary's start (the job log, the failure email) sees
+    the findings first; a run that failed late would otherwise lead with its
+    phase table."""
     phases = [
         {"phase": f"phase-{i}", "status": "PASS", "seconds": 60.0, "detail": "x" * 180}
         for i in range(14)
@@ -2565,6 +2615,10 @@ def test_the_guides_targeted_destroy_is_accepted():
         # A stack the guide does not name, and a resource server outside MCP.
         _rc("module.x.aws_cloudformation_stack.other[0]", "aws_cloudformation_stack"),
         _rc("module.x.aws_cognito_resource_server.r", "aws_cognito_resource_server"),
+        # Processing resources outside MCP, which the step runs beside: the same
+        # rule remove-mcp applies (terraform_migrate.MCP_IN_FLIGHT_TYPES).
+        _rc("module.x.aws_sqs_queue.document_queue", "aws_sqs_queue"),
+        _rc("module.x.aws_sfn_state_machine.workflow", "aws_sfn_state_machine"),
         # Anything but a delete.
         _rc(tmt.FEATURE_DESTROY_TARGETS[1], "aws_cloudformation_stack", ("create",)),
         _rc(
@@ -3080,6 +3134,7 @@ def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeyp
         "_keys",
         "_bda",
         "_gateways",
+        "_enis",
     ):
         monkeypatch.setattr(tmt.Sweeper, name, lambda self: [])
     attempts = []
@@ -3610,6 +3665,9 @@ class _LeftAccount:
     def describe_stacks(self, StackName):
         raise _stack_missing(StackName)
 
+    def describe_network_interfaces(self, **kwargs):
+        return {"NetworkInterfaces": []}
+
     def delete_log_group(self, logGroupName):
         self.deleted.append(("log group", logGroupName))
         self.log_groups.discard(logGroupName)
@@ -3879,3 +3937,177 @@ def test_a_saved_old_state_that_is_not_this_runs_is_not_read(
 ):
     run, _ = _resumed_run(tmp_path, monkeypatch, targets)
     assert run.recorded_names().get("kms_aliases", []) == []
+
+
+# -- Lambda VPC network interfaces --------------------------------------------
+
+UUID = "0123abcd-4567-89ef-0123-456789abcdef"
+
+
+class _Enis:
+    """EC2 holding Lambda network interfaces; ``release_after`` describes before an
+    in-use one becomes available, as Lambda releases them some minutes after the
+    function is deleted. Records every delete."""
+
+    def __init__(self, enis, release_after=0):
+        self.enis = {e["NetworkInterfaceId"]: dict(e) for e in enis}
+        self.release_after = release_after
+        self.describes = 0
+        self.deleted = []
+
+    def describe_network_interfaces(self, **kwargs):
+        assert kwargs["Filters"] == [
+            {"Name": "description", "Values": ["AWS Lambda VPC ENI-*"]}
+        ]
+        self.describes += 1
+        if self.describes > self.release_after:
+            for eni in self.enis.values():
+                eni["Status"] = "available"
+        return {"NetworkInterfaces": [dict(e) for e in self.enis.values()]}
+
+    def delete_network_interface(self, NetworkInterfaceId):
+        assert self.enis[NetworkInterfaceId]["Status"] == "available"
+        self.deleted.append(NetworkInterfaceId)
+        del self.enis[NetworkInterfaceId]
+
+
+def _eni(eni_id, function, status="available"):
+    return {
+        "NetworkInterfaceId": eni_id,
+        "Description": f"AWS Lambda VPC ENI-{function}-{UUID}",
+        "Status": status,
+    }
+
+
+def _eni_run(tmp_path, monkeypatch, ec2):
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+    monkeypatch.setattr(
+        run, "boto", lambda service: ec2 if service == "ec2" else fake(service)
+    )
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tmt.teardown_sweeps.time, "sleep", lambda s: None)
+    return run
+
+
+def test_the_leftover_check_lists_the_runs_lambda_network_interfaces(
+    tmp_path, monkeypatch
+):
+    """Two available interfaces of a run's VPC functions blocked a VPC stack's
+    deletion after the leftover check had passed: it did not look at them."""
+    ec2 = _Enis(
+        [
+            _eni("eni-1", "gitf2-QueueSender-abc"),
+            _eni("eni-2", "recorded-fn", "in-use"),
+            _eni("eni-3", "someone-else-fn"),
+        ],
+        release_after=10**6,
+    )
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    left = [
+        x
+        for x in tmt.Sweeper(run, {"functions": ["recorded-fn"]}).inventory()
+        if x.startswith("lambda")
+    ]
+    assert left == [
+        "lambda network interface eni-1 (gitf2-QueueSender-abc, available)",
+        "lambda network interface eni-2 (recorded-fn, in-use)",
+    ]
+
+
+def test_the_sweep_deletes_the_runs_interfaces_once_lambda_releases_them(
+    tmp_path, monkeypatch
+):
+    ec2 = _Enis(
+        [
+            _eni("eni-1", "gitf2-QueueSender-abc", "in-use"),
+            _eni("eni-3", "someone-else-fn", "in-use"),
+        ],
+        release_after=2,
+    )
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert errors == []
+    assert ec2.deleted == ["eni-1"]
+    assert "lambda network interface eni-1" in deleted
+    assert "eni-3" in ec2.enis
+
+
+def test_an_interface_lambda_never_releases_is_an_error(tmp_path, monkeypatch):
+    ec2 = _Enis([_eni("eni-1", "gitf2-fn", "in-use")], release_after=10**6)
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    monkeypatch.setattr(tmt, "ENI_SWEEP_WAIT_SECONDS", 0)
+    _deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert any("eni-1" in e for e in errors), errors
+    assert ec2.deleted == []
+
+
+def test_a_state_records_its_functions_for_the_interface_sweep():
+    state = {
+        "resources": [
+            {
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [{"attributes": {"function_name": "recorded-fn"}}],
+            }
+        ]
+    }
+    assert tmt.physical_names(state)["functions"] == ["recorded-fn"]
+
+
+def test_a_failed_migrate_phase_names_the_log_it_wrote_and_its_tail(
+    tmp_path, monkeypatch
+):
+    # A labelled phase (the apply dry run) logs to migrate-<label>.log; the
+    # failure used to name migrate-<phase>.log, a file that never existed.
+    run = tmt.Run(_settings(tmp_path))
+    _fake_cli(run, monkeypatch, 1, stdout="", stderr="Error: plan refused\n")
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.migrate("apply", label="apply-dry-run")
+    message = str(failed.value)
+    assert "see logs/migrate-apply-dry-run.log" in message
+    assert (tmp_path / "logs" / "migrate-apply-dry-run.log").is_file()
+    assert message.endswith("Error: plan refused")
+
+
+def test_a_failed_shell_command_reports_its_log_tail(tmp_path):
+    run = tmt.Run(_settings(tmp_path))
+    cmd = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('Error: boom\\n'); sys.exit(3)",
+    ]
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.sh(cmd, "shell.log")
+    assert "exited 3" in str(failed.value)
+    assert str(failed.value).endswith("Error: boom")
+
+
+def test_a_failed_forget_of_deleted_table_items_prints_its_log_tail(
+    tmp_path, monkeypatch, capsys
+):
+    run = tmt.Run(_settings(tmp_path))
+    item = {
+        "type": "aws_dynamodb_table_item",
+        "address": "module.idp.aws_dynamodb_table_item.counter",
+        "attributes": {"table_name": "gone-table"},
+    }
+    monkeypatch.setattr(run, "old_state", lambda: {})
+    monkeypatch.setattr(tmt, "state_instances", lambda state: [item])
+
+    class _Ddb:
+        def describe_table(self, TableName):
+            raise RuntimeError("ResourceNotFoundException: no such table")
+
+    monkeypatch.setattr(run, "boto", lambda service: _Ddb())
+
+    def terraform(directory, *args, log, check=True, **kw):
+        (run.work / "logs" / log).write_text("Error: state lock held\n")
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(run, "terraform", terraform)
+    run._forget_items_of_deleted_tables()
+    assert "old-state-rm.log; last lines:\nError: state lock held" in (
+        capsys.readouterr().out
+    )

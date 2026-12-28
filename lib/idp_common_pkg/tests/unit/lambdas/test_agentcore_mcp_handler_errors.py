@@ -444,3 +444,31 @@ def test_search_reports_an_aws_failure_without_its_text(monkeypatch):
     )
     out = module.SearchTool().execute(query="q", caller=caller(("Viewer",)))
     assert "temporarily unavailable" in out["error"]
+
+
+@pytest.mark.parametrize("unconfirmed", [False, True])
+def test_search_reports_a_hook_only_refusal_with_its_message(monkeypatch, unconfirmed):
+    """The agent backstop's refusal is written for the caller, so it is the reply;
+    an unconfirmed model-routing policy (#2765) says to retry."""
+    from idp_common.agents.analytics import agent as analytics_agent
+    from idp_common.agents.analytics import config as analytics_config
+    from idp_common.config import hook_only
+
+    refused = (
+        hook_only.HookOnlyPolicyUnconfirmed(None)
+        if unconfirmed
+        else hook_only.HookOnlyFeatureRefused(None)
+    )
+
+    def refusing(**_k):
+        raise refused
+
+    monkeypatch.setattr(analytics_agent, "create_analytics_agent", refusing)
+    monkeypatch.setattr(analytics_config, "get_analytics_config", lambda: {})
+    module = tool_module("search")
+    monkeypatch.setattr(module.boto3, "Session", lambda *a, **k: MagicMock())
+
+    out = module.SearchTool().execute(query="q", caller=caller(("Viewer",)))
+
+    assert out == {"success": False, "query": "q", "error": str(refused)}
+    assert ("retry" in out["error"]) is unconfirmed

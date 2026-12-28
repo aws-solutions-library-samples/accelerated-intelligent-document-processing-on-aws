@@ -341,6 +341,8 @@ def _costs(record: Dict[str, Any]) -> Dict[str, Optional[float]]:
 
 
 def build_report(record: Dict[str, Any]) -> Dict[str, Any]:
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
     configuration = record.get("configuration") or {}
     settings = configuration.get("settings") or {}
     costs = _costs(record)
@@ -366,7 +368,7 @@ def build_report(record: Dict[str, Any]) -> Dict[str, Any]:
             # The report contract's value for Blueprint mode is "bda"
             # (fit-report.schema.json); the settings key is read under either name.
             "mode": "bda"
-            if settings.get("use_aws_blueprints", settings.get("use_bda"))
+            if flag_is_true(blueprint_mode_value(settings))
             else "pipeline",
         },
         "configuration": {

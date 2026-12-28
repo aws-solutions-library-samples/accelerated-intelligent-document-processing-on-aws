@@ -62,6 +62,23 @@ const SECTIONS = [
       },
     ],
   },
+  // #772: a sharded Advanced section, where each shard counted its own pages and
+  // the count is the largest of them: a lower bound, not an exact figure.
+  {
+    Id: 'sec-sharded',
+    Class: 'BrokerageStatement',
+    PageIds: [18, 19],
+    InstanceCount: 4,
+    ProcessingIssues: [
+      {
+        stage: 'extraction',
+        severity: 'warning',
+        code: 'extraction_multi_instance_suspected',
+        message: 'These pages appear to contain at least 4 separate BrokerageStatement records, but extraction returned 1.',
+        lowerBound: true,
+      },
+    ],
+  },
 ];
 const DOC = { objectKey: 'doc', objectStatus: 'COMPLETED' };
 
@@ -108,6 +125,28 @@ describe('InstanceCount GraphQL selection sets', () => {
     ['onUpdateDocument', onUpdateDocument],
   ])('%s requests Sections.InstanceCount', (_name, operation) => {
     expect(String(operation)).toContain('InstanceCount');
+  });
+
+  // Without it the badge below states a sharded section's lower bound as an exact
+  // count, with every other test green (#772).
+  it.each([
+    ['getDocument', getDocument],
+    ['getDocumentVersion', getDocumentVersion],
+    ['listDocumentsByDateRange', listDocumentsByDateRange],
+    ['onUpdateDocument', onUpdateDocument],
+  ])('%s requests Sections.ProcessingIssues.lowerBound', (_name, operation) => {
+    expect(String(operation)).toMatch(/ProcessingIssues\s*\{[^}]*\blowerBound\b[^}]*\}/);
+  });
+
+  // Without it the popover tells a section that returned 2 of 4 records that
+  // only the first was extracted (#753).
+  it.each([
+    ['getDocument', getDocument],
+    ['getDocumentVersion', getDocumentVersion],
+    ['listDocumentsByDateRange', listDocumentsByDateRange],
+    ['onUpdateDocument', onUpdateDocument],
+  ])('%s requests Sections.ProcessingIssues.extractedCount', (_name, operation) => {
+    expect(String(operation)).toMatch(/ProcessingIssues\s*\{[^}]*\bextractedCount\b[^}]*\}/);
   });
 });
 
@@ -178,6 +217,109 @@ describe('SectionsPanel suspected multi-instance annotation (#753)', () => {
     expect(screen.queryByText(/Each one was extracted as its own instance/)).not.toBeInTheDocument();
   });
 
+  it('states a single-agent count as an exact figure', () => {
+    renderPanel();
+    fireEvent.click(screen.getByText('5'));
+    expect(screen.getByText(/appear to contain 5 separate PayStatement records/)).toBeInTheDocument();
+    expect(screen.queryByText(/at least/)).not.toBeInTheDocument();
+  });
+});
+
+describe('SectionsPanel sharded multi-instance annotation (#772)', () => {
+  it('says "at least" when the count is a lower bound', () => {
+    renderPanel();
+
+    const cell = classCell('sec-sharded');
+    expect(cell.textContent).toContain('BrokerageStatement');
+    expect(cell.textContent).toContain('4');
+
+    fireEvent.click(screen.getByText('4'));
+    expect(screen.getByText(/Records may be missing from this section/)).toBeInTheDocument();
+    expect(screen.getByText(/appear to contain at least 4 separate BrokerageStatement records/)).toBeInTheDocument();
+  });
+
+  it('says "at least" for a section without a class too', () => {
+    const unclassified = { ...SECTIONS[SECTIONS.length - 1], Id: 'sec-sharded-noclass', Class: '' };
+    render(
+      <DocumentVersionProvider runId={null} files={[]}>
+        <SectionsPanel {...({ sections: [unclassified], pages: [], documentItem: DOC } as Record<string, unknown>)} />
+      </DocumentVersionProvider>,
+      { wrapper: English },
+    );
+    fireEvent.click(screen.getByText('4'));
+    expect(screen.getByText(/appear to contain at least 4 separate records/)).toBeInTheDocument();
+  });
+});
+
+// #753: the issue reports how many records extraction returned. A section that
+// returned 2 of 4 must not be told "only the first was extracted".
+const renderOne = (section: Record<string, unknown>) =>
+  render(
+    <DocumentVersionProvider runId={null} files={[]}>
+      <SectionsPanel {...({ sections: [section], pages: [], documentItem: DOC } as Record<string, unknown>)} />
+    </DocumentVersionProvider>,
+    { wrapper: English },
+  );
+
+const suspectedSection = (issue: Record<string, unknown>, Class = 'PayStatement') => ({
+  Id: 'sec-partial',
+  Class,
+  PageIds: [31, 32],
+  InstanceCount: 7,
+  ProcessingIssues: [
+    {
+      stage: 'extraction',
+      severity: 'warning',
+      code: 'extraction_multi_instance_suspected',
+      message: 'These pages appear to contain 7 separate records, but extraction returned 3.',
+      ...issue,
+    },
+  ],
+});
+
+describe('SectionsPanel suspected annotation with the extracted count (#753)', () => {
+  it('says how many of the records were extracted', () => {
+    renderOne(suspectedSection({ extractedCount: 3 }));
+    fireEvent.click(screen.getByText('7'));
+    expect(
+      screen.getByText(/Only 3 of the 7 separate PayStatement records these pages appear to contain were extracted/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/only the first was extracted/)).not.toBeInTheDocument();
+  });
+
+  it('says how many were extracted for a section without a class', () => {
+    renderOne(suspectedSection({ extractedCount: 3 }, ''));
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByText(/Only 3 of the 7 separate records these pages appear to contain/)).toBeInTheDocument();
+  });
+
+  it('says "of at least" when the count is a lower bound', () => {
+    renderOne(suspectedSection({ extractedCount: 3, lowerBound: true }));
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByText(/Only 3 of at least 7 separate PayStatement records/)).toBeInTheDocument();
+  });
+
+  it('says "of at least" for a lower bound without a class', () => {
+    renderOne(suspectedSection({ extractedCount: 3, lowerBound: true }, ''));
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByText(/Only 3 of at least 7 separate records/)).toBeInTheDocument();
+  });
+
+  it('keeps "only the first" when one record was extracted', () => {
+    renderOne(suspectedSection({ extractedCount: 1 }));
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByText(/only the first was extracted/)).toBeInTheDocument();
+    expect(screen.queryByText(/Only 1 of/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the old wording for an issue recorded without the count', () => {
+    renderOne(suspectedSection({}));
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByText(/appear to contain 7 separate PayStatement records, but only the first/)).toBeInTheDocument();
+  });
+});
+
+describe('SectionsPanel recovered multi-instance annotation', () => {
   it('still uses the factual wording when the count is a real recovered count', () => {
     renderPanel();
     fireEvent.click(screen.getByText('3'));

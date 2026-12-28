@@ -1,5 +1,6 @@
 ---
 title: "Sample: Document Status (feature add-on)"
+description: "The minimal feature add-on sample"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

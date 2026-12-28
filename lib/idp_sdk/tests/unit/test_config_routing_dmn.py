@@ -349,12 +349,34 @@ class TestUploadChecksTheEngine:
         (call,) = done.calls
         return call.kwargs["routing_engines"]
 
-    @pytest.mark.parametrize("resources", [{"DmnEngineFunction": ""}, {}])
-    def test_a_stack_with_no_engine_runs_only_builtin(self, upload, resources):
-        done = upload(resources).run({"routing": ROUTING})
+    def test_a_stack_with_no_engine_runs_only_builtin(self, upload):
+        done = upload({"DmnEngineFunction": ""}).run({"routing": ROUTING})
 
         assert done.result.success is True
         assert self._engines(done) == ("builtin",)
+
+    @pytest.mark.parametrize(
+        "answer, engines",
+        [
+            ("arn:aws:lambda:us-east-1:111122223333:function:s-dmn-engine:live", None),
+            ("", ("builtin",)),
+            # Unknown is not "no engine": the upload is not refused on it.
+            (None, None),
+        ],
+    )
+    def test_a_host_read_from_parameter_store_asks_the_stack(
+        self, upload, monkeypatch, answer, engines
+    ):
+        """Its contract does not publish the engine, so the resources have no key
+        for it."""
+        from idp_sdk._core.stack_info import StackInfo
+
+        monkeypatch.setattr(StackInfo, "dmn_engine_function", lambda self: answer)
+
+        done = upload({"HITLTable": ""}).run({"routing": ROUTING})
+
+        assert done.result.success is True
+        assert self._engines(done) == engines
 
     def test_a_stack_with_the_engine_is_not_restricted(self, upload):
         engine = "arn:aws:lambda:us-east-1:111122223333:function:s-dmn-engine:live"

@@ -124,6 +124,11 @@ This has two limits:
 With Claude models, a request with more than 20 page images has each image scaled to at most
 2,000 pixels on a side; see
 [Claude's vision limits](https://platform.claude.com/docs/en/build-with-claude/vision#request-limits).
+Amazon Bedrock also limits the total size of one request, separately from its token count, so
+a long scanned section can be refused on a model with a large window. Before sending, the
+accelerator re-encodes the page images at a lower JPEG quality, and then smaller, in a few
+fixed steps until they fit within 25,000,000 bytes (base64-encoded). If they still don't fit,
+it stops with `ExtractionInputTooLarge` and names that byte limit.
 
 See [Simple (non-agentic) extraction](../extraction-and-confidence.md#simple-non-agentic-extraction).
 

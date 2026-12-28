@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
 from idp_common.bedrock.client import BedrockClient
 from idp_common.discovery.clustering_service import ClusteringService, ClusterResult
 from idp_common.discovery.discovery_agent import DiscoveredClass, DiscoveryAgent
@@ -163,7 +164,9 @@ class MultiDocumentDiscovery:
             config: Discovery configuration dict (from IDPConfig.discovery.multi_document)
             bedrock_client: Optional pre-configured BedrockClient
         """
-        self.region = region or os.environ.get("AWS_REGION", "us-east-1")
+        # A caller's deployment scope (the SDK binds one per call) before the
+        # environment, so a stack-mode run reaches the stack's Region.
+        self.region = region or deployment_env.getenv("AWS_REGION") or "us-east-1"
         self.config = config or {}
         self.bedrock_client = bedrock_client or BedrockClient(region=self.region)
 
@@ -188,6 +191,9 @@ class MultiDocumentDiscovery:
             bedrock_client=self.bedrock_client,
             model_id=self.embedding_model_id,
             max_concurrent=self.max_concurrent_embeddings,
+            # Read when embedding_model_id is LambdaHook; the reflection report
+            # reads the same field when analysis_model_id is.
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
         self.clustering_service = ClusteringService(
             min_cluster_size=self.min_cluster_size,
@@ -200,6 +206,7 @@ class MultiDocumentDiscovery:
             max_workers=self.max_concurrent_clusters,
             system_prompt=self.config.get("system_prompt"),
             region=self.region,
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
 
     # ---- Step 1: List Documents ----

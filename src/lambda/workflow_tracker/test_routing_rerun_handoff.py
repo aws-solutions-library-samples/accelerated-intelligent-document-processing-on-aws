@@ -107,6 +107,15 @@ def env(monkeypatch):
             sys.modules[_MODULE_NAME] = module
             spec.loader.exec_module(module)
             metrics = []
+            # The status events published, as (document_id, status).
+            announced = []
+            monkeypatch.setattr(
+                module.status_event,
+                "publish",
+                lambda _client, detail, **_: announced.append(
+                    (detail["document_id"], detail["status"])
+                ),
+            )
             monkeypatch.setattr(module, "decrement_counter", MagicMock(return_value=0))
             monkeypatch.setattr(module, "put_latency_metrics", MagicMock())
             monkeypatch.setattr(module, "notify_circuit_breaker_success", MagicMock())
@@ -118,6 +127,7 @@ def env(monkeypatch):
                 queue=_Queue(),
                 manager=_Manager(),
                 metrics=metrics,
+                announced=announced,
             )
 
             def sender():
@@ -239,6 +249,8 @@ class TestAnAbortAfterTheRunEnded:
         assert history["rerun_by_routing_not_run"]["Details"]["reason"] == "aborted"
         assert "rerun_by_routing" not in history
         assert history["run_finished"]["Details"]["document_status"] == "ABORTED"
+        # The run ended SUCCEEDED, so this is the one event that says it.
+        assert env.announced == [(KEY, "ABORTED")]
 
     def test_a_job_file_ends_aborted(self, env):
         _stored(env, JOB_KEY)
@@ -271,6 +283,7 @@ class TestARedeliveredEvent:
 
         assert len(env.queue.sent) == 1
         assert _row(env) == after_first
+        assert env.announced == []
 
 
 @pytest.mark.unit
@@ -299,6 +312,7 @@ class TestARunThatFollowsThatIsNotQueued:
             "unreadable"
         )
         assert "RoutingRerunUnreadable" in env.metrics
+        assert env.announced == [(KEY, "FAILED")]
 
     def test_a_refused_job_file_ends_failed(self, env):
         """C5: the job tracker waits for a run that is not coming."""
@@ -326,6 +340,113 @@ class TestARunThatFollowsThatIsNotQueued:
         env.module.lambda_client.invoke.assert_not_called()
         details = _history(env, JOB_KEY)["rerun_by_routing_not_run"]["Details"]
         assert details["reason"] == "REVISION_HAS_PREPROCESSING_HOOK"
+
+    @pytest.mark.parametrize("landed", [False, True])
+    @pytest.mark.parametrize("sections", [True, False])
+    def test_a_failed_write_of_the_refusal_is_finished_by_the_next_delivery(
+        self, env, monkeypatch, sections, landed
+    ):
+        """The write that fails the document raises, before or after it reached
+        the table: the event delivered again still ends it FAILED with its
+        reason, and one delivered after that is stale."""
+        env.manager = _Manager(hooks=True)
+        _stored(env, sections=sections)
+        service = env.module.document_service
+        write = service.update_document
+        failures = []
+
+        def update_document(document, **options):
+            if document.status.value == "FAILED" and not failures:
+                failures.append(document.id)
+                if landed:
+                    write(document, **options)
+                raise RuntimeError("the table is throttled")
+            return write(document, **options)
+
+        monkeypatch.setattr(service, "update_document", update_document)
+
+        with pytest.raises(RuntimeError, match="throttled"):
+            env.module.handler(_event(sections=sections), None)
+
+        assert failures == [KEY]
+        assert "RoutingRerun" in _row(env)
+        assert env.announced == []
+
+        env.module.handler(_event(sections=sections), None)
+
+        row = _row(env)
+        assert row["ObjectStatus"] == "FAILED"
+        assert [issue["code"] for issue in row["ProcessingIssues"]] == [
+            "routing_rerun_refused"
+        ]
+        assert "RoutingRerun" not in row
+        assert env.queue.sent == []
+        assert env.announced == [(KEY, "FAILED")]
+        details = _history(env)["rerun_by_routing_not_run"]["Details"]
+        # A document with no sections is refused for that first.
+        assert details["reason"] == (
+            "REVISION_HAS_PREPROCESSING_HOOK" if sections else "OUTPUT_MISSING"
+        )
+        assert details["routed_by"] == {"rule_id": "rescan", "inputs": {}}
+
+        # The hand-off could succeed now, and the event is stale all the same.
+        env.manager = _Manager()
+        env.module.handler(_event(sections=sections), None)
+
+        assert _row(env) == row
+        assert env.queue.sent == []
+        assert env.announced == [(KEY, "FAILED")]
+
+    def test_an_abort_between_the_two_deliveries_stands(self, env, monkeypatch):
+        env.manager = _Manager(hooks=True)
+        _stored(env)
+        service = env.module.document_service
+        write = service.update_document
+
+        def update_document(document, **options):
+            if document.status.value == "FAILED":
+                raise RuntimeError("the table is throttled")
+            return write(document, **options)
+
+        monkeypatch.setattr(service, "update_document", update_document)
+        with pytest.raises(RuntimeError, match="throttled"):
+            env.module.handler(_event(), None)
+        service.mark_aborted(KEY, malware_scan_version_id=None)
+
+        env.module.handler(_event(), None)
+
+        assert _row(env)["ObjectStatus"] == "ABORTED"
+        assert "RoutingRerun" not in _row(env)
+        assert env.queue.sent == []
+        assert env.announced == [(KEY, "ABORTED")]
+
+    def test_another_runs_row_is_left_alone_after_a_failed_write(
+        self, env, monkeypatch
+    ):
+        """The document was reprocessed before the event came again."""
+        env.manager = _Manager(hooks=True)
+        _stored(env)
+        service = env.module.document_service
+        write = service.update_document
+
+        def update_document(document, **options):
+            if document.status.value == "FAILED":
+                raise RuntimeError("the table is throttled")
+            return write(document, **options)
+
+        monkeypatch.setattr(service, "update_document", update_document)
+        with pytest.raises(RuntimeError, match="throttled"):
+            env.module.handler(_event(), None)
+        later = _document(status="EXTRACTING")
+        later.workflow_execution_arn = RUN_1 + "-next"
+        service.update_document(later)
+        before = _row(env)
+
+        env.module.handler(_event(), None)
+
+        assert _row(env) == before
+        assert env.queue.sent == []
+        assert env.announced == []
 
     def test_a_refusal_before_classification_keeps_its_reason(self, env):
         """RT-B-F1: a document a post_ocr table rerouted has no sections yet, and

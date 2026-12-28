@@ -38,9 +38,11 @@ from idp_common.assessment.batching import (
 from idp_common.bedrock.sizing import (
     _ABS_MAX_LIST_BATCH,
     _CONFIDENCE_OUTPUT_OVERHEAD_TOKENS,
+    CONFIDENCE_DOES_NOT_FIT,
     confidence_leaf_count,
     confidence_per_row_tokens,
     confidence_rows_per_call,
+    partition_confidence_fields,
 )
 
 NOVA_LITE = "us.amazon.nova-lite-v1:0"
@@ -476,6 +478,19 @@ def test_every_shipped_section_plans_a_call_that_fits_the_cap(model, geometry):
         batch = compute_token_aware_batch_size(
             model, doc[key] * 100, geometry, 25, fixed_results=fixed
         )
+        if batch == CONFIDENCE_DOES_NOT_FIT:
+            # #2805: the fixed part is scored in its own groups instead, and each
+            # group must fit (a single field too large on its own is exempt, as a
+            # batch of one is above).
+            for group in partition_confidence_fields(fixed, cap, geometry):
+                part = {k: fixed[k] for k in group}
+                tokens = (
+                    confidence_leaf_count(part) * confidence_per_row_tokens(1, geometry)
+                    + _CONFIDENCE_OUTPUT_OVERHEAD_TOKENS
+                )
+                if len(group) > 1 and tokens > cap:
+                    over.append(f"{label}: group {group} plans {tokens:.0f} > {cap}")
+            continue
         planned = _planned_call_tokens(doc, key, batch, geometry)
         if batch > 1 and planned > cap:
             over.append(f"{label}: batch {batch} plans {planned:.0f} > {cap}")
@@ -513,14 +528,31 @@ def test_a_small_fixed_part_leaves_the_batch_unchanged():
 
 
 @pytest.mark.unit
-def test_a_fixed_part_larger_than_the_cap_still_yields_one_row():
-    """The result is never 0, even when the fixed part alone exhausts the cap."""
+@pytest.mark.parametrize("ceiling", [0, 1, 25])
+def test_a_fixed_part_larger_than_the_cap_does_not_fit(ceiling):
+    """When the fixed part alone exhausts the cap, no batch size fits: the result
+    is the explicit "does not fit" (#2805), not a one-row batch every call of which
+    would truncate. A pinned ceiling of 1 does not change that, because one row
+    still carries the whole fixed part."""
     fixed = {f"F{i}": "x" for i in range(1_000)}
     assert (
         compute_token_aware_batch_size(
-            NOVA_PRO, [_row(3)] * 10, "llm_grounded", 25, fixed_results=fixed
+            NOVA_PRO, [_row(3)] * 10, "llm_grounded", ceiling, fixed_results=fixed
         )
-        == 1
+        == CONFIDENCE_DOES_NOT_FIT
+    )
+    # Scalar rows take the value-length fallback, and Nova Lite's family ceiling
+    # must not turn "does not fit" back into one row either.
+    assert (
+        compute_token_aware_batch_size(
+            NOVA_LITE, ["a value"] * 10, "llm_grounded", ceiling, fixed_results=fixed
+        )
+        == CONFIDENCE_DOES_NOT_FIT
+    )
+    # Without the fixed part the same rows fit.
+    assert (
+        compute_token_aware_batch_size(NOVA_PRO, [_row(3)] * 10, "llm_grounded", 25)
+        >= 1
     )
 
 

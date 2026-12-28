@@ -20,6 +20,8 @@ metrics:
       - docs/evaluation.md#assessment-confidence-integration
       - docs/benchmarking/studies/confidence-calibration.md
       - docs/reporting-database.md#attribute-evaluations
+      - docs/test-studio.md#run-pinning
+      - docs/measure-tune-remeasure.md
     metric_type: accuracy
     unit: "%"
     measured_by: [capability:evaluation, capability:test-studio, capability:assessment-confidence, extension:ground-truth-data]
@@ -30,7 +32,10 @@ metrics:
       `idp-cli test-result --stack-name <stack> --test-run-id <id> --wait`. Each document's
       evaluation report is also in the web UI, and the attribute_evaluations table of the
       reporting database can be queried with Athena. Compare two configurations with
-      `idp-cli test-compare`.
+      `idp-cli test-compare`, and for runs that must stay comparable after labels change,
+      pin a published version of the labels with `--test-set-version <n>` on `idp-cli
+      process --test-set` (or on the Test Studio run form) and a configuration revision,
+      as the measure, tune, re-measure guide describes.
     typical_target: >-
       Planning value: agree a per-field target with the customer for the fields that
       matter most; 90-95% on those fields is a common starting point for printed forms.

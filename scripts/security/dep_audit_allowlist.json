@@ -3,14 +3,14 @@
     "id": "GHSA-4r6h-8v6p-xvw6",
     "package": "xlsx",
     "severity": "HIGH",
-    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com — which is exactly where src/ui/package.json already fetches it from, so every version matches the open-ended range.",
+    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com \u2014 and src/ui/vendor/xlsx-0.20.2.tgz is that CDN build committed unchanged (its SHA-512 equals the package-lock.json integrity, asserted by scripts/tests/test_vendored_npm_tarballs.py), so every version matches the open-ended range.",
     "triagedOn": "2026-08-25"
   },
   {
     "id": "GHSA-5pgg-2g8v-p4x9",
     "package": "xlsx",
     "severity": "HIGH",
-    "reason": "Already remediated; OSV cannot express it. SheetJS ReDoS, affected range '< 0.20.2' per last_known_affected_version_range. src/ui pins exactly 0.20.2 from cdn.sheetjs.com, i.e. the version the advisory names as the fix. Same open-ended-range artifact as GHSA-4r6h-8v6p-xvw6. Raise the pin if SheetJS publishes a newer CDN build with further fixes.",
+    "reason": "Already remediated; OSV cannot express it. SheetJS ReDoS, affected range '< 0.20.2' per last_known_affected_version_range. src/ui pins exactly 0.20.2, the cdn.sheetjs.com build vendored as src/ui/vendor/xlsx-0.20.2.tgz, i.e. the version the advisory names as the fix. Same open-ended-range artifact as GHSA-4r6h-8v6p-xvw6. Raise the pin by vendoring a newer CDN build if SheetJS publishes one with further fixes.",
     "triagedOn": "2026-08-25"
   },
   {
@@ -20,15 +20,6 @@
     "unmapped": true,
     "reason": "Not reachable; no fix published (3.3.2 is the latest release). The flaw keeps Authorization and cookie headers on a redirect to another port of the same host. node-fetch is in src/ui only as a devDependency, via sync-fetch under the url, github and apollo-engine loaders of @graphql-codegen/cli. src/ui/codegen.config.mjs gives codegen an inline SDL string and a local file path (nested/api-resolvers/src/api/schema.graphql), so no loader makes a request, and none is given credentials. It is not in the web UI bundle. Revisit if codegen is pointed at a URL.",
     "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-rwww-8p95-xc5h",
-    "package": "form-data",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Holding position: 4.0.7 fixes it but was published on 2026-12-08, inside src/ui/.npmrc's 7-day min-release-age window. The flaw is CRLF in options.contentType and options.header in lib/form_data.js's _multiPartHeader. src/ui declares form-data directly and through axios, but both resolve to the browser build in the web UI bundle (form-data's package.json 'browser' field maps it to lib/browser.js, which returns window.FormData, and axios maps its Node FormData class to null), so the vulnerable Node code does not ship. On expiry, bump src/ui to form-data 4.0.7 and delete this entry.",
-    "triagedOn": "2026-12-13",
-    "expires": "2026-12-18"
   },
   {
     "id": "GHSA-c283-v27w-33x5",
@@ -47,52 +38,11 @@
     "triagedOn": "2026-12-13"
   },
   {
-    "id": "GHSA-fxr6-p9fv-8hh3",
+    "id": "GHSA-67qx-9g9r-35qr",
     "package": "domutils",
     "severity": "HIGH",
-    "unmapped": true,
-    "reason": "Not reachable. Memory exhaustion in getFeed(). domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile), and css-select uses domutils only as its default adapter, which svgo always replaces with its own (lib/xast.js). The fix is domutils 4.1.0, which needs domhandler 6; svgo 4.1.0, its latest release, requires css-select ^6.0.0, which requires domutils ^3.2.2, so it cannot be installed without a new svgo.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-7qxh-jj2g-65rc",
-    "package": "domutils",
-    "severity": "HIGH",
-    "unmapped": true,
-    "reason": "Not reachable. CPU exhaustion in removeSubsets(), reached through css-select's selectAll(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files. css-select calls domutils only as its default adapter (opts.adapter ?? DomUtils), and svgo's one css-select call site, lib/xast.js, always passes its own adapter, so svgo's selectAll never runs domutils' removeSubsets. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-gvm7-35px-v4r9",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Uncontrolled recursion in findOne(), existsOne() and getElementById(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-2ww3-39g3-hf3x",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Quadratic time in find() and findAll(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-446c-3835-9qww",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Uncontrolled recursion in getText(), textContent() and innerText(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files; css-select's :contains filters call getText through options.adapter, which svgo sets to its own adapter (lib/xast.js), so domutils' getText is not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-2882-6qf8-39v6",
-    "package": "domutils",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable. Quadratic time in compareDocumentPosition(), reached through uniqueSort(). domutils 3.2.2 is in docs-site only (css-select 6.0.0 under svgo 4.1.0 under astro), at docs build time over the repository's own files, and svgo replaces css-select's default domutils adapter with its own (lib/xast.js), so these functions are not called. No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires.",
-    "triagedOn": "2026-12-13"
+    "reason": "Not reachable. Nested feed items multiply media objects in getFeed(). It carries no unmapped marker because OSV maps it to npm domutils (affected <= 4.0.2, fixed in 4.1.0) and the audit matches it on the OSV pass. domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile, and no tracked docs-site source names getFeed or domutils), and svgo replaces css-select's default domutils adapter with its own (lib/xast.js). No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
+    "triagedOn": "2026-12-23"
   },
   {
     "id": "GHSA-q489-h3j7-j39m",
@@ -111,11 +61,10 @@
     "triagedOn": "2026-12-13"
   },
   {
-    "id": "GHSA-fmhg-jj2c-g77v",
-    "package": "pillow",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable; no fix published (13.0.0 is the latest release; the advisory's 'through 13.1.0' names a version PyPI does not have). The flaw is a divide exception in ImageMath's integer divide and modulo when INT32_MIN is divided by -1. Pillow is a runtime dependency that opens uploaded images, but the crash needs an ImageMath expression run on the decoded image: no first-party code calls ImageMath (git grep), and no other package installed with lib/idp_common_pkg's test extra references it outside PIL itself.",
-    "triagedOn": "2026-12-13"
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "severity": "HIGH",
+    "reason": "Not reachable, and the fix is a major version the dependent does not accept. It carries no unmapped marker because OSV maps it to npm domutils (fixed in 4.1.0). The flaw is excessive CPU in removeSubsets() for a deeply nested or very wide document. domutils 3.2.2 is only in docs-site, under svgo -> css-select 6.0.0, which requires domutils ^3.2.2; the fix is 4.1.0. svgo runs at docs build time over this repository's own SVG files, so the input is the repository's content, and nothing the solution deploys includes it. Remove this entry when svgo moves to css-select 7 (domutils ^4).",
+    "triagedOn": "2026-12-22"
   }
 ]

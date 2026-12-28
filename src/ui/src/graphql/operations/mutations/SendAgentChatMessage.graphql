@@ -1,5 +1,5 @@
-mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput) {
-  sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata) {
+mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput, $locale: String) {
+  sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata, locale: $locale) {
     role
     content
     timestamp

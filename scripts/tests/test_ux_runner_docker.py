@@ -1665,6 +1665,41 @@ def test_translation_serves_a_build_read_only_and_asks_for_no_web_url(
 
 
 @pytest.mark.unit
+def test_translation_binds_one_glossary_per_translated_locale(
+    host: FakeHost, tmp_path: Path, translation_out: Path
+) -> None:
+    """``--locale ko`` beside fr-CA binds glossary.ko.csv from beside the given
+    file, and the entry point is handed the first; without that file the run
+    refuses before anything starts, naming it."""
+    (tmp_path / "glossary.ko.csv").write_text(
+        "en,ko,note\nupload,업로드,\n", encoding="utf-8"
+    )
+    code = _translation(host, tmp_path, "--locale", "fr-CA", "--locale", "ko")
+    assert code == 0
+    review = _only(host, "run review container")
+    specs = _mount_specs(review.argv)
+    assert {"/glossary/glossary.fr-CA.csv", "/glossary/glossary.ko.csv"} <= set(specs)
+    assert all(
+        specs[t].endswith(",readonly") for t in specs if t.startswith("/glossary")
+    )
+    command = _command(review.argv)
+    assert command[command.index("--glossary") + 1] == "/glossary/glossary.fr-CA.csv"
+    assert command.count("--glossary") == 1
+    assert command[command.index("--locale") :][:4] == [
+        "--locale",
+        "fr-CA",
+        "--locale",
+        "ko",
+    ]
+
+    (tmp_path / "glossary.ko.csv").unlink()
+    fresh = FakeHost()
+    with pytest.raises(rid.DockerRunError, match="the ko glossary .*glossary.ko.csv"):
+        _translation(fresh, tmp_path, "--locale", "ko")
+    assert _docker_steps(fresh) == []
+
+
+@pytest.mark.unit
 def test_translation_of_the_pseudo_locale_alone_needs_no_glossary(
     host: FakeHost, tmp_path: Path, translation_out: Path
 ) -> None:
@@ -1757,3 +1792,20 @@ def test_main_dispatches_translation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rid, "translation", fake)
     assert rid.main(["translation", "--stack", "idp-fr-test"]) == 7
     assert seen == ["idp-fr-test"]
+
+
+@pytest.mark.unit
+def test_the_ui_build_writes_runtime_config_beside_index_html() -> None:
+    """The bundle holds no stack value: without runtime-config.json beside
+    index.html, the MR's UI shows its configuration error page on every run."""
+    vite, _, writer = rid.UI_BUILD_COMMAND.partition(
+        " && npm run runtime-config:local -- "
+    )
+    assert "vite build --outDir /work/build" in vite
+    assert writer == "/work/build/runtime-config.json"
+    package = json.loads(
+        (REPO_ROOT / "src" / "ui" / "package.json").read_text(encoding="utf-8")
+    )
+    assert package["scripts"]["runtime-config:local"] == (
+        "node --env-file=.env.production.local scripts/write-runtime-config.mjs"
+    )
