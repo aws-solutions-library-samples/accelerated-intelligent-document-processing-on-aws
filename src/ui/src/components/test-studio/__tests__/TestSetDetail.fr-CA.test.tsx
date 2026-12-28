@@ -141,6 +141,7 @@ const server = {
 
 const routeGraphql = ({ query, variables }: { query: string; variables?: Record<string, unknown> }) => {
   if (server.pending && query === 'getTestSetDocuments') return new Promise(() => undefined);
+  if (server.fail.has(query) && server.replies[`${query}:reject`]) return Promise.reject(server.replies[`${query}:reject`]);
   if (server.fail.has(query)) return Promise.reject({ errors: [{ message: server.replies[`${query}:error`] ?? '' }] });
   if (query === 'getTestSetDocuments') {
     if (variables?.limit === 1)
@@ -516,6 +517,39 @@ describe("a test set's page under fr-CA", () => {
     // A failed job's error ("Draft labeling failed: …" / "Draft labeling failed.") is not checked
     // here: the poll that reports the failure also refetches the documents, and the refetch clears
     // the page's error at once, so the page never shows it (an existing behaviour of the page).
+  });
+
+  it('shows the server text of a failed draft labeling start, and only that text', async () => {
+    await renderPage();
+    await waitForRows();
+    fireEvent.click(button(/⟦Generate draft labels⟧/));
+    const submit = () => act(async () => (state.dialogs.generateDraftLabels.onSubmit as () => Promise<void>)());
+    server.fail.add('generateDraftLabels');
+
+    // An Amplify rejection: the server's message.
+    server.replies['generateDraftLabels:error'] = 'Model access denied';
+    await submit();
+    expect(await screen.findByText('Model access denied')).toBeInTheDocument();
+
+    // An Error that also carries `errors`: the alert shows the server's message, not the Error's own.
+    server.replies['generateDraftLabels:reject'] = Object.assign(new Error('Network error'), {
+      errors: [{ message: 'No documents to label' }],
+    });
+    await submit();
+    expect(await screen.findByText('No documents to label')).toBeInTheDocument();
+    expect(screen.queryByText('Network error')).toBeNull();
+
+    // A coded message is worded through the catalog.
+    server.replies['generateDraftLabels:reject'] = { errors: [{ message: 'ALREADY_REVIEWED: nothing to do' }] };
+    await submit();
+    expect(await screen.findByText(/⟦ALREADY_REVIEWED: ⟧nothing to do/)).toBeInTheDocument();
+
+    // No message: the page's own sentence.
+    delete server.replies['generateDraftLabels:reject'];
+    server.replies['generateDraftLabels:error'] = '';
+    await submit();
+    await screen.findByText(/⟦Failed to start draft labeling/);
+    expect(screen.queryByText(/ALREADY_REVIEWED/)).toBeNull();
   });
 
   it('takes the Clear draft labels dialog, its Advanced section and its outcomes from the catalog', async () => {

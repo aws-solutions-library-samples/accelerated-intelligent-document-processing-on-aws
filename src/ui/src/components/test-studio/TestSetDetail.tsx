@@ -58,7 +58,7 @@ import {
 } from '../../graphql/generated';
 import useAppContext from '../../contexts/app';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { extractGraphQLErrorMessage, isRefusedPageToken } from '../../hooks/utils/graphql-error';
+import { describeServerText, extractGraphQLErrorMessage, isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import ListRestartAlert from '../common/ListRestartAlert';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
@@ -1836,7 +1836,7 @@ const TestSetDetail = (): React.JSX.Element => {
       logger.error('Error starting draft labeling:', err);
       // Surface the server's message: several are deliberate and actionable.
       const message = (err as { errors?: { message?: string }[] })?.errors?.[0]?.message;
-      setError(message ? getErrorMessage(err, intl) : <FormattedMessage {...messages.startLabelingFailed} />);
+      setError(message ? describeServerText(message, intl) : <FormattedMessage {...messages.startLabelingFailed} />);
     } finally {
       setIsStartingLabels(false);
     }
