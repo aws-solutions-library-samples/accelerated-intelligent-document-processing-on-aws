@@ -242,8 +242,7 @@ export interface GeometryCoverage {
    * they are a handful among hundreds of rows, so the count says whether there
    * is any to look for. "Value" is `isAbsentValue`, the test the row's own
    * control applies, so a field counted here never shows "No value extracted".
-   * It is read from the values shown, so a value typed into an empty field in
-   * the editor counts until the section is processed again, as its row does.
+   * It is read from the values shown, the same ones the rows are drawn from.
    *
    * A value the assessment recorded nothing for counts too: it is a value that
    * is not highlighted, and its row names its own cause ("the assessment step

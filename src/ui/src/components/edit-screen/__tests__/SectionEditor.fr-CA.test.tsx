@@ -198,7 +198,7 @@ describe('the section editor under fr-CA', () => {
     expect(await screen.findByText('Aucune valeur extraite, donc aucune zone de délimitation.')).toBeInTheDocument();
     expect(screen.getByText('Items (1 élément)')).toBeInTheDocument();
     expect(screen.getByText('1 sur 3 champs ont une zone de délimitation')).toBeInTheDocument();
-    expect(screen.getByText(/^Champs avec une valeur, mais sans zone de délimitation\s: \d+$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Champs avec une valeur, mais sans zone de délimitation\s: 1$/)).toBeInTheDocument();
   });
 
   it('words an edited field’s badge, value label and confidence note', async () => {
