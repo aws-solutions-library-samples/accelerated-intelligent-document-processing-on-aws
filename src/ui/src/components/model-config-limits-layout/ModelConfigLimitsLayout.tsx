@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect } from 'react';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -44,8 +45,530 @@ interface ModelConfigLimitsFormValues {
   model_limits: ModelLimitEntry[];
 }
 
+const messages = defineMessages<{
+  title: NoMessageValues;
+  loading: NoMessageValues;
+  loadErrorHeader: NoMessageValues;
+  retry: NoMessageValues;
+  unavailableHeader: NoMessageValues;
+  unavailableBody: NoMessageValues;
+  addModalHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  add: NoMessageValues;
+  patternLabel: NoMessageValues;
+  patternDescription: NoMessageValues;
+  maxOutputLabel: NoMessageValues;
+  maxOutputDescription: NoMessageValues;
+  maxInputLabel: NoMessageValues;
+  maxInputDescription: NoMessageValues;
+  descriptionLabel: NoMessageValues;
+  restoreModalHeader: NoMessageValues;
+  restoreConfirm: NoMessageValues;
+  restoreBody: NoMessageValues;
+  exportModalHeader: NoMessageValues;
+  exportConfirm: NoMessageValues;
+  fileFormat: NoMessageValues;
+  fileName: NoMessageValues;
+  pageDescription: { readonly strong: MessageTag };
+  export: NoMessageValues;
+  import: NoMessageValues;
+  addPattern: NoMessageValues;
+  restoreAll: NoMessageValues;
+  save: NoMessageValues;
+  headingAdmin: NoMessageValues;
+  headingViewer: NoMessageValues;
+  syncingHeader: NoMessageValues;
+  syncingBody: NoMessageValues;
+  savedHeader: NoMessageValues;
+  savedBody: NoMessageValues;
+  saveErrorHeader: NoMessageValues;
+  importErrorHeader: NoMessageValues;
+  validationHeader: NoMessageValues;
+  testHeader: NoMessageValues;
+  testDescription: NoMessageValues;
+  testModelIdLabel: NoMessageValues;
+  testModelIdDescription: NoMessageValues;
+  testEnteredText: { readonly value: string };
+  testEmpty: NoMessageValues;
+  testAriaLabel: NoMessageValues;
+  matchedHeader: { readonly entry: number };
+  matchedPattern: { readonly code: MessageTag; readonly pattern: string };
+  matchedMaxOutput: { readonly strong: MessageTag; readonly value: string };
+  matchedMaxInput: { readonly strong: MessageTag; readonly value: string };
+  noMatchHeader: NoMessageValues;
+  noMatchBody: NoMessageValues;
+  skippedInvalid: { readonly count: number; readonly rows: string };
+  noLimitsHeader: NoMessageValues;
+  noLimitsBody: NoMessageValues;
+  colPattern: NoMessageValues;
+  colMaxOutput: NoMessageValues;
+  colMaxInput: NoMessageValues;
+  colDescription: NoMessageValues;
+  colActions: NoMessageValues;
+  ariaPattern: NoMessageValues;
+  ariaMaxOutput: NoMessageValues;
+  ariaMaxInput: NoMessageValues;
+  ariaDescription: NoMessageValues;
+  moveUp: NoMessageValues;
+  moveDown: NoMessageValues;
+  deleteEntry: NoMessageValues;
+  yamlConvertFailed: NoMessageValues;
+  invalidJson: { readonly error: string };
+  invalidYaml: { readonly error: string };
+  cannotSaveNoList: NoMessageValues;
+  cannotSaveEmptyPattern: { readonly entry: number };
+  cannotSaveMaxOutput: { readonly entry: number; readonly pattern: string };
+  cannotSaveMaxInput: { readonly entry: number; readonly pattern: string };
+  cannotSaveValidation: NoMessageValues;
+  saveFailed: NoMessageValues;
+  restoreFailed: NoMessageValues;
+  errorDetail: { readonly error: string };
+  exportFailed: { readonly error: string };
+  invalidFileFormat: NoMessageValues;
+  importFailed: { readonly error: string };
+}>({
+  title: {
+    id: 'modelConfigLimits.layout.title',
+    defaultMessage: 'Model Limits',
+    description: 'Heading of the Model Limits page while it loads, or when it failed to load.',
+  },
+  loading: {
+    id: 'modelConfigLimits.layout.loading',
+    defaultMessage: 'Loading model limits...',
+    description: 'Text under the spinner on the Model Limits page while the limits load.',
+  },
+  loadErrorHeader: {
+    id: 'modelConfigLimits.layout.loadErrorHeader',
+    defaultMessage: 'Error loading model limits',
+    description: 'Header of the error alert on the Model Limits page when the limits could not be loaded. The reason follows it.',
+  },
+  retry: {
+    id: 'modelConfigLimits.layout.retry',
+    defaultMessage: 'Retry',
+    description: 'Button in the error alerts of the Model Limits page that loads the limits again. Short.',
+  },
+  unavailableHeader: {
+    id: 'modelConfigLimits.layout.unavailableHeader',
+    defaultMessage: 'Model limits not available',
+    description: 'Header of the error alert on the Model Limits page when the server returned no limits.',
+  },
+  unavailableBody: {
+    id: 'modelConfigLimits.layout.unavailableBody',
+    defaultMessage: 'Unable to load model limits data.',
+    description: 'Text of the error alert on the Model Limits page when the server returned no limits.',
+  },
+  addModalHeader: {
+    id: 'modelConfigLimits.layout.addModalHeader',
+    defaultMessage: 'Add Model Pattern',
+    description: 'Title of the dialog on the Model Limits page that adds a new limit entry.',
+  },
+  cancel: {
+    id: 'modelConfigLimits.layout.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes a dialog on the Model Limits page (add, restore, export) without acting. Short.',
+  },
+  add: {
+    id: 'modelConfigLimits.layout.add',
+    defaultMessage: 'Add',
+    description: 'Button of the Add Model Pattern dialog that adds the entry to the list. Short.',
+  },
+  patternLabel: {
+    id: 'modelConfigLimits.layout.patternLabel',
+    defaultMessage: 'Model ID pattern (regex)',
+    description: 'Field label in the Add Model Pattern dialog. The field holds a regular expression matched against Bedrock model IDs.',
+  },
+  patternDescription: {
+    id: 'modelConfigLimits.layout.patternDescription',
+    defaultMessage:
+      "Case-insensitive regular expression matched against the Bedrock model ID (e.g., 'claude-sonnet-4-5', 'nova-pro'). The new entry is added at the top of the list — the first matching pattern wins.",
+    description:
+      'Help text under the pattern field in the Add Model Pattern dialog. The model IDs in quotes are examples and stay as they are.',
+  },
+  maxOutputLabel: {
+    id: 'modelConfigLimits.layout.maxOutputLabel',
+    defaultMessage: 'Max output tokens',
+    description: 'Field label in the Add Model Pattern dialog for the largest number of output tokens the model can produce.',
+  },
+  maxOutputDescription: {
+    id: 'modelConfigLimits.layout.maxOutputDescription',
+    defaultMessage: 'Maximum output tokens the model supports',
+    description: 'Help text under the Max output tokens field in the Add Model Pattern dialog.',
+  },
+  maxInputLabel: {
+    id: 'modelConfigLimits.layout.maxInputLabel',
+    defaultMessage: 'Max input tokens (optional)',
+    description: 'Field label in the Add Model Pattern dialog for the size of the model input context window. The field may be left empty.',
+  },
+  maxInputDescription: {
+    id: 'modelConfigLimits.layout.maxInputDescription',
+    defaultMessage: 'Maximum input context window, for reference',
+    description: 'Help text under the Max input tokens field in the Add Model Pattern dialog.',
+  },
+  descriptionLabel: {
+    id: 'modelConfigLimits.layout.descriptionLabel',
+    defaultMessage: 'Description (optional)',
+    description: 'Field label in the Add Model Pattern dialog for a free-text description of the entry. The field may be left empty.',
+  },
+  restoreModalHeader: {
+    id: 'modelConfigLimits.layout.restoreModalHeader',
+    defaultMessage: 'Restore Model Limits to Default',
+    description: 'Title of the confirmation dialog that restores every model limit to its default.',
+  },
+  restoreConfirm: {
+    id: 'modelConfigLimits.layout.restoreConfirm',
+    defaultMessage: 'Restore Defaults',
+    description: 'Confirm button of the restore-to-default dialog on the Model Limits page. Short.',
+  },
+  restoreBody: {
+    id: 'modelConfigLimits.layout.restoreBody',
+    defaultMessage:
+      'Are you sure you want to restore all model limits to their default settings? This will discard all custom model limit changes.',
+    description: 'Question in the restore-to-default dialog on the Model Limits page.',
+  },
+  exportModalHeader: {
+    id: 'modelConfigLimits.layout.exportModalHeader',
+    defaultMessage: 'Export Model Limits',
+    description: 'Title of the dialog on the Model Limits page that downloads the limits as a file.',
+  },
+  exportConfirm: {
+    id: 'modelConfigLimits.layout.exportConfirm',
+    defaultMessage: 'Export',
+    description: 'Button of the Export Model Limits dialog that downloads the file. Short.',
+  },
+  fileFormat: {
+    id: 'modelConfigLimits.layout.fileFormat',
+    defaultMessage: 'File format',
+    description: 'Field label in the Export Model Limits dialog for the choice between YAML and JSON.',
+  },
+  fileName: {
+    id: 'modelConfigLimits.layout.fileName',
+    defaultMessage: 'File name',
+    description: 'Field label in the Export Model Limits dialog for the name of the downloaded file, without its extension.',
+  },
+  pageDescription: {
+    id: 'modelConfigLimits.layout.pageDescription',
+    defaultMessage:
+      'Configure per-model token limits used when invoking Bedrock models. Entries are matched against the model ID <strong>in order — the first matching pattern wins</strong>, so keep more specific patterns above broader ones. Changes apply to running workers within about a minute.',
+    description:
+      'Explanation under the heading of the Model Limits page. The text between <strong> tags is shown in bold: keep the tags around the rule that the first matching pattern wins.',
+  },
+  export: {
+    id: 'modelConfigLimits.layout.export',
+    defaultMessage: 'Export',
+    description: 'Button above the Model Limits list that opens the export dialog. Short.',
+  },
+  import: {
+    id: 'modelConfigLimits.layout.import',
+    defaultMessage: 'Import',
+    description: 'Button above the Model Limits list (administrators) that loads the limits from a YAML or JSON file. Short.',
+  },
+  addPattern: {
+    id: 'modelConfigLimits.layout.addPattern',
+    defaultMessage: 'Add Pattern',
+    description: 'Button above the Model Limits list (administrators) that opens the dialog to add a limit entry. Short.',
+  },
+  restoreAll: {
+    id: 'modelConfigLimits.layout.restoreAll',
+    defaultMessage: 'Restore default (All)',
+    description: 'Button above the Model Limits list (administrators) that restores every limit to its default. Short.',
+  },
+  save: {
+    id: 'modelConfigLimits.layout.save',
+    defaultMessage: 'Save changes',
+    description: 'Button above the Model Limits list (administrators) that saves the limits. Short.',
+  },
+  headingAdmin: {
+    id: 'modelConfigLimits.layout.headingAdmin',
+    defaultMessage: 'Model Limits Configuration',
+    description: 'Heading of the Model Limits page for an administrator, who can edit.',
+  },
+  headingViewer: {
+    id: 'modelConfigLimits.layout.headingViewer',
+    defaultMessage: 'View Model Limits',
+    description: 'Heading of the Model Limits page for a user who can only read.',
+  },
+  syncingHeader: {
+    id: 'modelConfigLimits.layout.syncingHeader',
+    defaultMessage: 'Syncing model limits...',
+    description: 'Header of the information alert shown while the Model Limits page reloads in the background.',
+  },
+  syncingBody: {
+    id: 'modelConfigLimits.layout.syncingBody',
+    defaultMessage: 'Refreshing data from server',
+    description: 'Text next to the spinner in the information alert shown while the Model Limits page reloads.',
+  },
+  savedHeader: {
+    id: 'modelConfigLimits.layout.savedHeader',
+    defaultMessage: 'Model limits saved successfully',
+    description: 'Header of the success alert shown after the model limits are saved or restored.',
+  },
+  savedBody: {
+    id: 'modelConfigLimits.layout.savedBody',
+    defaultMessage: 'Your model limit changes have been saved. Running workers pick up the change within about a minute.',
+    description: 'Text of the success alert shown after the model limits are saved or restored.',
+  },
+  saveErrorHeader: {
+    id: 'modelConfigLimits.layout.saveErrorHeader',
+    defaultMessage: 'Error saving model limits',
+    description: 'Header of the error alert on the Model Limits page when saving, restoring or exporting failed. The reason follows it.',
+  },
+  importErrorHeader: {
+    id: 'modelConfigLimits.layout.importErrorHeader',
+    defaultMessage: 'Import error',
+    description: 'Header of the error alert on the Model Limits page when importing a file failed. The reason follows it.',
+  },
+  validationHeader: {
+    id: 'modelConfigLimits.layout.validationHeader',
+    defaultMessage: 'Validation errors',
+    description: 'Header of the warning alert on the Model Limits page that lists why the JSON or YAML text cannot be read.',
+  },
+  testHeader: {
+    id: 'modelConfigLimits.layout.testHeader',
+    defaultMessage: 'Test a model ID',
+    description: 'Header of the collapsible section on the Model Limits page that finds which limit entry applies to a model ID.',
+  },
+  testDescription: {
+    id: 'modelConfigLimits.layout.testDescription',
+    defaultMessage:
+      'Check which limit entry a Bedrock model ID resolves to, using the same first-match logic as the runtime. Reflects the current (unsaved) list.',
+    description: 'Description under the header of the Test a model ID section.',
+  },
+  testModelIdLabel: {
+    id: 'modelConfigLimits.layout.testModelIdLabel',
+    defaultMessage: 'Model ID',
+    description: 'Field label in the Test a model ID section.',
+  },
+  testModelIdDescription: {
+    id: 'modelConfigLimits.layout.testModelIdDescription',
+    defaultMessage: 'Pick a known model or type any Bedrock model ID (including future/unlisted IDs).',
+    description: 'Help text under the model ID field in the Test a model ID section.',
+  },
+  testEnteredText: {
+    id: 'modelConfigLimits.layout.testEnteredText',
+    defaultMessage: 'Use: "{value}"',
+    description:
+      'Suggestion at the bottom of the model ID drop-down that uses the text typed as it is. {value} is the text typed, for example us.anthropic.claude-sonnet-5.',
+  },
+  testEmpty: {
+    id: 'modelConfigLimits.layout.testEmpty',
+    defaultMessage: 'No matching models in the pricing list — type any model ID to test it',
+    description: 'Text in the model ID drop-down when no known model matches what was typed.',
+  },
+  testAriaLabel: {
+    id: 'modelConfigLimits.layout.testAriaLabel',
+    defaultMessage: 'Model ID to test',
+    description: 'Screen-reader name of the model ID field in the Test a model ID section.',
+  },
+  matchedHeader: {
+    id: 'modelConfigLimits.layout.matchedHeader',
+    defaultMessage: 'Matched entry #{entry}',
+    description:
+      'Header of the success alert in the Test a model ID section. {entry} is the position of the matching row in the list, for example 3.',
+  },
+  matchedPattern: {
+    id: 'modelConfigLimits.layout.matchedPattern',
+    defaultMessage: 'Pattern: <code>{pattern}</code>',
+    description:
+      'Line of the success alert in the Test a model ID section. {pattern} is the regular expression of the matching entry, shown in code style; keep the <code> tags around it.',
+  },
+  matchedMaxOutput: {
+    id: 'modelConfigLimits.layout.matchedMaxOutput',
+    defaultMessage: 'Max output tokens: <strong>{value}</strong>',
+    description:
+      'Part of a line of the success alert in the Test a model ID section. {value} is a token count, for example 64000, shown in bold; keep the <strong> tags.',
+  },
+  matchedMaxInput: {
+    id: 'modelConfigLimits.layout.matchedMaxInput',
+    defaultMessage: 'Max input tokens: <strong>{value}</strong>',
+    description:
+      'Part of a line of the success alert in the Test a model ID section, after the output tokens and a separator. {value} is a token count, for example 200000, shown in bold; keep the <strong> tags.',
+  },
+  noMatchHeader: {
+    id: 'modelConfigLimits.layout.noMatchHeader',
+    defaultMessage: 'No matching pattern',
+    description: 'Header of the information alert in the Test a model ID section when no entry matches the model ID.',
+  },
+  noMatchBody: {
+    id: 'modelConfigLimits.layout.noMatchBody',
+    defaultMessage:
+      'No entry matches this model ID. At runtime the Bedrock client omits an explicit max-tokens cap and relies on the model default (self-correcting if the request exceeds the real limit).',
+    description: 'Text of the information alert in the Test a model ID section when no entry matches the model ID.',
+  },
+  skippedInvalid: {
+    id: 'modelConfigLimits.layout.skippedInvalid',
+    defaultMessage:
+      '{count, plural, one {Skipped # entry with an invalid regex (rows {rows}) — fix before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix before saving.}}',
+    description:
+      'Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example "1, 4".',
+  },
+  noLimitsHeader: {
+    id: 'modelConfigLimits.layout.noLimitsHeader',
+    defaultMessage: 'No model limits configured',
+    description: 'Header of the information alert shown instead of the table when the list has no entries.',
+  },
+  noLimitsBody: {
+    id: 'modelConfigLimits.layout.noLimitsBody',
+    defaultMessage: 'No model limit entries have been loaded. Click "Add Pattern" to add entries manually.',
+    description:
+      'Text of the information alert shown when the list has no entries. "Add Pattern" names the button above the list: keep it identical to that button.',
+  },
+  colPattern: {
+    id: 'modelConfigLimits.layout.colPattern',
+    defaultMessage: 'Model ID Pattern (regex)',
+    description: 'Column header of the Model Limits table: a regular expression matched against model IDs.',
+  },
+  colMaxOutput: {
+    id: 'modelConfigLimits.layout.colMaxOutput',
+    defaultMessage: 'Max Output Tokens',
+    description: 'Column header of the Model Limits table: the largest number of output tokens.',
+  },
+  colMaxInput: {
+    id: 'modelConfigLimits.layout.colMaxInput',
+    defaultMessage: 'Max Input Tokens',
+    description: 'Column header of the Model Limits table: the size of the input context window.',
+  },
+  colDescription: {
+    id: 'modelConfigLimits.layout.colDescription',
+    defaultMessage: 'Description',
+    description: 'Column header of the Model Limits table: a free-text description of the entry.',
+  },
+  colActions: {
+    id: 'modelConfigLimits.layout.colActions',
+    defaultMessage: 'Actions',
+    description: 'Column header of the Model Limits table: the move up, move down and delete buttons of each row.',
+  },
+  ariaPattern: {
+    id: 'modelConfigLimits.layout.ariaPattern',
+    defaultMessage: 'Model ID pattern',
+    description: 'Screen-reader name of the pattern field in each row of the Model Limits table.',
+  },
+  ariaMaxOutput: {
+    id: 'modelConfigLimits.layout.ariaMaxOutput',
+    defaultMessage: 'Max output tokens',
+    description: 'Screen-reader name of the max output tokens field in each row of the Model Limits table.',
+  },
+  ariaMaxInput: {
+    id: 'modelConfigLimits.layout.ariaMaxInput',
+    defaultMessage: 'Max input tokens',
+    description: 'Screen-reader name of the max input tokens field in each row of the Model Limits table.',
+  },
+  ariaDescription: {
+    id: 'modelConfigLimits.layout.ariaDescription',
+    defaultMessage: 'Description',
+    description: 'Screen-reader name of the description field in each row of the Model Limits table.',
+  },
+  moveUp: {
+    id: 'modelConfigLimits.layout.moveUp',
+    defaultMessage: 'Move up',
+    description: 'Screen-reader name of the icon button that moves a row of the Model Limits table up one position.',
+  },
+  moveDown: {
+    id: 'modelConfigLimits.layout.moveDown',
+    defaultMessage: 'Move down',
+    description: 'Screen-reader name of the icon button that moves a row of the Model Limits table down one position.',
+  },
+  deleteEntry: {
+    id: 'modelConfigLimits.layout.deleteEntry',
+    defaultMessage: 'Delete entry',
+    description: 'Screen-reader name of the icon button that deletes a row of the Model Limits table.',
+  },
+  yamlConvertFailed: {
+    id: 'modelConfigLimits.layout.yamlConvertFailed',
+    defaultMessage: '# Error converting to YAML',
+    description:
+      'Text placed in the YAML editor when the limits could not be converted to YAML. It starts with # because that makes it a comment in YAML: keep the #.',
+  },
+  invalidJson: {
+    id: 'modelConfigLimits.layout.invalidJson',
+    defaultMessage: 'Invalid JSON: {error}',
+    description:
+      'Item of the Validation errors alert when the JSON text cannot be read. {error} is the parser message, in English, for example "Unexpected token } in JSON at position 12".',
+  },
+  invalidYaml: {
+    id: 'modelConfigLimits.layout.invalidYaml',
+    defaultMessage: 'Invalid YAML: {error}',
+    description: 'Item of the Validation errors alert when the YAML text cannot be read. {error} is the parser message, in English.',
+  },
+  cannotSaveNoList: {
+    id: 'modelConfigLimits.layout.cannotSaveNoList',
+    defaultMessage: 'Cannot save: expected a top-level "model_limits" list',
+    description:
+      'Error under the Error saving model limits header. model_limits is the name of a key in the JSON or YAML document and stays as it is.',
+  },
+  cannotSaveEmptyPattern: {
+    id: 'modelConfigLimits.layout.cannotSaveEmptyPattern',
+    defaultMessage: 'Cannot save: entry {entry} has an empty pattern',
+    description: 'Error under the Error saving model limits header. {entry} is the position of the entry in the list, for example 2.',
+  },
+  cannotSaveMaxOutput: {
+    id: 'modelConfigLimits.layout.cannotSaveMaxOutput',
+    defaultMessage: 'Cannot save: entry {entry} ("{pattern}") needs a positive integer max_output_tokens',
+    description:
+      'Error under the Error saving model limits header. {entry} is the position of the entry, for example 2. {pattern} is its regular expression. max_output_tokens is a key name and stays as it is.',
+  },
+  cannotSaveMaxInput: {
+    id: 'modelConfigLimits.layout.cannotSaveMaxInput',
+    defaultMessage: 'Cannot save: entry {entry} ("{pattern}") has an invalid max_input_tokens',
+    description:
+      'Error under the Error saving model limits header. {entry} is the position of the entry, for example 2. {pattern} is its regular expression. max_input_tokens is a key name and stays as it is.',
+  },
+  cannotSaveValidation: {
+    id: 'modelConfigLimits.layout.cannotSaveValidation',
+    defaultMessage: 'Cannot save: model limits contain validation errors',
+    description: 'Error under the Error saving model limits header when the JSON or YAML text cannot be read.',
+  },
+  saveFailed: {
+    id: 'modelConfigLimits.layout.saveFailed',
+    defaultMessage: 'Failed to save model limits. Please try again.',
+    description: 'Error under the Error saving model limits header when the server did not save the limits.',
+  },
+  restoreFailed: {
+    id: 'modelConfigLimits.layout.restoreFailed',
+    defaultMessage: 'Failed to restore default model limits. Please try again.',
+    description: 'Error under the Error saving model limits header when the server did not restore the defaults.',
+  },
+  errorDetail: {
+    id: 'modelConfigLimits.layout.errorDetail',
+    defaultMessage: 'Error: {error}',
+    description: 'Error under the Error saving model limits header. {error} is the technical message of an unexpected failure, in English.',
+  },
+  exportFailed: {
+    id: 'modelConfigLimits.layout.exportFailed',
+    defaultMessage: 'Export failed: {error}',
+    description:
+      'Error under the Error saving model limits header when the export file could not be made. {error} is the technical message, in English.',
+  },
+  invalidFileFormat: {
+    id: 'modelConfigLimits.layout.invalidFileFormat',
+    defaultMessage: 'Invalid file format: expected a top-level "model_limits" list',
+    description:
+      'Error under the Import error header when the file has no model_limits list. model_limits is a key name and stays as it is.',
+  },
+  importFailed: {
+    id: 'modelConfigLimits.layout.importFailed',
+    defaultMessage: 'Import failed: {error}',
+    description: 'Error under the Import error header when the file could not be read. {error} is the parser message, in English.',
+  },
+});
+
+/** An example model name for a placeholder: data, not text to translate. */
+const EXAMPLE_MODEL_NAME = 'Claude Sonnet 4.5';
+
+/**
+ * A message the page keeps as data and turns into text while it renders, so it follows a
+ * language switch. A message formatted when the click happened would stay in the old language.
+ */
+interface Notice {
+  message: MessageDescriptor;
+  values?: Record<string, string | number>;
+}
+
+const notice = (message: MessageDescriptor, values?: Record<string, string | number>): Notice => ({ message, values });
+
+/** A JSON or YAML text the page could not read; `detail` is the parser's own English message. */
 interface ValidationError {
-  message: string;
+  format: 'json' | 'yaml';
+  detail: string;
 }
 
 interface LimitsTableItem extends ModelLimitEntry {
@@ -118,6 +641,8 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
   } = useModelConfigLimits();
   const { isAdmin } = useUserRole();
   const { pricing } = usePricing();
+  const intl = useIntl();
+  const showNotice = (n: Notice): string => intl.formatMessage(n.message, n.values);
 
   const [testModelId, setTestModelId] = useState('');
   const [formValues, setFormValues] = useState<ModelConfigLimitsFormValues>({ model_limits: [] });
@@ -125,13 +650,13 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
   const [yamlContent, setYamlContent] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<Notice | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('table');
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('yaml');
   const [exportFileName, setExportFileName] = useState('model_config_limits');
-  const [importError, setImportError] = useState<string | null>(null);
+  const [importError, setImportError] = useState<Notice | null>(null);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [showAddPatternModal, setShowAddPatternModal] = useState(false);
@@ -150,7 +675,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
       setYamlContent(yaml.dump(values));
     } catch (e) {
       console.error('Error converting to YAML:', e);
-      setYamlContent('# Error converting to YAML');
+      setYamlContent(intl.formatMessage(messages.yamlConvertFailed));
     }
   };
 
@@ -183,7 +708,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: `Invalid JSON: ${(e as Error).message}` }]);
+      setValidationErrors([{ format: 'json', detail: (e as Error).message }]);
     }
   };
 
@@ -202,14 +727,14 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: `Invalid YAML: ${(e as Error).message}` }]);
+      setValidationErrors([{ format: 'yaml', detail: (e as Error).message }]);
     }
   };
 
   // Validate + normalize before save: patterns non-empty, token counts positive integers
   const normalizeForSave = (values: ModelConfigLimitsFormValues): ModelConfigLimitsFormValues | null => {
     if (!values || !Array.isArray(values.model_limits)) {
-      setSaveError('Cannot save: expected a top-level "model_limits" list');
+      setSaveError(notice(messages.cannotSaveNoList));
       return null;
     }
     const normalized: ModelLimitEntry[] = [];
@@ -217,19 +742,19 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
       const entry = values.model_limits[i];
       const pattern = String(entry.pattern ?? '').trim();
       if (!pattern) {
-        setSaveError(`Cannot save: entry ${i + 1} has an empty pattern`);
+        setSaveError(notice(messages.cannotSaveEmptyPattern, { entry: i + 1 }));
         return null;
       }
       const maxOutput = Number(entry.max_output_tokens);
       if (!Number.isInteger(maxOutput) || maxOutput <= 0) {
-        setSaveError(`Cannot save: entry ${i + 1} ("${pattern}") needs a positive integer max_output_tokens`);
+        setSaveError(notice(messages.cannotSaveMaxOutput, { entry: i + 1, pattern }));
         return null;
       }
       const result: ModelLimitEntry = { pattern, max_output_tokens: maxOutput };
       if (entry.max_input_tokens != null && String(entry.max_input_tokens).trim() !== '') {
         const maxInput = Number(entry.max_input_tokens);
         if (!Number.isInteger(maxInput) || maxInput <= 0) {
-          setSaveError(`Cannot save: entry ${i + 1} ("${pattern}") has an invalid max_input_tokens`);
+          setSaveError(notice(messages.cannotSaveMaxInput, { entry: i + 1, pattern }));
           return null;
         }
         result.max_input_tokens = maxInput;
@@ -247,7 +772,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
   const handleSave = async () => {
     if (validationErrors.length > 0) {
-      setSaveError('Cannot save: model limits contain validation errors');
+      setSaveError(notice(messages.cannotSaveValidation));
       return;
     }
 
@@ -265,11 +790,11 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 5000);
       } else {
-        setSaveError('Failed to save model limits. Please try again.');
+        setSaveError(notice(messages.saveFailed));
       }
     } catch (err) {
       console.error('Save error:', err);
-      setSaveError(`Error: ${(err as Error).message}`);
+      setSaveError(notice(messages.errorDetail, { error: (err as Error).message }));
     } finally {
       setIsSaving(false);
     }
@@ -288,11 +813,11 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
         setShowRestoreModal(false);
         setTimeout(() => setSaveSuccess(false), 5000);
       } else {
-        setSaveError('Failed to restore default model limits. Please try again.');
+        setSaveError(notice(messages.restoreFailed));
       }
     } catch (err) {
       console.error('Restore error:', err);
-      setSaveError(`Error: ${(err as Error).message}`);
+      setSaveError(notice(messages.errorDetail, { error: (err as Error).message }));
     } finally {
       setIsRestoring(false);
     }
@@ -355,7 +880,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
       URL.revokeObjectURL(url);
       setShowExportModal(false);
     } catch (err) {
-      setSaveError(`Export failed: ${(err as Error).message}`);
+      setSaveError(notice(messages.exportFailed, { error: (err as Error).message }));
     }
   };
 
@@ -377,10 +902,10 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
           setSaveError(null);
           setValidationErrors([]);
         } else {
-          setImportError('Invalid file format: expected a top-level "model_limits" list');
+          setImportError(notice(messages.invalidFileFormat));
         }
       } catch (err) {
-        setImportError(`Import failed: ${(err as Error).message}`);
+        setImportError(notice(messages.importFailed, { error: (err as Error).message }));
       }
     };
     reader.readAsText(file);
@@ -415,10 +940,10 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
   if (loading) {
     return (
-      <Container header={<Header variant="h2">Model Limits</Header>}>
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
         <Box textAlign="center" padding="l">
           <Spinner size="large" />
-          <Box padding="s">Loading model limits...</Box>
+          <Box padding="s">{intl.formatMessage(messages.loading)}</Box>
         </Box>
       </Container>
     );
@@ -426,13 +951,13 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
   if (error) {
     return (
-      <Container header={<Header variant="h2">Model Limits</Header>}>
-        <Alert type="error" header="Error loading model limits">
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
+        <Alert type="error" header={intl.formatMessage(messages.loadErrorHeader)}>
           <SpaceBetween size="s">
             <div>{error}</div>
             <Box>
               <Button {...({ onClick: fetchModelConfigLimits } as Record<string, unknown>)} variant="primary">
-                Retry
+                {intl.formatMessage(messages.retry)}
               </Button>
             </Box>
           </SpaceBetween>
@@ -443,13 +968,13 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
   if (!modelConfigLimits) {
     return (
-      <Container header={<Header variant="h2">Model Limits</Header>}>
-        <Alert type="error" header="Model limits not available">
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
+        <Alert type="error" header={intl.formatMessage(messages.unavailableHeader)}>
           <SpaceBetween size="s">
-            <div>Unable to load model limits data.</div>
+            <div>{intl.formatMessage(messages.unavailableBody)}</div>
             <Box>
               <Button {...({ onClick: fetchModelConfigLimits } as Record<string, unknown>)} variant="primary">
-                Retry
+                {intl.formatMessage(messages.retry)}
               </Button>
             </Box>
           </SpaceBetween>
@@ -475,7 +1000,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
           setShowAddPatternModal(false);
           setNewEntry({ pattern: '', max_output_tokens: '', max_input_tokens: '', description: '' });
         }}
-        header="Add Model Pattern"
+        header={intl.formatMessage(messages.addModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
@@ -486,31 +1011,28 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                   setNewEntry({ pattern: '', max_output_tokens: '', max_input_tokens: '', description: '' });
                 }}
               >
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button
                 variant="primary"
                 onClick={handleAddPattern}
                 disabled={!newEntry.pattern.trim() || !(Number(newEntry.max_output_tokens) > 0)}
               >
-                Add
+                {intl.formatMessage(messages.add)}
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
         <SpaceBetween direction="vertical" size="l">
-          <FormField
-            label="Model ID pattern (regex)"
-            description="Case-insensitive regular expression matched against the Bedrock model ID (e.g., 'claude-sonnet-4-5', 'nova-pro'). The new entry is added at the top of the list — the first matching pattern wins."
-          >
+          <FormField label={intl.formatMessage(messages.patternLabel)} description={intl.formatMessage(messages.patternDescription)}>
             <Input
               value={newEntry.pattern}
               onChange={({ detail }) => setNewEntry({ ...newEntry, pattern: detail.value })}
               placeholder="claude-sonnet-4-5"
             />
           </FormField>
-          <FormField label="Max output tokens" description="Maximum output tokens the model supports">
+          <FormField label={intl.formatMessage(messages.maxOutputLabel)} description={intl.formatMessage(messages.maxOutputDescription)}>
             <Input
               type="number"
               value={String(newEntry.max_output_tokens ?? '')}
@@ -518,7 +1040,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
               placeholder="64000"
             />
           </FormField>
-          <FormField label="Max input tokens (optional)" description="Maximum input context window, for reference">
+          <FormField label={intl.formatMessage(messages.maxInputLabel)} description={intl.formatMessage(messages.maxInputDescription)}>
             <Input
               type="number"
               value={String(newEntry.max_input_tokens ?? '')}
@@ -526,11 +1048,11 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
               placeholder="200000"
             />
           </FormField>
-          <FormField label="Description (optional)">
+          <FormField label={intl.formatMessage(messages.descriptionLabel)}>
             <Input
               value={String(newEntry.description ?? '')}
               onChange={({ detail }) => setNewEntry({ ...newEntry, description: detail.value })}
-              placeholder="Claude Sonnet 4.5"
+              placeholder={EXAMPLE_MODEL_NAME}
             />
           </FormField>
         </SpaceBetween>
@@ -540,45 +1062,43 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
       <Modal
         visible={showRestoreModal}
         onDismiss={() => setShowRestoreModal(false)}
-        header="Restore Model Limits to Default"
+        header={intl.formatMessage(messages.restoreModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setShowRestoreModal(false)}>
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button variant="primary" onClick={handleRestoreAllDefaults} loading={isRestoring}>
-                Restore Defaults
+                {intl.formatMessage(messages.restoreConfirm)}
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
-        <Box variant="span">
-          Are you sure you want to restore all model limits to their default settings? This will discard all custom model limit changes.
-        </Box>
+        <Box variant="span">{intl.formatMessage(messages.restoreBody)}</Box>
       </Modal>
 
       {/* Export Modal */}
       <Modal
         visible={showExportModal}
         onDismiss={() => setShowExportModal(false)}
-        header="Export Model Limits"
+        header={intl.formatMessage(messages.exportModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setShowExportModal(false)}>
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button variant="primary" onClick={handleExport}>
-                Export
+                {intl.formatMessage(messages.exportConfirm)}
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
         <SpaceBetween direction="vertical" size="l">
-          <FormField label="File format">
+          <FormField label={intl.formatMessage(messages.fileFormat)}>
             <RadioGroup
               value={exportFormat}
               onChange={({ detail }) => setExportFormat(detail.value)}
@@ -588,7 +1108,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
               ]}
             />
           </FormField>
-          <FormField label="File name">
+          <FormField label={intl.formatMessage(messages.fileName)}>
             <Input value={exportFileName} onChange={({ detail }) => setExportFileName(detail.value)} placeholder="model_config_limits" />
           </FormField>
         </SpaceBetween>
@@ -598,23 +1118,17 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
         header={
           <Header
             variant="h2"
-            description={
-              <>
-                Configure per-model token limits used when invoking Bedrock models. Entries are matched against the model ID{' '}
-                <strong>in order — the first matching pattern wins</strong>, so keep more specific patterns above broader ones. Changes
-                apply to running workers within about a minute.
-              </>
-            }
+            description={<FormattedMessage {...messages.pageDescription} values={{ strong: (chunks) => <strong>{chunks}</strong> }} />}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 <Button variant="normal" onClick={() => setShowExportModal(true)}>
-                  Export
+                  {intl.formatMessage(messages.export)}
                 </Button>
                 {isAdmin && (
                   <>
                     <Button variant="normal" onClick={() => document.getElementById('import-model-limits-file')?.click()}>
-                      Import
+                      {intl.formatMessage(messages.import)}
                     </Button>
                     <input
                       id="import-model-limits-file"
@@ -624,57 +1138,59 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                       onChange={handleImport}
                     />
                     <Button variant="normal" onClick={() => setShowAddPatternModal(true)}>
-                      Add Pattern
+                      {intl.formatMessage(messages.addPattern)}
                     </Button>
                     <Button variant="normal" onClick={() => setShowRestoreModal(true)} disabled={!hasCustomizations()}>
-                      Restore default (All)
+                      {intl.formatMessage(messages.restoreAll)}
                     </Button>
                     <Button variant="primary" onClick={handleSave} loading={isSaving}>
-                      Save changes
+                      {intl.formatMessage(messages.save)}
                     </Button>
                   </>
                 )}
               </SpaceBetween>
             }
           >
-            {isAdmin ? 'Model Limits Configuration' : 'View Model Limits'}
+            {isAdmin ? intl.formatMessage(messages.headingAdmin) : intl.formatMessage(messages.headingViewer)}
           </Header>
         }
       >
         <Form>
           {refreshing && (
-            <Alert type="info" header="Syncing model limits...">
+            <Alert type="info" header={intl.formatMessage(messages.syncingHeader)}>
               <Box {...({ display: 'flex', alignItems: 'center' } as Record<string, unknown>)}>
                 <Spinner {...({ size: 'normal' } as Record<string, unknown>)} />
-                <Box margin={{ left: 's' }}>Refreshing data from server</Box>
+                <Box margin={{ left: 's' }}>{intl.formatMessage(messages.syncingBody)}</Box>
               </Box>
             </Alert>
           )}
 
           {saveSuccess && (
-            <Alert type="success" dismissible onDismiss={() => setSaveSuccess(false)} header="Model limits saved successfully">
-              Your model limit changes have been saved. Running workers pick up the change within about a minute.
+            <Alert type="success" dismissible onDismiss={() => setSaveSuccess(false)} header={intl.formatMessage(messages.savedHeader)}>
+              {intl.formatMessage(messages.savedBody)}
             </Alert>
           )}
 
           {saveError && (
-            <Alert type="error" dismissible onDismiss={() => setSaveError(null)} header="Error saving model limits">
-              {saveError}
+            <Alert type="error" dismissible onDismiss={() => setSaveError(null)} header={intl.formatMessage(messages.saveErrorHeader)}>
+              {showNotice(saveError)}
             </Alert>
           )}
 
           {importError && (
-            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header="Import error">
-              {importError}
+            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header={intl.formatMessage(messages.importErrorHeader)}>
+              {showNotice(importError)}
             </Alert>
           )}
 
           {validationErrors.length > 0 && (
-            <Alert type="warning" header="Validation errors">
+            <Alert type="warning" header={intl.formatMessage(messages.validationHeader)}>
               <ul>
                 {validationErrors.map((e, index) => (
                   // eslint-disable-next-line react/no-array-index-key
-                  <li key={index}>{e.message}</li>
+                  <li key={index}>
+                    {intl.formatMessage(e.format === 'json' ? messages.invalidJson : messages.invalidYaml, { error: e.detail })}
+                  </li>
                 ))}
               </ul>
             </Alert>
@@ -682,35 +1198,48 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
 
           <Box padding="s">
             <ExpandableSection
-              headerText="Test a model ID"
-              headerDescription="Check which limit entry a Bedrock model ID resolves to, using the same first-match logic as the runtime. Reflects the current (unsaved) list."
+              headerText={intl.formatMessage(messages.testHeader)}
+              headerDescription={intl.formatMessage(messages.testDescription)}
               variant="container"
             >
               <SpaceBetween size="s">
-                <FormField label="Model ID" description="Pick a known model or type any Bedrock model ID (including future/unlisted IDs).">
+                <FormField
+                  label={intl.formatMessage(messages.testModelIdLabel)}
+                  description={intl.formatMessage(messages.testModelIdDescription)}
+                >
                   <Autosuggest
                     value={testModelId}
                     onChange={({ detail }) => setTestModelId(detail.value)}
                     options={modelIdOptions}
-                    enteredTextLabel={(value) => `Use: "${value}"`}
+                    enteredTextLabel={(value) => intl.formatMessage(messages.testEnteredText, { value })}
                     placeholder="us.anthropic.claude-sonnet-5"
                     filteringType="auto"
-                    empty="No matching models in the pricing list — type any model ID to test it"
-                    ariaLabel="Model ID to test"
+                    empty={intl.formatMessage(messages.testEmpty)}
+                    ariaLabel={intl.formatMessage(messages.testAriaLabel)}
                   />
                 </FormField>
 
                 {testResult && testResult.matched && testResult.entry && (
-                  <Alert type="success" header={`Matched entry #${(testResult.index ?? 0) + 1}`}>
+                  <Alert type="success" header={intl.formatMessage(messages.matchedHeader, { entry: (testResult.index ?? 0) + 1 })}>
                     <SpaceBetween size="xxs">
                       <div>
-                        Pattern: <code>{testResult.entry.pattern}</code>
+                        <FormattedMessage
+                          {...messages.matchedPattern}
+                          values={{ code: (chunks) => <code>{chunks}</code>, pattern: testResult.entry.pattern }}
+                        />
                       </div>
                       <div>
-                        Max output tokens: <strong>{String(testResult.entry.max_output_tokens)}</strong>
+                        <FormattedMessage
+                          {...messages.matchedMaxOutput}
+                          values={{ strong: (chunks) => <strong>{chunks}</strong>, value: String(testResult.entry.max_output_tokens) }}
+                        />
                         {testResult.entry.max_input_tokens != null && String(testResult.entry.max_input_tokens).trim() !== '' && (
                           <>
-                            {'  ·  '}Max input tokens: <strong>{String(testResult.entry.max_input_tokens)}</strong>
+                            {'  ·  '}
+                            <FormattedMessage
+                              {...messages.matchedMaxInput}
+                              values={{ strong: (chunks) => <strong>{chunks}</strong>, value: String(testResult.entry.max_input_tokens) }}
+                            />
                           </>
                         )}
                       </div>
@@ -720,17 +1249,17 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                 )}
 
                 {testResult && !testResult.matched && (
-                  <Alert type="info" header="No matching pattern">
-                    No entry matches this model ID. At runtime the Bedrock client omits an explicit max-tokens cap and relies on the model
-                    default (self-correcting if the request exceeds the real limit).
+                  <Alert type="info" header={intl.formatMessage(messages.noMatchHeader)}>
+                    {intl.formatMessage(messages.noMatchBody)}
                   </Alert>
                 )}
 
                 {testResult && testResult.invalidPatternIndexes.length > 0 && (
                   <StatusIndicator type="warning">
-                    Skipped {testResult.invalidPatternIndexes.length} entr
-                    {testResult.invalidPatternIndexes.length === 1 ? 'y' : 'ies'} with an invalid regex (rows{' '}
-                    {testResult.invalidPatternIndexes.map((i) => i + 1).join(', ')}) — fix before saving.
+                    {intl.formatMessage(messages.skippedInvalid, {
+                      count: testResult.invalidPatternIndexes.length,
+                      rows: testResult.invalidPatternIndexes.map((i) => i + 1).join(', '),
+                    })}
                   </StatusIndicator>
                 )}
               </SpaceBetween>
@@ -739,8 +1268,8 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
             {viewMode === 'table' && (
               <SpaceBetween size="l">
                 {items.length === 0 ? (
-                  <Alert type="info" header="No model limits configured">
-                    <Box>No model limit entries have been loaded. Click &quot;Add Pattern&quot; to add entries manually.</Box>
+                  <Alert type="info" header={intl.formatMessage(messages.noLimitsHeader)}>
+                    <Box>{intl.formatMessage(messages.noLimitsBody)}</Box>
                   </Alert>
                 ) : (
                   <Table
@@ -753,7 +1282,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                       },
                       {
                         id: 'pattern',
-                        header: 'Model ID Pattern (regex)',
+                        header: intl.formatMessage(messages.colPattern),
                         cell: (item: LimitsTableItem) => (
                           <Input
                             type="text"
@@ -761,14 +1290,14 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                             onChange={({ detail }) => updateEntryField(item.index, 'pattern', detail.value)}
                             disabled={!isAdmin}
                             readOnly={!isAdmin}
-                            ariaLabel="Model ID pattern"
+                            ariaLabel={intl.formatMessage(messages.ariaPattern)}
                           />
                         ),
                         width: 320,
                       },
                       {
                         id: 'maxOutput',
-                        header: 'Max Output Tokens',
+                        header: intl.formatMessage(messages.colMaxOutput),
                         cell: (item: LimitsTableItem) => (
                           <Input
                             type="number"
@@ -776,14 +1305,14 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                             onChange={({ detail }) => updateEntryField(item.index, 'max_output_tokens', detail.value)}
                             disabled={!isAdmin}
                             readOnly={!isAdmin}
-                            ariaLabel="Max output tokens"
+                            ariaLabel={intl.formatMessage(messages.ariaMaxOutput)}
                           />
                         ),
                         width: 170,
                       },
                       {
                         id: 'maxInput',
-                        header: 'Max Input Tokens',
+                        header: intl.formatMessage(messages.colMaxInput),
                         cell: (item: LimitsTableItem) => (
                           <Input
                             type="number"
@@ -791,14 +1320,14 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                             onChange={({ detail }) => updateEntryField(item.index, 'max_input_tokens', detail.value)}
                             disabled={!isAdmin}
                             readOnly={!isAdmin}
-                            ariaLabel="Max input tokens"
+                            ariaLabel={intl.formatMessage(messages.ariaMaxInput)}
                           />
                         ),
                         width: 170,
                       },
                       {
                         id: 'description',
-                        header: 'Description',
+                        header: intl.formatMessage(messages.colDescription),
                         cell: (item: LimitsTableItem) => (
                           <Input
                             type="text"
@@ -806,14 +1335,14 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                             onChange={({ detail }) => updateEntryField(item.index, 'description', detail.value)}
                             disabled={!isAdmin}
                             readOnly={!isAdmin}
-                            ariaLabel="Description"
+                            ariaLabel={intl.formatMessage(messages.ariaDescription)}
                           />
                         ),
                         width: 280,
                       },
                       {
                         id: 'actions',
-                        header: 'Actions',
+                        header: intl.formatMessage(messages.colActions),
                         cell: (item: LimitsTableItem) => (
                           <SpaceBetween direction="horizontal" size="xs">
                             <Button
@@ -821,21 +1350,21 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                               iconName="angle-up"
                               onClick={() => moveEntry(item.index, -1)}
                               disabled={!isAdmin || item.index === 0}
-                              ariaLabel="Move up"
+                              ariaLabel={intl.formatMessage(messages.moveUp)}
                             />
                             <Button
                               variant="icon"
                               iconName="angle-down"
                               onClick={() => moveEntry(item.index, 1)}
                               disabled={!isAdmin || item.index === items.length - 1}
-                              ariaLabel="Move down"
+                              ariaLabel={intl.formatMessage(messages.moveDown)}
                             />
                             <Button
                               variant="icon"
                               iconName="remove"
                               onClick={() => handleDeleteEntry(item.index)}
                               disabled={!isAdmin}
-                              ariaLabel="Delete entry"
+                              ariaLabel={intl.formatMessage(messages.deleteEntry)}
                             />
                           </SpaceBetween>
                         ),

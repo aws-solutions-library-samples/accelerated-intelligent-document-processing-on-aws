@@ -18143,6 +18143,354 @@
     "defaultMessage": "Yes",
     "description": "Table cell value: the credential may use the write tools."
   },
+  "modelConfigLimits.hook.loadFailed": {
+    "defaultMessage": "Failed to load model config limits: {error}",
+    "description": "Error shown on the Model Limits page when the limits could not be loaded. {error} is the reason, from the server or one of the other messages here, for example \"Failed to parse model config limits from server response\"."
+  },
+  "modelConfigLimits.hook.loadFallback": {
+    "defaultMessage": "Failed to load model config limits",
+    "description": "The reason given in the \"could not load\" error when the server answered without a reason."
+  },
+  "modelConfigLimits.hook.parseFailed": {
+    "defaultMessage": "Failed to parse model config limits from server response",
+    "description": "The reason given in the \"could not load\" error when the limits the server sent could not be read."
+  },
+  "modelConfigLimits.hook.restoreFailed": {
+    "defaultMessage": "Failed to restore default model config limits: {error}",
+    "description": "Error shown on the Model Limits page when restoring the default limits failed. {error} is the reason, usually text sent by the server."
+  },
+  "modelConfigLimits.hook.restoreFallback": {
+    "defaultMessage": "Failed to restore default model config limits",
+    "description": "The reason given in the \"could not restore\" error when the server answered without a reason."
+  },
+  "modelConfigLimits.hook.updateFailed": {
+    "defaultMessage": "Failed to update model config limits: {error}",
+    "description": "Error shown on the Model Limits page when saving the limits failed. {error} is the reason, usually text sent by the server."
+  },
+  "modelConfigLimits.hook.updateFallback": {
+    "defaultMessage": "Failed to update model config limits",
+    "description": "The reason given in the \"could not save\" error when the server answered without a reason."
+  },
+  "modelConfigLimits.layout.add": {
+    "defaultMessage": "Add",
+    "description": "Button of the Add Model Pattern dialog that adds the entry to the list. Short."
+  },
+  "modelConfigLimits.layout.addModalHeader": {
+    "defaultMessage": "Add Model Pattern",
+    "description": "Title of the dialog on the Model Limits page that adds a new limit entry."
+  },
+  "modelConfigLimits.layout.addPattern": {
+    "defaultMessage": "Add Pattern",
+    "description": "Button above the Model Limits list (administrators) that opens the dialog to add a limit entry. Short."
+  },
+  "modelConfigLimits.layout.ariaDescription": {
+    "defaultMessage": "Description",
+    "description": "Screen-reader name of the description field in each row of the Model Limits table."
+  },
+  "modelConfigLimits.layout.ariaMaxInput": {
+    "defaultMessage": "Max input tokens",
+    "description": "Screen-reader name of the max input tokens field in each row of the Model Limits table."
+  },
+  "modelConfigLimits.layout.ariaMaxOutput": {
+    "defaultMessage": "Max output tokens",
+    "description": "Screen-reader name of the max output tokens field in each row of the Model Limits table."
+  },
+  "modelConfigLimits.layout.ariaPattern": {
+    "defaultMessage": "Model ID pattern",
+    "description": "Screen-reader name of the pattern field in each row of the Model Limits table."
+  },
+  "modelConfigLimits.layout.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes a dialog on the Model Limits page (add, restore, export) without acting. Short."
+  },
+  "modelConfigLimits.layout.cannotSaveEmptyPattern": {
+    "defaultMessage": "Cannot save: entry {entry} has an empty pattern",
+    "description": "Error under the Error saving model limits header. {entry} is the position of the entry in the list, for example 2."
+  },
+  "modelConfigLimits.layout.cannotSaveMaxInput": {
+    "defaultMessage": "Cannot save: entry {entry} (\"{pattern}\") has an invalid max_input_tokens",
+    "description": "Error under the Error saving model limits header. {entry} is the position of the entry, for example 2. {pattern} is its regular expression. max_input_tokens is a key name and stays as it is."
+  },
+  "modelConfigLimits.layout.cannotSaveMaxOutput": {
+    "defaultMessage": "Cannot save: entry {entry} (\"{pattern}\") needs a positive integer max_output_tokens",
+    "description": "Error under the Error saving model limits header. {entry} is the position of the entry, for example 2. {pattern} is its regular expression. max_output_tokens is a key name and stays as it is."
+  },
+  "modelConfigLimits.layout.cannotSaveNoList": {
+    "defaultMessage": "Cannot save: expected a top-level \"model_limits\" list",
+    "description": "Error under the Error saving model limits header. model_limits is the name of a key in the JSON or YAML document and stays as it is."
+  },
+  "modelConfigLimits.layout.cannotSaveValidation": {
+    "defaultMessage": "Cannot save: model limits contain validation errors",
+    "description": "Error under the Error saving model limits header when the JSON or YAML text cannot be read."
+  },
+  "modelConfigLimits.layout.colActions": {
+    "defaultMessage": "Actions",
+    "description": "Column header of the Model Limits table: the move up, move down and delete buttons of each row."
+  },
+  "modelConfigLimits.layout.colDescription": {
+    "defaultMessage": "Description",
+    "description": "Column header of the Model Limits table: a free-text description of the entry."
+  },
+  "modelConfigLimits.layout.colMaxInput": {
+    "defaultMessage": "Max Input Tokens",
+    "description": "Column header of the Model Limits table: the size of the input context window."
+  },
+  "modelConfigLimits.layout.colMaxOutput": {
+    "defaultMessage": "Max Output Tokens",
+    "description": "Column header of the Model Limits table: the largest number of output tokens."
+  },
+  "modelConfigLimits.layout.colPattern": {
+    "defaultMessage": "Model ID Pattern (regex)",
+    "description": "Column header of the Model Limits table: a regular expression matched against model IDs."
+  },
+  "modelConfigLimits.layout.deleteEntry": {
+    "defaultMessage": "Delete entry",
+    "description": "Screen-reader name of the icon button that deletes a row of the Model Limits table."
+  },
+  "modelConfigLimits.layout.descriptionLabel": {
+    "defaultMessage": "Description (optional)",
+    "description": "Field label in the Add Model Pattern dialog for a free-text description of the entry. The field may be left empty."
+  },
+  "modelConfigLimits.layout.errorDetail": {
+    "defaultMessage": "Error: {error}",
+    "description": "Error under the Error saving model limits header. {error} is the technical message of an unexpected failure, in English."
+  },
+  "modelConfigLimits.layout.export": {
+    "defaultMessage": "Export",
+    "description": "Button above the Model Limits list that opens the export dialog. Short."
+  },
+  "modelConfigLimits.layout.exportConfirm": {
+    "defaultMessage": "Export",
+    "description": "Button of the Export Model Limits dialog that downloads the file. Short."
+  },
+  "modelConfigLimits.layout.exportFailed": {
+    "defaultMessage": "Export failed: {error}",
+    "description": "Error under the Error saving model limits header when the export file could not be made. {error} is the technical message, in English."
+  },
+  "modelConfigLimits.layout.exportModalHeader": {
+    "defaultMessage": "Export Model Limits",
+    "description": "Title of the dialog on the Model Limits page that downloads the limits as a file."
+  },
+  "modelConfigLimits.layout.fileFormat": {
+    "defaultMessage": "File format",
+    "description": "Field label in the Export Model Limits dialog for the choice between YAML and JSON."
+  },
+  "modelConfigLimits.layout.fileName": {
+    "defaultMessage": "File name",
+    "description": "Field label in the Export Model Limits dialog for the name of the downloaded file, without its extension."
+  },
+  "modelConfigLimits.layout.headingAdmin": {
+    "defaultMessage": "Model Limits Configuration",
+    "description": "Heading of the Model Limits page for an administrator, who can edit."
+  },
+  "modelConfigLimits.layout.headingViewer": {
+    "defaultMessage": "View Model Limits",
+    "description": "Heading of the Model Limits page for a user who can only read."
+  },
+  "modelConfigLimits.layout.import": {
+    "defaultMessage": "Import",
+    "description": "Button above the Model Limits list (administrators) that loads the limits from a YAML or JSON file. Short."
+  },
+  "modelConfigLimits.layout.importErrorHeader": {
+    "defaultMessage": "Import error",
+    "description": "Header of the error alert on the Model Limits page when importing a file failed. The reason follows it."
+  },
+  "modelConfigLimits.layout.importFailed": {
+    "defaultMessage": "Import failed: {error}",
+    "description": "Error under the Import error header when the file could not be read. {error} is the parser message, in English."
+  },
+  "modelConfigLimits.layout.invalidFileFormat": {
+    "defaultMessage": "Invalid file format: expected a top-level \"model_limits\" list",
+    "description": "Error under the Import error header when the file has no model_limits list. model_limits is a key name and stays as it is."
+  },
+  "modelConfigLimits.layout.invalidJson": {
+    "defaultMessage": "Invalid JSON: {error}",
+    "description": "Item of the Validation errors alert when the JSON text cannot be read. {error} is the parser message, in English, for example \"Unexpected token } in JSON at position 12\"."
+  },
+  "modelConfigLimits.layout.invalidYaml": {
+    "defaultMessage": "Invalid YAML: {error}",
+    "description": "Item of the Validation errors alert when the YAML text cannot be read. {error} is the parser message, in English."
+  },
+  "modelConfigLimits.layout.loadErrorHeader": {
+    "defaultMessage": "Error loading model limits",
+    "description": "Header of the error alert on the Model Limits page when the limits could not be loaded. The reason follows it."
+  },
+  "modelConfigLimits.layout.loading": {
+    "defaultMessage": "Loading model limits...",
+    "description": "Text under the spinner on the Model Limits page while the limits load."
+  },
+  "modelConfigLimits.layout.matchedHeader": {
+    "defaultMessage": "Matched entry #{entry}",
+    "description": "Header of the success alert in the Test a model ID section. {entry} is the position of the matching row in the list, for example 3."
+  },
+  "modelConfigLimits.layout.matchedMaxInput": {
+    "defaultMessage": "Max input tokens: <strong>{value}</strong>",
+    "description": "Part of a line of the success alert in the Test a model ID section, after the output tokens and a separator. {value} is a token count, for example 200000, shown in bold; keep the <strong> tags."
+  },
+  "modelConfigLimits.layout.matchedMaxOutput": {
+    "defaultMessage": "Max output tokens: <strong>{value}</strong>",
+    "description": "Part of a line of the success alert in the Test a model ID section. {value} is a token count, for example 64000, shown in bold; keep the <strong> tags."
+  },
+  "modelConfigLimits.layout.matchedPattern": {
+    "defaultMessage": "Pattern: <code>{pattern}</code>",
+    "description": "Line of the success alert in the Test a model ID section. {pattern} is the regular expression of the matching entry, shown in code style; keep the <code> tags around it."
+  },
+  "modelConfigLimits.layout.maxInputDescription": {
+    "defaultMessage": "Maximum input context window, for reference",
+    "description": "Help text under the Max input tokens field in the Add Model Pattern dialog."
+  },
+  "modelConfigLimits.layout.maxInputLabel": {
+    "defaultMessage": "Max input tokens (optional)",
+    "description": "Field label in the Add Model Pattern dialog for the size of the model input context window. The field may be left empty."
+  },
+  "modelConfigLimits.layout.maxOutputDescription": {
+    "defaultMessage": "Maximum output tokens the model supports",
+    "description": "Help text under the Max output tokens field in the Add Model Pattern dialog."
+  },
+  "modelConfigLimits.layout.maxOutputLabel": {
+    "defaultMessage": "Max output tokens",
+    "description": "Field label in the Add Model Pattern dialog for the largest number of output tokens the model can produce."
+  },
+  "modelConfigLimits.layout.moveDown": {
+    "defaultMessage": "Move down",
+    "description": "Screen-reader name of the icon button that moves a row of the Model Limits table down one position."
+  },
+  "modelConfigLimits.layout.moveUp": {
+    "defaultMessage": "Move up",
+    "description": "Screen-reader name of the icon button that moves a row of the Model Limits table up one position."
+  },
+  "modelConfigLimits.layout.noLimitsBody": {
+    "defaultMessage": "No model limit entries have been loaded. Click \"Add Pattern\" to add entries manually.",
+    "description": "Text of the information alert shown when the list has no entries. \"Add Pattern\" names the button above the list: keep it identical to that button."
+  },
+  "modelConfigLimits.layout.noLimitsHeader": {
+    "defaultMessage": "No model limits configured",
+    "description": "Header of the information alert shown instead of the table when the list has no entries."
+  },
+  "modelConfigLimits.layout.noMatchBody": {
+    "defaultMessage": "No entry matches this model ID. At runtime the Bedrock client omits an explicit max-tokens cap and relies on the model default (self-correcting if the request exceeds the real limit).",
+    "description": "Text of the information alert in the Test a model ID section when no entry matches the model ID."
+  },
+  "modelConfigLimits.layout.noMatchHeader": {
+    "defaultMessage": "No matching pattern",
+    "description": "Header of the information alert in the Test a model ID section when no entry matches the model ID."
+  },
+  "modelConfigLimits.layout.pageDescription": {
+    "defaultMessage": "Configure per-model token limits used when invoking Bedrock models. Entries are matched against the model ID <strong>in order — the first matching pattern wins</strong>, so keep more specific patterns above broader ones. Changes apply to running workers within about a minute.",
+    "description": "Explanation under the heading of the Model Limits page. The text between <strong> tags is shown in bold: keep the tags around the rule that the first matching pattern wins."
+  },
+  "modelConfigLimits.layout.patternDescription": {
+    "defaultMessage": "Case-insensitive regular expression matched against the Bedrock model ID (e.g., 'claude-sonnet-4-5', 'nova-pro'). The new entry is added at the top of the list — the first matching pattern wins.",
+    "description": "Help text under the pattern field in the Add Model Pattern dialog. The model IDs in quotes are examples and stay as they are."
+  },
+  "modelConfigLimits.layout.patternLabel": {
+    "defaultMessage": "Model ID pattern (regex)",
+    "description": "Field label in the Add Model Pattern dialog. The field holds a regular expression matched against Bedrock model IDs."
+  },
+  "modelConfigLimits.layout.restoreAll": {
+    "defaultMessage": "Restore default (All)",
+    "description": "Button above the Model Limits list (administrators) that restores every limit to its default. Short."
+  },
+  "modelConfigLimits.layout.restoreBody": {
+    "defaultMessage": "Are you sure you want to restore all model limits to their default settings? This will discard all custom model limit changes.",
+    "description": "Question in the restore-to-default dialog on the Model Limits page."
+  },
+  "modelConfigLimits.layout.restoreConfirm": {
+    "defaultMessage": "Restore Defaults",
+    "description": "Confirm button of the restore-to-default dialog on the Model Limits page. Short."
+  },
+  "modelConfigLimits.layout.restoreFailed": {
+    "defaultMessage": "Failed to restore default model limits. Please try again.",
+    "description": "Error under the Error saving model limits header when the server did not restore the defaults."
+  },
+  "modelConfigLimits.layout.restoreModalHeader": {
+    "defaultMessage": "Restore Model Limits to Default",
+    "description": "Title of the confirmation dialog that restores every model limit to its default."
+  },
+  "modelConfigLimits.layout.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button in the error alerts of the Model Limits page that loads the limits again. Short."
+  },
+  "modelConfigLimits.layout.save": {
+    "defaultMessage": "Save changes",
+    "description": "Button above the Model Limits list (administrators) that saves the limits. Short."
+  },
+  "modelConfigLimits.layout.saveErrorHeader": {
+    "defaultMessage": "Error saving model limits",
+    "description": "Header of the error alert on the Model Limits page when saving, restoring or exporting failed. The reason follows it."
+  },
+  "modelConfigLimits.layout.saveFailed": {
+    "defaultMessage": "Failed to save model limits. Please try again.",
+    "description": "Error under the Error saving model limits header when the server did not save the limits."
+  },
+  "modelConfigLimits.layout.savedBody": {
+    "defaultMessage": "Your model limit changes have been saved. Running workers pick up the change within about a minute.",
+    "description": "Text of the success alert shown after the model limits are saved or restored."
+  },
+  "modelConfigLimits.layout.savedHeader": {
+    "defaultMessage": "Model limits saved successfully",
+    "description": "Header of the success alert shown after the model limits are saved or restored."
+  },
+  "modelConfigLimits.layout.skippedInvalid": {
+    "defaultMessage": "{count, plural, one {Skipped # entry with an invalid regex (rows {rows}) — fix before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix before saving.}}",
+    "description": "Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example \"1, 4\"."
+  },
+  "modelConfigLimits.layout.syncingBody": {
+    "defaultMessage": "Refreshing data from server",
+    "description": "Text next to the spinner in the information alert shown while the Model Limits page reloads."
+  },
+  "modelConfigLimits.layout.syncingHeader": {
+    "defaultMessage": "Syncing model limits...",
+    "description": "Header of the information alert shown while the Model Limits page reloads in the background."
+  },
+  "modelConfigLimits.layout.testAriaLabel": {
+    "defaultMessage": "Model ID to test",
+    "description": "Screen-reader name of the model ID field in the Test a model ID section."
+  },
+  "modelConfigLimits.layout.testDescription": {
+    "defaultMessage": "Check which limit entry a Bedrock model ID resolves to, using the same first-match logic as the runtime. Reflects the current (unsaved) list.",
+    "description": "Description under the header of the Test a model ID section."
+  },
+  "modelConfigLimits.layout.testEmpty": {
+    "defaultMessage": "No matching models in the pricing list — type any model ID to test it",
+    "description": "Text in the model ID drop-down when no known model matches what was typed."
+  },
+  "modelConfigLimits.layout.testEnteredText": {
+    "defaultMessage": "Use: \"{value}\"",
+    "description": "Suggestion at the bottom of the model ID drop-down that uses the text typed as it is. {value} is the text typed, for example us.anthropic.claude-sonnet-5."
+  },
+  "modelConfigLimits.layout.testHeader": {
+    "defaultMessage": "Test a model ID",
+    "description": "Header of the collapsible section on the Model Limits page that finds which limit entry applies to a model ID."
+  },
+  "modelConfigLimits.layout.testModelIdDescription": {
+    "defaultMessage": "Pick a known model or type any Bedrock model ID (including future/unlisted IDs).",
+    "description": "Help text under the model ID field in the Test a model ID section."
+  },
+  "modelConfigLimits.layout.testModelIdLabel": {
+    "defaultMessage": "Model ID",
+    "description": "Field label in the Test a model ID section."
+  },
+  "modelConfigLimits.layout.title": {
+    "defaultMessage": "Model Limits",
+    "description": "Heading of the Model Limits page while it loads, or when it failed to load."
+  },
+  "modelConfigLimits.layout.unavailableBody": {
+    "defaultMessage": "Unable to load model limits data.",
+    "description": "Text of the error alert on the Model Limits page when the server returned no limits."
+  },
+  "modelConfigLimits.layout.unavailableHeader": {
+    "defaultMessage": "Model limits not available",
+    "description": "Header of the error alert on the Model Limits page when the server returned no limits."
+  },
+  "modelConfigLimits.layout.validationHeader": {
+    "defaultMessage": "Validation errors",
+    "description": "Header of the warning alert on the Model Limits page that lists why the JSON or YAML text cannot be read."
+  },
+  "modelConfigLimits.layout.yamlConvertFailed": {
+    "defaultMessage": "# Error converting to YAML",
+    "description": "Text placed in the YAML editor when the limits could not be converted to YAML. It starts with # because that makes it a comment in YAML: keep the #."
+  },
   "navigation.assistants.agentChat": {
     "defaultMessage": "Agent Chat",
     "description": "Side navigation link, in the Assistants section, to the chat with the analytics agent."
