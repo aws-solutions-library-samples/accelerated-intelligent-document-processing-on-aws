@@ -10131,6 +10131,10 @@
     "message": "값은 있지만 경계 상자가 없는 필드: {count}",
     "sourceHash": "630c8766c789c7c6"
   },
+  "documents.formField.coverageUnlocatedValuesInSection": {
+    "message": "이 섹션에서 값은 있지만 경계 상자가 없는 필드: {count}",
+    "sourceHash": "f549fba4e411a67c"
+  },
   "documents.formField.edited": {
     "message": "✏️ 편집됨",
     "sourceHash": "65885306fd099228"

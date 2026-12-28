@@ -64,6 +64,7 @@ const messages = defineMessages<{
   coverage: { readonly located: number; readonly total: number };
   coverageInSection: { readonly located: number; readonly total: number };
   coverageUnlocatedValues: { readonly count: number };
+  coverageUnlocatedValuesInSection: { readonly count: number };
   itemCount: { readonly label: string; readonly count: number };
   listScore: { readonly score: string };
   listScoreWithReason: { readonly score: string; readonly reason: string };
@@ -201,6 +202,12 @@ const messages = defineMessages<{
     defaultMessage: 'Fields with a value but no bounding box: {count}',
     description:
       "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
+  coverageUnlocatedValuesInSection: {
+    id: 'documents.formField.coverageUnlocatedValuesInSection',
+    defaultMessage: 'Fields in this section with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
   },
   itemCount: {
     id: 'documents.formField.itemCount',
@@ -1728,7 +1735,12 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       hundreds. A count rather than a cause, for the reason below. */}
                   {coverage.located < coverage.total && (
                     <div>
-                      <FormattedMessage {...messages.coverageUnlocatedValues} values={{ count: coverage.unlocatedWithValue }} />
+                      {/* Scoped to the section under a filter, like the line above:
+                          the counted field may be one the filter hides. */}
+                      <FormattedMessage
+                        {...(filterMode !== 'none' ? messages.coverageUnlocatedValuesInSection : messages.coverageUnlocatedValues)}
+                        values={{ count: coverage.unlocatedWithValue }}
+                      />
                     </div>
                   )}
                   {/* No clause naming the causes. There are four of them, only one

@@ -10131,6 +10131,10 @@
     "message": "Champs avec une valeur, mais sans zone de délimitation : {count}",
     "sourceHash": "630c8766c789c7c6"
   },
+  "documents.formField.coverageUnlocatedValuesInSection": {
+    "message": "Champs de cette section avec une valeur, mais sans zone de délimitation : {count}",
+    "sourceHash": "f549fba4e411a67c"
+  },
   "documents.formField.edited": {
     "message": "✏️ Modifié",
     "sourceHash": "65885306fd099228"

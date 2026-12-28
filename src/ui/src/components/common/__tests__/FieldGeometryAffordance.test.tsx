@@ -207,6 +207,15 @@ describe('a section that can only partly be shown on the page', () => {
     expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
   });
 
+  it('scopes the value count to the section while a filter hides fields', () => {
+    // The count is of the whole section, and a filter can hide the field it
+    // counts, so under a filter it says so, as the coverage line above it does.
+    renderSection({ value: { ...INFERENCE_RESULT, SubmitterName: '24 AUG 11' }, filterMode: 'confidence-alerts' });
+
+    expect(screen.getByText('Fields in this section with a value but no bounding box: 1')).toBeInTheDocument();
+    expect(screen.queryByText('Fields with a value but no bounding box: 1')).not.toBeInTheDocument();
+  });
+
   it('leaves out the value count when every field has a box', () => {
     const everyFieldBoxed = [Object.fromEntries(Object.keys(INFERENCE_RESULT).map((k) => [k, { confidence: 0.9, geometry: box() }]))];
     renderSection({ explainabilityInfo: everyFieldBoxed });
