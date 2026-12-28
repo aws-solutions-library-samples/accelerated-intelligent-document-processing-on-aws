@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, List, NamedTuple, NoReturn, Optional, Sequence
 
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.routing_models import (
     ACTION_OVERRIDE,
     ACTION_REVIEW_QUEUE,
@@ -1224,7 +1225,7 @@ def validate_routing(
     for table in routing.tables:
         _check_table_limits(table)
 
-    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    blueprint_mode = flag_is_true(blueprint_mode_value(config))
     for table in routing.tables:
         _check_table_settings(table, blueprint_mode, ENGINES)
         if (
