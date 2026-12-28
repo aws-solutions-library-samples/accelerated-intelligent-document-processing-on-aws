@@ -822,7 +822,7 @@ def _check_run_from(
             f"{table.stage}; a table there can run the document again from "
             f"{', '.join(starts)}"
         )
-    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    blueprint_mode = flag_is_true(blueprint_mode_value(config))
     if blueprint_mode and profile_lookup is not None and profile:
         # This configuration selects Blueprint mode; its documents run in it
         # only with a project linked to the profile, as at run time.
