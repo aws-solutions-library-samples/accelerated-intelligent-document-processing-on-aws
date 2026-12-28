@@ -421,13 +421,18 @@ table points at the earlier prefix, a new table
 `document_sections_<name>_<12 hex digits>`. Two classes whose table names would
 collide (`bank-statement` and `bank_statement`) get a table each. A data set the
 reporting step did not save is now logged and counted in the `ReportingDataNotSaved`
-metric. Deleting a Test Studio run deletes its rows from the reporting database.
+metric. Deleting a Test Studio run deletes its rows from the reporting database,
+with every earlier version of each object, so they cannot be restored from the
+versioned bucket. The evaluation, review and section tables recognise dates with no
+fixed end, where they stopped at 2030-12-31; a section table created earlier is
+updated the next time a document of its class is saved.
 
 **What to do:** for such a class, query both tables, or combine them in a view with
 `UNION ALL`, because its rows from earlier releases stay in the earlier table. No shipped
 configuration has such a class. To remove the reporting rows of Test Studio runs deleted
 before this release, run `idp-cli clean-test-run-reporting` and then again with
-`--apply`. See [Object and table names](./reporting-database.md#object-and-table-names).
+`--apply`; the identity that runs it now also needs `s3:ListBucketVersions` and
+`s3:DeleteObjectVersion` on the reporting bucket. See [Object and table names](./reporting-database.md#object-and-table-names).
 
 ## idp-cli and SDK
 

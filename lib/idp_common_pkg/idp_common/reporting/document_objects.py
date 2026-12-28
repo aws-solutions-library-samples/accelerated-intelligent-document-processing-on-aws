@@ -37,6 +37,13 @@ table added later is covered without a change here. ``date=`` partitions are
 listed only inside the window the caller gives, since a document's rows are
 dated by when it was processed. The query-result folders hold Athena output, not
 rows, and are not listed.
+
+**Every version goes.** The reporting bucket is versioned, so a delete without
+a version id only writes a delete marker and leaves the rows recoverable as a
+noncurrent version until the bucket's lifecycle rule expires it. Each deleted
+key under one of :data:`REPORTING_ROW_FOLDERS` therefore has every version and
+delete marker listed (``ListObjectVersions`` scoped to that key) and deleted by
+version id (:func:`delete_every_version`).
 """
 
 from __future__ import annotations
@@ -69,6 +76,21 @@ TEST_RUN_ID_FOLDER_PATTERN = "^.+-[0-9]{8}-[0-9]{6}$"
 QUERY_RESULT_FOLDERS = frozenset({"athena-results", "athena_query_results"})
 
 PARQUET_SUFFIX = ".parquet"
+
+#: The top-level folders of the reporting bucket that hold rows the writer
+#: stores per document. Deleting a key under one of them deletes every version
+#: of it, and the stack grants ``s3:ListBucketVersions`` and
+#: ``s3:DeleteObjectVersion`` on these folders only (the Delete Tests resolver
+#: in ``nested/api-resolvers/template.yaml``; ``scripts/tests`` checks the two
+#: lists agree). A key elsewhere is deleted without its versions.
+REPORTING_ROW_FOLDERS = (
+    "document_reviews/",
+    "document_sections/",
+    "evaluation_metrics/",
+    "metering/",
+    "rule_validation_details/",
+    "rule_validation_summary/",
+)
 
 
 _DATE_FOLDER = re.compile(r"^date=(\d{4}-\d{2}-\d{2})$")
@@ -302,25 +324,72 @@ def list_reporting_objects(
     return found
 
 
-def _delete(s3_client: Any, bucket: str, keys: List[str]) -> List[str]:
-    deleted: List[str] = []
-    for start in range(0, len(keys), _DELETE_BATCH):
-        batch = keys[start : start + _DELETE_BATCH]
-        response = s3_client.delete_objects(
-            Bucket=bucket,
-            Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True},
+def _versions_of(s3_client: Any, bucket: str, key: str) -> List[Dict[str, str]]:
+    """Every version and delete marker of exactly ``key``.
+
+    The listing's ``Prefix`` is the key itself, so it also returns longer keys
+    that start with it; only the key's own entries are kept.
+    """
+    entries: List[Dict[str, str]] = []
+    paginator = s3_client.get_paginator("list_object_versions")
+    for page in paginator.paginate(Bucket=bucket, Prefix=key):
+        for entry in (page.get("Versions") or []) + (page.get("DeleteMarkers") or []):
+            if entry.get("Key") == key and entry.get("VersionId"):
+                entries.append({"Key": key, "VersionId": entry["VersionId"]})
+    return entries
+
+
+def delete_every_version(
+    s3_client: Any,
+    bucket: str,
+    keys: Iterable[str],
+    *,
+    workers: int = DEFAULT_WORKERS,
+) -> List[str]:
+    """Delete ``keys`` with every version and delete marker they have.
+
+    A key under :data:`REPORTING_ROW_FOLDERS` has its versions listed first and
+    then deleted by version id, so no copy of its rows stays recoverable. A key
+    elsewhere is deleted without a version id, which on a versioned bucket only
+    hides it, and is logged. Every refusal is collected before this raises, so
+    one refused key does not leave the rest undeleted; deleting again is safe.
+    Returns ``keys``.
+    """
+    keys = list(dict.fromkeys(keys))
+    versioned = [key for key in keys if key.startswith(REPORTING_ROW_FOLDERS)]
+    unversioned = [key for key in keys if not key.startswith(REPORTING_ROW_FOLDERS)]
+    if unversioned:
+        logger.warning(
+            "%d reporting objects are outside the folders whose versions are "
+            "deleted, so their earlier versions stay until the lifecycle rule "
+            "expires them (first: %s)",
+            len(unversioned),
+            unversioned[0],
         )
-        errors = response.get("Errors") or []
-        if errors:
-            failed = {error.get("Key") for error in errors}
-            logger.error(
-                "Could not delete %d reporting objects: %s",
-                len(failed),
-                errors[0].get("Code"),
-            )
-            raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
-        deleted.extend(batch)
-    return deleted
+    # List everything before deleting anything: a listing page's marker must
+    # not name a version this module has already deleted.
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        listings = list(
+            pool.map(lambda key: _versions_of(s3_client, bucket, key), versioned)
+        )
+    targets: List[Dict[str, str]] = [entry for found in listings for entry in found]
+    targets += [{"Key": key} for key in unversioned]
+    errors: List[Dict[str, Any]] = []
+    for start in range(0, len(targets), _DELETE_BATCH):
+        batch = targets[start : start + _DELETE_BATCH]
+        response = s3_client.delete_objects(
+            Bucket=bucket, Delete={"Objects": batch, "Quiet": True}
+        )
+        errors.extend(response.get("Errors") or [])
+    if errors:
+        failed = {error.get("Key") for error in errors}
+        logger.error(
+            "Could not delete %d reporting objects: %s",
+            len(failed),
+            errors[0].get("Code"),
+        )
+        raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
+    return keys
 
 
 def delete_document_objects(
@@ -377,7 +446,11 @@ def delete_document_objects(
     if dry_run:
         result.deleted = chosen
         return result
-    result.deleted = _delete(s3_client, bucket, chosen) if chosen else []
+    result.deleted = (
+        delete_every_version(s3_client, bucket, chosen, workers=workers)
+        if chosen
+        else []
+    )
     logger.info(
         "Deleted %d reporting objects of %d documents (%d left unverified)",
         len(result.deleted),
@@ -508,5 +581,9 @@ def delete_deleted_runs_objects(
     if dry_run:
         result.deleted = chosen
         return result
-    result.deleted = _delete(s3_client, bucket, chosen) if chosen else []
+    result.deleted = (
+        delete_every_version(s3_client, bucket, chosen, workers=workers)
+        if chosen
+        else []
+    )
     return result
