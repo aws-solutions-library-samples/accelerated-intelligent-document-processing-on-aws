@@ -404,17 +404,28 @@ describe('the header of a table', () => {
     expect(tableIn(last(onChange), 'escalate').label).toBe('é'.repeat(100));
   });
 
-  it('edits the label, and drops it when it is emptied', async () => {
-    const onChange = await renderTab();
+  // One table and lookups in its widget: a role query over the whole tab took over a second
+  // in CI, and editing a label needs two.
+  const editLabel = (title: string, value: string): void => {
+    fireEvent.click(document.querySelector(`button[aria-label="Edit the label of ${title}"]`)!);
+    act(() => labelInput().setInputValue(value));
+    fireEvent.click(within(widgets()[0].getElement()).getByText('Save'));
+  };
+  const withOnly = (id: string) => renderTab({ routing: { ...SECTION, tables: [tableIn(SECTION, id)] } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the label of escalate' }));
-    act(() => labelInput().setInputValue('  Escalate  '));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  it('edits the label, without the spaces around it', async () => {
+    const onChange = await withOnly('escalate');
+
+    editLabel('escalate', '  Escalate  ');
+
     expect(tableIn(last(onChange), 'escalate').label).toBe('Escalate');
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the label of OCR quality' }));
-    act(() => labelInput().setInputValue(''));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  it('drops the label when it is emptied', async () => {
+    const onChange = await withOnly('ocr-quality');
+
+    editLabel('OCR quality', '');
+
     expect(Object.keys(tableIn(last(onChange), 'ocr-quality'))).not.toContain('label');
   });
 
