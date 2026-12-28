@@ -1,12 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
-/** The CSV files keep English headers and plain numbers, whatever language the page is in. */
-import { describe, expect, it } from 'vitest';
+/**
+ * The CSV files keep English headers, and numbers written as the page wrote them before it showed
+ * other languages: grouped with commas (en-US), whatever language the page or the browser is in.
+ */
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildCapacityPlanCsv,
   buildDocumentConfigsCsv,
   buildQuotaCsv,
   buildScheduleCsv,
+  fileNumber,
   type AggregatedModelQuota,
 } from '../CapacityPlanningLayout.export';
 
@@ -49,8 +53,8 @@ describe('Capacity Planning CSV files', () => {
     );
   });
 
-  it('writes totals as plain numbers and the tokens card with its unit', () => {
-    const csv = buildCapacityPlanCsv({
+  const plan = (millions: number) =>
+    buildCapacityPlanCsv({
       profile: 'default',
       versionDescription: undefined,
       versionActive: true,
@@ -58,24 +62,46 @@ describe('Capacity Planning CSV files', () => {
       models: {},
       documentConfigs: [],
       timeSlots: [],
-      summary: { maxLatency: '60', metrics: [{ label: 'Total Tokens', value: '', millions: 1.2345 }] },
+      summary: { maxLatency: '60', metrics: [{ label: 'Total Tokens', value: '', millions }] },
       quotas: [
         {
           service: 's',
           category: 'Bedrock Models TPM',
           currentQuota: '1,000',
-          requiredQuota: '1234567',
+          requiredQuota: '1,234,567',
           statusText: 'x',
           modelId: MODEL.modelId,
         },
       ],
       aggregatedModels: [MODEL],
     });
+
+  it('writes the required totals grouped as the calculator writes its own, and the tokens card with its unit', () => {
+    const csv = plan(1.2345);
     expect(csv).toContain('"Total Tokens","1.23M"');
-    expect(csv).toContain('"us.amazon.nova-pro-v1:0","Extraction","1234567","1,000","Insufficient (120%)","-","API Required","N/A"');
+    expect(csv).toContain('"us.amazon.nova-pro-v1:0","Extraction","1,234,567","1,000","Insufficient (120%)","-","API Required","N/A"');
   });
 
-  it('writes the quota export with the same plain numbers', () => {
+  it('writes no tokens as 0M, and a large tokens figure grouped', () => {
+    expect(plan(0)).toContain('"Total Tokens","0M"');
+    expect(plan(1234.5)).toContain('"Total Tokens","1,234.50M"');
+  });
+
+  it('writes the same numbers whatever the browser language is', () => {
+    const toLocaleString = vi.spyOn(Number.prototype, 'toLocaleString');
+    try {
+      // A browser whose own language groups otherwise: an unset locale would follow it.
+      toLocaleString.mockImplementation(function (this: number, locale?: string | string[], options?: Intl.NumberFormatOptions) {
+        return Intl.NumberFormat(locale ?? 'fr-CA', options).format(this.valueOf());
+      });
+      expect(plan(1.2345)).toContain('"Extraction","1,234,567","1,000"');
+      expect(fileNumber(1234567)).toBe('1,234,567');
+    } finally {
+      toLocaleString.mockRestore();
+    }
+  });
+
+  it('writes the quota export with the same numbers', () => {
     const csv = buildQuotaCsv([], [{ label: 'Total Docs', value: '5' }], [{ hour: '9', documentType: 'Payslip', docsPerHour: '5' }]);
     expect(csv).toContain('Metric,Value\n"Total Docs","5"');
     expect(csv).toContain('"9:00","Payslip","5"');

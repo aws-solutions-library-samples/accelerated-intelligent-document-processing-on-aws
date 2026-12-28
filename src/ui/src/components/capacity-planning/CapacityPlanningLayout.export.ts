@@ -68,8 +68,22 @@ export interface AggregatedModelQuota {
 /** The labels of the three summary cards, as the calculator names them. */
 export const METRIC_LABELS = { totalDocs: 'Total Docs', totalPages: 'Total Pages', totalTokens: 'Total Tokens' } as const;
 
-/** The text of a metric in a file: the value, or the millions of tokens with the "M" unit. */
-const metricText = (metric: CapacityMetric): string => (metric.millions !== undefined ? `${metric.millions.toFixed(2)}M` : metric.value);
+/**
+ * A number in a file as the page wrote it before it showed other languages (`toLocaleString()` under
+ * English): grouped with commas, with `fractionDigits` decimals when given. The locale is fixed, so
+ * a file reads the same whatever language the page is in or the browser's own language.
+ */
+export const fileNumber = (value: number, fractionDigits?: number): string =>
+  value.toLocaleString(
+    'en-US',
+    fractionDigits === undefined ? undefined : { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits },
+  );
+
+/** The text of a metric in a file: the value, or the millions of tokens with the "M" unit ("0M" for none). */
+const metricText = (metric: CapacityMetric): string => {
+  if (metric.millions === undefined) return metric.value;
+  return metric.millions > 0 ? `${fileNumber(metric.millions, 2)}M` : '0M';
+};
 
 const NOT_CONFIGURED = 'Not configured';
 
@@ -87,7 +101,7 @@ export interface CapacityPlanExport {
   aggregatedModels: AggregatedModelQuota[];
 }
 
-const requiredText = (total: number): string => (total > 0 ? String(total) : '-');
+const requiredText = (total: number): string => (total > 0 ? fileNumber(total) : '-');
 
 export const buildCapacityPlanCsv = (plan: CapacityPlanExport): string => {
   let csvContent = '';

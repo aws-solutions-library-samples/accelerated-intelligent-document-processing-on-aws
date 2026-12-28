@@ -47,6 +47,7 @@ import {
   buildQuotaCsv,
   buildScheduleCsv,
   downloadCsv,
+  fileNumber,
   METRIC_LABELS,
   QUOTA_TEXT,
   STEP_NAMES,
@@ -3559,8 +3560,9 @@ const CapacityPlanningLayout = () => {
           }
         });
 
-        // Plain digits: the quota tables format them for the language, and the exported file keeps them plain.
-        const requiredQuota = String(Math.ceil(peakTokensPerMinute));
+        // Written as the calculator writes its own figures ("1,234"): the quota tables show it in the
+        // language chosen (shownFigure), and the exported file keeps it as it always read.
+        const requiredQuota = fileNumber(Math.ceil(peakTokensPerMinute));
 
         quotaList.push({
           service: `${modelId} (${step}) - ${QUOTA_TEXT.tokensPerMinute}`,
