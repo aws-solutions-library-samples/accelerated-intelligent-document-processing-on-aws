@@ -790,7 +790,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const TIME_RANGE_OPTIONS = timeRangeOptions(intl);
   // The value is kept, not the option, so the label follows the UI's language.
   const [selectedTimeRangeValue, setSelectedTimeRangeValue] = useState<string>(DEFAULT_TIME_RANGE);
-  const selectedTimeRange = TIME_RANGE_OPTIONS.find((option) => option.value === selectedTimeRangeValue) ?? TIME_RANGE_OPTIONS[2];
+  const selectedTimeRange = TIME_RANGE_OPTIONS.find((option) => option.value === selectedTimeRangeValue) ?? TIME_RANGE_OPTIONS.find((option) => option.value === DEFAULT_TIME_RANGE)!;
   const [sortingColumn, setSortingColumn] = useState<{ sortingField: string }>({ sortingField: 'createdAt' });
   const [sortingDescending, setSortingDescending] = useState(true);
   const [selectedJobs, setSelectedJobs] = useState<DiscoveryJob[]>([]);
