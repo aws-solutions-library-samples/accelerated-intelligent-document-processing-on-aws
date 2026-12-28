@@ -8,7 +8,7 @@ import { generateClient } from '../../api/client-shim';
 import { uploadDiscoveryZip } from '../../api/discovery-zip-upload';
 import { startMultiDocDiscovery, listDiscoveryJobs, uploadDiscoveryDocument } from '../../graphql/generated';
 import useSettingsContext from '../../contexts/settings';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 
 const logger = new ConsoleLogger('useQuickStartUpload');
 const client = generateClient();
@@ -339,7 +339,8 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
         // The screen shows an error raised here in the UI's language; the agent's note keeps its English (reason).
         const message = retryable
           ? intl.formatMessage(messages.policyUnconfirmed)
-          : (err instanceof UiError ? err.wordedWith(intl) : refusal.message) || intl.formatMessage(messages.uploadFailed);
+          : (err instanceof UiError ? err.wordedWith(intl) : refusal.message && describeServerText(refusal.message, intl)) ||
+            intl.formatMessage(messages.uploadFailed);
         logger.error('startUpload failed', err);
         setStatus(null);
         onError?.(message);

@@ -9,7 +9,7 @@ import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessa
 import { submitAgentQuery, getAgentJobStatus, onAgentJobComplete } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import type { AnalyticsError } from '../../types/analytics';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
@@ -307,7 +307,8 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
 
       const typedErr = err as Record<string, unknown>;
       // An error the UI raised itself (no sign-in token, say) is worded in the UI's language;
-      // otherwise, the message from the GraphQL error structure.
+      // otherwise, the message from the GraphQL error structure, with the codes the server puts
+      // before its text worded in the UI's language.
       if (err instanceof UiError) {
         errorMessage = err;
       } else if (
@@ -315,13 +316,13 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
         (typedErr.errors as Array<Record<string, unknown>>).length > 0 &&
         (typedErr.errors as Array<Record<string, unknown>>)[0].message
       ) {
-        errorMessage = (typedErr.errors as Array<Record<string, unknown>>)[0].message as string;
+        errorMessage = describeServerText((typedErr.errors as Array<Record<string, unknown>>)[0].message as string, intl);
       } else if (typedErr.message) {
-        errorMessage = typedErr.message as string;
+        errorMessage = describeServerText(typedErr.message as string, intl);
       } else if (typedErr.data && (typedErr.data as Record<string, unknown>).errors) {
         const dataErrors = (typedErr.data as Record<string, unknown>).errors as Array<Record<string, unknown>>;
         if (dataErrors.length > 0 && dataErrors[0].message) {
-          errorMessage = dataErrors[0].message as string;
+          errorMessage = describeServerText(dataErrors[0].message as string, intl);
         }
       } else if (typeof err === 'string') {
         errorMessage = err;

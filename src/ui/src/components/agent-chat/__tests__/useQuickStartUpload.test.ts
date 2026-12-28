@@ -206,4 +206,33 @@ describe('a refused discovery start', () => {
     expect(onError).not.toHaveBeenCalled();
     expect(outcome).toEqual({ started: true });
   });
+
+  it('words the code before the reason in the UI language, and keeps the English for the agent', async () => {
+    refuseStartWith({ message: 'BAD_CONFIGURATION: the profile has no classes yet', errorType: 'BadRequest' });
+    const onError = vi.fn();
+    const hook = renderHook(() => useQuickStartUpload({ onError }), {
+      wrapper: ({ children }) =>
+        React.createElement(
+          IntlProvider,
+          {
+            locale: 'fr-CA',
+            defaultLocale: 'en',
+            onError: onIntlError,
+            messages: { 'common.apiError.code.badConfiguration': 'Configuration incorrecte : {detail}' },
+          },
+          children,
+        ),
+    });
+    let outcome: QuickStartUploadOutcome | undefined;
+    await act(async () => {
+      outcome = await hook.result.current.startUpload([pdf('a.pdf'), pdf('b.pdf')], 'quickstart');
+    });
+    hook.unmount();
+
+    expect(onError).toHaveBeenCalledWith('Configuration incorrecte : the profile has no classes yet');
+    expect(outcome).toMatchObject({
+      message: 'Configuration incorrecte : the profile has no classes yet',
+      reason: 'BAD_CONFIGURATION: the profile has no classes yet',
+    });
+  });
 });

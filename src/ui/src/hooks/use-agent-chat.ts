@@ -12,7 +12,7 @@ import { streamChat, type StreamCredentials, type StreamEvent } from '../api/str
 import { pollForAssistantReply, fetchAssistantKeys } from '../api/chat-poll';
 import { streamUrl } from '../aws-exports';
 import useCurrentSessionCreds from './use-current-session-creds';
-import { UiError } from './utils/graphql-error';
+import { describeServerText, UiError } from './utils/graphql-error';
 import { findAgentResponseJson, textAroundAgentResponse } from '../utils/agent-response-json';
 import {
   SESSION_DATA_RESULTS_EVENT,
@@ -1100,10 +1100,11 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         if (firstError.errorType === 'Unauthorized') {
           errorMessage = intl.formatMessage(uiMessages.accessDenied, { error: String(firstError.message) });
         } else {
-          errorMessage = firstError.message || errorMessage;
+          // The server's text, with the codes it puts before it worded in the UI's language.
+          errorMessage = firstError.message ? describeServerText(firstError.message, intl) : errorMessage;
         }
       } else if (gqlErr.message) {
-        errorMessage = gqlErr.message;
+        errorMessage = describeServerText(gqlErr.message, intl);
       }
       updateAgentChatState({
         error: errorMessage,

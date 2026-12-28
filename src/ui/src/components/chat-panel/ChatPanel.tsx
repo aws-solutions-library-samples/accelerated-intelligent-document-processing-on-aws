@@ -17,7 +17,7 @@ import { streamUrl } from '../../aws-exports';
 import SafeMarkdown from '../common/SafeMarkdown';
 import { LAMBDA_HOOK_MODEL, configuredChatModel, usesLambdaHook } from './chat-config';
 import { useFormatters } from '../../i18n/format';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import './ChatPanel.css';
 
 const useHttpApiTransport = true;
@@ -668,10 +668,11 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
           // String(): an error without a message read "undefined" here before; ICU would print nothing.
           errorMessage = { message: messages.accessDenied, values: { error: String(firstError.message) } };
         } else {
-          errorMessage = firstError.message || errorMessage;
+          // The server's text, with the codes it puts before it worded in the UI's language.
+          errorMessage = firstError.message ? describeServerText(firstError.message, intl) : errorMessage;
         }
       } else if (gqlErr.message) {
-        errorMessage = gqlErr.message;
+        errorMessage = describeServerText(gqlErr.message, intl);
       }
       setChatMessages((prev) => prev.filter((m) => m.role !== 'loader'));
       setError(errorMessage);
