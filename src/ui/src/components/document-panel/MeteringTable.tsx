@@ -244,6 +244,48 @@ const phaseMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for detecting the sections of a document automatically. English shows the phase as metered; a translation spells it out as a short readable label.',
   },
+  Evaluation: {
+    id: 'documents.estimatedCost.phase.evaluation',
+    defaultMessage: 'Evaluation',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for comparing the extracted data with the baseline in an evaluation. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  ExtractionEscalation: {
+    id: 'documents.estimatedCost.phase.extractionEscalation',
+    defaultMessage: 'ExtractionEscalation',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the second extraction attempt that checks a result that failed validation. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  SectionVectors: {
+    id: 'documents.estimatedCost.phase.sectionVectors',
+    defaultMessage: 'SectionVectors',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the embeddings that store and search the sections of the document. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  Workflows: {
+    id: 'documents.estimatedCost.phase.workflows',
+    defaultMessage: 'Workflows',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the steps of a case workflow that ran for the document. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  Routing: {
+    id: 'documents.estimatedCost.phase.routing',
+    defaultMessage: 'Routing',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for routing the document after processing. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  ApplyReviewChanges: {
+    id: 'documents.estimatedCost.phase.applyReviewChanges',
+    defaultMessage: 'ApplyReviewChanges',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for applying the changes from a human review to the document. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
+  PolicyClassification: {
+    id: 'documents.estimatedCost.phase.policyClassification',
+    defaultMessage: 'PolicyClassification',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
 });
 
 /** A phase as its label: its message for a context the map holds, the context as metered for any other. */
