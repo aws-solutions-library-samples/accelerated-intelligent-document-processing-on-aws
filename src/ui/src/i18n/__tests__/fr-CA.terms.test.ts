@@ -106,4 +106,26 @@ describe('the fr-CA terms one glossary row settles', () => {
     // The undeclared item type is a word, so it is French inside the JSON Schema notation.
     expect(say('schemaBuilder.diagram.arrayOfItem')).toBe('array[élément]');
   });
+
+  it('words each Discovery and schema text as the catalog words its older siblings (second review of PR 3)', () => {
+    const say = (id: string): string => french[id].message;
+    // The Add Attribute option keeps the stored type keyword, as the inspector's option for the same choice does.
+    expect(say('schemaBuilder.builder.simpleValues')).toBe('📝 Valeurs simples (string)');
+    expect(say('schemaBuilder.inspector.arrayItemSimple')).toBe('Simple ({type})');
+    // "Find …" filters say « Trouver », "Created" says « Créé ».
+    for (const id of ['discovery.multiDoc.filterPlaceholder', 'discovery.panel.filterPlaceholder']) {
+      expect(say(id), id).toBe('Trouver des travaux de découverte');
+    }
+    for (const id of ['discovery.job.labelCreated', 'discovery.multiDoc.columnCreated', 'discovery.panel.columnCreated']) {
+      expect(say(id), id).toBe('Créé');
+    }
+    expect(say('configuration.versionsTable.columnCreated')).toBe('Créé');
+    // A queued job, and a status that reads as a bare noun like its column's others.
+    expect(say('discovery.multiDoc.waitingInQueue')).toBe('En file d’attente…');
+    expect(say('discovery.multiDoc.statusAnalyzing')).toBe('ANALYSE');
+    // One French form for JSON Schema in the contains rule, and the inspector's help in the imperative.
+    expect(say('schemaBuilder.constraints.contains.modeCustom')).toMatch(/^Schéma JSON /);
+    expect(say('schemaBuilder.constraints.contains.customHelp')).toMatch(/^Schéma JSON auquel /);
+    expect(say('schemaBuilder.inspector.refClassHelp')).toMatch(/^Créez un lien /);
+  });
 });

@@ -8664,7 +8664,7 @@
     "sourceHash": "859267e4ed792732"
   },
   "discovery.job.labelCreated": {
-    "message": "Créé le",
+    "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
   },
   "discovery.job.labelDocument": {
@@ -8848,7 +8848,7 @@
     "sourceHash": "859267e4ed792732"
   },
   "discovery.multiDoc.columnCreated": {
-    "message": "Créé le",
+    "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
   },
   "discovery.multiDoc.columnCurrentStep": {
@@ -8936,7 +8936,7 @@
     "sourceHash": "d41cd4aaa2e1613e"
   },
   "discovery.multiDoc.filterPlaceholder": {
-    "message": "Rechercher des travaux de découverte",
+    "message": "Trouver des travaux de découverte",
     "sourceHash": "a986d41e5b27d822"
   },
   "discovery.multiDoc.importantNotice": {
@@ -9100,7 +9100,7 @@
     "sourceHash": "82b93630a921dddf"
   },
   "discovery.multiDoc.statusAnalyzing": {
-    "message": "ANALYSE EN COURS",
+    "message": "ANALYSE",
     "sourceHash": "fbf7798487f8a33d"
   },
   "discovery.multiDoc.statusClustering": {
@@ -9140,7 +9140,7 @@
     "sourceHash": "1da58ee7c6822f0c"
   },
   "discovery.multiDoc.waitingInQueue": {
-    "message": "En attente dans la file d’attente…",
+    "message": "En file d’attente…",
     "sourceHash": "670ce55de685a3fe"
   },
   "discovery.multiDoc.zipBadge": {
@@ -9188,7 +9188,7 @@
     "sourceHash": "859267e4ed792732"
   },
   "discovery.panel.columnCreated": {
-    "message": "Créé le",
+    "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
   },
   "discovery.panel.columnDocument": {
@@ -9276,7 +9276,7 @@
     "sourceHash": "a4cf66b4df3a91ad"
   },
   "discovery.panel.filterPlaceholder": {
-    "message": "Rechercher des travaux de découverte",
+    "message": "Trouver des travaux de découverte",
     "sourceHash": "a986d41e5b27d822"
   },
   "discovery.panel.folderPrefixDescription": {
@@ -23420,7 +23420,7 @@
     "sourceHash": "c8cffdd521f16f71"
   },
   "schemaBuilder.builder.simpleValues": {
-    "message": "📝 Valeurs simples (chaîne)",
+    "message": "📝 Valeurs simples (string)",
     "sourceHash": "4d54616fbd708aa2"
   },
   "schemaBuilder.builder.simpleValuesHelp": {
@@ -23708,7 +23708,7 @@
     "sourceHash": "4794e0fb1abe64cb"
   },
   "schemaBuilder.constraints.contains.customHelp": {
-    "message": "JSON Schema auquel les éléments du tableau doivent correspondre. Les modifications s’appliquent dès qu’un JSON valide est saisi.",
+    "message": "Schéma JSON auquel les éléments du tableau doivent correspondre. Les modifications s’appliquent dès qu’un JSON valide est saisi.",
     "sourceHash": "1235b9527849c669"
   },
   "schemaBuilder.constraints.contains.customLabel": {
@@ -24512,7 +24512,7 @@
     "sourceHash": "e602b58f3997a13b"
   },
   "schemaBuilder.inspector.refClassHelp": {
-    "message": "Lier à une définition de classe réutilisable plutôt que de définir les propriétés directement",
+    "message": "Créez un lien vers une définition de classe réutilisable plutôt que de définir les propriétés directement",
     "sourceHash": "7e2d2b5fe7481b26"
   },
   "schemaBuilder.inspector.refClassLabel": {
