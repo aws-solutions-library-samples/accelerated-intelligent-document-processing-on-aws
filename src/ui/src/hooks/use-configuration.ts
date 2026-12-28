@@ -1,7 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
-import { useState, useEffect, useRef, useContext } from 'react';
+import { useState, useEffect, useRef, useContext, useMemo } from 'react';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { getConfigVersion, updateConfiguration as updateConfigurationOp } from '../graphql/generated';
@@ -13,6 +14,113 @@ import { describeApiError, isAuthorizationError } from './utils/graphql-error';
 
 const client = generateClient();
 const logger = new ConsoleLogger('useConfiguration');
+
+const messages = defineMessages<{
+  loadFailedNoReason: NoMessageValues;
+  loadFailed: { readonly error: string };
+  invalidSchema: { readonly type: string };
+  invalidDefault: NoMessageValues;
+  unknownGraphqlError: NoMessageValues;
+  saved: { readonly warnings: string };
+  updateFailedNoReason: NoMessageValues;
+  saveAction: NoMessageValues;
+  updateFailed: { readonly versionName: string; readonly error: string };
+}>({
+  loadFailedNoReason: {
+    id: 'configuration.load.failedNoReason',
+    defaultMessage: 'Failed to load configuration',
+    description:
+      'Reason given when the configuration of a profile could not be loaded and the server sent none. Shown after the colon of the message "Failed to load configuration: ..." on the Configuration page.',
+  },
+  loadFailed: {
+    id: 'configuration.load.failed',
+    defaultMessage: 'Failed to load configuration: {error}',
+    description:
+      'Error that replaces the Configuration page when the configuration of a profile could not be loaded. {error} is the reason, the text the server sent shown as it is.',
+  },
+  invalidSchema: {
+    id: 'configuration.load.invalidSchema',
+    defaultMessage: 'Invalid schema data structure {type}',
+    description:
+      'Reason shown after "Failed to load configuration:" when the configuration schema the server sent is not an object. {type} is the JavaScript type name of what arrived, such as string, shown as it is.',
+  },
+  invalidDefault: {
+    id: 'configuration.load.invalidDefault',
+    defaultMessage: 'Invalid default configuration data structure',
+    description: 'Reason shown after "Failed to load configuration:" when the default configuration the server sent is not an object.',
+  },
+  unknownGraphqlError: {
+    id: 'configuration.save.unknownGraphqlError',
+    defaultMessage: 'Unknown GraphQL error',
+    description: 'Reason standing in for an API error that came with no message, in a failed load or save of a configuration.',
+  },
+  saved: {
+    id: 'configuration.save.savedWithWarnings',
+    defaultMessage: 'Configuration saved. Note: {warnings}',
+    description:
+      'Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, joined by spaces, shown as they are.',
+  },
+  updateFailedNoReason: {
+    id: 'configuration.save.failedNoReason',
+    defaultMessage: 'Failed to update configuration',
+    description: 'Reason given when saving a configuration failed and the server sent none.',
+  },
+  saveAction: {
+    id: 'configuration.save.action',
+    defaultMessage: 'save the configuration',
+    description:
+      'Verb phrase naming what failed in the message "You do not have permission to save the configuration." and similar, when saving a configuration is refused. It follows "to" or "Failed to".',
+  },
+  updateFailed: {
+    id: 'configuration.save.failed',
+    defaultMessage: 'Failed to update configuration for version {versionName}: {error}',
+    description:
+      'Error that replaces the Configuration page when saving a configuration failed. {versionName} is the configuration profile name, shown as stored; {error} is the reason, the text the server sent shown as it is.',
+  },
+});
+
+/** Without an `IntlProvider` (a bare hook test) the text is the English. */
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * Why a load or save failed: the server's own text (shown as it is), one of this hook's messages,
+ * or several of those joined, as an API error with several entries is.
+ */
+type Reason = string | { readonly message: MessageDescriptor; readonly values?: Record<string, string> } | readonly Reason[];
+
+const sayReason = (intl: IntlShape, reason: Reason): string => {
+  if (typeof reason === 'string') return reason;
+  if (Array.isArray(reason)) return (reason as readonly Reason[]).map((part) => sayReason(intl, part)).join('; ');
+  const said = reason as { message: MessageDescriptor; values?: Record<string, string> };
+  return intl.formatMessage(said.message, said.values);
+};
+
+/** A failure this hook words itself, carried to the catch block with its reason unformatted. */
+class ReasonedError extends Error {
+  constructor(readonly reason: Reason) {
+    super(sayReason(englishIntl, reason));
+  }
+}
+
+/** The reason out of whatever was thrown: Error instances, Amplify GraphQL errors, plain objects. */
+const reasonOf = (err: unknown): Reason => {
+  if (err instanceof ReasonedError) return err.reason;
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object' && 'errors' in err && Array.isArray((err as Record<string, unknown>).errors)) {
+    const gqlErrors = (err as Record<string, unknown>).errors as Array<Record<string, unknown>>;
+    return gqlErrors.map((e): Reason => (e.message as string) || { message: messages.unknownGraphqlError });
+  }
+  if (err && typeof err === 'object') return JSON.stringify(err);
+  return String(err);
+};
+
+/**
+ * The page's error, kept unformatted and worded where `error` is read, so it follows a language
+ * switch without anything being fetched again.
+ */
+type Failure =
+  | { readonly kind: 'load'; readonly reason: Reason }
+  | { readonly kind: 'update'; readonly versionName: string; readonly reason: Reason };
 
 /**
  * Receives what a save reported. `error` holds a failure's reason too, but only
@@ -268,8 +376,16 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
   const [policyRuleFindings, setPolicyRuleFindings] = useState<PolicyRuleFindings | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setError] = useState<Failure | null>(null);
   const latestRequest = useRef(0);
+  const intl: IntlShape = (useContext(IntlContext) as IntlShape | null) ?? englishIntl;
+  const error = useMemo((): string | null => {
+    if (!failure) return null;
+    const reason = sayReason(intl, failure.reason);
+    return failure.kind === 'load'
+      ? intl.formatMessage(messages.loadFailed, { error: reason })
+      : intl.formatMessage(messages.updateFailed, { versionName: failure.versionName, error: reason });
+  }, [failure, intl]);
 
   const fetchConfiguration = async (fetchVersionName: string, silent: boolean = false): Promise<void> => {
     latestRequest.current += 1;
@@ -297,8 +413,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       const response = result.data.getConfigVersion;
 
       if (!response?.success) {
-        const errorMsg = response?.error?.message || 'Failed to load configuration';
-        throw new Error(errorMsg);
+        throw new ReasonedError(response?.error?.message || { message: messages.loadFailedNoReason });
       }
 
       const { Schema, Default, Custom } = response;
@@ -336,11 +451,11 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
 
       // Validate the parsed objects
       if (!schemaObj || typeof schemaObj !== 'object') {
-        throw new Error(`Invalid schema data structure ${typeof schemaObj}`);
+        throw new ReasonedError({ message: messages.invalidSchema, values: { type: typeof schemaObj } });
       }
 
       if (!defaultObj || typeof defaultObj !== 'object') {
-        throw new Error('Invalid default configuration data structure');
+        throw new ReasonedError({ message: messages.invalidDefault });
       }
 
       setSchema(schemaObj);
@@ -382,22 +497,8 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
         return;
       }
       logger.error('Error fetching configuration', err);
-      // Extract meaningful error message from various error shapes:
-      // - Error instances: use .message
-      // - Amplify GraphQL errors: { errors: [{ message: "..." }] }
-      // - Plain objects: JSON.stringify to avoid [object Object]
-      let errorMsg: string;
-      if (err instanceof Error) {
-        errorMsg = err.message;
-      } else if (err && typeof err === 'object' && 'errors' in err && Array.isArray((err as Record<string, unknown>).errors)) {
-        const gqlErrors = (err as Record<string, unknown>).errors as Array<Record<string, unknown>>;
-        errorMsg = gqlErrors.map((e) => (e.message as string) || 'Unknown GraphQL error').join('; ');
-      } else if (err && typeof err === 'object') {
-        errorMsg = JSON.stringify(err);
-      } else {
-        errorMsg = String(err);
-      }
-      setError(`Failed to load configuration: ${errorMsg}`);
+      // Extract meaningful error message from various error shapes (see `reasonOf`).
+      setError({ kind: 'load', reason: reasonOf(err) });
     } finally {
       if (isLatest()) {
         setLoading(false);
@@ -443,13 +544,12 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       const response = result.data.updateConfiguration;
 
       if (response?.success && response.warnings?.length) {
-        appContext?.setSuccessMessage(`Configuration saved. Note: ${response.warnings.join(' ')}`);
+        appContext?.setSuccessMessage(intl.formatMessage(messages.saved, { warnings: response.warnings.join(' ') }));
         report.onWarnings?.(response.warnings);
       }
 
       if (!response?.success) {
-        const errorMsg = response?.error?.message || 'Failed to update configuration';
-        throw new Error(errorMsg);
+        throw new ReasonedError(response?.error?.message || { message: messages.updateFailedNoReason });
       }
 
       // Refetch silently to ensure backend and frontend are in sync
@@ -463,30 +563,21 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       // A refusal (for example, a non-Admin changing review queue settings) is a
       // flash message; the editor stays so the user can undo the change.
       if (isAuthorizationError(err) && appContext) {
-        const message = describeApiError(err, 'save the configuration');
+        const message = describeApiError(err, messages.saveAction, intl);
         appContext.setErrorMessage(message);
         report.onError?.(message);
         return false;
       }
-      let errorMsg: string;
-      if (err instanceof Error) {
-        errorMsg = err.message;
-      } else if (err && typeof err === 'object' && 'errors' in err && Array.isArray((err as Record<string, unknown>).errors)) {
-        const gqlErrors = (err as Record<string, unknown>).errors as Array<Record<string, unknown>>;
-        errorMsg = gqlErrors.map((e) => (e.message as string) || 'Unknown GraphQL error').join('; ');
-      } else if (err && typeof err === 'object') {
-        errorMsg = JSON.stringify(err);
-      } else {
-        errorMsg = String(err);
-      }
+      const reason = reasonOf(err);
       // A caller that shows the reason itself keeps its editor: `error` is the page's
       // load error, which replaces the whole configuration page, so a refused save
       // (a hook-only profile naming a Bedrock model, a routing rule) set there took the
       // editor away and the reason with it.
       if (report.onError) {
-        report.onError(errorMsg);
+        // A one-off callback: the caller keeps the text, worded in the language of the moment.
+        report.onError(sayReason(intl, reason));
       } else {
-        setError(`Failed to update configuration for version ${targetVersionName}: ${errorMsg}`);
+        setError({ kind: 'update', versionName: targetVersionName, reason });
       }
       return false;
     }

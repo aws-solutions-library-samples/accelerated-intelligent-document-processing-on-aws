@@ -1,8 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
-import { useState, useEffect, useContext } from 'react';
-import { createIntl, defineMessages, IntlContext, type IntlShape } from 'react-intl';
+import { useState, useEffect, useContext, useMemo } from 'react';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -29,7 +29,78 @@ const messages = defineMessages<{ activeProfile: { readonly name: string } }>({
   },
 });
 
+const errorMessages = defineMessages<{
+  noFetchResponse: NoMessageValues;
+  fetchFailed: NoMessageValues;
+  fetchOneFailed: NoMessageValues;
+  setActiveFailed: NoMessageValues;
+  noDeleteResponse: NoMessageValues;
+  deleteFailed: NoMessageValues;
+  nameReserved: NoMessageValues;
+  nameActive: { readonly name: string };
+  nameExists: { readonly name: string };
+}>({
+  noFetchResponse: {
+    id: 'configuration.versions.noFetchResponse',
+    defaultMessage: 'No response received from fetch versions operation',
+    description:
+      'Error when the request for the list of configuration profiles came back empty. Shown in an error message of a configuration screen.',
+  },
+  fetchFailed: {
+    id: 'configuration.versions.fetchFailed',
+    defaultMessage: 'Failed to fetch versions',
+    description: 'Error when the list of configuration profiles could not be loaded and the server gave no reason.',
+  },
+  fetchOneFailed: {
+    id: 'configuration.versions.fetchOneFailed',
+    defaultMessage: 'Failed to fetch version',
+    description: 'Error when one configuration profile could not be loaded and the server gave no reason.',
+  },
+  setActiveFailed: {
+    id: 'configuration.versions.setActiveFailed',
+    defaultMessage: 'Failed to set active version',
+    description:
+      'Error when making a configuration profile the active one (the one newly uploaded documents use) failed and the server gave no reason.',
+  },
+  noDeleteResponse: {
+    id: 'configuration.versions.noDeleteResponse',
+    defaultMessage: 'No response received from delete operation',
+    description: 'Error when the request to delete a configuration profile came back empty.',
+  },
+  deleteFailed: {
+    id: 'configuration.versions.deleteFailed',
+    defaultMessage: 'Failed to delete version',
+    description: 'Error when deleting a configuration profile failed and the server gave no reason.',
+  },
+  nameReserved: {
+    id: 'configuration.versions.nameReserved',
+    defaultMessage: 'Cannot create version "default" - this name is reserved. Please use a different name.',
+    description:
+      'Error when saving a new configuration profile named default, the name of the built-in profile. The word default in quotes is the literal name.',
+  },
+  nameActive: {
+    id: 'configuration.versions.nameActive',
+    defaultMessage:
+      'Cannot create version "{name}" - this name is already used by the active version. Please change the active version first or use a different name.',
+    description:
+      'Error when saving a new configuration profile under the name of the active profile. {name} is the profile name, shown as typed.',
+  },
+  nameExists: {
+    id: 'configuration.versions.nameExists',
+    defaultMessage: 'A configuration profile named "{name}" already exists. Please choose a different name.',
+    description:
+      'Error when saving a new configuration profile under the name of an existing one, which would overwrite it. {name} is the profile name, shown as typed.',
+  },
+});
+
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/** A list failure this hook words itself, carried to the catch block unformatted. */
+class ListFailure extends Error {
+  constructor(readonly said: MessageDescriptor) {
+    super(englishIntl.formatMessage(said));
+  }
+}
 
 /**
  * The label of the active profile in a profile list, in the UI's language. Without an
@@ -66,10 +137,14 @@ interface UseConfigurationVersionsReturn {
 const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
   // The UI language when there is a provider; a bare hook test gets the English labels.
   const intl = useContext(IntlContext) as IntlShape | null;
+  const t = intl ?? englishIntl;
   const [allVersions, setAllVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The list's error: the server's text, or one of this hook's messages worded where `error` is
+  // read, so it follows a language switch without the list being read again.
+  const [failure, setError] = useState<string | MessageDescriptor | null>(null);
+  const error = useMemo(() => (failure === null || typeof failure === 'string' ? failure : t.formatMessage(failure)), [failure, t]);
 
   // Get updateConfiguration from useConfiguration hook
   const { updateConfiguration } = useConfiguration(null);
@@ -100,11 +175,12 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
 
       // Handle null response
       if (!response) {
-        throw new Error('No response received from fetch versions operation');
+        throw new ListFailure(errorMessages.noFetchResponse);
       }
 
       if (!response.success) {
-        throw new Error(response.error?.message || 'Failed to fetch versions');
+        if (response.error?.message) throw new Error(response.error.message);
+        throw new ListFailure(errorMessages.fetchFailed);
       }
 
       const fetchedVersions = (response.versions || []).filter(Boolean) as ConfigVersion[];
@@ -126,7 +202,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
           console.error(`Error ${index + 1}:`, gqlError.message);
         });
       }
-      setError(graphqlErr.message || 'Failed to fetch versions');
+      setError(err instanceof ListFailure ? err.said : graphqlErr.message || errorMessages.fetchFailed);
       return null;
     } finally {
       setLoading(false);
@@ -143,7 +219,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.getConfigVersion;
 
       if (!response?.success) {
-        throw new Error(response?.error?.message || 'Failed to fetch version');
+        throw new Error(response?.error?.message || t.formatMessage(errorMessages.fetchOneFailed));
       }
 
       return {
@@ -166,7 +242,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.setActiveVersion;
 
       if (!response?.success) {
-        throw new Error(response?.error?.message || 'Failed to set active version');
+        throw new Error(response?.error?.message || t.formatMessage(errorMessages.setActiveFailed));
       }
 
       // Refresh versions list after setting active
@@ -189,7 +265,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       if (versionName === 'default') {
         return {
           success: false,
-          error: 'Cannot create version "default" - this name is reserved. Please use a different name.',
+          error: t.formatMessage(errorMessages.nameReserved),
         };
       }
 
@@ -198,7 +274,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       if (activeVersion && versionName === activeVersion.versionName) {
         return {
           success: false,
-          error: `Cannot create version "${versionName}" - this name is already used by the active version. Please change the active version first or use a different name.`,
+          error: t.formatMessage(errorMessages.nameActive, { name: versionName }),
         };
       }
 
@@ -212,7 +288,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       if (versions.some((v) => v.versionName === versionName)) {
         return {
           success: false,
-          error: `A configuration profile named "${versionName}" already exists. Please choose a different name.`,
+          error: t.formatMessage(errorMessages.nameExists, { name: versionName }),
         };
       }
 
@@ -259,11 +335,11 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.deleteConfigVersion;
 
       if (!response) {
-        throw new Error('No response received from delete operation');
+        throw new Error(t.formatMessage(errorMessages.noDeleteResponse));
       }
 
       if (!response.success) {
-        throw new Error(response.error?.message || 'Failed to delete version');
+        throw new Error(response.error?.message || t.formatMessage(errorMessages.deleteFailed));
       }
 
       // Only refresh if not skipping

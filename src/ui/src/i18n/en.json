@@ -7151,6 +7151,30 @@
     "defaultMessage": "Validation errors",
     "description": "Configuration page: header of the warning listing what is invalid in the configuration in the editor."
   },
+  "configuration.library.getFileFailed": {
+    "defaultMessage": "Failed to get file",
+    "description": "Error when a file of a sample configuration in the configuration library could not be loaded and the server gave no reason."
+  },
+  "configuration.library.listFailed": {
+    "defaultMessage": "Failed to list configurations",
+    "description": "Error when the list of sample configurations in the configuration library could not be loaded and the server gave no reason."
+  },
+  "configuration.load.failed": {
+    "defaultMessage": "Failed to load configuration: {error}",
+    "description": "Error that replaces the Configuration page when the configuration of a profile could not be loaded. {error} is the reason, the text the server sent shown as it is."
+  },
+  "configuration.load.failedNoReason": {
+    "defaultMessage": "Failed to load configuration",
+    "description": "Reason given when the configuration of a profile could not be loaded and the server sent none. Shown after the colon of the message \"Failed to load configuration: ...\" on the Configuration page."
+  },
+  "configuration.load.invalidDefault": {
+    "defaultMessage": "Invalid default configuration data structure",
+    "description": "Reason shown after \"Failed to load configuration:\" when the default configuration the server sent is not an object."
+  },
+  "configuration.load.invalidSchema": {
+    "defaultMessage": "Invalid schema data structure {type}",
+    "description": "Reason shown after \"Failed to load configuration:\" when the configuration schema the server sent is not an object. {type} is the JavaScript type name of what arrived, such as string, shown as it is."
+  },
   "configuration.noProfilesInScope.body": {
     "defaultMessage": "Your account can use only the configuration profiles in its scope, and none of this deployment's profiles are in it. Ask an administrator to add one to your scope.",
     "description": "Body of the alert shown when the signed-in account's scope (the configuration profiles it may use) holds none of the deployment's profiles."
@@ -7987,6 +8011,46 @@
     "defaultMessage": "Pinned by a test run — exempt from the revision limit, but its stored configuration still expires after DataRetentionInDays.",
     "description": "Configuration revisions dialog: hover text of the Pinned badge on a revision a test run uses. DataRetentionInDays is a stack parameter name; keep it as is."
   },
+  "configuration.revisions.deleteFailed": {
+    "defaultMessage": "Failed to delete r{revision}",
+    "description": "Error in the revision history when deleting a revision failed and the server gave no reason. {revision} is the revision number, written as digits without separators, such as 3; the letter r before it is part of the message."
+  },
+  "configuration.revisions.loadFailed": {
+    "defaultMessage": "Failed to load r{revision}",
+    "description": "Error in the revision history when the configuration saved in one revision could not be loaded and the server gave no reason. {revision} is the revision number, written as digits without separators, such as 3; the letter r before it is part of the message."
+  },
+  "configuration.revisions.loadHistoryFailed": {
+    "defaultMessage": "Failed to load revision history",
+    "description": "Error on the Configuration page's revision history of a profile when the list of revisions could not be loaded and the server gave no reason."
+  },
+  "configuration.revisions.restoreFailed": {
+    "defaultMessage": "Failed to restore r{revision}",
+    "description": "Error in the revision history when restoring a revision failed and the server gave no reason. {revision} is the revision number, written as digits without separators, such as 3; the letter r before it is part of the message."
+  },
+  "configuration.revisions.updateFailed": {
+    "defaultMessage": "Failed to update r{revision}",
+    "description": "Error in the revision history when saving a revision's label or notes failed and the server gave no reason. {revision} is the revision number, written as digits without separators, such as 3; the letter r before it is part of the message."
+  },
+  "configuration.save.action": {
+    "defaultMessage": "save the configuration",
+    "description": "Verb phrase naming what failed in the message \"You do not have permission to save the configuration.\" and similar, when saving a configuration is refused. It follows \"to\" or \"Failed to\"."
+  },
+  "configuration.save.failed": {
+    "defaultMessage": "Failed to update configuration for version {versionName}: {error}",
+    "description": "Error that replaces the Configuration page when saving a configuration failed. {versionName} is the configuration profile name, shown as stored; {error} is the reason, the text the server sent shown as it is."
+  },
+  "configuration.save.failedNoReason": {
+    "defaultMessage": "Failed to update configuration",
+    "description": "Reason given when saving a configuration failed and the server sent none."
+  },
+  "configuration.save.savedWithWarnings": {
+    "defaultMessage": "Configuration saved. Note: {warnings}",
+    "description": "Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, joined by spaces, shown as they are."
+  },
+  "configuration.save.unknownGraphqlError": {
+    "defaultMessage": "Unknown GraphQL error",
+    "description": "Reason standing in for an API error that came with no message, in a failed load or save of a configuration."
+  },
   "configuration.toolsPanel.classificationBody": {
     "defaultMessage": "Classification settings are grouped by the model call that uses them. <strong>Strategy</strong> picks <strong>Split and classify together (one call)</strong> (one call finds the section boundaries and the classes) or <strong>Split first, then classify each section</strong> (a splitting call finds the boundaries, then section classification classifies each section), and only the calls that strategy makes are shown. Those two labels are stored as <code>strategy: combined</code> and <code>strategy: split_then_classify</code>, which is what the JSON and YAML views show and what an uploaded file must use. A profile saved before v0.6.13 is converted when it is read; its model and parameters are copied into every call, so each can then be changed on its own.",
     "description": "Configuration info panel, \"Classification\" section. Each <strong> phrase is a field or choice label of the classification settings, shown in bold; each <code> phrase is a stored value and stays as it is."
@@ -8198,6 +8262,42 @@
   "configuration.validation.yamlConversionError": {
     "defaultMessage": "# Error converting to YAML",
     "description": "Shown as the whole content of the YAML view of the Configuration page when the configuration could not be converted to YAML. It starts with \"# \" so that it is a YAML comment; keep the \"# \"."
+  },
+  "configuration.versions.deleteFailed": {
+    "defaultMessage": "Failed to delete version",
+    "description": "Error when deleting a configuration profile failed and the server gave no reason."
+  },
+  "configuration.versions.fetchFailed": {
+    "defaultMessage": "Failed to fetch versions",
+    "description": "Error when the list of configuration profiles could not be loaded and the server gave no reason."
+  },
+  "configuration.versions.fetchOneFailed": {
+    "defaultMessage": "Failed to fetch version",
+    "description": "Error when one configuration profile could not be loaded and the server gave no reason."
+  },
+  "configuration.versions.nameActive": {
+    "defaultMessage": "Cannot create version \"{name}\" - this name is already used by the active version. Please change the active version first or use a different name.",
+    "description": "Error when saving a new configuration profile under the name of the active profile. {name} is the profile name, shown as typed."
+  },
+  "configuration.versions.nameExists": {
+    "defaultMessage": "A configuration profile named \"{name}\" already exists. Please choose a different name.",
+    "description": "Error when saving a new configuration profile under the name of an existing one, which would overwrite it. {name} is the profile name, shown as typed."
+  },
+  "configuration.versions.nameReserved": {
+    "defaultMessage": "Cannot create version \"default\" - this name is reserved. Please use a different name.",
+    "description": "Error when saving a new configuration profile named default, the name of the built-in profile. The word default in quotes is the literal name."
+  },
+  "configuration.versions.noDeleteResponse": {
+    "defaultMessage": "No response received from delete operation",
+    "description": "Error when the request to delete a configuration profile came back empty."
+  },
+  "configuration.versions.noFetchResponse": {
+    "defaultMessage": "No response received from fetch versions operation",
+    "description": "Error when the request for the list of configuration profiles came back empty. Shown in an error message of a configuration screen."
+  },
+  "configuration.versions.setActiveFailed": {
+    "defaultMessage": "Failed to set active version",
+    "description": "Error when making a configuration profile the active one (the one newly uploaded documents use) failed and the server gave no reason."
   },
   "configuration.versionsTable.activate": {
     "defaultMessage": "Activate",
