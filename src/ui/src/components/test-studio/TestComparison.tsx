@@ -14,6 +14,7 @@ import {
   Select,
   CollectionPreferences,
   ExpandableSection,
+  type TableProps,
 } from '@cloudscape-design/components';
 import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
@@ -41,6 +42,7 @@ import {
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
 import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
+import { columnWidthsKey, textColumnWidth } from './headerWidths';
 import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
@@ -2119,56 +2121,83 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
               finalItems.push(totalRow);
 
+              // The table does not wrap, so each column is as wide as the phases, units, subtotals and amounts it
+              // shows in the UI's language, on one line: a French phase such as « Classification selon les règles
+              // de politique » is twice as wide as Context's 180 px. Service/Api widens for its subtotal and total
+              // rows only, since the services and APIs read the same in every language.
+              const zeroCost = formatUsDollars(0, { fractionDigits: 4 });
+              const contextHeader = intl.formatMessage(messages.columnContext);
+              const serviceApiHeader = intl.formatMessage(messages.columnServiceApi);
+              const unitHeader = intl.formatMessage(messages.columnUnit);
+              const costColumns: TableProps.ColumnDefinition<CostComparisonRow>[] = [
+                {
+                  id: 'context',
+                  header: contextHeader,
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
+                  width: textColumnWidth(
+                    contextHeader,
+                    tableItems.map((item) => phaseLabel(item.context, intl)),
+                    180,
+                  ),
+                },
+                {
+                  id: 'serviceApi',
+                  header: serviceApiHeader,
+                  width: textColumnWidth(
+                    serviceApiHeader,
+                    finalItems.filter((item) => item.isSubtotal || item.isTotal).map((item) => item.serviceApi),
+                    300,
+                  ),
+                  cell: (item: CostComparisonRow) => (
+                    <span
+                      style={{
+                        fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
+                        color: item.isTotal ? colorTextLinkDefault : 'inherit',
+                      }}
+                    >
+                      {item.serviceApi}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'unit',
+                  header: unitHeader,
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
+                  width: textColumnWidth(
+                    unitHeader,
+                    tableItems.map((item) => pricingUnitLabel(item.unit, intl)),
+                    200,
+                  ),
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  width: textColumnWidth(
+                    undefined,
+                    finalItems.map((item) => (item[testRunId] as string) || zeroCost),
+                    100,
+                  ),
+                  cell: (item: CostComparisonRow) => (
+                    <span
+                      style={{
+                        fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
+                        color: item.isTotal ? colorTextLinkDefault : 'inherit',
+                      }}
+                    >
+                      {(item[testRunId] as string) || zeroCost}
+                    </span>
+                  ),
+                })),
+              ];
+
               return finalItems.length > 0 ? (
                 <Table
+                  key={columnWidthsKey(costColumns)}
                   resizableColumns
                   wrapLines={preferences.wrapLines}
                   preferences={<div />}
                   items={finalItems}
-                  columnDefinitions={[
-                    {
-                      id: 'context',
-                      header: intl.formatMessage(messages.columnContext),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
-                      width: 180,
-                    },
-                    {
-                      id: 'serviceApi',
-                      header: intl.formatMessage(messages.columnServiceApi),
-                      width: 300,
-                      cell: (item: CostComparisonRow) => (
-                        <span
-                          style={{
-                            fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
-                          }}
-                        >
-                          {item.serviceApi}
-                        </span>
-                      ),
-                    },
-                    {
-                      id: 'unit',
-                      header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
-                      width: 200,
-                    },
-                    ...Object.keys(completeTestRuns).map((testRunId) => ({
-                      id: testRunId,
-                      header: createTestRunHeader(testRunId, true),
-                      width: 100,
-                      cell: (item: CostComparisonRow) => (
-                        <span
-                          style={{
-                            fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
-                          }}
-                        >
-                          {(item[testRunId] as string) || formatUsDollars(0, { fractionDigits: 4 })}
-                        </span>
-                      ),
-                    })),
-                  ]}
+                  columnDefinitions={costColumns}
                   variant="embedded"
                 />
               ) : (
@@ -2239,38 +2268,56 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 return a.serviceApi.localeCompare(b.serviceApi);
               });
 
+              // As in the cost table, each column is as wide as the phases, units and counts it shows, on one line.
+              const contextHeader = intl.formatMessage(messages.columnContext);
+              const unitHeader = intl.formatMessage(messages.columnUnit);
+              const usageColumns: TableProps.ColumnDefinition<Record<string, string>>[] = [
+                {
+                  id: 'context',
+                  header: contextHeader,
+                  cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
+                  width: textColumnWidth(
+                    contextHeader,
+                    tableItems.map((item) => phaseLabel(item.context, intl)),
+                    180,
+                  ),
+                },
+                {
+                  id: 'serviceApi',
+                  header: intl.formatMessage(messages.columnServiceApi),
+                  cell: (item: Record<string, string>) => item.serviceApi,
+                  width: 300,
+                },
+                {
+                  id: 'unit',
+                  header: unitHeader,
+                  cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
+                  width: textColumnWidth(
+                    unitHeader,
+                    tableItems.map((item) => pricingUnitLabel(item.unit, intl)),
+                    200,
+                  ),
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  width: textColumnWidth(
+                    undefined,
+                    tableItems.map((item) => item[testRunId] || '0'),
+                    150,
+                  ),
+                  cell: (item: Record<string, string>) => item[testRunId] || '0',
+                })),
+              ];
+
               return tableItems.length > 0 ? (
                 <Table
+                  key={columnWidthsKey(usageColumns)}
                   resizableColumns
                   wrapLines={preferences.wrapLines}
                   preferences={<div />}
                   items={tableItems}
-                  columnDefinitions={[
-                    {
-                      id: 'context',
-                      header: intl.formatMessage(messages.columnContext),
-                      cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
-                      width: 180,
-                    },
-                    {
-                      id: 'serviceApi',
-                      header: intl.formatMessage(messages.columnServiceApi),
-                      cell: (item: Record<string, string>) => item.serviceApi,
-                      width: 300,
-                    },
-                    {
-                      id: 'unit',
-                      header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
-                      width: 200,
-                    },
-                    ...Object.keys(completeTestRuns).map((testRunId) => ({
-                      id: testRunId,
-                      header: createTestRunHeader(testRunId, true),
-                      width: 150,
-                      cell: (item: Record<string, string>) => item[testRunId] || '0',
-                    })),
-                  ]}
+                  columnDefinitions={usageColumns}
                   variant="embedded"
                 />
               ) : (

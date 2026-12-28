@@ -3,13 +3,14 @@
 
 /**
  * The widths the Test Studio tables give a column so its header fits: a wrapping header's longest word, a
- * one-line header's whole text, a date column's dates as well, and never below Cloudscape's 120 px nor below the
- * width a column already had; and the key that makes a table mount again when one of them changes.
+ * one-line header's whole text, a date column's dates as well, a column's cell texts on one line, and never below
+ * Cloudscape's 120 px nor below the width a column already had; and the key that makes a table mount again when
+ * one of them changes.
  */
 import { describe, expect, it } from 'vitest';
 
 import { formatDateTime } from '../../../i18n/format';
-import { columnWidthsKey, dateTimeColumnWidth, headerMinWidth, headerWidth, LONGEST_DATE_TIME } from '../headerWidths';
+import { columnWidthsKey, dateTimeColumnWidth, headerMinWidth, headerWidth, LONGEST_DATE_TIME, textColumnWidth } from '../headerWidths';
 
 describe('headerMinWidth', () => {
   it("fits a wrapping header's longest word", () => {
@@ -46,6 +47,19 @@ describe('dateTimeColumnWidth', () => {
   it('takes the longest form of every field: two-digit month, day, hour, minute and second', () => {
     const en = LONGEST_DATE_TIME.toLocaleString('en-US');
     expect(en).toMatch(/^12\/28\/2026, 10:58:58\sPM$/);
+  });
+});
+
+describe('textColumnWidth', () => {
+  it("fits the longest cell's text on one line, and the header, and never less than the width", () => {
+    // « Classification selon les règles de politique »: 44 characters, wider than « Contexte » and than 180 px.
+    expect(textColumnWidth('Contexte', ['OCR', 'Classification selon les règles de politique'], 180)).toBe(44 * 8 + 40);
+    expect(textColumnWidth('A header wider than its cells', ['OCR'], 120)).toBe(29 * 8 + 72);
+    expect(textColumnWidth('Context', ['Classification', 'OCR'], 180)).toBe(180);
+    // A header that is data, such as a run's ID, is not measured.
+    expect(textColumnWidth(undefined, ['1 234,5678 US$'], 100)).toBe(14 * 8 + 40);
+    expect(textColumnWidth(undefined, ['S. O.'], 100)).toBe(100);
+    expect(textColumnWidth(undefined, [], 100)).toBe(100);
   });
 });
 

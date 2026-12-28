@@ -5,9 +5,10 @@
  * Column widths that fit a table's header in the language it is shown in. Cloudscape sizes a column from its
  * `width` and `minWidth`, never from its header, so a header longer than its column is cut to « No… » (with
  * `wrapLines` off) or broken inside a word, « Identifia / nt » (with it on). French headers are the longest the
- * Test Studio tables show. A resizable `Table` reads its columns' widths once, when it mounts, so a table that
- * takes these widths is keyed by `columnWidthsKey`: it mounts again when one of them changes, after a language
- * switch too, and the widths follow whichever language is shown.
+ * Test Studio tables show. A cell's text is cut the same way in a table that does not wrap, such as a French
+ * phase in the cost table of the page comparing test runs. A resizable `Table` reads its columns' widths once,
+ * when it mounts, so a table that takes these widths is keyed by `columnWidthsKey`: it mounts again when one of
+ * them changes, after a language switch too, and the widths follow whichever language is shown.
  *
  * shortcut: the text's width is estimated from its length at Cloudscape's 14 px bold header font (about 7 px a
  * character, counted as 8 for margin) plus the cell's padding, sort icon and resize handle; measure the rendered
@@ -29,6 +30,21 @@ export const headerMinWidth = (header: string): number => {
 
 /** A width that shows a header that does not wrap on one line, and never less than `width`. */
 export const headerWidth = (header: string, width: number): number => Math.max(width, header.length * CHARACTER_PX + HEADER_CELL_PX);
+
+/** A body cell's padding, on both sides. */
+const BODY_CELL_PX = 40;
+
+/**
+ * A width that shows, on one line, a column's header and each of its cells' texts as the UI writes them in its
+ * language (a phase, a unit, an amount), and never less than `width`: for a table whose lines do not wrap. A
+ * cell's text is estimated as a header's is, which is generous for a cell's lighter font, plus the cell's padding.
+ * `header` is `undefined` when the header is data that reads the same in every language, such as a run's ID.
+ */
+export const textColumnWidth = (header: string | undefined, texts: Iterable<string>, width: number): number =>
+  Math.max(
+    header === undefined ? width : headerWidth(header, width),
+    ...Array.from(texts, (text) => text.length * CHARACTER_PX + BODY_CELL_PX),
+  );
 
 /**
  * An instant whose date and time are at their longest in a numeric format: two-digit month, day, minute and
