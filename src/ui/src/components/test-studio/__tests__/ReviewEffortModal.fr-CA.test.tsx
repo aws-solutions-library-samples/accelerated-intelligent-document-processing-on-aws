@@ -101,8 +101,8 @@ const numbers = (e: ReviewEffortEstimate): string[] => [
   ),
 ];
 
-/** Cloudscape's own French built-ins: Alert status labels, the Modal close button, the slider. */
-const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi', 'Succès', 'Fermer le modal', 'Fermer la boîte de dialogue'];
+/** Cloudscape's own French built-ins: Alert status labels, the slider. */
+const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi', 'Succès'];
 
 const outside = (extra: string[] = []) =>
   textOutsideCatalog(document.body, { allowed: [...CLOUDSCAPE, ...extra], attributes: ['aria-label'] });

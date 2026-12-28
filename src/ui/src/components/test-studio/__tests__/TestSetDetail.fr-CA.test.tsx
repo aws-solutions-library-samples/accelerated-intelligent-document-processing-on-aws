@@ -169,8 +169,8 @@ const ALLOWED = [
   SET_ID,
   ...DOCS.map((d) => d.objectKey),
   formatDateTime(new Date(MODIFIED), 'fr-CA'),
-  // Cloudscape's own French built-ins: the Alert status icons and dismiss button, the modal
-  // close button, the breadcrumb's path button, and the pagination controls.
+  // Cloudscape's own French built-ins: the Alert status icons and dismiss button, the
+  // breadcrumb's path button, and the pagination controls.
   'Afficher le chemin',
   'Page précédente',
   'Page suivante',
@@ -184,7 +184,6 @@ const ALLOWED = [
   'Erreur',
   'Réussi',
   "Ignorer l'alerte",
-  'Fermer le modal',
 ];
 
 const renderPage = async () => {

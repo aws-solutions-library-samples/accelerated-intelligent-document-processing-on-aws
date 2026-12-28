@@ -115,14 +115,13 @@ const ALLOWED = [
   'No files in baseline/',
   SERVER_REASON,
   formatDate(new Date(CREATED), 'fr-CA'),
-  // Cloudscape's own French built-ins: Alert and status icons, the Modal close button, the
+  // Cloudscape's own French built-ins: Alert and status icons, the
   // table's selection labels and the "selected" label of a drop-down option.
   'Informations',
   'Avertissement',
   'Erreur',
   'Réussi',
   'En cours',
-  'Fermer le modal',
   "Ignorer l'alerte",
   'Sélectionné',
 ];

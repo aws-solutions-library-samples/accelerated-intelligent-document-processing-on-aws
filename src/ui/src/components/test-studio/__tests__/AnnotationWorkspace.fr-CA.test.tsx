@@ -163,7 +163,6 @@ const ALLOWED = [
   'Erreur',
   'Réussi',
   'Succès',
-  'Fermer le modal',
   'Chargement',
   // The search box's clear button.
   'Effacer',

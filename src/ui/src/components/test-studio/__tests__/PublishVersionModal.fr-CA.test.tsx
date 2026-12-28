@@ -20,8 +20,8 @@ import PublishVersionModal from '../PublishVersionModal';
 
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
 const SERVER_REASON = 'Request timed out';
-/** Fixture data, and Cloudscape's French built-ins: the modal close button and the Alert icons. */
-const ALLOWED = ['bank-statements', SERVER_REASON, 'Fermer le modal', 'Informations', 'Avertissement'];
+/** Fixture data, and Cloudscape's French built-ins: the Alert icons. */
+const ALLOWED = ['bank-statements', SERVER_REASON, 'Informations', 'Avertissement'];
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof PublishVersionModal>> = {}) =>
   renderWithIntl(

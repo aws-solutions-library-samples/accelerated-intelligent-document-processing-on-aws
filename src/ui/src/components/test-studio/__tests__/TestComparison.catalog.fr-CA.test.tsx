@@ -97,8 +97,6 @@ const ALLOWED = [
   'claude-a',
   'claude-b',
   'US$',
-  // Cloudscape's own French built-ins: the dialogs' close button.
-  'Fermer le modal',
 ];
 
 describe('Compare Test Runs under fr-CA', () => {

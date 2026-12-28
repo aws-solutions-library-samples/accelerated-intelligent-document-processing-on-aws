@@ -59,9 +59,8 @@ const ALLOWED = [
   'ts1',
   ...DOCS.map((d) => d.objectKey),
   ...PROFILES.flatMap((p) => [p.versionName, p.description]),
-  // Cloudscape's French built-ins: the modal close button, the Alert icons and dismiss
+  // Cloudscape's French built-ins: the Alert icons and dismiss
   // button, the pagination, the table's selection controls and the Select's own labels.
-  'Fermer le modal',
   'Informations',
   'Avertissement',
   'Erreur',

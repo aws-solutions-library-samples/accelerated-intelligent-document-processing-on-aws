@@ -34,10 +34,10 @@ const renderDialog = (documents: TestSetDocumentItem[], remaining: number) =>
     FR_CA,
   );
 
-/** The document names, and Cloudscape's French built-ins: the modal close button and the Alert icons. */
+/** The document names, and Cloudscape's French built-ins: the Alert icons. */
 const outside = (documents: TestSetDocumentItem[]) =>
   textOutsideCatalog(document.body, {
-    allowed: [...documents.map((d) => d.objectKey), 'Fermer le modal', 'Informations', 'Avertissement'],
+    allowed: [...documents.map((d) => d.objectKey), 'Informations', 'Avertissement'],
     attributes: ['aria-label'],
   });
 

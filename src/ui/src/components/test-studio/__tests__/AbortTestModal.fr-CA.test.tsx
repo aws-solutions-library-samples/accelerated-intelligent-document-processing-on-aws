@@ -26,8 +26,8 @@ const RUNNING = { testRunId: 'invoices-20261203-101010', testSetName: 'invoices'
 const QUEUED = { testRunId: 'invoices-20261203-111111', testSetName: 'invoices', status: 'QUEUED' };
 const DONE = { testRunId: 'invoices-20261201-090000', testSetName: 'invoices', status: 'COMPLETE' };
 
-/** Fixture data, and Cloudscape's own French built-ins: the modal's close button and the alerts' icons. */
-const ALLOWED = [RUNNING.testRunId, QUEUED.testRunId, DONE.testRunId, 'invoices', 'Fermer le modal', 'Avertissement', 'Erreur'];
+/** Fixture data, and Cloudscape's own French built-ins: the alerts' icons. */
+const ALLOWED = [RUNNING.testRunId, QUEUED.testRunId, DONE.testRunId, 'invoices', 'Avertissement', 'Erreur'];
 
 const English = ({ children }: { children: React.ReactNode }) => (
   <IntlProvider locale="en" defaultLocale="en">

@@ -77,7 +77,7 @@ const ALLOWED = [
   'document1.pdf/',
   'document2.pdf/',
   'sections/1/result.json',
-  // Cloudscape's own French built-ins: the Alert status icons, the Modal close button,
+  // Cloudscape's own French built-ins: the Alert status icons,
   // the wizard's step navigation label (the app sets no navigationAriaLabel), and the
   // "selected" label of the chosen option in an open drop-down.
   'Étapes',
@@ -86,7 +86,6 @@ const ALLOWED = [
   'Erreur',
   'Réussi',
   'Avertissement',
-  'Fermer le modal',
 ];
 
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;

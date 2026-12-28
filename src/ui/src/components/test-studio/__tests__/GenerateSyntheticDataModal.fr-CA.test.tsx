@@ -97,12 +97,11 @@ const ALLOWED = [
   // The amounts, as formatUsDollars formats them for fr-CA.
   formatUsDollars(2, 'fr-CA', { fractionDigits: 0 }),
   formatUsDollars(4, 'fr-CA', { fractionDigits: 0 }),
-  // Cloudscape's own French built-ins: the Alert status icons, the Modal close button, the
-  // "selected" label of a chosen option.
+  // Cloudscape's own French built-ins: the Alert status icons and the "selected" label of a
+  // chosen option.
   'Informations',
   'Avertissement',
   'Erreur',
-  'Fermer le modal',
   'Sélectionné',
 ];
 

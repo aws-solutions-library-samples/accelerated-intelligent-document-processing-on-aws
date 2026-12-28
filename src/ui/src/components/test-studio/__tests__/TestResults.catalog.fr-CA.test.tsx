@@ -90,9 +90,8 @@ const ALLOWED = [
   // The file formats the configuration export offers, named as they are in every language.
   'JSON',
   'YAML',
-  // Cloudscape's own French built-ins: the success alert's icon and the dialogs' close button.
+  // Cloudscape's own French built-in: the success alert's icon.
   'Réussi',
-  'Fermer le modal',
 ];
 
 afterEach(() => {
