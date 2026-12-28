@@ -177,12 +177,10 @@ def _codes_in(path: Path, review_classes: dict[str, str | None]) -> set[str]:
         head = None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             head = node.value
-        elif (
-            isinstance(node, ast.JoinedStr)
-            and node.values
-            and isinstance(node.values[0], ast.Constant)
-        ):
-            head = node.values[0].value
+        elif isinstance(node, ast.JoinedStr) and node.values:
+            first = node.values[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                head = first.value
         match = CODE_HEAD.match(head) if head else None
         if match:
             found.add(match.group(1))
