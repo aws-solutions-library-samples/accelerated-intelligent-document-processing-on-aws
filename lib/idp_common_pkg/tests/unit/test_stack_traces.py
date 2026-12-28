@@ -105,6 +105,37 @@ def test_a_truncated_lambda_payload_keeps_the_message_before_the_trace():
     assert "bad page" in out and "ValueError" in out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Cut inside the path, after the path, and inside `, line <n>`.
+        PY_TRACE[: PY_TRACE.index("/opt/python/") + 16] + "... [truncated]",
+        PY_TRACE[: PY_TRACE.index("x.py") + 6] + "... [truncated]",
+        PY_TRACE[: PY_TRACE.index("x.py") + 9],
+        # The same frame cut inside a JSON log line.
+        json.dumps({"exception": PY_TRACE})[
+            : json.dumps({"exception": PY_TRACE}).index("/opt/python/") + 16
+        ]
+        + "... [truncated]",
+        # A Node.js frame cut inside its path.
+        NODE_TRACE[: NODE_TRACE.index("/var/task") + 6] + "... [truncated]",
+        # Nothing before the cut frame.
+        '  File "/opt/python/idp_common/x... [truncated]',
+    ],
+    ids=["in-path", "after-path", "in-line", "json", "node", "alone"],
+)
+def test_a_frame_cut_short_at_the_end_loses_its_path(text):
+    out = withhold_stack_traces(text)
+    assert "/var/task" not in out and "/opt/python" not in out
+    assert FRAMES_WITHHELD in out
+    assert out.endswith("[truncated]") == text.endswith("[truncated]")
+
+
+def test_a_line_that_merely_mentions_a_file_is_kept():
+    text = 'Could not read File "a.pdf" from the input bucket'
+    assert withhold_stack_traces(text) == text
+
+
 def test_an_xray_exception_loses_its_stack():
     exc = {
         "id": "e1",
