@@ -1237,7 +1237,8 @@ const RoutingTableEditor = ({
             ref={dmn}
             routing={alone}
             profileName={routing.tables.length > 1 ? `${profileName}-${table.id}` : profileName}
-            // The file's routing rules and default outcome replace the table's; where it runs and its name stay.
+            // The file's routing rules and default outcome replace the table's; where it runs and its name
+            // stay, and so does its engine when the file names none (routingFromDmn).
             onImport={(imported) => {
               const [read] = imported.tables;
               changeTable({ rules: read.rules, default_outcome: read.default_outcome, hit_policy: read.hit_policy, engine: read.engine });

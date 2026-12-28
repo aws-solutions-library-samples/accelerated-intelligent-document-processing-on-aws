@@ -989,7 +989,7 @@ the copy is saved.
 | *Tests a policy rule result; policy rule validation is off*, on a routing rule | A condition or the reason of that routing rule reads a policy rule result, and policy rule validation is off for the profile or the profile has no policies | Everyone |
 | **Routing rules that can never match** | A routing rule comes after one that matches every document it would match, other than one that runs the document again | Everyone |
 | **Routing rules that cannot run at this step** | A routing rule reads an input that has no value at its table's step, or has an outcome a table there cannot take, as after a table is moved to another step | Everyone |
-| *No table runs at the Review Routing step, so that step uses the built-in routing rules.* | Every table of the profile runs at another step | Everyone |
+| *No table runs at the Review Routing step, so that step uses the built-in routing rules.* | The profile has no table, or every table runs at another step | Everyone |
 | *This profile uses Blueprint mode, which does not reach …* | A table, on or off, is set to run after OCR, classification or extraction in a Blueprint mode profile, which the server refuses | Everyone |
 | **Queues that do not exist** | A routing rule or the default outcome names a queue that is not a review queue | Admins |
 
@@ -1084,6 +1084,9 @@ other outcomes. A disabled routing rule is kept
 in the file and marked. Exporting a table and importing the file gives the same
 routing rules, in the same order. `max_consecutive_placements` is not part of the
 table and is not in the file.
+
+When the file names an engine, the table takes it. When it names none, as a file drawn
+in a modeler does, the table it replaces keeps its engine.
 
 An import accepts DMN 1.3, 1.4 and 1.5 files. A file whose outputs are `outcome`
 and `queue` alone is accepted too, and its routing rules get no reason. An import

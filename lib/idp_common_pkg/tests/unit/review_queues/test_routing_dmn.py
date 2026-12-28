@@ -47,6 +47,7 @@ from idp_common.review_queues.routing_dmn import (
     expression_for,
     from_decision_table,
     import_xml,
+    names_engine,
     parse_expression,
     to_decision_table,
     with_table,
@@ -1321,3 +1322,19 @@ class TestWithTable:
 
         assert [t.id for t in result.tables] == ["review-routing", "ocr-quality"]
         assert routing.tables == [RoutingTable()]
+
+    @pytest.mark.parametrize(
+        "written, kept", [("", "kie"), (' idp:engine="builtin"', "builtin")]
+    )
+    def test_the_engine_changes_only_when_the_file_names_one(self, written, kept):
+        """A file drawn in a modeler names no engine, and does not turn the DMN
+        engine off for the table it is imported into."""
+        routing = RoutingConfig(tables=[_hook_table(engine="kie"), RoutingTable()])
+        xml = export_xml(RoutingConfig(tables=[_hook_table(engine="builtin")]))
+        assert ' idp:engine="builtin"' in xml
+        (read,) = import_xml(
+            xml.replace(' idp:engine="builtin"', written), table_id="ocr-quality"
+        ).tables
+
+        assert names_engine(read) is bool(written)
+        assert with_table(routing, read).tables[0].engine == kept

@@ -255,6 +255,17 @@ class TestConvertRoutingDmn:
 
         assert RoutingConfig.model_validate(back).tables == original.tables
 
+    def test_a_file_that_names_no_engine_answers_none(self, stack):
+        """The editor then keeps the engine of the table it imports into."""
+        xml = self._to_dmn()["xml"]
+        named = json.loads(self._from_dmn(xml)["routing"])
+        unnamed = json.loads(
+            self._from_dmn(xml.replace(' idp:engine="builtin"', ""))["routing"]
+        )
+
+        assert named["tables"][0].pop("engine") == "builtin"
+        assert unnamed == named
+
     @pytest.mark.parametrize("group", ["Admin", "Author", "Viewer"])
     def test_everyone_who_can_open_a_configuration_may_convert(self, stack, group):
         assert self._to_dmn(group=group)["xml"]

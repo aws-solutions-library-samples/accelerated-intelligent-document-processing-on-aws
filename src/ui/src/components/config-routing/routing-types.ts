@@ -283,19 +283,20 @@ const asTable = (value: unknown): RoutingTable => {
 /**
  * The routing section of a configuration as the tab's value, with its tables in the
  * order the profile holds them. A configuration with none (or with something that is
- * not a section) reads as one empty table, which is what the tab then saves.
+ * not a section) reads as no table: the Review Routing step then runs the built-in
+ * routing rules, and an empty table written there would switch them off.
  */
 export const readRouting = (value: unknown): RoutingConfig => {
   const section = asRecord(value);
   const tables = Array.isArray(section.tables) ? section.tables : [];
   const placements = asNumber(section.max_consecutive_placements) ?? Number.NaN;
   return {
-    tables: (tables.length > 0 ? tables : [undefined]).map(asTable),
+    tables: tables.map(asTable),
     max_consecutive_placements: Number.isInteger(placements) && placements >= MIN_PLACEMENTS ? placements : 3,
   };
 };
 
-/** The first table of a routing section: the one table of a section read from a DMN file. */
+/** The first table of a routing section that has one, such as a section read from a DMN file. */
 export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[0];
 
 /** The section with the routing rules of one table replaced (the first, by default). */
@@ -307,7 +308,7 @@ export const withRules = (routing: RoutingConfig, rules: RoutingRule[], index = 
 /** The built-in routing rules of the system defaults that a table does not have, in their order. */
 export const missingBuiltInRules = (table: Pick<RoutingTable, 'rules'>, defaults: unknown): RoutingRule[] => {
   const present = new Set(table.rules.map((rule) => rule.id));
-  return tableOf(readRouting(defaults)).rules.filter((rule) => isBuiltIn(rule) && !present.has(rule.id));
+  return (readRouting(defaults).tables[0]?.rules ?? []).filter((rule) => isBuiltIn(rule) && !present.has(rule.id));
 };
 
 /**

@@ -916,6 +916,36 @@ describe('the value of a condition, as an expression', () => {
   });
 });
 
+describe('the page given the same configuration again under an open dialog, as after a save', () => {
+  const label = (): HTMLInputElement =>
+    group('Routing rule')
+      .findContent()
+      .findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent === 'Label')!
+      .findControl()!
+      .findInput()!
+      .findNativeInput()
+      .getElement();
+
+  it('keeps what was typed', () => {
+    const { reopen } = renderModal({ rule: RULE });
+    type(label(), 'Edited');
+
+    reopen({ rule: structuredClone(RULE) });
+
+    expect(label().value).toBe('Edited');
+  });
+
+  it('shows a routing rule that changed', () => {
+    const { reopen } = renderModal({ rule: RULE });
+    type(label(), 'Edited');
+
+    reopen({ rule: { ...RULE, label: 'Changed elsewhere' } });
+
+    expect(label().value).toBe('Changed elsewhere');
+  });
+});
+
 describe('the outcome', () => {
   const queue = () => group('Outcome and reason').findContent().findSelect()!;
 
