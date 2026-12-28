@@ -635,6 +635,127 @@ def _populated_rows(value: Any) -> int | None:
 _REMOVAL_FIXES = frozenset({"maxItems", "uniqueItems"})
 
 
+#: A list whose rows fill this share of their declared fields or less is reported
+#: as unfinished (#2874). The issue's rule; checked there against 26 ExtractBench
+#: Pro ground truths without flagging a correct answer.
+UNFINISHED_ROW_FILL_RATIO = 0.25
+
+
+def _deref_one(node: Any, defs: dict[str, Any]) -> Any:
+    if isinstance(node, dict) and "$ref" in node:
+        target = defs.get(str(node["$ref"]).split("/")[-1])
+        if isinstance(target, dict):
+            return target
+    return node
+
+
+def find_unfinished_lists(
+    data: dict[str, Any], schema: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Lists an extraction left unfinished, by the three rules of #2874.
+
+    Each finding is ``{"field", "kind", "message"}``, ``kind`` one of:
+
+    - ``empty``: a top-level declared list with no rows (absent, ``null`` or
+      ``[]``). Unlike :func:`find_empty_declared_lists`'s caller, a populated
+      sibling list does not excuse it: an agent that filled one table and said
+      it left the others empty is exactly the measured failure.
+    - ``sparse_rows``: a top-level list of objects whose rows fill
+      :data:`UNFINISHED_ROW_FILL_RATIO` of their declared fields or less, on
+      average (71 claims holding only a claim number). Only an item schema
+      declaring at least two fields is judged.
+    - ``nested_empty``: a list inside a row that is empty in every row.
+
+    It is evidence, not proof: a document can genuinely hold no rows for a list.
+    The caller applies it only where the OCR text holds a substantial table, asks
+    the agent to finish or confirm, and reports what is left.
+    """
+    findings: list[dict[str, Any]] = []
+    if not isinstance(data, dict):
+        return findings
+    defs = schema.get("$defs") or {}
+    for name, field_schema in (schema.get("properties") or {}).items():
+        field_schema = _deref_one(field_schema, defs)
+        if not isinstance(field_schema, dict) or field_schema.get("type") != "array":
+            continue
+        value = data.get(name)
+        if value is None or (isinstance(value, list) and not value):
+            findings.append(
+                {
+                    "field": name,
+                    "kind": "empty",
+                    "message": f"'{name}' has no rows.",
+                }
+            )
+            continue
+        if not isinstance(value, list):
+            continue
+        item_schema = _deref_one(field_schema.get("items"), defs)
+        if not isinstance(item_schema, dict):
+            continue
+        props = {
+            k: _deref_one(v, defs)
+            for k, v in (item_schema.get("properties") or {}).items()
+        }
+        rows = [row for row in value if isinstance(row, dict)]
+        if not rows or not props:
+            continue
+        if len(props) >= 2:
+            fill = sum(
+                sum(1 for k in props if _populated_leaves(row.get(k)) > 0) / len(props)
+                for row in rows
+            ) / len(rows)
+            if fill <= UNFINISHED_ROW_FILL_RATIO:
+                findings.append(
+                    {
+                        "field": name,
+                        "kind": "sparse_rows",
+                        "message": (
+                            f"The {len(rows)} row(s) of '{name}' fill only "
+                            f"{round(fill * 100)}% of its {len(props)} fields."
+                        ),
+                    }
+                )
+                continue
+        for key, sub in props.items():
+            if not isinstance(sub, dict) or sub.get("type") != "array":
+                continue
+            if all(not row.get(key) for row in rows):
+                findings.append(
+                    {
+                        "field": f"{name}[].{key}",
+                        "kind": "nested_empty",
+                        "message": (
+                            f"'{key}' is empty in every one of the {len(rows)} "
+                            f"row(s) of '{name}'."
+                        ),
+                    }
+                )
+    return findings
+
+
+def build_unfinished_list_feedback(findings: list[dict[str, Any]]) -> str:
+    """The follow-up message for :func:`find_unfinished_lists` (#2874).
+
+    It forbids placeholders and unchecked patterns: in a measured follow-up an
+    agent filled 1,100 amounts by continuing a pattern it had not checked.
+    """
+    lines = "\n".join(f"  - {f['message']}" for f in findings)
+    return (
+        "Your extraction looks unfinished. The OCR text of this section holds a "
+        "substantial table, and these lists are empty or mostly empty:\n"
+        f"{lines}\n"
+        "Finish them from the document now, using the table tools or "
+        "extraction_tool / apply_json_patches. If the document really does not "
+        "hold these values, leave them as they are and say so in one sentence.\n"
+        "Rules that are not negotiable:\n"
+        "  - Extract only values you can read in the document. Never write a "
+        "placeholder, a guess, or a value continued from a pattern you have not "
+        "checked against the text.\n"
+        "  - Keep every value you have already extracted."
+    )
+
+
 def _field_errors(report: ValidationReport | None, field: str) -> list[FieldError]:
     if report is None:
         return []

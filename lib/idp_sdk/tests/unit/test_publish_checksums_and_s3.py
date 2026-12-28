@@ -58,7 +58,7 @@ _REAL_BOTO3 = boto3
 def restore_the_real_boto3_module():
     """Repair ``sys.modules["boto3"]`` if an earlier test left a stub there.
 
-    ``tests/unit/test_webui_oauth_urls_handler.py`` assigns
+    ``tests/unit/test_webui_oauth_urls_handler.py`` (now beside its handler, in src/lambda/webui_client_oauth_urls) assigned
     ``sys.modules["boto3"] = types.ModuleType("boto3")`` in order to exec an
     inline CloudFormation handler outside Lambda, and never restores it — there is
     no ``monkeypatch``, no ``finally`` and no teardown in that file. The stub has

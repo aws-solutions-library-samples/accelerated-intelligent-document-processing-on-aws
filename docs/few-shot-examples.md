@@ -1,5 +1,6 @@
 ---
 title: "Few-Shot Examples in Pipeline Mode: Classification and Extraction"
+description: "Implementing few-shot examples for improved accuracy"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -103,7 +104,8 @@ Each example includes four key components:
 
 > **Unreadable example images degrade to text-only.** If `x-aws-idp-image-path`
 > cannot be read (bucket in another account/partition, object deleted, missing
-> `s3:GetObject`), a warning is logged and the example is used **without** its
+> `s3:GetObject`), or names a location examples are not read from (see
+> [Where example images may be read from](#where-example-images-may-be-read-from)), a warning is logged and the example is used **without** its
 > image rather than failing the document. Check the Extraction/Classification
 > function logs for `using example '<name>' without images` if examples look like
 > they are having less effect than expected.
@@ -191,6 +193,27 @@ The system uses these environment variables for resolving relative paths:
 - **`ROOT_DIR`**: Root directory for local file resolution
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
+
+#### Where example images may be read from
+
+Example images are configuration, so they are read only from where configuration
+lives. Every path is checked before anything is listed or read:
+
+- In a deployed stack, an `s3://` path must name the stack's **Configuration
+  bucket**. A path in any other bucket, such as the Input or Output bucket, is
+  refused. Inside a Lambda function with no `CONFIGURATION_BUCKET` set, every
+  `s3://` path is refused.
+- A key or folder must be a plain relative path: not empty, with no `..` or empty
+  segment and no leading `/`. So `s3://<configuration bucket>/` (the whole bucket)
+  is refused, and so is a relative path such as `../examples/a.jpg`.
+- With `ROOT_DIR` (a local run), the resolved path must stay inside `ROOT_DIR`; an
+  absolute path or one that climbs out of it is refused.
+- In a local run with no `CONFIGURATION_BUCKET`, outside Lambda, an `s3://` path in
+  any bucket is read with your own credentials, as before.
+
+A refused path is handled like an unreadable one: a warning is logged and the
+example is used without its image. To use images kept elsewhere, copy them into
+the Configuration bucket and point the example there.
 
 ### Multimodal vs Text-Only Examples
 
@@ -500,7 +523,7 @@ extraction:
     Extract as JSON:
 ```
 
-**Important**: The `<<CACHEPOINT>>` delimiter separates the static portion of your prompt (classes, few-shot examples) from the dynamic portion (document content). This lets Bedrock cache the static portion. On Claude models a cached prefix that is read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum is never cached, and a prefix that is written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
+**Important**: The `<<CACHEPOINT>>` delimiter separates the static portion of your prompt (classes, few-shot examples) from the dynamic portion (document content). This lets Bedrock cache the static portion. On Claude models a cached prefix that is read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum is never cached, and a prefix that is written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
 
 ### Step 5: Configure Path Resolution (If Using Images)
 
@@ -721,7 +744,7 @@ text only, so compare the number of image items with the images you expect.
 - **Reduced Prompt Engineering**: Less time spent fine-tuning text descriptions
 - **Consistent Outputs**: Examples establish clear formatting standards
 - **Better Edge Case Handling**: Visual and textual examples help with ambiguous documents
-- **Cost Efficiency with Caching**: Prompt caching bills a cached prefix (examples included) at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5) when it is read again within five minutes. A prefix below the model's minimum is never cached, and a cached prefix that is not read again is billed at about 25% more than uncached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
+- **Cost Efficiency with Caching**: Prompt caching bills a cached prefix (examples included) at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) when it is read again within five minutes. A prefix below the model's minimum is never cached, and a cached prefix that is not read again is billed at about 25% more than uncached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
 
 ### Trade-offs
 - **Increased Initial Token Usage**: Examples add to prompt length, increasing initial processing costs

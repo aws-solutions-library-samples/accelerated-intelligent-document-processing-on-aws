@@ -28,6 +28,10 @@ TEMPLATE_URL ?=
 CONFIG_PROFILE ?= default
 SAMPLES ?= samples
 TEST_SET ?=
+# A published version of the test set's labels to score against, so runs stay
+# comparable after the labels change; empty scores the current labels.
+TEST_SET_VERSION ?=
+TEST_SET_VERSION_ARG = $(if $(TEST_SET_VERSION),--test-set-version $(TEST_SET_VERSION))
 CONTEXT ?= starter evaluation
 PRESET ?=
 # idp-cli process reads one glob and defaults to *.pdf; set FILE_PATTERN='*.png' (or
@@ -90,10 +94,10 @@ process-samples: ## Live: process the documents in SAMPLES matching FILE_PATTERN
 	if [ "$$skipped" != 0 ]; then echo "Note: $$skipped file(s) in $(SAMPLES) do not match FILE_PATTERN='$(FILE_PATTERN)' and will not be processed."; fi
 	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --file-pattern '$(FILE_PATTERN)' --config-profile $(CONFIG_PROFILE) --monitor)
 
-evaluate: ## Live: run a Test Studio test set (TEST_SET=<id>) and wait; read it with idp-cli test-result
+evaluate: ## Live: run a Test Studio test set (TEST_SET=<id>, optional TEST_SET_VERSION=<n>) and wait; read it with idp-cli test-result
 	$(call need,STACK)
 	$(call need,TEST_SET)
-	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --test-set $(TEST_SET) --config-profile $(CONFIG_PROFILE) --context "$(CONTEXT)" --monitor)
+	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --test-set $(TEST_SET) $(TEST_SET_VERSION_ARG) --config-profile $(CONFIG_PROFILE) --context "$(CONTEXT)" --monitor)
 
 delete: ## Live: delete the stack (buckets are retained unless you add idp-cli delete flags)
 	$(call need,STACK)

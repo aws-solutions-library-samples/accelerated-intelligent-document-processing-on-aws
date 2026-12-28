@@ -132,7 +132,9 @@ class TestAnAuthorCannotChangeRouting:
         with caplog.at_level("WARNING"), pytest.raises(PermissionError):
             _save({"routing": _routing()}, "Author")
 
-        (record,) = [r for r in caplog.records if "routing rules" in r.getMessage()]
+        (record,) = [
+            r for r in caplog.records if "Admin-only settings" in r.getMessage()
+        ]
         assert record.levelname == "WARNING"
         assert "Rejecting" in record.getMessage()
         assert record.exc_info is None
@@ -144,16 +146,17 @@ class TestAnAuthorCannotChangeRouting:
         assert _stored_routing(stack).max_consecutive_placements == 3
 
     def test_a_save_as_version_of_an_existing_profile_is_refused(self, stack):
-        """Save as is Admin-only at the handler, and the guard holds without it."""
+        """An Author's Save as only creates, and the guard holds without that."""
         result = _save({"routing": _routing(), "saveAsVersion": True}, "Author")
 
         assert result["success"] is False
-        assert result["error"]["type"] == "Unauthorized"
+        assert result["error"]["type"] == "ValidationError"
+        assert "already exists" in result["error"]["message"]
         with pytest.raises(PermissionError, match="only Admins can change routing"):
             stack.handle_update_custom_configuration(
                 {"routing": _routing(), "saveAsVersion": True},
                 version=PROFILE,
-                write_guard=index._routing_write_guard(False),
+                write_guard=index._admin_settings_write_guard(False),
             )
         assert _stored_routing(stack) == RoutingConfig()
 

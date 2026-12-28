@@ -341,7 +341,10 @@ document history (`document_history.carry_section_edits`):
   because the stages write over their own outputs and the role that sends that
   message may delete only under the document's `review/` folder.
 - `recount(document)` sets the document's alert and missing-field counts from its
-  sections. The apply-review step calls it too.
+  sections. Each section counts the larger of its stored list and its true total
+  (`confidence_alert_total`, `missing_required_total`), which the tracking-row
+  reader restores for a section whose stored list was capped. The apply-review
+  step calls it too.
 
 `clear_policy_rule_validation(document, *, s3=None, output_bucket=None)` clears
 only that stage: the field, and the files. Process Changes calls it.
@@ -484,7 +487,7 @@ outcomes = service.reprocess(["a.pdf", "b.pdf"], start="extraction", skip=["eval
 ```
 
 `reprocess(object_keys, *, start="beginning", skip=(), version=None,
-revision=None, allowed_versions=None, origin=None)` returns one
+revision=None, allowed_versions=None, origin=None, revision_guard=None)` returns one
 `ReprocessOutcome` per document. For a send-back (`origin.kind` is `sent_back`) the
 `start` argument is not read: the run starts at `SEND_BACK_START`, and a document
 that `eligibility.check` refuses there with `OUTPUT_MISSING` is checked again, and
@@ -510,7 +513,14 @@ order:
    each document's own profile; when that profile no longer exists, only that
    document is refused (`PROFILE_NOT_FOUND`) and the others continue. One that
    names a profile with no stored configuration refuses every document it
-   would assign that profile, with the same code, before anything is written. Steps 1 to 3
+   would assign that profile, with the same code, before anything is written. With
+   `revision_guard` and a named `revision`, the guard is then called once with
+   `(profile, revision)` for each profile the named revision would run on (a
+   document's own, the named one, or the active profile for a document with none),
+   and raises `PermissionError` to refuse the request. A revision a prefix or
+   attribute mapping assigned is the mapping's and is not passed. The resolver passes
+   a guard for a caller who is not an Admin
+   (`ConfigurationManager.revision_run_refusal`). Steps 1 to 3
    finish for the whole request before anything is queued, so a call that raises
    has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
@@ -674,11 +684,14 @@ tracking row.
   refused for that, and `RerunSuperseded` when another run started on the row
   meanwhile. For the first two the routing record goes into the history entry
   `rerun_by_routing_not_run` first, with the overrides.
+  After a refusal it also stays on the row: the workflow tracker fails the
+  document and then calls `drop_record`, so an event delivered again after that
+  write failed is still acted on.
 - `abandon(document_service, history_store, key, execution_arn, *, reason,
   message, ...)` moves a request's routing record into `rerun_by_routing_not_run`,
   with `reason` (`aborted`, `unreadable`, a refusal's code, or the lower-case
-  status of a run that did not succeed), and removes it from the row.
-  `drop_record` removes only the record of the token it names. The workflow
+  status of a run that did not succeed), and removes it from the row unless
+  `keep_record` is set. `drop_record` removes only the record of the token it names. The workflow
   tracker calls `abandon` for an abort that refused its own completion write, a
   request it cannot read, and a run that did not succeed, which is where an
   execution that ended after its routing step stored a record is cleaned up.
@@ -717,6 +730,17 @@ input, so the pipeline steps carry the issue and the first whole-document write
 that includes sections stores it on the tracking row. A run that fails before
 classification produces no sections and so never stores it; the queue processor's
 WARNING, which names the document and the profile, is the record then.
+
+The fallback only works when the configuration has Pipeline-mode classification
+prompts, which a profile stored in Blueprint mode does not (its defaults carry no
+classification block). `blueprint_fallback_error(config, version)` returns a
+`BlueprintProjectNotLinkedError` naming the profile, the `blueprint_service` and the
+remedy when `use_aws_blueprints` is true and the classification service would find no
+prompt for its page-reading call, and `None` otherwise. The OCR step raises it before
+OCR runs and the classification step before the model is called, so such a document
+fails with its cause rather than with the classification step's missing-prompt error.
+`tests/unit/run_plan/test_blueprint_fallback.py` holds the predicate equal to the
+classification service's own answer.
 
 ## Exceptions
 

@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, List, NamedTuple, NoReturn, Optional, Sequence
 
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.routing_models import (
     ACTION_OVERRIDE,
     ACTION_REVIEW_QUEUE,
@@ -387,6 +388,8 @@ class ProfileInfo(NamedTuple):
     #: A blueprint project is linked to the profile. With ``use_aws_blueprints``
     #: in the configuration being saved, it decides that profile's own mode.
     project_linked: bool = False
+    #: The profile's configuration, which overrides are checked against.
+    config: Any = None
 
 
 #: Returns the profile with that name, or ``None`` when the saving caller cannot
@@ -791,7 +794,9 @@ def _check_run_from(
     as ``run_overrides.override_problem`` checks them, with ``model_choices``; and,
     with ``profile_lookup``, that the saving caller can use the profile, that it
     has this profile's processing mode and that it runs no preprocessing hook,
-    which a later start would skip.
+    which a later start would skip, and that the overrides do not make a hook-only
+    profile call a model without its hook. Overrides that apply to this same
+    profile are held to that by ``hook_only.hook_only_violations``.
 
     Both modes are decided as a run decides them
     (``run_plan.mode.runs_in_blueprint_mode``): a profile that selects Blueprint
@@ -880,6 +885,12 @@ def _check_run_from(
             f"the profile '{action.profile}' has a preprocessing hook, which a "
             f"run starting at {action.start_at} would skip"
         )
+    if action.overrides:
+        from idp_common.config.run_overrides import hook_only_problem
+
+        problem = hook_only_problem(target.config, action.overrides)
+        if problem:
+            refuse(problem)
 
 
 def _check_override(
@@ -1294,7 +1305,7 @@ def validate_routing(
     for table in routing.tables:
         _check_table_limits(table)
 
-    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    blueprint_mode = flag_is_true(blueprint_mode_value(config))
     for table in routing.tables:
         _check_table_settings(table, blueprint_mode, ENGINES)
         if (

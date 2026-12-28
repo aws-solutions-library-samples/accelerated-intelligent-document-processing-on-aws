@@ -1,5 +1,6 @@
 ---
 title: "Configuration Profiles"
+description: "Managing multiple named configurations and their revision history"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -106,7 +107,7 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 **Managed profiles** have special protections:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution
-- **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
+- **Read-only in the editor** — the "Save changes" button is disabled, a banner explains the config is stack-managed and offers **Save as Profile**, and the settings are shown read-only: the Processing Settings tab's fields, lists and **Restore default**, the Routing Rules tab, the Document Schema and Policy Schema editors, and the JSON and YAML views. In the schema editors you can still select, expand, preview and export classes, but not add, edit, remove, reorder or wipe them or their attributes. The same holds for `default`. To change one, make an editable copy with **Save as Profile** (or **Create profile** on the Configuration Profiles page)
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
   sync and optimization, a discovery Replace and an update through the API or
@@ -148,8 +149,8 @@ configuration meant either destroying the previous one or asking an admin for a 
 name. Revisions give that lineage a home that is **not** an access-control object.
 
 The rule worth remembering: **revisions are content; profiles are access-control
-objects.** An Author scoped to a profile can move its content freely; only an Admin
-can create a new profile.
+objects.** An Author scoped to a profile can move its content freely. Creating a new
+profile follows the rule in [Who can create a profile](#who-can-create-a-profile).
 
 ### Viewing history
 
@@ -235,6 +236,14 @@ profile is chosen you can instead pin an earlier one:
 
 The revision picker appears only when the profile actually has history — a
 dropdown whose only entry is "Current" is noise rather than a choice.
+
+Uploading or reprocessing under a revision other than the current one is allowed to
+the users who could restore that revision: an Author for a profile they can edit, and
+only an Admin for `default` or a stack-managed profile, and the Upload Documents
+and Reprocess Document pickers offer anyone else only the current configuration of
+those profiles. Test Executions and draft
+labels can pin any revision of a profile you can use, because their results stay in
+Test Studio. See [Running a chosen revision](rbac.md#running-a-chosen-revision).
 
 A pinned revision is read the way the profile itself is read. Every setting the
 revision holds is used as saved, an empty one included: a revision that stored an
@@ -375,6 +384,14 @@ so each one records a **warning processing issue**
 configuration in the Document Details panel, and the queue processor logs a warning
 naming the document. Sync the profile to BDA and reprocess the document to process it
 in Blueprint mode.
+
+That fallback needs Pipeline-mode classification prompts, and a profile created in
+Blueprint mode (such as a copy of a stack-managed Blueprint profile) has none. Such a
+document **fails** instead, at its first Pipeline step and before any OCR, with
+`BlueprintProjectNotLinkedError` and a message that names the profile, its
+`blueprint_service` and the remedy: sync the profile's blueprints and reprocess the
+document. A profile that does carry Pipeline prompts falls back and completes as
+described above.
 
 A pinned revision that has been deleted, pruned or expired **fails the step**
 rather than falling back to the profile's current configuration: a run that
@@ -571,13 +588,60 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 #### Available Actions
 
 - **Open/Edit**: Click a profile name to open its page
-- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
+- **Create profile**: Create a new profile as a copy of an existing one (see [Who can create a profile](#who-can-create-a-profile)). Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
 - **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile, whose page then opens
 - **Activate**: Set a selected profile as the active profile for processing. Activation is offered on this page only; a profile's page shows an **Active** badge in its header
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
+Deleting a profile, here or with `idp-cli config-delete`, also deletes the Bedrock Data
+Automation or Textract Insights project the profile links, when this deployment created
+it for that profile and no other profile links it. A project that is only linked is left
+in place. After an owned project is deleted, its blueprints are deleted too, each only
+when its name starts with this stack's name (this stack created it) and no other project
+a profile links or this deployment created uses it. Anything that cannot be read is left
+in place, and the delete's message says what happened to the project and its blueprints.
+The project is deleted only after the profile is, so a profile that cannot be deleted,
+such as the active one, keeps a working project. Both refuse a profile that a prefix
+mapping or attribute mapping names, before anything is deleted.
+
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
+
+### Who can create a profile
+
+A scope entry names profiles exactly or by pattern, so creating a profile can change
+who sees what: a user scoped to `claims-*` sees every new `claims-...` profile. A
+profile is therefore created only under a name the creator's own scope already
+covers, which widens nobody's access. The rule is the same for **Create profile**,
+**Save current edits as new profile**, **Save as Profile**, discovery's **Create
+profile** and the API (`updateConfiguration` naming a new profile):
+
+| Who | May create | Example |
+|-----|-----------|---------|
+| Admin | Any profile | `lending-auto` |
+| Author with no scope | Any new name; none when the stack runs with `TenantIsolationMode=Strict` or grants tenants externally, where an unscoped user's scope matches no profile | `lending-auto` |
+| Author scoped by a pattern | A name one of their patterns matches | Scoped to `claims-*`: `claims-auto`, not `lending-auto` |
+| Author scoped to exact names only | No new profile | Scoped to `claims-auto`: none, not even `claims-auto` |
+
+Whoever creates it:
+
+- `default` and the names of stack-managed profiles are created by an Admin only,
+  even when the deployment does not hold that profile yet.
+- A new profile is not active until an Admin, or an Author within whose scope it is
+  (its creator included), activates it, and receives no uploads from a prefix until
+  an Admin maps one to it. Prefix mappings and deleting a profile stay Admin-only.
+- **Import**, which also creates a profile, is offered to Admins only in the web UI.
+- A copy (**Create profile**, or **Save current edits as new profile**, whose source
+  is the open profile) needs its source profile to be within your scope too, and
+  keeps the source's routing rules, which only an Admin may change.
+- The dialogs name the patterns a scoped Author may use, check the name as it is
+  typed, and explain a refusal. For an Author scoped to exact names, and for an
+  Author with no scope on a stack where that matches no profile, the buttons are
+  shown disabled, with the reason.
+
+To let a scoped Author create profiles, an Admin gives them a pattern entry on the
+**User Management** page (see [Managing User Scope](rbac.md#managing-user-scope)).
+Quick Start, which creates and activates a profile, stays Admin-only.
 
 ### Editing a Profile
 
@@ -599,13 +663,13 @@ When you open a profile's page:
 
 1. The page opens on the **Workflow** tab, a drawing of what happens to a document under the profile, and **Processing Settings** holds the full configuration in the form editor
 2. Fields that differ from the current `default` are visually highlighted
-3. You can edit any setting — classification, extraction, models, prompts, document classes, etc.
+3. You can edit any setting — classification, extraction, models, prompts, document classes, etc. — unless the profile is `default` or stack-managed, whose settings are shown read-only (see [Managed vs Custom Profiles](#managed-vs-custom-profiles))
 4. Click **Save changes** to persist the full updated configuration
 
 #### Unsaved Changes Indicator
 
 - Individual fields with unsaved edits display an **orange dot** (●) next to the field label
-- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — this appears for **all** profiles, including the stack-managed `default` (where the banner instead points you to **Save as Profile**, since Save changes is disabled)
+- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — on `default` and the stack-managed profiles, whose settings are shown read-only, the banner instead points you to **Save as Profile**, since Save changes is disabled
 - The **Discard changes** button reloads the last-saved configuration from the server
 - A successful save (or Save as Profile / Reset to Default) also shows a brief **success toast** in the top-right notification area, visible even when scrolled deep in a long form
 
@@ -620,7 +684,7 @@ The editor protects against accidental data loss:
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |

@@ -129,7 +129,7 @@ Resources:
   # pipeline's stack. This role is the actual boundary: the agent assumes it and
   # therefore cannot mutate the account no matter what it decides to try.
   #
-  # ReadOnlyAccess alone is NOT sufficient — bedrock:InvokeModel is not a
+  # ReadOnlyAccess alone is NOT sufficient - bedrock:InvokeModel is not a
   # read-only action, so without the Bedrock statement below the agent can read
   # the evidence but cannot think about it.
   FailureAgentReadOnlyRole:
@@ -148,7 +148,7 @@ Resources:
         Statement:
           # Trusting the account root + an ArnLike condition, rather than naming
           # principals directly, because the caller is the PIPELINE stack's
-          # CodeBuild role — `genaiic-sdlc-codepipeline-CodeBuildRole-<suffix>`,
+          # CodeBuild role - `genaiic-sdlc-codepipeline-CodeBuildRole-<suffix>`,
           # a CloudFormation-generated name this stack cannot reference without
           # a cross-stack parameter that would break on every pipeline replace.
           # Naming BuilderRole.Arn alone does not work: the pipeline does NOT run
@@ -191,7 +191,7 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:bedrock:*:*:application-inference-profile/*'
                   - !Sub 'arn:${AWS::Partition}:bedrock:*:*:foundation-model/*'
               # Belt and braces on top of ReadOnlyAccess: block the two paths
-              # that would let a read-only session climb back out — assuming a
+              # that would let a read-only session climb back out - assuming a
               # more privileged role, or reading a credential it could reuse.
               - Sid: DenyPrivilegeEscalationAndSecretReads
                 Effect: Deny

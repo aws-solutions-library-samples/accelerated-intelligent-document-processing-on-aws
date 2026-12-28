@@ -8,14 +8,16 @@ Code interpreter tools for analytics agents.
 import json
 import logging
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import boto3
 from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
 from strands import tool
+from strands.hooks import AfterInvocationEvent, HookProvider, HookRegistry
 
 from ..analytics_logger import analytics_logger
 from ..sandbox_code_checks import SandboxCodeNotAllowedError, check_sandbox_code
+from ..sandbox_runtime_guard import guarded_code
 
 logger = logging.getLogger(__name__)
 
@@ -69,11 +71,12 @@ class CodeInterpreterTools:
         return {}
 
     def cleanup(self):
-        """Clean up the code interpreter session."""
-        if self._code_client:
-            logger.info("Cleaning up code interpreter session...")
-            self._code_client.stop()
-            self._code_client = None
+        """Stop the code interpreter session, if one is running. The next tool call
+        starts a new one."""
+        client, self._code_client = self._code_client, None
+        if client:
+            logger.info("Stopping the code interpreter session")
+            client.stop()
 
     @tool
     def write_query_results_to_code_sandbox(self) -> str:
@@ -165,7 +168,8 @@ class CodeInterpreterTools:
 
         The code may read only "query_results.csv" and import only data, charting
         and standard-library computation modules; code that does otherwise is
-        returned with an error instead of being run.
+        returned with an error instead of being run. Processes, network access and
+        files outside the working directory are not available while it runs.
 
         Args:
             code: Python code to execute
@@ -180,7 +184,7 @@ class CodeInterpreterTools:
                 code = f"# {description}\n{code}"
 
             # Checked after the description is prepended, so the text checked is
-            # exactly the text that runs.
+            # exactly the text that runs after the run-time guard.
             try:
                 check_sandbox_code(code)
             except SandboxCodeNotAllowedError as e:
@@ -190,10 +194,16 @@ class CodeInterpreterTools:
             logger.debug(f"Executing Python code: {description}")
             logger.debug(f"Code:\n{code}")
 
-            # Execute code using the invoke_code_interpreter_tool helper
+            # The run-time guard runs first in every call, so it is in place in the
+            # session's Python process before any of the checked code runs, also
+            # after that process has been restarted.
             result = self._invoke_code_interpreter_tool(
                 "executeCode",
-                {"code": code, "language": "python", "clearContext": False},
+                {
+                    "code": guarded_code(code),
+                    "language": "python",
+                    "clearContext": False,
+                },
             )
 
             result_json = json.dumps(result, indent=2)
@@ -205,3 +215,28 @@ class CodeInterpreterTools:
             raise
         finally:
             analytics_logger.log_event("execute_python", time.time() - start_time)
+
+
+class StopSandboxSessionAfterInvocation(HookProvider):
+    """Stops the agent's Code Interpreter session when an agent invocation ends.
+
+    Strands raises ``AfterInvocationEvent`` in a ``finally`` at the end of every
+    ``__call__``, ``stream_async`` and ``structured_output``, whether the invocation
+    succeeded or raised, so the session ends with the request that started it
+    instead of living until its timeout. This works on every route the analytics
+    agent is run through, wrapped in an ``IDPAgent`` or not.
+    """
+
+    def __init__(self, tools: CodeInterpreterTools):
+        self._tools = tools
+
+    def register_hooks(self, registry: HookRegistry, **_: Any) -> None:
+        registry.add_callback(AfterInvocationEvent, self._stop)
+
+    def _stop(self, event: AfterInvocationEvent) -> None:
+        try:
+            self._tools.cleanup()
+        except Exception as e:
+            # The session times out on its own; a failed stop must not turn a
+            # finished answer into an error.
+            logger.warning(f"Could not stop the code interpreter session: {e}")

@@ -51,3 +51,14 @@ def page_token_kms(monkeypatch):
     with mock_aws():
         yield _page_token_key(monkeypatch)
     page_tokens.clear_client_cache()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_run_record_caches():
+    """Routing memoises run-record answers and its table per process; no test
+    inherits another's (a table built under one test's moto context, say)."""
+    from idp_common.review_queues import routing
+
+    routing.clear_run_record_caches()
+    yield
+    routing.clear_run_record_caches()

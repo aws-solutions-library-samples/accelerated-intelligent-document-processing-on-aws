@@ -137,7 +137,114 @@ class TestNormalizeDetectedSections:
 
     def test_the_number_of_sections_is_bounded(self):
         reply = [
-            {"start": 1, "end": 1, "type": "Letter"}
-            for _ in range(MAX_AUTO_DETECTED_SECTIONS + 5)
+            {"start": page, "end": page, "type": "Letter"}
+            for page in range(1, MAX_AUTO_DETECTED_SECTIONS + 6)
         ]
         assert len(normalize_detected_sections(reply)) == MAX_AUTO_DETECTED_SECTIONS
+
+
+class TestSectionsAreAPageMapOfTheDocument:
+    """Sections come back in page order and never overlap, so a reply can name at
+    most one label per page however many entries the model writes."""
+
+    def test_a_page_already_labelled_gets_no_second_label(self):
+        reply = [
+            {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
+            {"start": 1, "end": 1, "type": "Page-one-text-part-2"},
+            {"start": 2, "end": 2, "type": "Letter"},
+            {"start": 2, "end": 2, "type": "Letter-again"},
+        ]
+        assert normalize_detected_sections(reply, page_count=3) == [
+            {"start": 1, "end": 1, "type": "Page-one-text-part-1"},
+            {"start": 2, "end": 2, "type": "Letter"},
+        ]
+
+    def test_a_shared_boundary_page_keeps_the_later_pages_labelled(self):
+        reply = [
+            {"start": 1, "end": 3, "type": "A"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=5) == [
+            {"start": 1, "end": 3, "type": "A"},
+            {"start": 4, "end": 5, "type": "B"},
+        ]
+
+    def test_finer_sections_win_over_an_enclosing_entry(self):
+        reply = [
+            {"start": 1, "end": 5, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=5) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 5, "type": "B"},
+        ]
+
+    def test_every_finer_section_survives_an_enclosing_entry(self):
+        reply = [
+            {"start": 1, "end": 5, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 4, "type": "B"},
+            {"start": 5, "end": 5, "type": "C"},
+        ]
+        assert [
+            s["type"] for s in normalize_detected_sections(reply, page_count=5)
+        ] == [
+            "A",
+            "B",
+            "C",
+        ]
+
+    def test_an_enclosing_entry_labels_the_pages_finer_sections_do_not_reach(self):
+        reply = [
+            {"start": 1, "end": 10, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+        ]
+        assert normalize_detected_sections(reply, page_count=10) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 4, "end": 10, "type": "Whole"},
+        ]
+
+    def test_a_gap_between_finer_sections_keeps_the_enclosing_label(self):
+        reply = [
+            {"start": 1, "end": 10, "type": "Whole"},
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 6, "end": 10, "type": "C"},
+        ]
+        assert normalize_detected_sections(reply, page_count=10) == [
+            {"start": 1, "end": 2, "type": "A"},
+            {"start": 3, "end": 3, "type": "B"},
+            {"start": 4, "end": 5, "type": "Whole"},
+            {"start": 6, "end": 10, "type": "C"},
+        ]
+
+    def test_out_of_order_sections_are_returned_in_page_order(self):
+        reply = [
+            {"start": 3, "end": 4, "type": "Invoice"},
+            {"start": 1, "end": 2, "type": "Letter"},
+        ]
+        assert normalize_detected_sections(reply, page_count=4) == [
+            {"start": 1, "end": 2, "type": "Letter"},
+            {"start": 3, "end": 4, "type": "Invoice"},
+        ]
+
+    def test_a_reply_names_no_more_labels_than_the_document_has_pages(self, service):
+        reply = [
+            {"start": 1 + i % 3, "end": 1 + i % 3, "type": f"Chunk-{i}"}
+            for i in range(300)
+        ]
+        result = _detect(service, reply, file_bytes=_pdf(3))
+        assert [s["start"] for s in result] == [1, 2, 3]
+
+    def test_an_entry_without_a_start_does_not_stop_the_others(self):
+        reply = [
+            {"end": 1, "type": "No-start"},
+            "not a dict",
+            {"start": 1, "end": 1, "type": "Letter"},
+        ]
+        assert normalize_detected_sections(reply, page_count=1) == [
+            {"start": 1, "end": 1, "type": "Letter"}
+        ]

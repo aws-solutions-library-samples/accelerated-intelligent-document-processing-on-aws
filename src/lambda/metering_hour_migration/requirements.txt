@@ -1,0 +1,3 @@
+# reporting brings pyarrow, which reads the hour from each Parquet's timestamp
+# column; without it every file falls through to the hour=00 park path.
+../../../lib/idp_common_pkg[cfn,reporting]

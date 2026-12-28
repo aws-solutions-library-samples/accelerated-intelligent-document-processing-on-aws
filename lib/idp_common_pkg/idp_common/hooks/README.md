@@ -107,7 +107,7 @@ the workflow over a bad update:
 
 | Rule | Why |
 |---|---|
-| `id` / `input_key` / `input_bucket` / `output_bucket` are immutable | The tracking-table row and output S3 prefixes are keyed off them |
+| `id`, `input_key`, `input_bucket`, `output_bucket`, `workflow_execution_arn`, `test_set_id` and `submission_source` are immutable | The tracking-table row, the input read, the output S3 prefixes and which document list the row appears in are keyed off them. Checked on the inline document, or on the stored body a compressed reference points at as well as on the reference |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly |
 | `config_version` and `config_revision` (the document's configuration profile and its revision) are preserved | They pick the configuration later steps load, and `config_version` resolves hooks for the rest of the pipeline |
 | `config_overrides` (the settings a routing rule changed for the run) are preserved | They change the configuration later steps load. The compressed wrapper carries them as `Document.compress` writes them, `Document.decompress` takes them from the wrapper, and the dispatcher holds the wrapper and an inline body to the run's own, `{}` on a wrapper when the run has none, so a body a hook wrote cannot add any |

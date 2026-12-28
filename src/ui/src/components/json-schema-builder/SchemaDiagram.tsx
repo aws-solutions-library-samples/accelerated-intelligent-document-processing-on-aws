@@ -4,6 +4,14 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Alert, SpaceBetween, Badge } from '@cloudscape-design/components';
 import { X_AWS_IDP_DOCUMENT_TYPE } from '../../constants/schemaConstants';
+import {
+  colorBackgroundContainerContent,
+  colorBorderDividerDefault,
+  colorBorderDividerSecondary,
+  colorBorderItemSelected,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
 
 // A dependency-free entity-relationship diagram of the schema: each class is a
 // node listing its attributes; $ref / items.$ref relationships are drawn as
@@ -196,11 +204,13 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
           No relationships between classes yet. Reference a shared class from an attribute (object or array) to see connections here.
         </Alert>
       )}
-      <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 360px)', border: '1px solid #e9ebed', borderRadius: 8 }}>
+      <div
+        style={{ overflow: 'auto', maxHeight: 'calc(100vh - 360px)', border: `1px solid ${colorBorderDividerSecondary}`, borderRadius: 8 }}
+      >
         <svg width={width} height={height} role="img" aria-label="Schema entity-relationship diagram" style={{ display: 'block' }}>
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#5f6b7a" />
+              <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: colorTextBodySecondary }} />
             </marker>
           </defs>
 
@@ -220,12 +230,12 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
                 <path
                   d={path}
                   fill="none"
-                  stroke={active ? '#0972d3' : '#5f6b7a'}
+                  style={{ stroke: active ? colorBorderItemSelected : colorTextBodySecondary }}
                   strokeWidth={active ? 2 : 1.25}
                   strokeDasharray={edge.kind === 'array' ? '5 4' : undefined}
                   markerEnd="url(#arrow)"
                 />
-                <text x={midX} y={(y1 + y2) / 2 - 4} fontSize="10" fill="#5f6b7a" textAnchor="middle">
+                <text x={midX} y={(y1 + y2) / 2 - 4} fontSize="10" style={{ fill: colorTextBodySecondary }} textAnchor="middle">
                   {edge.attribute}
                 </text>
               </g>
@@ -250,8 +260,10 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
                   width={w}
                   height={h}
                   rx={6}
-                  fill="#ffffff"
-                  stroke={isSelected ? '#0972d3' : '#c6c6cd'}
+                  style={{
+                    fill: colorBackgroundContainerContent,
+                    stroke: isSelected ? colorBorderItemSelected : colorBorderDividerDefault,
+                  }}
                   strokeWidth={isSelected ? 2.5 : 1}
                 />
                 <rect width={w} height={HEADER_HEIGHT} rx={6} fill={headerFill} />
@@ -262,11 +274,11 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
                 {attrRows.map((row, ri) => (
                   // eslint-disable-next-line react/no-array-index-key
                   <g key={`${cls.id}-row-${ri}`} transform={`translate(0, ${HEADER_HEIGHT + ri * ROW_HEIGHT})`}>
-                    <text x={10} y={ROW_HEIGHT / 2 + 8} fontSize="11" fill="#16191f">
+                    <text x={10} y={ROW_HEIGHT / 2 + 8} fontSize="11" style={{ fill: colorTextBodyDefault }}>
                       {row.name.length > 20 ? `${row.name.slice(0, 19)}…` : row.name}
                     </text>
                     {row.badge && (
-                      <text x={w - 10} y={ROW_HEIGHT / 2 + 8} fontSize="10" fill="#5f6b7a" textAnchor="end">
+                      <text x={w - 10} y={ROW_HEIGHT / 2 + 8} fontSize="10" style={{ fill: colorTextBodySecondary }} textAnchor="end">
                         {row.badge.length > 16 ? `${row.badge.slice(0, 15)}…` : row.badge}
                       </text>
                     )}

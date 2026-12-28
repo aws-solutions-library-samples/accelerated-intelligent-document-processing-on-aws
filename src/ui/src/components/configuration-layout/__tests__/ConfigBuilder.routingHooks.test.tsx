@@ -15,6 +15,8 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
+const role = vi.hoisted(() => ({ isAdmin: true, canWrite: true, loading: false }));
+vi.mock('../../../hooks/use-user-role', () => ({ default: () => role }));
 const listReviewQueues = vi.fn();
 vi.mock('../../review-queues/reviewer-assignment', () => ({ listReviewQueues: () => listReviewQueues() }));
 
@@ -140,6 +142,7 @@ const addHookMenu = () =>
     .find((menu) => menu.getElement().textContent?.includes('Add hook'))!;
 
 beforeEach(() => {
+  role.isAdmin = true;
   listReviewQueues.mockReset().mockResolvedValue([{ id: 'default', name: 'Default', isDefaultQueue: true, enabled: true }]);
 });
 
@@ -261,6 +264,42 @@ describe("a step's hook list", () => {
     act(() => addHookMenu().openDropdown());
     const item = addHookMenu().findItemById('table')!.getElement();
     expect(item.matches('[aria-disabled="true"]') || item.querySelector('[aria-disabled="true"]') !== null).toBe(true);
+  });
+});
+
+describe('Add hook on a hook list that cannot be changed', () => {
+  const adminOnlySchema = {
+    ...SCHEMA,
+    properties: {
+      ...SCHEMA.properties,
+      ocr: { ...SCHEMA.properties.ocr, properties: { postHook: { ...SCHEMA.properties.ocr.properties.postHook, adminOnly: true } } },
+    },
+  };
+  const renderBuilder = (props: { readOnly?: boolean; schema?: Record<string, unknown> }): void => {
+    render(
+      <IntlProvider locale="en">
+        <MemoryRouter>
+          <ConfigBuilder schema={SCHEMA} formValues={FORM} onChange={vi.fn()} showRoutingTab routing={ROUTING} {...props} />
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    expandList();
+  };
+
+  it('is enabled on a list the user can change', () => {
+    renderBuilder({});
+    expect(addHookMenu().findNativeButton().getElement().disabled).toBe(false);
+  });
+
+  it('is disabled on a profile that cannot be saved', () => {
+    renderBuilder({ readOnly: true });
+    expect(addHookMenu().findNativeButton().getElement().disabled).toBe(true);
+  });
+
+  it('is disabled for a user who is not an Admin on a list only Admins can change', () => {
+    role.isAdmin = false;
+    renderBuilder({ schema: adminOnlySchema });
+    expect(addHookMenu().findNativeButton().getElement().disabled).toBe(true);
   });
 });
 

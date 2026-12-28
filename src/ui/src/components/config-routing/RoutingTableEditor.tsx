@@ -36,6 +36,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
+import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
 import { reviewManagementHref } from '../../routes/constants';
 import { TableEmptyState } from '../common/table';
@@ -609,6 +610,7 @@ const DefaultOutcome = ({
   readOnly: boolean;
 }): React.JSX.Element => {
   const intl = useIntl();
+  const hookOnly = useEditedProfileHookOnly();
   const stored = table.default_outcome.actions;
   const [draft, setDraft] = useState<OutcomeDraft>(() => outcomeOf(stored));
   // A change from outside (an import, another table's edit of the section) is read again;
@@ -639,7 +641,7 @@ const DefaultOutcome = ({
         kinds={ordered}
         stage={table.stage}
         blueprintMode={blueprintMode}
-        problems={outcomeProblems(shown, table.stage, blueprintMode)}
+        problems={outcomeProblems(shown, table.stage, blueprintMode, { hookOnly, name: currentProfile })}
         showProblems
         label={intl.formatMessage(messages.defaultOutcomeLabel)}
         description={intl.formatMessage(messages.defaultOutcomeDescription)}

@@ -108,6 +108,9 @@ def world(monkeypatch):
         delete = _load("delete_agent_chat_session_resolver")
         doc = _load("send_chat_document_message_resolver")
         doc._lambda = MagicMock(name="lambda")
+        # Session ownership is the subject here; the document check a turn also
+        # passes is send_chat_document_message_resolver's own suite's.
+        doc._check_document_access = lambda _event, _key: None
         yield {"send": send, "read": read, "delete": delete, "doc": doc, **tables}
 
 
@@ -298,3 +301,17 @@ def test_the_backend_path_still_stores_assistant_messages(world):
         None,
     )
     assert [m["content"] for m in _read(world, A, "s-a")] == ["A secret", "the answer"]
+
+
+def test_the_history_carries_the_result_format_mark_only_where_it_was_stored(world):
+    # The agent chat processor stores `resultFormat` on an assistant reply; the
+    # chat searches a reply for a table or chart only when it is true, and reads
+    # its absence (a reply stored before it was recorded) as unknown.
+    _send(world, A, "s-a", "A secret")
+    for sk, mark in (("2", True), ("3", False), ("4", None)):
+        item = {"PK": "s-a", "SK": sk, "role": "assistant", "content": sk}
+        if mark is not None:
+            item["resultFormat"] = mark
+        world["messages"].put_item(Item=item)
+    replies = [m for m in _read(world, A, "s-a") if m["role"] == "assistant"]
+    assert [m.get("resultFormat", "absent") for m in replies] == [True, False, "absent"]

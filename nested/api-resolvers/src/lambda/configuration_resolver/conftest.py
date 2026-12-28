@@ -3,16 +3,15 @@
 
 """Test bootstrap for this resolver's suite.
 
-The suite imports ``idp_common`` as an external dependency — the resolver gets it
-from the IDPCommon Lambda layer at runtime — so nothing here puts its source on
+The suite imports ``idp_common`` as an external dependency — the resolver's image
+installs it from its requirements.txt — so nothing here puts its source on
 ``sys.path`` and the editable-install pointer alone decides which revision runs.
 On a machine sharing one interpreter between checkouts that pointer is rewritten
 by whoever last ran ``make test-cicd``, and the wrong tree produces a green run
 describing other code (#1094).
 
-Placed in THIS directory rather than at an ancestor on purpose: the Makefile runs
-each resolver suite with ``cd <dir> && pytest .``, which makes that directory the
-rootdir, and pytest does not load conftests above the rootdir.
+Placed in THIS directory because pytest loads a conftest for every test beneath it,
+whatever directory pytest is started from.
 """
 
 FIRST_PARTY_UNDER_TEST = ("idp_common",)
@@ -35,7 +34,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 

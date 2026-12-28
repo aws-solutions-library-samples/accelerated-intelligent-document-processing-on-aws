@@ -9,9 +9,9 @@ of pull requests that builds this out is tracked in
 ## What this is
 
 The UI uses [react-intl](https://formatjs.github.io/docs/react-intl/) with the English text kept
-inline in the code. `en` and `fr-CA` are enabled, each by its catalog file (see "Catalogs and the
-build"), and the pseudo-locale `en-XA` exists on flagged builds only (see below). The rules every
-piece of this module follows:
+inline in the code. `en`, `fr-CA` and `ko` are enabled, each by its catalog file (see "Catalogs and
+the build"), and the pseudo-locale `en-XA` exists on flagged builds only (see below). The rules
+every piece of this module follows:
 
 - **English inline, stable ids.** Each message is declared next to the component that renders it,
   with an explicit dotted `id` and the English as `defaultMessage`. There is no English catalog to
@@ -25,9 +25,11 @@ piece of this module follows:
 - **Allow-listed locale, never from the URL.** [`resolveLocale.ts`](resolveLocale.ts) takes a
   stored choice (`localStorage` key `idp-locale`, [`locales.ts`](locales.ts)) only when it exactly
   equals an enabled locale; otherwise it walks `navigator.languages` in order, each tried as an
-  exact match and then by language subtag (`fr-FR` and `fr` → `fr-CA` once enabled, `en-GB` →
-  `en`); otherwise `en`. The subtag step is for the browser default only: a stored `fr-FR` is
-  ignored. `location.search` and `location.hash` are never read. `<html lang>` is set from the
+  exact match and then by language subtag (`fr-FR` and `fr` → `fr-CA`, `ko-KR` → `ko`, `en-GB` →
+  `en`); otherwise `en`. The subtag step is for the browser default only: a stored `fr-FR` or
+  `ko-KR` is ignored. `ko` carries no region on purpose: Korean has one variety for a user
+  interface, and the bare tag is the one Cloudscape's `all.ko`, Amplify UI's `ko` dictionary and
+  the browser's `ko-KR` all resolve to. `location.search` and `location.hash` are never read. `<html lang>` is set from the
   resolved locale and nothing else.
 - **Catalogs are build-time, same-origin assets.** Every locale's messages are compiled by the
   Vite build into one lazy chunk; nothing is fetched from S3 or any URL at run time, and there is
@@ -75,9 +77,11 @@ intl.formatMessage(messages.count, { count: rows.length });
 - **`<FormattedMessage>` vs `intl.formatMessage`**: the component for text rendered in JSX
   (`textComponent` stays `React.Fragment`, so it adds no element), `formatMessage` for a string
   prop (`ariaLabel`, `placeholder`, a column header, a notification).
-- **Plurals** are ICU, with `#` for the number. `one` and `other` are required
+- **Plurals** are ICU, with `#` for the number. `one` and `other` are required in the English
   (`formatjs/enforce-plural-rules`); French applies `one` to 0 and 1, so never derive a plural
-  from `=== 1` in code.
+  from `=== 1` in code. A translation keeps the branch keys its language has: Korean has the one
+  category `other`, so a Korean plural is `{count, plural, other {문서 #개}}`, with the counter
+  word after the noun; the parity check requires `other` and nothing more.
 - **Rich text** goes through element values only: `defaultMessage: 'Open the <link>settings</link>.'`
   with `values={{ link: (chunks) => <Link href="...">{chunks}</Link> }}`. `dangerouslySetInnerHTML`
   stays banned.
@@ -94,7 +98,7 @@ intl.formatMessage(messages.count, { count: rows.length });
 
 ### Cloudscape and Amplify strings
 
-Cloudscape's built-in strings come from its own `fr` bundle, mounted by
+Cloudscape's built-in strings come from its own `fr` and `ko` bundles, mounted by
 [`cloudscape.ts`](cloudscape.ts) through `I18nProvider`. An explicit `i18nStrings` prop always
 beats the provider, so the UI's hand-written `i18nStrings` blocks (file upload, wizard, guided
 tour, chat) are converted to messages like any other text; the counting rule below counts their
@@ -103,16 +107,48 @@ bundle would fill `i18nStrings` props the app leaves undefined and change Englis
 text. `@cloudscape-design/chat-components` has no i18n of its own; every string it shows is
 app-supplied and goes through the catalog.
 
-The sign-in form is Amplify UI. [`amplify.ts`](amplify.ts) registers Amplify's `fr` dictionary
-once and calls `I18n.setLanguage(locale)` in the provider's state initialiser, before the
-Authenticator first renders, and again on every switch. That order matters: once any vocabulary
+The sign-in form is Amplify UI. [`amplify.ts`](amplify.ts) registers Amplify's `fr` and `ko`
+dictionaries once and calls `I18n.setLanguage(locale)` in the provider's state initialiser,
+before the Authenticator first renders, and again on every switch. That order matters: once any vocabulary
 exists, Amplify defaults to `navigator.language`, so without it a French browser on an
 English-only deployment would get a French sign-in form while the app resolved `en`. Under
 `fr-CA` the sign-in form uses Amplify's built-in `fr` dictionary, through `I18n.get`'s
 language-subtag lookup. No `fr-CA` override dictionary (Québec terms such as "courriel" for
 e-mail, the space before `?`) is registered; one would be added in `registerAmplifyVocabularies`.
-The UI's own sign-in strings ([`UnauthRoutes.tsx`](../routes/UnauthRoutes.tsx),
+Under `ko` the form uses Amplify's built-in `ko` dictionary with the corrections of
+[`amplify.ko.json`](amplify.ko.json) spread over it, registered as one table: the built-in has a
+typo, joins `중` to its verb, mixes politeness endings and says `아이디`/`회원가입` where the field
+is a user name and the UI creates an account. The corrections are a JSON file rather than a
+literal in `amplify.ts` because the string-debt gate counts every literal in a `.ts` module as
+untranslated English. The UI's own sign-in strings ([`UnauthRoutes.tsx`](../routes/UnauthRoutes.tsx),
 [`SessionStates.tsx`](../routes/SessionStates.tsx)) are ordinary messages.
+
+### Configuration schema text
+
+The configuration editor's setting labels, section headings, help text and drop-down option
+names are not in the UI's source: they come from the configuration schema in
+`patterns/unified/template.yaml` (`UpdateSchemaConfigG2.Properties.Schema`: each property's
+`title`, or the label made from its key when it has none, and its `description`,
+`sectionLabel`, `listLabel`, `itemLabel` and `enumLabels`). Neither the extraction nor the
+string-debt gate can see YAML, so `make ui-i18n-config-schema`
+([`config-schema-messages.mjs`](../../scripts/i18n/config-schema-messages.mjs)) writes every
+one of them into
+[`config-schema-messages.generated.ts`](../components/configuration-layout/config-schema-messages.generated.ts)
+as an ordinary message, id `configSchema.<setting path>.<kind>` (`configSchema.useAwsBlueprints.title`,
+`configSchema.blueprintService.enum.textractInsights`), with the English ICU-escaped so a literal
+`{` or `<` stays literal. Run it after changing the schema's text, then `make ui-i18n-extract`
+and translate as for any message. `config-schema-messages.test.ts` fails when the generated
+module does not match the template, so a setting added without it fails both CIs rather than
+showing English.
+
+At render time `ConfigBuilder` passes the fetched schema through
+[`localizeConfigSchema`](../components/configuration-layout/localize-config-schema.ts), which
+walks it the same way ([`config-schema-text.ts`](../components/configuration-layout/config-schema-text.ts)
+is shared by both) and replaces a text with its translation only when the catalog has one
+and the message's English is exactly the text the schema holds. A setting this build does not
+catalogue, from a newer stack or an extension, or one whose English changed, keeps its English
+instead of showing the translation of something else. Under English the schema is used as it
+is.
 
 ## Dates, numbers, money
 
@@ -120,19 +156,19 @@ The UI's own sign-in strings ([`UnauthRoutes.tsx`](../routes/UnauthRoutes.tsx),
 them bound to the current locale (one memoised object per locale, safe in dependency lists).
 The one rule about which `Intl` locale is used is `formattingLocale`: under `en` and `en-XA` the
 helpers pass no locale, so `Intl` uses the runtime default, exactly what today's bare
-`toLocaleString()` calls do; under `fr-CA` they pass `'fr-CA'`. The time zone is never set. The
+`toLocaleString()` calls do; under `fr-CA` and `ko` they pass the tag itself. The time zone is never set. The
 context also exposes `intlLocale` (`undefined` under `en`, the tag otherwise) for a component
 that takes a `locale` prop directly.
 
-| Helper | en (observed as en-US) | fr-CA |
-| --- | --- | --- |
-| `formatDateTime(d)` | `10/30/2026, 5:40:05 PM` | `2026-10-30 17 h 40 min 05 s` |
-| `formatDate(d, { dateStyle: 'long' })` | `October 30, 2026` | `30 octobre 2026` |
-| `formatTime(d, { timeStyle: 'short' })` | `5:40 PM` | `17 h 40` |
-| `formatNumber(1234.56)` | `1,234.56` | `1 234,56` |
-| `formatPercent(0.125, { fractionDigits: 1 })` | `12.5%` | `12,5 %` |
-| `formatUsDollars(0.0123, { fractionDigits: 4 })` | `US$0.0123` | `0,0123 US$` |
-| `formatUsDollars(1234.5, { fractionDigits: 2 })` | `US$1,234.50` | `1 234,50 US$` |
+| Helper | en (observed as en-US) | fr-CA | ko |
+| --- | --- | --- | --- |
+| `formatDateTime(d)` | `10/30/2026, 5:40:05 PM` | `2026-10-30 17 h 40 min 05 s` | `2026. 10. 30. 오후 5:40:05` |
+| `formatDate(d, { dateStyle: 'long' })` | `October 30, 2026` | `30 octobre 2026` | `2026년 10월 30일` |
+| `formatTime(d, { timeStyle: 'short' })` | `5:40 PM` | `17 h 40` | `오후 5:40` |
+| `formatNumber(1234.56)` | `1,234.56` | `1 234,56` | `1,234.56` |
+| `formatPercent(0.125, { fractionDigits: 1 })` | `12.5%` | `12,5 %` | `12.5%` |
+| `formatUsDollars(0.0123, { fractionDigits: 4 })` | `US$0.0123` | `0,0123 US$` | `US$0.0123` |
+| `formatUsDollars(1234.5, { fractionDigits: 2 })` | `US$1,234.50` | `1 234,50 US$` | `US$1,234.50` |
 
 - **`US$` in every locale.** `formatUsDollars` formats with `Intl`'s currency style and replaces
   only the `currency` part of `formatToParts` with the literal `US$`; digits, separators, the
@@ -167,17 +203,43 @@ the test-run comparison's colour-graded cells and its field-metrics string, whic
 back; and the capacity planner's quota strings, a follow-up. The comparison screen's CSV test
 pins an export beside its localized cell.
 
+## Sorting tables
+
+A table sorts in the UI's language, not the browser's: `String.prototype.localeCompare` with no
+locale collates for the browser, and French (Canada) orders accents differently from English.
+
+- **Use `useLocaleCollection`** (`src/hooks/use-locale-collection.ts`) wherever a table would
+  use Cloudscape's `useCollection`; it takes the same arguments. A column that names only a
+  `sortingField` is collated for `intl.locale` (strings through an `Intl.Collator`, numbers in
+  numeric order), and a column with its own `sortingComparator` is left alone. ESLint refuses a
+  named `useCollection` import outside the hook and tests. On a language switch a column the
+  hook sorts stays sorted, in the new language; a column sorted by its own comparator cannot
+  follow (the sorting state holds the comparator from the click), so the table goes back to its
+  default sort, or to none when it has no default state.
+- **A comparator the table matches by identity** (a column with no `sortingField`) must stay
+  the same function across a language switch: read the locale through a ref, as
+  `compareByObjectKey` in `TestSetDetail.tsx` does, rather than rebuilding it per locale.
+- **A column that shows a translated value** (a status, type, role) sorts by the label, with
+  `compareByShownText(label, intl.locale, storedValue)` from `collate.ts`, so French statuses
+  are not ordered by their English codes.
+- **A column whose key is not a top-level field** (a nested value) uses `compareByValue`.
+- **A comparator of your own** collates through one of those, or an `Intl.Collator` built from
+  `intl.locale`, never a bare `localeCompare`.
+- Keep a `sortingField` beside a comparator when you can: Cloudscape recognises the sorted
+  column by its field, so a comparator recreated on each render still marks its header.
+
 ## Catalogs and the build
 
 | File | Role |
 | --- | --- |
 | [`en.json`](en.json) | The extracted English source catalog, `{ "<id>": { "defaultMessage", "description" } }`, committed. Written by `npm run i18n:extract` (`make ui-i18n-extract`), which runs `formatjs extract` over `src/**/*.{ts,tsx}` minus tests, `src/graphql/**`, `.d.ts` files and `src/test-utils/**`; a duplicate id with a different `defaultMessage` fails extraction |
-| `<locale>.json` (`fr-CA.json`) | A translation: `{ "<id>": { "message": "<ICU>", "sourceHash": "<16 hex>" } }`. `sourceHash` is the first 16 hex characters of SHA-256 over the NFC-normalised UTF-8 English `defaultMessage` the entry was translated from ([`catalog.mjs`](../../scripts/i18n/catalog.mjs) `sourceHash()`) |
+| `<locale>.json` (`fr-CA.json`, `ko.json`) | A translation: `{ "<id>": { "message": "<ICU>", "sourceHash": "<16 hex>" } }`. `sourceHash` is the first 16 hex characters of SHA-256 over the NFC-normalised UTF-8 English `defaultMessage` the entry was translated from ([`catalog.mjs`](../../scripts/i18n/catalog.mjs) `sourceHash()`) |
 | [`vite-plugin-catalogs.mjs`](../../scripts/i18n/vite-plugin-catalogs.mjs) | Compiles every `<locale>.json` at build time into the virtual modules `virtual:i18n-catalogs` (`availableLocales`, `loaders`) and `virtual:i18n-catalog/<locale>` (the parsed table), typed in [`virtual-catalogs.d.ts`](virtual-catalogs.d.ts) |
 | [`validate-message.mjs`](../../scripts/i18n/validate-message.mjs) | The per-message parity check: both texts parse as ICU (every plural/select needs `other`), the same argument names, each shared argument keeps its kind (plural, selectordinal, select, or plain), the same rich-text tag names. Plural branch keys are not compared, since languages have different categories |
 | [`check-catalog.mjs`](../../scripts/i18n/check-catalog.mjs) | CLI over `compileCatalog` for one locale; what the gate runs |
 | [`loadCatalog.ts`](loadCatalog.ts) | `loadCatalog(locale)`: `en` → a frozen empty table with no import; otherwise `loaders[locale]()`, the lazy chunk |
-| [`glossary.fr-CA.csv`](glossary.fr-CA.csv) | The `fr-CA` terms, `en,fr-CA,note`: names and nouns the translation draft must use. Not a catalog (the build reads only `<locale>.json`); see [Drafting a translation](#drafting-a-translation) |
+| [`glossary.fr-CA.csv`](glossary.fr-CA.csv), [`glossary.ko.csv`](glossary.ko.csv) | Each translated locale's terms, `en,<locale>,note`: names and nouns the translation must use. Not catalogs (the build reads only `<locale>.json`); see [Drafting a translation](#drafting-a-translation). The Korean glossary records the decisions taken for that locale in its notes: feature names translated (검토 스튜디오, 테스트 스튜디오, 빠른 시작, 디스커버리), `Job`/`Jobs`/`Task`/`Tasks` kept in English so the two stay apart, human review as 사람 검토 |
+| [`amplify.ko.json`](amplify.ko.json) | Corrections over Amplify UI's built-in Korean dictionary for the sign-in form (see [Cloudscape and Amplify strings](#cloudscape-and-amplify-strings)). Not a catalog |
 | [`translate-segments.mjs`](../../scripts/i18n/translate-segments.mjs) | What a translation engine is shown of a message and how its answer becomes ICU again; the Node half of `make ui-i18n-translate` |
 
 `make check-ui-i18n-catalog` ([`check_ui_i18n_catalog.py`](../../../../scripts/check_ui_i18n_catalog.py))
@@ -202,13 +264,14 @@ extract` itself does not validate ICU syntax, so a malformed English `defaultMes
 by `formatjs/no-invalid-icu` in `npm run lint`, by the parity check once any translation of it
 exists, and at run time by `onIntlError` (one logged `FORMAT_ERROR`, the text rendered verbatim).
 
-Build output: one async chunk per translation, named after the virtual id (`fr-CA-<hash>.js`),
-referenced only by a dynamic `import()` in the entry chunk and never preloaded; `en` has no
-chunk. Cloudscape's `importMessages` holds a dynamic `import()` per bundled locale, so Rollup
-also emits all fifteen `all.<locale>-*.js` chunks (about 647 KB raw, 110 KB gzip in total); a
-browser fetches only the one for its locale, `all.fr` under `fr-CA`. Amplify's `fr` dictionary is
-in the eager `aws-amplify` chunk (+6.8 KB raw, +2 KB gzip) because `I18n.setLanguage` must run
-before the first render and `@aws-amplify/ui` exposes no deep import for one dictionary.
+Build output: one async chunk per translation, named after the virtual id (`fr-CA-<hash>.js`,
+`ko-<hash>.js`), referenced only by a dynamic `import()` in the entry chunk and never preloaded;
+`en` has no chunk. Cloudscape's `importMessages` holds a dynamic `import()` per bundled locale, so
+Rollup also emits all fifteen `all.<locale>-*.js` chunks (about 647 KB raw, 110 KB gzip in total);
+a browser fetches only the one for its locale, `all.fr` under `fr-CA` and `all.ko` under `ko`.
+Amplify's `fr` and `ko` dictionaries are in the eager `aws-amplify` chunk (a few KB gzip) because
+`I18n.setLanguage` must run before the first render and `@aws-amplify/ui` exposes no deep import
+for one dictionary.
 
 **Extension point.** Any `<locale>.json` a build step writes into `src/i18n` before `vite build`
 takes exactly this path: listed in `availableLocales`, compiled and checked message by message,
@@ -240,19 +303,19 @@ dates (`2026-10-30 17 h 40 min 05 s` against `10/30/2026, 5:40:05 PM`) shows onl
   touch src/ui/.pseudo-locale && idp-cli deploy --stack-name <name> --region <region> --from-code . --wait; rm src/ui/.pseudo-locale
   ```
 
-  Why a marker file and not an environment variable: the deployed UI is built by CodeBuild
-  ([`template.yaml`](../../../../template.yaml), `UICodeBuildProject`) from a source zip that
-  [`publish.py`](../../../../lib/idp_sdk/idp_sdk/_core/publish.py) makes from `src/ui`, excluding
-  `node_modules`, `build` and every `.env*` file. That build's environment is template-authored
-  and `vite.config.js` reads none of it, so a variable cannot reach it without a template change.
-  The empty, gitignored `src/ui/.pseudo-locale` is not an `.env*` name, so it travels in the zip,
-  and it changes the zip's content hash, so the stack rebuilds its UI.
+  Why a marker file and not an environment variable: the deployed UI is built once per release
+  by the publisher's bundle stage
+  ([`webui_bundle.py`](../../../../lib/idp_sdk/idp_sdk/_core/webui_bundle.py)), which removes
+  `IDP_UI_PSEUDO_LOCALE` from the build's environment, so the variable cannot flag a published
+  build. The empty, gitignored `src/ui/.pseudo-locale` can: the publisher announces it, and it
+  changes the source checksum the bundle is cached under, so the flagged publish builds a new
+  bundle and the stack deploys it.
   [`test_ui_pseudo_locale_marker.py`](../../../../scripts/tests/test_ui_pseudo_locale_marker.py)
   asserts the marker is never tracked and does travel.
 - **Production builds contain nothing of it**: an unflagged build emits no `en-XA` chunk and its
   entry chunk is identical to a build before the pseudo-locale existed.
 - **A flagged tree makes one test red on purpose**: with the marker present (or the variable
-  exported), `ENABLED_LOCALES` is `['en', 'fr-CA', 'en-XA']`, so the production allow-list test in
+  exported), `ENABLED_LOCALES` is `['en', 'fr-CA', 'ko', 'en-XA']`, so the production allow-list test in
   [`resolveLocale.test.ts`](__tests__/resolveLocale.test.ts) fails. A flagged tree is not
   production; remove the marker (the command above does) before running the suite. The marker
   also changes the `make ui-lint` checksum, so lint re-runs once.
@@ -265,16 +328,19 @@ dates (`2026-10-30 17 h 40 min 05 s` against `10/30/2026, 5:40:05 PM`) shows onl
 ### Reviewing translated screens
 
 `make ai-ux-translation-review STACK=<name>` looks at the signed-in UI in `fr-CA`, then in `en-XA`,
-and reports what only a rendered screen shows: English left on a French screen, text that bypasses
-the catalog, text cut off by its layout, a term wrong for its place, a placeholder shown raw, and
-house-style typography. Whether each message means what its English means is the catalog review's
+and with `LOCALE=ko` in Korean, and reports what only a rendered screen shows: English left on a
+translated screen, text that bypasses the catalog, text cut off by its layout, a term wrong for
+its place, a placeholder shown raw, and house-style typography. Whether each message means what its English means is the catalog review's
 question, not this one's.
 
-- **What the UI must hold.** `fr-CA` needs `fr-CA.json` in this directory when the UI is built;
-  `en-XA` needs a flagged build (above: the `src/ui/.pseudo-locale` marker for a deployed stack,
+- **What the UI must hold.** `fr-CA` and `ko` need their `<locale>.json` in this directory when
+  the UI is built; `en-XA` needs a flagged build (above: the `src/ui/.pseudo-locale` marker for a deployed stack,
   `IDP_UI_PSEUDO_LOCALE=1` for a local build). Point the review at a test stack deployed that way
   (its web URL is the default, or `WEB_URL=`), or at a local build made with the stack's
-  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. A locale
+  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. Such a
+  build needs the stack's `runtime-config.json` beside its `index.html`: after
+  `npm run build:only`, run `npm run runtime-config:local -- build/runtime-config.json` in
+  `src/ui`, which writes it from the same `.env.production.local`. A locale
   the build lacks fails alone, saying so, and the next one still runs.
 - **How it runs.** In the UX runner's Docker image, each locale in its own confined, signed-in
   Chrome, as the MR UX test runs. The harness switches the language as the UI records a user's
@@ -284,8 +350,11 @@ question, not this one's.
   click are not reviewed.
 - **Cost.** Bedrock (`us.anthropic.claude-opus-5-5`, in `ca-central-1` unless `AWS_REGION` is
   set) on your own AWS credentials, within `MAX_USD` (default 40): each session may spend nine
-  tenths of an even share of what is left. The fr-CA glossary is `GLOSSARY=` (default
-  `glossary.fr-CA.csv` here); `LOCALE=en-XA` reviews the pseudo-locale alone.
+  tenths of an even share of what is left. `GLOSSARY=` names one translated locale's glossary
+  (default `glossary.fr-CA.csv` here); every other translated locale reviewed reads
+  `glossary.<locale>.csv` beside it. `LOCALE=en-XA` reviews the pseudo-locale alone, `LOCALE=ko`
+  the Korean screens, which the default run leaves out. The runner's image carries a CJK font for
+  them.
 - **Output.** `test-reports/ux-translation-review/<time>-review/`: `findings.md` (a table per
   locale, each finding linked to its screenshot), `findings.json`, `run.json` and `screens/`.
   There is no video: the recorder renders only the review stack `idp-ux-nightly`. The findings are
@@ -408,17 +477,27 @@ re-measure it, and the figures will shrink as the conversion PRs land):
 `problems` in the build's own wording) and `dead` (ids `en.json` no longer has), plus a
 percentage. Every English id lands in exactly one of translated, missing, stale or invalid. Under
 each list that is not empty, a `fix:` line names the make targets that clear it.
-`UI_I18N_COVERAGE_ARGS=--json` gives the machine-readable form; `--locale fr-CA` narrows it. It is
+`UI_I18N_COVERAGE_ARGS=--json` gives the machine-readable form; `--locale fr-CA` or `--locale ko`
+narrows it. It is
 advisory: exit 0 for any report, 2 only for a tool error (no `en.json`, malformed JSON, a
 `--locale` with no file); it is in none of `lint`, `fastlint` or `lint-cicd`. `en-XA` is never a
 candidate (it is never a file). This is the figure release notes quote.
 
+⚠️ **The figures count messages, not screens.** Text that was never declared as a message has
+no id in `en.json`, so a screen of hardcoded English reads as fully translated: the 0.7.0
+release reported every `fr-CA` message translated while the configuration editor, the Test
+Studio results page and the User Management create form were mostly English (issue #3061). The
+text report therefore ends with a `Not counted above:` line giving the string-debt baseline's
+count of hardcoded strings (the `--json` form leaves it out). Quote both when a release states
+translation coverage.
+
 ## Translating in the same change
 
 A message's translations are added, updated or removed in the change that adds or edits its
-English. The coding agent that edited the screen writes the French, since it knows where each
-message shows; the make targets over [`ui_i18n_catalog.py`](../../../../scripts/ui_i18n_catalog.py)
-do the mechanics. They call no AWS service and no model.
+English. The coding agent that edited the screen writes the French and the Korean, since it
+knows where each message shows; the make targets over
+[`ui_i18n_catalog.py`](../../../../scripts/ui_i18n_catalog.py) do the mechanics, once per locale
+(`LOCALE=fr-CA`, then `LOCALE=ko`). They call no AWS service and no model.
 
 1. Declare or edit the message (see [Writing a message](#writing-a-message)) and run
    `make ui-i18n-extract`.
@@ -427,22 +506,22 @@ do the mechanics. They call no AWS service and no model.
    ones, whose English changed after they were translated, including those that no longer compile
    because an argument, a plural or a tag changed. Each carries its English, its `description`,
    the glossary rows its English uses and, when stale, the translation it holds.
-3. Add each entry's French as a `"message"`, in the glossary's terms and the locale's rules
+3. Add each entry's translation as a `"message"`, in the glossary's terms and the locale's rules
    (`STYLE_RULES` in [`ui_i18n_review.py`](../../../../scripts/ui_i18n_review.py) and
-   `REVISE_RULES` in [`ui_i18n_revise.py`](../../../../scripts/ui_i18n_revise.py)). A term the
-   change introduces goes into the glossary in the same change. Large lists can be written and
+   `REVISE_RULES` in [`ui_i18n_revise.py`](../../../../scripts/ui_i18n_revise.py), keyed by
+   locale). A term the change introduces goes into that locale's glossary in the same change. Large lists can be written and
    ingested in parts: an entry needs only its `id` and its `message`.
 4. `make ui-i18n-ingest LOCALE=fr-CA FILE=scratch/todo.json` writes them. Each message gets the
-   locale's spacing before punctuation by code, as the Bedrock tools apply it, and the build's
-   parity check; one that fails is refused with the build's wording and its entry keeps its text.
+   locale's spacing before punctuation by code where the locale has such a rule (French; Korean
+   has none), as the Bedrock tools apply it, and the build's parity check; one that fails is refused with the build's wording and its entry keeps its text.
    A message that passes is written with the `sourceHash` of its English, dead entries are
    removed, and running the same file again changes nothing. An entry whose `english` is no longer
    the English is refused: the English changed after the list was made, so list it again.
 5. `make check-ui-i18n-catalog` passes once no entry is stale or rejected by the build.
 
-When the French cannot be written in the change, `make ui-i18n-drop-stale LOCALE=fr-CA` deletes the
-stale entries, and any dead ones, so the screen shows the English until a later change translates
-it. A missing translation never fails a job: the English shows, and `make ui-i18n-coverage` lists
+When a translation cannot be written in the change, `make ui-i18n-drop-stale LOCALE=<locale>`
+deletes that catalog's stale entries, and any dead ones, so the screen shows the English until a
+later change translates it. A missing translation never fails a job: the English shows, and `make ui-i18n-coverage` lists
 it.
 
 For catch-up before a release and for audits, the Bedrock tools below run on your own AWS
@@ -468,9 +547,9 @@ a drafted catalog is committed only in the change that enables its language.
 - **What Translate sees.** Never ICU. Every plural and select is hoisted so each branch is a whole sentence, sent as
   HTML with arguments and `#` in `translate="no"` spans and rich-text tags as spans. The answer is rebuilt into ICU
   and must pass the parity check the build applies; otherwise the entry is left out (English shown) and named.
-- **Register and typography.** `fr-CA` is asked for the formal register, and an answer without it is refused. The
-  rebuilt text gets the typographic apostrophe, no space before `;`, `?` and `!`, a no-break space before a colon that
-  ends a phrase, and « » quotation marks.
+- **Register and typography.** `fr-CA` and `ko` are asked for the formal register, and an answer without it is
+  refused. The rebuilt French gets the typographic apostrophe, no space before `;`, `?` and `!`, a no-break space
+  before a colon that ends a phrase, and « » quotation marks; Korean gets no typography pass.
 - **The glossary.** [`glossary.fr-CA.csv`](glossary.fr-CA.csv) is imported as the custom terminology `idp-ui-fr-CA`,
   its first two columns only, again whenever they change. Translate applies a term wherever its English occurs, so
   the file holds names and nouns that are safe in every context, never verbs. A multi-word term matched in Title Case
@@ -541,12 +620,15 @@ and calls nothing; a real run needs `--region` (and `--profile` for a named prof
   `--provenance <file>` reviews what it wrote.
 - **What the model is asked.** The review's rules for the locale come first, then the rules for a revision: for
   `fr-CA`, Canadian French wherever it fits (Quebec usage such as courriel, clavardage, téléverser and bogue), a
-  no-break space before a colon that ends a phrase and none before `;`, `?` and `!`, then the whole glossary. Per
+  no-break space before a colon that ends a phrase and none before `;`, `?` and `!`; for `ko`, the Korean AWS
+  console's wording for standard controls, the paired particle after an ICU argument and the single one after
+  fixed Hangul, the counter word after its noun, and a control named in running text as the screen shows it;
+  then the whole glossary. Per
   entry it gets the English, its `description`, the current translation (none for a missing or stale entry), the
   glossary terms its English uses, and the review's findings and the note when there are any. It answers with the
   message only.
-- **What is written.** Each answer first gets the locale's spacing before punctuation by code, as the drafting tool
-  applies it (the model does not keep no-break spaces). The coverage worker then checks every answer with the
+- **What is written.** Each answer first gets the locale's spacing before punctuation by code where the locale has
+  such a rule, as the drafting tool applies it (the model does not keep no-break spaces). The coverage worker then checks every answer with the
   build's parity check. An answer that fails, or is not well formed, is refused with the reason, and its entry keeps
   its text. An answer that passes and differs is written with the `sourceHash` of its English. Review the French
   before committing it.
@@ -617,7 +699,10 @@ and calls nothing; a real run needs `--region` (and `--profile` for a named prof
 - Cloudscape's `DatePicker` ([`DateRangeModal.tsx`](../components/common/DateRangeModal.tsx))
   reads the provider's locale, lower-cases it, rejects `fr-ca` with one dev-only console warning
   (`[AwsUi] [DatePicker] Invalid locale provided`) and falls back to `<html lang>`, which is
-  `fr-CA` and works. Cloudscape behaviour; harmless.
+  `fr-CA` and works. Cloudscape behaviour; harmless. `ko` has no region, so it is accepted as is.
+- Under `<html lang="ko">`, [`index.css`](../index.css) sets `word-break: keep-all`, so Korean
+  wraps at spaces and punctuation rather than between any two syllables; other languages are
+  unaffected.
 - Message hygiene rules from `eslint-plugin-formatjs` run in [`eslint.config.js`](../../eslint.config.js)
   over `src/**/*.{ts,tsx}` minus tests, `setupTests.ts` and `src/test-utils/**` (test fixtures
   are not messages): `enforce-id` (an explicit dotted id, `idWhitelist`), `enforce-default-message`
@@ -642,9 +727,13 @@ and calls nothing; a real run needs `--region` (and `--profile` for a named prof
 ## What stays English for now
 
 The list a user reads is [Interface language](../../../../docs/web-ui.md#interface-language) in
-the web UI guide; change it together with this section. In the text that list keeps English, the
+the web UI guide; change it together with this section. One of its entries is a Korean decision
+rather than a gap: `Job`, `Jobs`, `Task` and `Tasks` stay English so the two concepts stay apart,
+a rule in `STYLE_RULES["ko"]` and rows of `glossary.ko.csv`. Help text names a button, menu item
+or tab as the screen shows it, so a control's English name in Korean help text is a gap like
+the control itself, and both go when the control converts. In the text that list keeps English, the
 unit suffixes on durations and sizes (`s`, `m`, `KB`, `MB`) and the English `%` placement on
 integer percents built in template strings (`${progressPct}%`) stay until that text converts.
-The follow-ups (keeping the choice with the user account, the configuration editor, stable error
+The follow-ups (keeping the choice with the user account, stable error
 codes, agent-convention docs) are listed in
 [issue #1770](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1770).

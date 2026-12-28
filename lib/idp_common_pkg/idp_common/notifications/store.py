@@ -52,6 +52,8 @@ def to_inbox_message(item: dict[str, Any]) -> InboxMessage:
         read="ReadAt" in item,
         read_at=item.get("ReadAt"),
         metadata=item.get("MetadataJson"),
+        message_key=item.get("MessageKey"),
+        message_args=item.get("MessageArgsJson"),
     )
 
 

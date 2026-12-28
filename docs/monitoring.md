@@ -1,5 +1,6 @@
 ---
 title: "Monitoring and Logging"
+description: "Monitoring and logging capabilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -187,7 +188,7 @@ These alarms publish to `AlertsTopic`:
   counter item is the opposite of benign and reaches the same alarm.**
   `active_count > 0` is also false when the `workflow_counter` item or its
   `active_count` attribute does not exist, so the refusal looks identical. That
-  state should be unreachable: `InitializeConcurrencyTableCustomResource` writes
+  state should be unreachable: `InitializeConcurrencyTableCustomResourceG2` writes
   the item at `0` on stack create, and a compensating hand-back always follows a
   *successful* increment, whose own `active_count < MaxConcurrentWorkflows`
   condition would already have refused against a missing attribute. So if you
@@ -661,11 +662,12 @@ comes from `AWS::StackName` **inside the nested pattern template**, which is the
 nested stack's CloudFormation-generated name, not the root stack's — so list on the
 `/<StackName>-PATTERNSTACK` prefix rather than typing the path. A failure logs
 "Deterministic (non-retryable) assessment failure"; a skip logs what the section
-was missing. The six causes worth checking first:
+was missing. The causes worth checking first:
 
 | Symptom in the recorded issue | Likely cause | Fix |
 |---|---|---|
 | `ValidationException: Input is too long for requested model.` | The confidence model's input limit is smaller than the sections being assessed | Lower `extraction.confidence.list_batch_size`, or configure a confidence model with a larger context window |
+| `RequestImagePayloadTooLarge`, naming a byte budget | A confidence request's page images were over the size Amazon Bedrock accepts for one request, even after being re-encoded smaller. The limit is on bytes, not tokens | Lower `extraction.confidence.image.target_width` / `target_height`, or process smaller sections. A model with a larger context window does not help |
 | `AccessDeniedException` on `bedrock:InvokeModel` | The configured confidence model is not granted, or model access was revoked | Grant the model in Bedrock console → Model access, and check the Lambda role |
 | `ValidationException` naming the model id | The model id is not available in this region | Choose a model enabled in the deployment region |
 | No exception at all, and the code is `assessment_skipped_confidence_unavailable` | The section reached assessment with nothing to assess: no extraction result, no pages, or an empty `inference_result` | Look at the stage that produced the section — Extraction for a missing or empty result, Classification for a section with no pages — not at the confidence model |
@@ -772,6 +774,31 @@ environment being *frozen* rather than shut down, so nothing flushes that queue 
 own — an agent's context-manager exit waits for it, for two seconds, and reports what
 it could not finish
 ([#1110](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1110)).
+
+### Reporting Data Not Saved
+
+The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for each
+document in one call: `metering`, `sections`, `evaluation_results`,
+`rule_validation_results` and `document_reviews`. A writer can decline a data set,
+because the file it would replace holds another document's rows, or fail to write it.
+The call still answers the workflow 200, because the workflow tracker records an
+execution's metering as reported only on a 200, so a failure there would leave
+metering that was written unrecorded and let a redelivery count it twice. A data set
+that was not saved is therefore reported on its own:
+
+- **`ReportingDataNotSaved`**, in the stack's own namespace (`<StackName>`), with a
+  `DataSet` dimension naming the data set, value `1` per data set not saved. No data
+  means every data set was saved.
+- An ERROR line in the function's log group, `Reporting data set '<data set>' was not
+  saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
+  declined, and the writer's own ERROR line just before it names the file it left in
+  place; a 500 is a write that failed, including a section that could not be read
+  or written while the document's other sections were saved.
+
+No alarm watches this metric. While it has data, the named data sets are missing from
+the reporting database for those documents: their rows do not appear in Athena, the
+Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+See [Reporting Database](reporting-database.md#object-and-table-names).
 
 ## Log Groups
 
@@ -894,8 +921,33 @@ has. Nothing else in the stack uses that role.
 - **Deleting the managing deployment leaves the setting working.** Both the role
   and the setting are retained on stack deletion (`DeletionPolicy: Retain`), and
   so on switching a stack from `true` to `false`, so the setting keeps naming the
-  retained role and the remaining deployments keep logging. What breaks logging
-  for everyone in the Region is deleting that retained role afterwards.
+  retained role and the remaining deployments keep logging. On Terraform the
+  role's `AmazonAPIGatewayPushToCloudWatchLogs` attachment is retained with it,
+  as CloudFormation keeps a retained role's policies. What breaks logging for
+  everyone in the Region is deleting that retained role, or detaching its policy,
+  while the setting still names it.
+- **`idp-cli delete` and `idp-cli delete --terraform` decide what the retained
+  role becomes.** Once the deployment is gone they read the Region's setting and
+  act on this deployment's role only:
+
+  | The setting names | What the delete does |
+  |---|---|
+  | this deployment's role | Keeps the role and says so: it is the Region's logging role. Hand the setting to another role before deleting it (below) |
+  | another role that exists | Deletes this deployment's role, which nothing uses |
+  | no role | Deletes this deployment's role, which nothing uses |
+  | a role that no longer exists | Points the setting at this deployment's retained role, which repairs logging in the Region, and keeps it |
+  | something it cannot read | Keeps the role and says what to check |
+
+  A role someone has already deleted is not reported as retained. If the setting
+  still names it, the delete says that logging in the Region is not working and
+  how to point the setting at a working role; it does not change the setting.
+
+  No case clears the setting or moves it off a role that exists, so a delete
+  cannot stop logging for another deployment. The Seller Entitlement Service's
+  test teardown, `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh`,
+  makes the same decision for that stack's own retained role. A delete from the
+  CloudFormation console runs none of this: the role and the setting are retained, and the role
+  stays until you delete it once `aws apigateway get-account` names another.
 - **To hand ownership to another deployment**, update that deployment to
   `ManageApiGatewayAccountSettings=true` (it creates its own role and points the
   setting at it), then update or delete the old owner. Only after the setting
@@ -951,7 +1003,7 @@ X-Ray write policy only to a role it *generates*:
 | Functions in the six extension templates | Traces recorded |
 |---|---|
 | Those with a SAM-generated execution role — the majority, and every one that serves requests | Yes — SAM attaches its X-Ray managed policy because `Tracing` is declared, so these emit segments and are billed |
-| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `DockerBuildRunFunction` and `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
+| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
 
 To see the split for the version you are running, rather than trusting a number
 written down here, `scripts/tests/test_xray_tracing.py`'s `_traced_without_a_grant`
@@ -1519,6 +1571,18 @@ and see `States.Timeout` failures on documents that were progressing normally. A
 timeout is deliberately **not** retried — re-invoking would start a second BDA
 job, paying twice and risking double-processing, for a callback that may still be
 in flight.
+
+**What the failed step says.** When the bound trips, `InvokeDataAutomationStep`
+catches `States.Timeout` and runs `DescribeDataAutomationTimeoutStep`, which asks
+the job's service for its status and fails with `BlueprintJobTimedOut` naming the
+job and what the service reports: still running, or failed with the service's own
+error. That text is the step error in **Reports › Processing Flow** on the
+document, where an empty `States.Timeout` used to be. It matters because a job can
+outlast the bound by seconds: an Amazon Textract Insights job measured at 7,212
+seconds reported `InternalServerError` after the 7,200-second default had already
+failed the step, and a report arriving after the wait has ended is rejected. The
+describe step reads the job's state at that moment, so the reason is kept either
+way.
 
 > **Pipeline mode is unaffected.** Those steps are direct Lambda invocations with
 > their own function timeouts plus `Retry`/`Catch`, so they cannot hang: a failure

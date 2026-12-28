@@ -89,15 +89,16 @@ def test_the_sdk_operation_makes_the_cli_commands_call(monkeypatch):
     cli_run, cli_mgr = _cli_call(monkeypatch)
     import os
 
-    assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config"
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    # Neither exports the table: both hand it to the manager.
+    assert "CONFIGURATION_TABLE_NAME" not in os.environ
     sdk_run, sdk_mgr = _sdk_call()
-    assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config"
+    assert "CONFIGURATION_TABLE_NAME" not in os.environ
 
     assert sdk_run.args == cli_run.args  # the BootstrapRequest, field for field
     assert sdk_run.kwargs["test_set_bucket"] == cli_run.kwargs["test_set_bucket"]
     assert sdk_run.kwargs["test_set_bucket"] == "test-sets"
-    assert sdk_mgr == cli_mgr  # ConfigurationManager(region="eu-central-1")
+    # ConfigurationManager(table_name="IDP-Config", region="eu-central-1")
+    assert sdk_mgr == cli_mgr
 
 
 @pytest.mark.unit
@@ -116,3 +117,88 @@ def test_the_sdk_operation_can_skip_the_test_set(monkeypatch):
     ):
         client.config.bootstrap("a form", generate_test_set=False)
     assert run.call_args.kwargs["test_set_bucket"] is None
+
+
+HOOK_ARN = "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-gateway"
+
+
+@pytest.mark.unit
+def test_the_hook_option_reaches_the_request_from_the_cli_and_the_sdk(monkeypatch):
+    """``--model-lambda-hook-arn`` and ``model_lambda_hook_arn`` build one request."""
+    from idp_sdk import IDPClient
+
+    monkeypatch.setenv("TEST_SET_BUCKET", "test-sets")
+    client = MagicMock()
+    client.config._configure_config_env.return_value = "IDP-Config"
+    with (
+        patch("idp_sdk.IDPClient", return_value=client),
+        patch(
+            "idp_common.synthesis.bootstrap.run_bootstrap",
+            return_value=_bootstrap_result(),
+        ) as cli_run,
+        patch(
+            "idp_common.synthesis.engine.generator_available", return_value=(True, "")
+        ),
+        patch("idp_common.config.configuration_manager.ConfigurationManager"),
+    ):
+        result = CliRunner().invoke(
+            cli_module.cli,
+            ["bootstrap", "-p", "an invoice", "--stack-name", "IDP"]
+            + ["--model-lambda-hook-arn", HOOK_ARN],
+        )
+    assert result.exit_code == 0, result.output
+
+    sdk = IDPClient(stack_name="IDP", region="us-east-1")
+    with (
+        patch.object(sdk.config, "_configure_config_env", return_value="IDP-Config"),
+        patch(
+            "idp_common.synthesis.bootstrap.run_bootstrap",
+            return_value=_bootstrap_result(),
+        ) as sdk_run,
+        patch("idp_common.config.configuration_manager.ConfigurationManager"),
+    ):
+        sdk.config.bootstrap("an invoice", model_lambda_hook_arn=HOOK_ARN)
+
+    cli_request = cli_run.call_args.args[0]
+    assert cli_request.model_lambda_hook_arn == HOOK_ARN
+    assert cli_request.model_id == "LambdaHook"
+    assert sdk_run.call_args.args[0] == cli_request
+
+
+@pytest.mark.unit
+def test_the_hook_option_reaches_the_local_mode_request():
+    with patch(
+        "idp_common.synthesis.bootstrap.resolve_schema",
+        return_value=({"$id": "Invoice"}, "pure_llm", None),
+    ) as resolve:
+        result = CliRunner().invoke(
+            cli_module.cli,
+            ["bootstrap", "-p", "an invoice", "--model-lambda-hook-arn", HOOK_ARN],
+        )
+    assert result.exit_code == 0, result.output
+    assert resolve.call_args.args[0].model_lambda_hook_arn == HOOK_ARN
+
+
+@pytest.mark.unit
+def test_a_bedrock_model_id_with_the_hook_option_is_a_usage_error():
+    with patch("idp_common.synthesis.bootstrap.resolve_schema") as resolve:
+        result = CliRunner().invoke(
+            cli_module.cli,
+            ["bootstrap", "-p", "an invoice", "--model-lambda-hook-arn", HOOK_ARN]
+            + ["--model-id", "us.amazon.nova-lite-v1:0"],
+        )
+    assert result.exit_code == 2, result.output
+    resolve.assert_not_called()
+
+
+@pytest.mark.unit
+def test_without_the_hook_option_the_request_has_no_hook():
+    with patch(
+        "idp_common.synthesis.bootstrap.resolve_schema",
+        return_value=({"$id": "Invoice"}, "pure_llm", None),
+    ) as resolve:
+        result = CliRunner().invoke(cli_module.cli, ["bootstrap", "-p", "an invoice"])
+    assert result.exit_code == 0, result.output
+    request = resolve.call_args.args[0]
+    assert request.model_lambda_hook_arn is None
+    assert request.model_id is None

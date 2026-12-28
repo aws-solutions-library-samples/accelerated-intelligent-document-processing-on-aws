@@ -28,13 +28,13 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 | Module | What it owns |
 |---|---|
-| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
+| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the list resolvers whose images do not include `idp_common`, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
 | `models.py` | Pydantic records for the table (`ReviewItemRecord`, its `CaseSubject` for a [case item](#case-items), `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
 | `review_results.py` | Review results, pure functions: `record_result` (appends one `ReviewResultEntry` to an item's `recorded_results`, capped at `MAX_REVIEW_RESULTS`), `results_of` and `latest_and_earlier`, `legacy_result` (an item finished before review results existed), `resolve_reason` (checks a reason against a queue's list for the result) and the carry rules `carried_results` and `carried_for_manual_send`. See [Review results](#review-results) |
 | `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
-| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers |
-| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
+| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers. `user_scope_lookup`: another user's profile scope, which `ReviewQueueService` checks when an item is assigned |
+| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`; `annotator_candidates`, each with their stored address, `sub` and Admin membership, behind `listAnnotators(items:)`) and one user's groups, stored address and `sub` (`cognito_user_lookup`, `is_annotator`), used by both assignment paths; and one account's current groups by username (`cognito_groups_lookup`, the bulk job role re-check). Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
 | `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in Blueprint mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
@@ -44,13 +44,14 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `routing_step.py` | `decide`: the routing decision after policy rule validation (`hold`, `continue` or `rejected`), with the reason the reviewer reads and the failed policy rules of a document it places. `evaluate_table` and `test_table`, which `testRoutingTable` uses, and `fallback_text`, the generated reason |
 | `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason`, then `start_at`, `profile` and `overrides` when an outcome runs the document again or overrides settings |
 | `apply_review.py` | `apply_review_changes`: the step of the run after a completed review that applies it. Writes the corrections, records the review on every section result, clears the alerts. For a section the run extracted again it sets the corrections on the new result (`merge_corrections`) and records it as not confirmed (`extracted_review_record`) |
-| `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the leaf paths under `inference_result` that differ between two results). Standard library only, so `apply_review` compares a draft with a result without loading the service |
+| `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the paths under `inference_result` that differ between two results, from `idp_common.field_diff`, so a list row removed or added is one path naming the row). The standard library and `field_diff` only, so `apply_review` compares a draft with a result without loading the service |
 | `tracker.py` | WorkflowTracker integration: activation after phase 1 and completion after the finalize run |
 | `service.py` | `ReviewQueueService`: listing, claims, leases, drafts, dispositions, the supervisor actions, queue administration (`create_queue`, `update_queue`, `list_queues`, `delete_queue`) and who may send a document back (`authorize_send_back`). `complete` decides where the run after the review starts, and `completion_plan` answers what completing or sending back would run |
 | `finalize.py` | The finalize token, `DocumentResubmitter` (puts a tracked document back on the DocumentQueue, optionally with a `ResubmitIdempotencyToken`, and raises on failure), `FinalizeSender` (the finalize message, a `DocumentResubmitter` that resets metering; `plan_for` reads the run plan off the item) and `apply_corrections` |
 | `review_routing_setting.py` | `review_routing_enabled_provider`: `hitl.enabled` of the active profile, cached, for `MyReviewQueues.review_routing_enabled`. `None` when the profile could not be read |
 | `status_object.py` | Building, writing (`write`, which `publish` calls after it takes the sequence) and deleting `<document>/review/status.json` |
 | `notify.py` | Inbox messages (`review.*` notification types); never raises |
+| `label_structure.py` | The server's copy of the ground-truth editor's save check: `check_labels` refuses labels that newly break their class schema's `minItems`, `maxItems` or `required` against the stored label (`introduced_violations`), reading the class schema from the profile stamped on the stored label (never on the labels sent), then the set's declared profile, then the active one, and not checking where the schema cannot be read; `also_before` adds baselines whose violations are not new (the current draft). Used by `test_set_resolver` on the draft and reviewed saves, which holds the profile to the writer's scope before loading it |
 | `testset_labels.py` | `TestSetLabels`: the one writer of a reviewed Test Studio label (`write_reviewed`: `labelSource = reviewed-human`, the `_editHistory` entry with field diffs, capped at `MAX_EDIT_HISTORY_ENTRIES`, the confidence-curve observations, the section's draft deleted), and section drafts (save, list, delete, move). Used by `test_set_resolver` and `complete_section_review` |
 | `section_writes.py` | Which objects of an existing document a direct upload may write. `artifact_shape` names a key relative to its owning document (`PAGE_TEXT`: `pages/<n>/result.json` or `parsedResult.json`; `SECTION_RESULT`: `sections/<id>/result.json`), and `assert_not_in_review` refuses (`QUEUE_MANAGED`) a write to a document in review, given its tracking row. Used by `uploadDocument` (`upload_resolver`), which writes only page text in the Output bucket |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
@@ -59,7 +60,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
 | `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
-| `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
+| `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `is_test_studio`, which `send_to_review` uses too (a run's document as `document_scope.is_test_run_document_key` recognises one, or a row in the test-document partition), and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
 | `bulk_models.py` | The bulk contracts: `BulkOutcome` (the per-document outcomes the UI mirrors), `BulkSkipRequest`, `SendToReviewRequest`, the result and job views, and the limits |
 | `bulk_selection.py` | `PendingReviewQuery`: a profile's pending production reviews in a submitted-date range, one paginated `TypeDateIndex` Query filtered by `pending_filter_expression` |
@@ -264,8 +265,19 @@ workflow tracker queues the document again from a step under another profile, se
 
 ### Review mode
 
-A Test Studio document (`submission_source == "test-studio"` or a `test_set_id`)
-always reads as legacy (`review_mode(config, store, document)`): test runs are
+A Test Studio document always reads as legacy (`review_mode(config, store,
+document)`). `is_test_studio_document` recognises one by the rule every reader of a
+document applies, `document_scope.is_test_run_document_key`: a `test_set_id`, a
+`submission_source` of `test-studio`, or a first folder of its key that names a test
+run with a `testrun#<id>` record. The markers come from the document itself
+(`has_test_studio_marker`, no read) and are checked first; the folder is checked
+only when the answer would otherwise be `"queues"`, so a document whose review is
+off, or a key with no folder, costs no read. A run's document whose item is
+`FINALIZING` (placed before routing read the folder) stays `"queues"`, so its
+finalize run completes. The run record is read once per folder
+per process (a "no" is read again after `RUN_RECORD_NEGATIVE_TTL_SECONDS`), from
+`TRACKING_TABLE`, and a failed read raises rather than being taken for either
+answer. Test runs are
 scored on the machine's output and their documents are reviewed as test-set
 annotation work, which the UI lists beside production queues. Otherwise
 `review_mode` is `"queues"` only when all three hold: `config.hitl.enabled` is true,
@@ -416,7 +428,8 @@ the inputs the table's enabled routing rules use, and only those. The catalogue 
 `decide` works in this order. A step that lets the run continue names itself in the
 log line (`reason=`):
 
-1. A Test Studio document continues (`test_studio`).
+1. A document a Test Studio marker names (`TestSetId`, `SubmissionSource`)
+   continues (`test_studio`).
 2. A stack with no review table continues (`no_review_store`).
 3. The finalize run of a review that was removed or skipped continues
    (`review_skipped`). One that was rejected ends as `rejected`
@@ -431,7 +444,10 @@ log line (`reason=`):
    (throttling, a timeout) raises `TransientError`, so the state retries. A queue
    that could not be read for a moment is not a queue that is off. Any other read
    failure is logged and reads as no queue.
-6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
+6. A document under a Test Studio run's folder continues (`test_studio`). It is
+   checked here rather than first so that a document whose review is off costs no
+   run-record read.
+7. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
    (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
    `review_completed`, and on the item's finalize run, the table is evaluated with
@@ -453,7 +469,7 @@ log line (`reason=`):
    decision reason `rerun_unavailable`, and the refusal is logged at WARNING as
    `event=routing_rerun_refused`, apart from a table that could not be evaluated.
    A check that raises is re-raised, so the state retries.
-7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
+8. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why
    (`fallback_reason`: `queue_missing` or `queue_disabled`). Only now is anything
@@ -734,7 +750,7 @@ section:
 | The section | Its result | Its review record | On the document |
 |---|---|---|---|
 | Not extracted again | The draft is written over it (`apply_corrections`) | `review_record`: `confirmed: true`, `changed_paths` from the draft | Alerts, alert total and missing required fields cleared |
-| Extracted again, with a draft | Each correction is set on the new result (`merge_corrections`) | `extracted_review_record`: `confirmed: false`, `extracted_again: true`, `changed_paths` (applied), `unapplied_paths` | Alerts and missing required fields on an applied path removed, the others kept; alert total cleared |
+| Extracted again, with a draft | Each correction is set on the new result (`merge_corrections`) | `extracted_review_record`: `confirmed: false`, `extracted_again: true`, `changed_paths` (applied), `unapplied_paths`, and `positional_paths` when a list was merged by position | Alerts and missing required fields on an applied path removed, the others kept; alert total cleared |
 | Extracted again, no draft | Unchanged | `extracted_review_record` with no paths | Kept |
 
 The sections extracted again are the item's `restart_sections`, or every processed
@@ -754,7 +770,25 @@ from the base (`draft_diff.leaf_values`). Each one the draft holds is set on `ne
 with `idp_common.field_paths.set_path`, which sets a path only where every container
 before its last step exists. The rest are recorded as unapplied: a path that no
 longer resolves (a list row the new extraction does not have), and a value the
-reviewer removed, which is not removed from a new extraction. An alert or a missing
+reviewer removed, which is not removed from a new extraction.
+
+List rows are matched by content (`idp_common.field_diff.row_gaps`). A row the
+reviewer removed or added is one unapplied path naming the row (a removed row by its
+index in the base, an added row by its index in the draft, so the two can name the
+same index and are then one entry), and is neither
+removed from nor inserted into the new result, so the rows after it keep their own
+values. A row the reviewer changed is set on the row at the same position **in the
+base**, which the new result has when it holds as many rows as the base. A list
+whose rows cannot be matched that way falls back to the merge by position, leaf by
+leaf, and its path is returned in `positional` and recorded as `positional_paths`
+(with an `event=review_merge_positional` warning): a gap between two unchanged rows
+with a different number of rows on each side (the reviewer removed or added rows and
+changed others next to them, so which row became which is a guess), a list with too
+many rows between its unchanged head and tail to align (`field_diff.MAX_ALIGNMENT_CELLS`,
+`row_gaps_capped`), whose rows are then paired by position whatever their counts, or
+a new result holding a different number of rows than the base when a row was changed.
+A list whose rows were only changed in place is merged by position, as it always was. Setting a
+value changes no list's length, so merging again gives the same result. An alert or a missing
 required field counts as answered when it is on an applied path, under it or over
 it. A base copy that is missing reads as empty; any other read error fails the step.
 
@@ -911,7 +945,20 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 - Work reaches an Annotator two ways. They **claim** an item from one of their
   queues (`claimReviewItem`, `claimNextReviewItem`), or an Admin assigns it with
   `reassignReviewItem` (and unassigns it with `forceReleaseReviewItem`). Either way
-  the Annotator must be in the `Annotator` group and on the queue's list.
+  the Annotator must be in the `Annotator` group and on the queue's list, and their
+  `allowedConfigVersions` must admit the item's profile. For an assignment the
+  service reads the assignee's scope through `caller_scope.user_scope_lookup`, which
+  ends in the same fail-closed `config_scope.resolve_allowed_config_versions` their
+  own calls do, and refuses with `ASSIGNEE_NOT_ELIGIBLE` when the scope does not
+  admit the item or cannot be read. The check runs when the item is assigned: an
+  item assigned before the assignee's scope was narrowed stays assigned to them,
+  their own calls refuse it, and an Admin unassigns it with
+  `forceReleaseReviewItem`. `eligible_assignees` (`listAnnotators(items:)`, the
+  Assign dialog, at most `MAX_ASSIGN_ITEMS` items) applies the same decision
+  (`_assignee_context`, `_assignment_refusal`) to every Annotator
+  (`annotator_candidates`, two Cognito group listings) and returns those every item
+  can go to, so the dialog offers nobody Assign would refuse; a scope that cannot be
+  read refuses the whole list, as it refuses an assignment.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
@@ -926,7 +973,13 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `release_reasons` (`DEFAULT_RELEASE_REASONS` unless the queue sets its own;
   `REASON_REQUIRED` or `BAD_ARGUMENT` otherwise) and an optional `reviewNote`, both
   recorded as a `released` result and in the `released` history event.
-  `getReviewItem` returns the list as `releaseReasons`.
+  `getReviewItem` returns the list as `releaseReasons`. `claim_next` (**Next item**)
+  orders an item this caller released in the last `RECENT_RELEASE_MS` (fifteen
+  minutes) after every other candidate in the same priority tier, and does not count
+  such items towards its peek, so releasing an item moves the caller on to the next
+  one of that tier; priority still wins, so a released item in a higher-priority queue
+  is offered before a lower-priority queue's work. The released item is offered first
+  again once the window lapses, and to anyone else at once.
 - An Annotator listed on a queue may open its items read-only (`getReviewItem`);
   saving, completing and rejecting need the claim. `getReviewItem` also returns
   `queueName`, the queue's display name, for the web UI's breadcrumbs. The holder keeps access to their
@@ -937,9 +990,42 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `idp_common.config_scope.scope_allows` and so admits no item without a profile to a
   scoped caller. It applies to the per-item operations and to every listing
   (`list_queue_items` for one queue or all of the caller's, `get_my_queues`,
-  `list_my_work`, `claim_next`). A listing that leaves items out still pages
-  forward, so a page can be short; `claim_next` reads past the items it leaves out,
-  up to `CLAIM_NEXT_MAX_PAGES` pages of a queue. `QueueDirectory.in_scope` is for a
+  `list_my_work`, `claim_next`). For a scoped caller, `list_queue_items`,
+  `claim_next` and the `get_my_queues` counts read `QueueProfileIndex`
+  (`QueueProfilePK = QP#<queueId>#<profile>`, `QueueSK`) once it is usable
+  (`ReviewQueueService._queue_page`, `_scoped_profiles`): the profiles a queue has
+  held are listed from its `QPROF#<queueId>` rows, the ones the caller's scope
+  admits (`scope_allows`, patterns included) are read, one partition each, and
+  merged by `QueueSK`, so the read starts at the caller's own items whatever the
+  backlog of other profiles' items, and the page token keeps its form (the last
+  `QueueSK` read). The store writes an item's `QPROF#` row before the item
+  (`ReviewStore._ensure_queue_profile`, once per pair per store), so no indexed item
+  sits in a partition the read does not know. The index is used for a queue once
+  the sweeper has given every item of that queue written before the index existed
+  its key (`ReviewSweeper._backfill_profile_index`, position in `QPINDEX`/`BACKFILL`):
+  a queue is marked ready (`QPINDEX`/`Q#<queueId>`) after a whole read of it updates
+  nothing and DynamoDB answers a query of the index
+  (`ReviewStore.profile_index_queryable`), because a stack update can complete while
+  DynamoDB is still building the index over the table's items and refuses every
+  read of it until then. Readiness is per queue so that a queue defined later is read
+  by the sweeper before its scoped reads use the index. The sweeper's spare pages
+  re-read the ready queues in turn: one holding an item without the key (written by a
+  release without the index, after a rollback) gets the key and loses its mark until
+  a clean read, and a container re-reads a mark after `PROFILE_INDEX_READY_TTL_S`. A read of the index that
+  fails anyway falls back to the bounded read. Until then, and always for Admins and
+  unscoped callers, the queue is read in order as follows. A listing that leaves
+  items out still pages
+  forward, so a page can be short. `list_queue_items` for one queue reads on until
+  the page is full, up to `LIST_MAX_PAGES` reads, each asking for no more items than
+  the page still lacks, so the token resumes after the last item read and a page is
+  short only behind a longer run of items the caller cannot see. `claim_next` reads
+  past the items it leaves out: its first read is the `CLAIM_NEXT_TIER_PEEK` peek,
+  then up to `CLAIM_NEXT_MAX_PAGES` reads in all, each of `CLAIM_NEXT_SCAN_PAGE`
+  items after the first, so at most 455 full records per queue, for every queue the
+  caller works. A queue whose oldest items are in scope costs
+  the one peek read; the latency of the worst case (many queues, each behind a long
+  out-of-scope backlog) has not been measured; reading those pages on a projection and
+  loading only the candidates would cut what it reads. `QueueDirectory.in_scope` is for a
   queue reference, which has no profile, never for an item. `get_my_queues` applies
   the same decision to every count: for a scoped caller, a queue's depth, unclaimed
   and claimed counts, its oldest enqueue time, and the caller's own `claimedByMe` and
@@ -948,6 +1034,35 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   callers see the whole queue through the cheap counts. The claim cap
   (`max_claims_per_reviewer`) still counts all of the caller's claims, in scope or
   not.
+- **A Test Studio run's items are left out for a caller without Test Studio.**
+  Routing and Send to review never place a run's document, and the operations that
+  name a document refuse one, and a key no document is tracked under, in the
+  resolver (`document_scope.refuse_withheld_document`); the listings (`list_queue_items`, the items of
+  `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
+  whose document key's first folder names a test run, for a caller holding none of
+  Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
+  `document_scope.hides_test_run_document`). `claim_next`, the one-queue
+  `list_queue_items` and the all-queues listing (and so the items of
+  `get_my_queues`) read past such items, as past items outside the scope, within
+  their bounded reads; read through `QueueProfileIndex` (a scoped caller's one-queue
+  listing) they are left out of the page read, which can then be short, with a token
+  that pages on. That costs one projected run-record read per distinct folder per
+  request, none for a key with no folder and none for a caller with Test Studio; the
+  tracking row's markers are not read, since no route places an item for a document
+  carrying one. The queue counts are not adjusted.
+- **A run's leftover items are withdrawn** (`withdrawn_reason` `test_run_document`,
+  `WITHDRAWN_TEST_RUN_DOCUMENT`). Such an item was placed before routing read the
+  run's folder. The routing step withdraws it when the document runs again
+  (`routing.withdraw_test_run_item`, from `decide` step 6); a run without a routing
+  step (`route_for_review`) leaves it to the holder's listings below.
+  An item its holder is not shown is withdrawn by that holder's own `get_my_queues`
+  and `list_my_work`, and by a claim of theirs that meets the claim cap, before the
+  counter is repaired (`_withdraw_held_test_run_items`, `_release_hidden_claims`).
+  `withdraw` decrements the holder's counter in the same conditional write, so a
+  claim that nobody without Test Studio can see does not hold a slot of their cap.
+  An item being finalized is left to finish. The
+  service reads the run record from the `tracking_table` it is given
+  (`create_review_queue_service` passes `TRACKING_TABLE`).
 - **Page tokens are sealed.** Every `nextToken` these listings return
   (`list_queue_items` for one queue or all queues, `list_my_work`, `list_queues`,
   and the bulk job list and job results) is sealed by `idp_common.page_tokens`: KMS
@@ -986,7 +1101,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   one adds the set to their `allowedTestSets`. `claimTestSetDocument` is
   `assign(..., only_if_unassigned=True)`: it fails `ALREADY_CLAIMED` or
   `ALREADY_REVIEWED` instead of overriding. While a document is assigned,
-  it carries `OwnerPK=RT#<annotator>`, so My Work › Tasks is one `OwnerIndex`
+  it carries `OwnerPK=RT#<annotator>`, so Home › Tasks is one `OwnerIndex`
   Query, and `SweepPK=TS` at the set's time limit for the reminder. When every
   section is reviewed, `complete_section_review` ends the assignment.
   `releaseTestSetDocument` (`unassign`) hands the document back (Release): the
@@ -1008,7 +1123,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `getAnnotationQueue` returns the summaries written so far with
   `summaryStatus: BUILDING`.
 - **The Test Studio queue list** is `listTestSetQueues` (every set for an Admin in
-  Review Management, only the sets listing the caller for an Annotator in My Work ›
+  Review Management, only the sets listing the caller for an Annotator in Home ›
   Queues): one DynamoDB read
   of the sets' metadata items, with the counts the build, assignments and reviews
   keep there (`fileCount`, `QueueReviewedDocs`, `QueueAssignedDocs` via
@@ -1206,8 +1321,12 @@ authorisation, as for every other operation, so grant it as you would Admin.
 `saveTestSetDocumentSection` (authored ground truth) and `completeSectionReview` (a
 document with a review copy) call `write_reviewed`, so a reviewed label always carries
 the same provenance: `labelSource = reviewed-human`, an `_editHistory` entry naming the
-editor, the source and the changed fields (`field_diffs`, the flattening the curve
-uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
+editor, the source and the changed fields (`field_diffs`, which is
+`idp_common.field_diff.diff_field_values`, shared with the production section edit
+history: the curve's field paths; a list's items are matched by content, the unchanged
+head and tail and then a longest common subsequence, so a removed or added item is one
+change carrying the whole item and only items paired with a differing one are diffed
+value by value, by position beyond `MAX_ALIGNMENT_CELLS` comparisons; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
 stored label only, so an `_editHistory` in the incoming data is discarded), and the curve
 observations (`record_curve_observations`, only when the replaced label carries
 confidences). The handlers keep the summary, count and HITL bookkeeping;
@@ -1370,6 +1489,7 @@ Rows in this table, none with a GSI key:
 | `BRJOB#<jobId>` | `R#<sha256(objectKey)[:32]>` | One document's outcome, put once (`attribute_not_exists(SK)`); the counters move only when the put succeeds |
 | `BRJOBS#U#<reviewerKey>`, `BRJOBS#ALL` | `<createdAt>#<jobId>` | The requester's and the all-jobs (Admin) lists |
 | `BRJOB#ACTIVE` | `LOCK` | The one-running-job lock, with a lease |
+| `BRJOB#REQ#<sha256(reviewerKey\|clientRequestId)[:32]>` | `REQ` | The job a requester's `clientRequestId` created, so the same request sent again returns that job |
 
 A request at or under the inline limit runs in the resolver and is recorded as a
 `SYNC` job; a larger one is an `ASYNC` job advanced by `BulkReviewWorkerFunction` from
@@ -1379,7 +1499,9 @@ holds the lock or while the DocumentQueue holds at least half of
 low on time. A legacy resubmit carries `ResubmitIdempotencyToken = rsb-sha256(jobId|key)`,
 which `queue_processor` uses only to name the execution, so a retried step starts no
 second run. A dead-lettered job message, or a step that fails on its last receive,
-marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`.
+marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`. A
+step that defers because another job holds the lock records a heartbeat, so a job
+waiting its turn does not read as stalled.
 The requester's scope is snapshotted at submission and intersected with their current
 scope once per step, looked up with the address as issued (`RequesterIssuedEmail`) and
 the recorded sub; a by-profile job whose profile leaves the scope fails
@@ -1387,16 +1509,38 @@ the recorded sub; a by-profile job whose profile leaves the scope fails
 at its next step (`resubmit_required`), because its scope cannot be re-checked
 reliably; submitting it again records a job that can.
 
+The requester's role is read again before every page (`BulkSkipService._role_refusal`,
+the worker's `_role_resolver`: `annotators.cognito_groups_lookup`, by the recorded
+`RequesterUsername`, else the issued address). The job stops at that page as `FAILED`
+with `role_revoked` when the account is gone or disabled, when it holds neither role
+the bulk API admits (`BULK_JOB_GROUPS`, Admin and Reviewer), or when the job was
+submitted as an Admin and the requester no longer is one, so a job never runs with
+more authority than its requester has now. A read that fails defers the step
+(`RoleCheckFailures`); `MAX_ROLE_CHECK_FAILURES` failures in a row stop the job with
+`role_check_failed` rather than let it run unverified. The worker's role holds
+`cognito-idp:ListUsers` and `AdminListGroupsForUser` on the stack's user pool only.
+
 `cancel_job` (the requester or an Admin; another user's job reads as not found) sets a
 `QUEUED` or `RUNNING` job to `CANCELLED` with a conditional write, records
 `CancelledBy` and notifies the requester; a finished job is refused (`JOB_FINISHED`).
 The worker reads the status before each page and stops, releasing the lock, so at most
 the page in progress is still skipped. Its start, finish and fail writes are
 conditional on the job still being active, so a cancel is never overwritten.
-`delete_job` deletes a finished job's `META` (conditional on a final status) and its two
-list entries; an active job is refused (`JOB_ACTIVE`). The chunk and result rows are
-unreachable without `META` and expire with it (`ExpiresAfter`), so a job of any size is
-deleted in a bounded number of writes.
+`delete_job` deletes a finished job's `META` (conditional on a final status), its two
+list entries, every chunk and result row (paginated), and its request-id row; an
+active job is refused (`JOB_ACTIVE`). It also releases the one-running-job lock,
+conditional on this job id, so it frees the lock only if this job still holds it (a
+cancelled job holds it until its worker next runs). `META` goes first, and every
+counter and progress write is conditional on it, so a worker still finishing the page
+of a cancelled job writes no header back: its next result write fails, it takes back
+the result row it had just put, raises `BulkJobGone`, releases the lock and stops, so
+at most one more document is skipped after the delete. A worker woken for a deleted
+job releases the lock too.
+
+Job ids are random for every submission. A `clientRequestId` maps to the job it created
+through the request-id row, so the same request sent again returns that job while it
+exists; after the job is deleted the same `clientRequestId` starts a new job with no
+rows of the old one.
 
 ## Send to review
 
@@ -1419,7 +1563,10 @@ tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
 phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
 item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
-metrics. Every write is conditional on the item `Version`, so a concurrent writer
+metrics. For every queue not yet marked ready for `QueueProfileIndex` it also gives
+older items their `QueueProfilePK`, `BACKFILL_MAX_PAGES` pages of `BACKFILL_PAGE`
+items per run, resuming from `QPINDEX`/`BACKFILL` (`profileIndexBackfilled` in the
+sweep report). Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
 
 ## Notifications

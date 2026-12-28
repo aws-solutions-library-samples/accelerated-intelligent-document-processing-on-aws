@@ -9,7 +9,7 @@
 // column shows why the item is in review, shortened, with the whole text in a popover;
 // it wraps in its column, so the table does not grow wider than its page.
 import React, { useMemo, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, SelectProps, TableProps } from '@cloudscape-design/components';
 import {
   Badge,
@@ -31,6 +31,7 @@ import { usePaginationLabels } from '../common/labels';
 import useLocalStorage from '../common/local-storage';
 import TruncatedText from '../common/TruncatedText';
 import { NoDataState, TableHeader, TableNoMatchState, filterCounterText } from '../common/table';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
 import { isCaseItem } from './review-api';
@@ -278,6 +279,9 @@ const DOCUMENT_NAME_CHARS = 40;
 /** Characters of a reason shown in its cell; the whole reason is in the cell's popover. */
 export const REASON_CELL_CHARS = 60;
 
+/** The least width of the Reason column, in pixels: room for a few words of a reason per line. */
+export const REASON_COLUMN_MIN_WIDTH = 240;
+
 /** The id of the row menu's column, which is always shown, last. */
 const ROW_ACTIONS_COLUMN = 'row-actions';
 
@@ -386,7 +390,7 @@ const baseColumns = (
           )}
         </>
       ),
-    sortingComparator: (a, b) => displayName(a).localeCompare(displayName(b)),
+    sortingComparator: compareByShownText(displayName, intl.locale),
     isRowHeader: true,
   },
   {
@@ -395,6 +399,11 @@ const baseColumns = (
     width: 140,
     cell: (item) => <Badge color={item.source === 'production' ? 'blue' : 'grey'}>{workSourceLabel(item.source, intl)}</Badge>,
     sortingField: 'source',
+    sortingComparator: compareByShownText(
+      (item: WorkItem) => workSourceLabel(item.source, intl),
+      intl.locale,
+      (item) => item.source,
+    ),
   },
   {
     id: 'queue',
@@ -421,6 +430,10 @@ const baseColumns = (
   {
     id: 'reason',
     header: intl.formatMessage(messages.columnReason),
+    // Reason has no width, so it shares with Document what the other columns leave, which
+    // on a narrow page was a word per line; a least width keeps the reason readable and
+    // lets the table scroll sideways instead.
+    minWidth: REASON_COLUMN_MIN_WIDTH,
     cell: (item) => <ReasonCell item={item} firstAlert={view(item).reason} />,
   },
   {
@@ -557,10 +570,10 @@ const WorkItemsTable = ({
   // Kept across polls, so a table sorted by one of these columns stays sorted by it.
   const sortBy = useMemo(
     () => ({
-      queue: (a: WorkItem, b: WorkItem) => view(a).queue.localeCompare(view(b).queue),
-      owner: (a: WorkItem, b: WorkItem) => (view(a).assignee ?? '').localeCompare(view(b).assignee ?? ''),
+      queue: compareByShownText((item: WorkItem) => view(item).queue, intl.locale),
+      owner: compareByShownText((item: WorkItem) => view(item).assignee ?? '', intl.locale),
     }),
-    [view],
+    [view, intl.locale],
   );
   const [kept, setKept] = useLocalStorage<Partial<WorkItemsPreferences> | null>(preferencesKey, null);
   // A document's distinguishing file name; a case item keeps its case's title, and a document a
@@ -600,7 +613,7 @@ const WorkItemsTable = ({
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(visible, {
+  } = useLocaleCollection(visible, {
     filtering: {
       empty: empty ? (
         <Box textAlign="center" color="inherit" padding="s">

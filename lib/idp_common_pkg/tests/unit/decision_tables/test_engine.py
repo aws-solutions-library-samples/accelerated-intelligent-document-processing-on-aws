@@ -103,6 +103,68 @@ class TestFirstHitPolicy:
             evaluate(table, {})
 
 
+class TestFloatThresholds:
+    """A float on a rule's threshold routes the way the rule reads (#2628)."""
+
+    @staticmethod
+    def _one_input(entry, *, quantifier="", allowed_values=""):
+        return _table(
+            [_rule("r", [entry], ['"queue"'])],
+            inputs=[
+                TableInput(
+                    id="i1",
+                    expression="confidence",
+                    quantifier=quantifier,
+                    allowed_values=allowed_values,
+                )
+            ],
+            outputs=[TableOutput(id="o1", name="outcome", default='"none"')],
+        )
+
+    def test_a_value_on_a_strict_threshold_does_not_match(self):
+        result = evaluate(self._one_input("> 0.8"), {"confidence": 0.8})
+        assert result.matched_rule_id == ""
+        assert result.default_used is True
+
+    def test_a_value_equal_to_the_literal_matches(self):
+        result = evaluate(self._one_input("= 0.1"), {"confidence": 0.1})
+        assert result.matched_rule_id == "r"
+
+    def test_a_value_on_an_open_bound_does_not_match(self):
+        result = evaluate(self._one_input("(0.8..1]"), {"confidence": 0.8})
+        assert result.default_used is True
+
+    def test_any_reads_each_element_as_written(self):
+        above = self._one_input("> 0.8", quantifier="any")
+        equal = self._one_input("= 0.1", quantifier="any")
+
+        assert evaluate(above, {"confidence": [0.5, 0.8]}).default_used is True
+        assert evaluate(equal, {"confidence": [0.7, 0.1]}).matched_rule_id == "r"
+
+    def test_an_allowed_value_is_read_as_written(self):
+        result = evaluate(
+            self._one_input("-", allowed_values="0.1, 0.5"), {"confidence": 0.1}
+        )
+        assert result.matched_rule_id == "r"
+
+    def test_a_float_is_not_allowed_by_its_binary_value(self):
+        # The exact binary value of the double 0.1. The allowed-values check goes
+        # through the same reader as a rule entry, so 0.1 is read as written and
+        # is not this value. The test above already fails if the input is read
+        # as its binary value; this one fails if the check collapses the written
+        # literal to a double, as a float() comparison would.
+        # str(Decimal(x)) prints in scientific notation for magnitudes around
+        # 1e-6 and below, which the S-FEEL number syntax rejects, so keep x
+        # well above that.
+        double = str(Decimal(0.1))
+        result = evaluate(
+            self._one_input("-", allowed_values=double), {"confidence": 0.1}
+        )
+        assert result.matched_rule_id == ""
+        assert result.default_used is False
+        assert result.outputs == {"outcome": None}
+
+
 class TestOutputs:
     def test_output_entries_are_typed_literals(self):
         table = _table(

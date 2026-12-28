@@ -43,7 +43,9 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
+
+from idp_common.cognito_groups import groups_from_claim
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +113,9 @@ class ToolPolicy:
 #:   configuration scope is refused here before the agent runs, and under strict
 #:   tenant isolation it is Admin-only, as Agent Chat is.
 #: * ``status`` and ``get_results`` read documents, as ``getDocument`` does, and
-#:   filter what they return by the caller's scope.
+#:   filter what they return by the caller's scope and, for a Viewer or Reviewer,
+#:   leave out or refuse a Test Studio run's documents
+#:   (:func:`withholds_test_run_documents`).
 #: * ``process`` uploads a document (``uploadDocument``: Admin, Author).
 #: * ``reprocess`` re-runs documents (``reprocessDocument``: Admin, Author).
 #: * ``lookup_documents`` finds documents by an indexed attribute value, as
@@ -467,7 +471,7 @@ def resolve_user_caller(
         raise refusal("the access token does not match the signed-in user.")
     if user.get("Enabled") is False:
         raise refusal("the signed-in user is disabled.")
-    roles = app_roles(claims.get("cognito:groups") or ())
+    roles = app_roles(groups_from_claim(claims.get("cognito:groups")))
     if not roles:
         raise refusal("the signed-in user holds no role the MCP server admits.")
     if any(role in UNSCOPED_ROLES for role in roles):
@@ -589,6 +593,88 @@ def require_document_keys_in_scope(
         return
     for key in keys:
         assert_document_in_scope(key, caller.scope, config_version_of=config_version_of)
+
+
+# --- Test Studio run documents ---------------------------------------------------
+
+
+def withholds_test_run_documents(caller: Caller) -> bool:
+    """Whether ``caller`` is withheld the documents Test Studio runs submitted.
+
+    The rule ``getDocument`` applies (``idp_common.testrun_documents``): a caller
+    holding none of Admin, Author and Annotator, which among the MCP roles is a
+    Viewer or a Reviewer.
+    """
+    from idp_common import testrun_documents
+
+    return not testrun_documents.may_read_test_run_documents(caller.roles)
+
+
+def document_keys_not_withheld(
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
+) -> List[str]:
+    """The keys in ``keys`` that are not Test Studio run documents withheld from
+    ``caller``, in order.
+
+    Each key is judged by ``document_scope.hides_test_run_document``. A caller who
+    may read them is not looked up at all. ``tracking_table`` is a table or a
+    zero-argument callable returning one. ``item_of(key)``, when given, returns
+    the key's tracking row (``None`` for none) already read for another check,
+    so the row is not read again; it must carry the Test Studio markers.
+    """
+    from idp_common import document_scope, testrun_documents
+
+    keys = list(keys)
+    if not withholds_test_run_documents(caller):
+        return keys
+    runs = testrun_documents.RunRecordLookup(tracking_table)
+    return [
+        key
+        for key in keys
+        if not document_scope.hides_test_run_document(
+            caller.roles,
+            key,
+            tracking_table=tracking_table,
+            item=item_of(key) if item_of is not None else document_scope.ABSENT,
+            run_exists=runs,
+        )
+    ]
+
+
+def require_document_keys_not_withheld(
+    caller: Caller,
+    keys: Iterable[str],
+    *,
+    tracking_table: Any,
+    item_of: Optional[Callable[[str], Any]] = None,
+) -> None:
+    """Refuse unless every key names a document ``caller`` is shown.
+
+    ``document_scope.refuse_withheld_document`` for each key, the rule
+    ``getDocument`` applies: a caller without Test Studio is refused a Test Studio
+    run's document and a key no document is tracked under, with the one refusal an
+    out-of-scope document gets, so the answer does not say whether a key names a
+    document or a run's folder. A caller who may read run documents is not looked
+    up. ``item_of`` is :func:`document_keys_not_withheld`'s.
+    """
+    from idp_common import document_scope, testrun_documents
+
+    keys = list(keys)
+    if not keys or not withholds_test_run_documents(caller):
+        return
+    runs = testrun_documents.RunRecordLookup(tracking_table)
+    for key in keys:
+        document_scope.refuse_withheld_document(
+            caller.roles,
+            key,
+            tracking_table=tracking_table,
+            item=item_of(key) if item_of is not None else document_scope.ABSENT,
+            run_exists=runs,
+        )
 
 
 def require_profile_in_scope(caller: Caller, profile: Optional[str]) -> None:

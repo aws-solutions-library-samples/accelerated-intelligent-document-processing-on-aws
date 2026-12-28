@@ -61,6 +61,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common import deployment_env
 from idp_common.aws_retry import S3_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
@@ -222,7 +223,9 @@ class ConfigRevisionStore:
         # credentials resolve to.
         self.region = region
         self.bucket = (
-            bucket if bucket is not None else os.environ.get("CONFIGURATION_BUCKET", "")
+            bucket
+            if bucket is not None
+            else deployment_env.getenv("CONFIGURATION_BUCKET", "") or ""
         )
         if cap is None:
             cap = coerce_int(

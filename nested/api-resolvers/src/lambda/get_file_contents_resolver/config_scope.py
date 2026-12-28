@@ -31,8 +31,8 @@ Entries may be exact names (``lending``) or glob patterns (``lending-*``,
 ``uc?-prod``). Patterns exist because deployments predating revision history
 encode lineage in the *name* (``usecaseA_v1``, ``usecaseA_v2``, …), so scoping a
 user to a use case otherwise means re-granting on every iteration. Only an admin
-can set a scope entry and only an admin can create a profile, so a pattern
-cannot be used to widen one's own access.
+can set a scope entry, and a profile created by anyone else must match one of the
+creator's own pattern entries, so a pattern widens no one's access.
 
 Matching is only half of the rule. The other half is *whose* scope is being
 matched, and that is :func:`resolve_allowed_config_versions` — the fail-closed
@@ -423,6 +423,30 @@ def _row_by_email(
     return min(items, key=rank)
 
 
+def find_scope_row(
+    table: Any, caller_email: str, caller_sub: str = ""
+) -> Optional[Mapping[str, Any]]:
+    """The UsersTable row that holds one caller's scope, or None.
+
+    The row lookup :func:`resolve_allowed_config_versions` performs, without its
+    cache and without the judgement of the row it finds: the ``SUB#<sub>`` pointer
+    first (:func:`_row_by_sub`), then every ``EmailIndex`` page for the address,
+    choosing one row in the writer's order (:func:`_row_by_email`).
+
+    Public so that a consumer applying its own mode rules to the row (the
+    pii-anonymizer feature API, which reads the host's isolation mode from
+    Parameter Store) still *finds* the same row as every host view. Read failures
+    propagate; the caller turns them into a refusal.
+    """
+    from boto3.dynamodb.conditions import Key
+
+    caller_sub = str(caller_sub or "").strip()
+    row = _row_by_sub(table, caller_sub) if caller_sub else None
+    if row is None and caller_email:
+        row = _row_by_email(table, caller_email, Key, caller_sub)
+    return row
+
+
 def resolve_allowed_config_versions(
     caller_email: str,
     *,
@@ -504,16 +528,12 @@ def resolve_allowed_config_versions(
         if cached and (now - cached["timestamp"]) < cache_ttl:
             return _resolve_for_mode(cached["scope"], cached.get("foreign", False))
 
-    # Imported here, not at module scope, so the matcher above stays importable
-    # with no boto3 present and the vendored copies of this file add no
-    # dependency to a bundle that does not already carry one.
-    from boto3.dynamodb.conditions import Key
-
+    # boto3 is imported inside find_scope_row, not at module scope, so the matcher
+    # above stays importable with no boto3 present and the vendored copies of this
+    # file add no dependency to a bundle that does not already carry one.
     try:
         table = dynamodb.Table(users_table_name)
-        row = _row_by_sub(table, caller_sub) if caller_sub else None
-        if row is None and caller_email:
-            row = _row_by_email(table, caller_email, Key, caller_sub)
+        row = find_scope_row(table, caller_email, caller_sub)
     except Exception as exc:  # noqa: BLE001
         # Deliberately no caller email, no sub and no table name in the message:
         # this lands in a log group, and the message is re-raised to a consumer

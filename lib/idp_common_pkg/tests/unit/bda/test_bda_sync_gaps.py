@@ -52,7 +52,13 @@ def service():
         patch("boto3.resource"),
         patch("boto3.client"),
         patch("idp_common.blueprints.service.ConfigurationManager"),
-        patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
+        patch.dict(
+            "os.environ",
+            {
+                "CONFIGURATION_TABLE_NAME": "test-config-table",
+                "STACK_NAME": "test-stack",
+            },
+        ),
     ):
         service = BlueprintService(
             dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test"

@@ -59,7 +59,15 @@ def context():
 
 @pytest.fixture
 def service(monkeypatch):
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    # A manager double whose profile exists: the resolver refuses a profile that
+    # does not exist before it reads the named ARN (test_missing_profile.py).
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "IDP-ConfigurationTable")
+    manager = MagicMock()
+    manager.get_bda_project_arn.return_value = None
+    monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: manager)
+    monkeypatch.setattr(
+        index, "configured_backend_for_version", lambda *a, **k: index.BACKEND_BDA
+    )
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     svc = MagicMock()
     svc.orphaned_blueprint_arns = []

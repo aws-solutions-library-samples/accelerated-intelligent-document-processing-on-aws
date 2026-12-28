@@ -215,6 +215,18 @@ class TestSend:
         assert _send(env, "r.pdf").results[0].outcome is outcome
         assert env.store.get_item("r.pdf") is None
 
+    def test_a_run_document_without_a_test_set_id_is_left_out(self, env):
+        """A Test Studio run's document is recognised by its ``SubmissionSource``,
+        or by its run's folder when the run has a record, as well as by a
+        ``TestSetId``."""
+        _row(env, "s.pdf", SubmissionSource="test-studio")
+        _row(env, "run-7/f.pdf")
+        env.table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        result = _send(env, "s.pdf", "run-7/f.pdf")
+        assert {r.outcome for r in result.results} == {BulkOutcome.TEST_STUDIO_EXCLUDED}
+        assert env.store.get_item("s.pdf") is None
+        assert env.store.get_item("run-7/f.pdf") is None
+
     def test_out_of_scope_reads_like_an_unknown_key(self, env):
         _row(env, "o.pdf", ConfigVersion="other")
         outcomes = {

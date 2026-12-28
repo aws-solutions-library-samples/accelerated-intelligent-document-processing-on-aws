@@ -523,6 +523,9 @@ def agentic_config(config) -> IDPConfig:
     agentic.extraction.agentic.enabled = True
     # One page per shard, so the two-page section plans two shards.
     agentic.extraction.agentic.max_pages_per_shard = 1
+    # Always shard: under the default single_agent_token_limit (#2873) the short
+    # fixture would go to one agent, and this drives the shard runtime.
+    agentic.extraction.agentic.single_agent_token_limit = 0
     return agentic
 
 

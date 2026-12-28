@@ -83,6 +83,8 @@ The rule validation service uses a three-step approach:
 
 - **Policy Classification**:
   - Deterministic regex matching against `x-aws-idp-document-name-regex` and `x-aws-idp-document-page-content-regex`
+  - A policy class that sets only the misspelt `x-aws-idp-page-content-regex` (`LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX`) has it read as its page-content pattern, with a warning naming the class and the key to rename it to; the web UI's Policy Schema editor loads it under the current key, so a save there renames it
+  - A pattern that does not compile is ignored and logged as an error (`idp_common.config.stored_patterns.compile_stored_pattern`), so only its policy class is left without a pattern; a profile save refuses such a pattern
   - Filters rule validation to only relevant policy types
   - Reduces processing time and costs by skipping irrelevant policies
 - **Three-Step Validation Workflow**:
@@ -450,6 +452,24 @@ rule_validation:
       </criteria>
 ```
 
+### Sending these calls to a LambdaHook
+
+Each model block takes `model: LambdaHook` with a `model_lambda_hook_arn` beside it,
+as the pipeline steps do (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)):
+`fact_extraction` (fact extraction, and the Z3 value extraction the orchestrator
+runs with the same settings), `rule_validation_orchestrator`, and the
+notebook/standalone `z3_rule_translator` and `z3_value_extraction`. The hook receives
+`context` `RuleValidation`, `Z3ValueExtraction` or `Z3RuleTranslation`.
+
+`RuleTranslator` sends a `LambdaHook` model through the shared `BedrockClient`,
+which invokes the hook and never calls Bedrock; any other model keeps its own
+InvokeModel request, unchanged. The **Generate RuleJSON** request
+(`generateRuleJson` in the configuration resolver) takes `model` and
+`model_lambda_hook_arn` from the active profile's `z3_rule_translator` block, with
+the packaged prompts, and returns an error without calling a model when the active
+profile cannot be read.
+
 ### Policy Classes Configuration
 
 ```yaml
@@ -797,7 +817,7 @@ The two checks read one vocabulary, in `z3/smt_grammar.py`:
 
 `smt_grammar` holds the tokeniser and the operator vocabulary and imports **no
 solver**, which is what lets `RuleJSON` use it. `RuleJSON` is constructed on the
-configuration-resolver Lambda, whose layer ships `idp_common` without the
+configuration-resolver Lambda, whose image installs `idp_common` without the
 `rule_validation` extra and therefore without `z3-solver` — the reason
 `idp_common.rule_validation.z3` imports its solver-dependent modules lazily. A
 check written against the parser instead of the tokeniser would break that Lambda.
@@ -826,6 +846,14 @@ as a valid reading has one definition rather than one per route:
 |---|---|---|
 | `Int` | any reading that denotes a whole number, whatever its Python type or spelling — `42`, `42.0`, `Decimal("42.0")`, `Fraction(42)`, `"42"`, `"42.0"`, `"1.5e3"`. Arbitrary precision: an exact 401-digit integer binds | a fractional reading (`30.9`, `Decimal("30.9")`, `Fraction(309,10)`, `"30.9"`), a reading merely *close* to whole (`29.999999999999996`), a `bool`, a non-numeral, infinity, NaN |
 | `Real` | any numeral, whole or fractional, that has a `float` to be recorded as. **Bound to the solver exactly**, as a rational — `Decimal("0.1000000000000000000001")` is not equal to `0.1` | a `bool`, a non-numeral, infinity, NaN, a magnitude larger than any `float` |
+
+A `float` `Real` reading is bound as its exact binary value, so a reading of `0.1`
+is not equal to the literal `0.1`: the double nearest 0.1 is slightly above it, and
+`(= n 0.1)` is `unsat` while `(> n 0.1)` is `sat`. Review routing reads a float
+differently, as its shortest decimal form (see
+[the decision-table types](../decision_tables/README.md#types)), although both use
+`idp_common.field_paths.exact_numeric_reading`; routing converts the float before
+calling it, and this validator does not.
 
 An `Int` reading is refused rather than truncated because `int()` rounds toward
 zero, moving the reading by up to a whole unit. That is enough to flip the verdict

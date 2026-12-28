@@ -1,0 +1,7 @@
+{
+ "_comment": "The two gzip layer blobs of oci_layout_two_images, base64-encoded so no binary file is committed; tests write them back into a temporary copy of the layout.",
+ "layers": {
+  "sha256:5416f2229d308e9d33416f95d84ae6ff8f6e1f1102b209de851f5be55da9dff3": "H4sIAAAAAAAA/+ySQcvCMAyGe96vCDt9H4hmbDHgv+lcRFCqdNnQfy/z4GHoQbQTMc8lPbVv3ye9jwuXGEREJrpORBzPO2dmJgeUOthA16qPDvHVe8af+xIG/+rbXcoleNp/gVyy+Z+Cm/96fjwnemPoY1lVj/1TNfJfUFk4mKTEH/ffyAa2PjR7iX/SS9AZrA9B5aT/qwwAIIp2MUBe59mnsxqGYRjv4xIAAP//ihc+KQAMAAA=",
+  "sha256:edff8244539b11f5bd07be9e04b255265eda172533aa2626df1fa4ee74e6abdd": "H4sIAAAAAAAA/+ySQcvCMAyGe96vCDt9H4hmbDXgvwkuIihVumzov5d58FD0INqJmOeSntq375OB48JlBhGRvL9OREznnTMReQc+d7CRvlOODvHVe9LPfQmjf+Vul3MJnvZfIdVk/qfg5p/nx3OmN8Y+lk3z2L9vEv+Vr9HBJCX+uP9WNrDl0O4l/skgQWewPgSVk/6vCgCAKNrHACWXxaezGoZhGO/jEgAA//9/OFS8AAwAAA=="
+ }
+}

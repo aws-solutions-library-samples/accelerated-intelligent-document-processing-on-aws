@@ -19,6 +19,29 @@ complementary layers that share one source of truth:
    with malformed tokens against a *deployed* stack, PLUS the mandatory
    security-focused suites below, and writes an auditable report.
 
+> ⚠️ **On a stack that refuses unscoped users every profile, the harness scopes its
+> users, and a few declared cells are skipped.** Under `TenantIsolationMode=Strict`,
+> or `TenantGrantSource` `IdpClaim` or `Api`, an unscoped non-admin is refused every
+> profile. The harness reads the mode (`detect_unscoped_denial`, through the SDK's
+> tenancy operations, so a Terraform host's contract counts) and then gives every
+> non-Admin user it signs in whose scope is not itself under test, the review-queue
+> IDOR Annotators included, `MATRIX_SCOPE` (`["*"]`, every profile): a UsersTable
+> row with a `SUB#` pointer (`seed_matrix_scopes`), or, for the Annotator, on its
+> test-set row. The scoped Author and the scoped Reviewer keep their own scopes.
+> Teardown removes the rows. The matrix, the
+> profile-create arms and the IDOR suite are then judged as on an `Off` stack,
+> except for an operation whose entry declares `strict_refusal:`
+> (`admin_only`: Admin-only under tenant isolation; `unrecorded_object`: the cell's
+> bogus id names an object a scoped caller is refused, because its profile cannot be
+> read). A non-floor refusal of an admitted non-admin cell of such an operation is
+> `skipped: Strict isolation` with that reason, never a pass. A seeding that could
+> not run (no UsersTable) falls back to skipping every such refusal, as before. A
+> mode the harness cannot read judges every cell as on an unrestricted stack. Run
+> against a stack in `Off` with `Manual` grants to evaluate the declared cells.
+> ⚠️ The scope rows carry no expiry, so a run killed before teardown leaves users
+> scoped to every profile on that stack: run the harness with `--teardown-only`
+> to remove them.
+
 > The dynamic harness has already caught a real, shipping vulnerability
 > (config-version scope silently failing open because a resolver was missing a
 > `dynamodb:Query` IAM grant). Treat a hard fail as real until proven otherwise.
@@ -90,8 +113,9 @@ Notes:
   of the four roles the matrix drives is an allowed role for that op (it is
   `ANY_GROUP`), so the matrix reads any refusal as a failure.
 - **A live run creates and removes a Configuration Profile,
-  `sectest-rbac-author-profile`.** Writing `default`, a stack-managed profile or a
-  profile that does not exist yet is Admin-only, so `apply_dynamic_args` creates
+  `sectest-rbac-author-profile`.** Writing `default` or a stack-managed profile is
+  Admin-only, and an Author's write to a profile that does not exist yet is a
+  create, which the profile-create suite measures, so `apply_dynamic_args` creates
   that profile as Admin (removing one an earlier run left, if any) and points
   `updateConfiguration`, `restoreConfigProfileRevision`, `syncBdaIdp`,
   `syncBlueprints` and `uploadMultiDocDiscoveryZip` at it, with the arguments the
@@ -99,6 +123,32 @@ Notes:
   authorization check and changes nothing. Teardown deletes the profile; a run
   that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
   and the profile can then be deleted by hand from the Configuration page.
+- **A live run also writes and removes one discovery job row,
+  `sectest-rbac-discovery-<hex>`,** in the stack's `DiscoveryTrackingTable`: a
+  running job started by the matrix Author, which `deleteDiscoveryJob` is driven
+  against (`seed_discovery_job`). An Author deletes only a job they started, and a
+  missing job is refused the same way, so a bogus id would measure that ownership
+  check instead of the group floor. Both admitted roles get the running-job refusal
+  (400) and nothing is deleted. A run that could not remove it prints a `WARNING`
+  naming it.
+- **A live run also writes and removes one tracking row,
+  `doc#sectest-rbac-matrix-<hex>.pdf`,** in the stack's `TrackingTable`: a
+  completed document under the `default` profile that no Test Studio run
+  submitted, with no S3 object behind it (`seed_matrix_document`). `getDocument`,
+  the four version and history reads and the three object reads are driven against
+  it, because a Viewer or Reviewer is refused a key no document is tracked under,
+  so a bogus key would measure that per-document rule instead of the group floor.
+  The row carries no list-index keys, so it does not appear in `listDocuments`,
+  and it expires after a day. A run that could not remove it prints a `WARNING` naming it.
+- **The profile-create suite (`run_profile_create_suite`) creates and removes one
+  more profile, `sectest-rbac-create-<hex>`, as the Author** (unscoped, or scoped
+  to `MATRIX_SCOPE` on a Strict stack, which exercises the pattern-scope branch of
+  the create rule instead; the arm's detail says which). It checks
+  that an Author creates a profile within their scope and is refused a stack-managed
+  name, that the scoped Author (scoped to one exact name) creates nothing, and that
+  a Save as whose `copyOf` names an out-of-scope profile is refused for the source.
+  The Admin deletes what it created; a profile a broken stack let through is
+  deleted too, and a delete that fails prints a `WARNING` naming it.
 - The Cognito pre-token IdP group-mapping trigger is NOT covered here — it is not
   an API operation. See `.claude/skills/live-auth-checks/SKILL.md`.
 
@@ -334,9 +384,14 @@ unattributed — `resource` there would lose a group refusal, which is the one
 misattribution direction that matters.
 
 ⚠️ **`object_scoped_roles:` is not the way to cover a control keyed on
-`allowedConfigVersions`.** That key names a role the matrix drives, and every matrix
-principal is unscoped, so a config-scope control is a no-op for all of them and the
-cell fails as NOT REFUSED. Those belong in the config-version scope suite, where a
+`allowedConfigVersions`.** That key names a role the matrix drives, and the matrix
+principals are either unscoped (isolation off), so a config-scope control is a no-op
+for all of them and the cell fails as NOT REFUSED, or scoped to every profile
+(`MATRIX_SCOPE`, under Strict), so the control admits every object it can place:
+the document the harness seeds for the run (`seed_matrix_document`) is one, so the
+fields driven with it measure the group floor under Strict too, and an operation
+still driven with a key no object is placed under declares
+`strict_refusal: unrecorded_object` instead. Those belong in the config-version scope suite, where a
 seeded scoped Author exists — `run_document_bytes_scope_suite` is the pattern: refuse
 the scoped caller a real document's bytes, require `resource` on the refusal, and
 assert an unrestricted Admin is **not refused** the same URI so the first arm cannot
@@ -469,7 +524,12 @@ on an operation, so it declares `assigned_by:` in the register; the static scann
    prose they name.
 9. `make api-test-static` must be clean (it runs the manifest drift check too),
    then run `make api-test` live.
-10. If the op is **also** reachable off the REST route (a Function URL route, a
+10. **Say what Strict isolation does to it.** If the op is Admin-only under tenant
+   isolation, or its matrix argument names an object a scoped caller is refused
+   (a document key, test run, job or S3 URI that does not exist), declare
+   `strict_refusal: admin_only` or `unrecorded_object`. Nothing static requires
+   it: an undeclared one shows up as a FAIL or an ERROR on a live Strict run.
+11. If the op is **also** reachable off the REST route (a Function URL route, a
    direct `lambda:InvokeFunction` path), put the group check in the component
    that does the work and declare the route under `function_url_endpoints:` —
    otherwise S6 fails and the check covers only one path. The dispatcher's
@@ -486,7 +546,7 @@ on an operation, so it declares `assigned_by:` in the register; the static scann
 > widening this warns against: `ANY` means the dispatcher checks authentication
 > only, so a forgotten resolver check on an `ANY` operation is still reachable by
 > any authenticated caller — including one in no group, which self-signup produces.
-> 8 of the 246 declared operations are `ANY`, each with a note in the expectations file
+> 8 of the 249 declared operations are `ANY`, each with a note in the expectations file
 > saying why that is the intended answer for **that operation**, not for the section
 > it sits in. In full: `getMyProfile`, `listChatSessions`,
 > `getLatestPublishedVersion`, `listFinetuningJobs`, `getFinetuningJob`,

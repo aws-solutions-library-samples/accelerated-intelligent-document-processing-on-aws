@@ -9,6 +9,8 @@ import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessa
 import { submitAgentQuery, getAgentJobStatus, onAgentJobComplete } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import type { AnalyticsError } from '../../types/analytics';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
 import AgentQueryInput from './AgentQueryInput';
 import AgentJobStatus from './AgentJobStatus';
@@ -97,6 +99,8 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
   const intl = useIntl();
   const { analyticsState, updateAnalyticsState } = useAnalyticsContext();
   const { queryText, jobId, jobStatus, jobResult, agentMessages, error, isSubmitting, subscription } = analyticsState;
+  // Agent Analysis jobs are refused while the active profile is hook-only: the agents have no hook path.
+  const hookOnly = useActiveProfileHookOnly();
 
   const subscribeToJobCompletion = (id: string) => {
     try {
@@ -230,7 +234,13 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       logger.debug('Submitting agent query:', query, 'with agents:', agentIds);
       const response = await client.graphql({
         query: submitAgentQuery,
-        variables: { query, agentIds: Array.isArray(agentIds) ? agentIds : [agentIds] },
+        variables: {
+          query,
+          agentIds: Array.isArray(agentIds) ? agentIds : [agentIds],
+          // The UI's language: the answer is written in it. The processor uses it
+          // only when it is one of the translated UI languages.
+          locale: intl.locale,
+        },
       });
 
       const responseData = (response as unknown as Record<string, unknown>)?.data as Record<string, unknown> | undefined;
@@ -369,7 +379,11 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       }
     >
       <SpaceBetween size="l">
-        <AgentQueryInput onSubmit={handleSubmitQuery} isSubmitting={isSubmitting} selectedResult={null} />
+        {hookOnly ? (
+          <HookOnlyFeatureAlert feature="agent_companion_chat" />
+        ) : (
+          <AgentQueryInput onSubmit={handleSubmitQuery} isSubmitting={isSubmitting} selectedResult={null} />
+        )}
 
         {isSubmitting && (
           <Box textAlign="center" padding={{ vertical: 'l' }}>

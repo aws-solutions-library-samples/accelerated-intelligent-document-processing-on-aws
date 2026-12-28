@@ -1,5 +1,6 @@
 ---
 title: "PII Anonymization"
+description: "Experimental PII redaction as a preprocessing hook"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -134,7 +135,7 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 | Hook point | What the tokenizer does |
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
-| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). If tokenizing fails, the document's page artifacts, with the versions this run wrote, are deleted from the Output bucket (see **When tokenizing fails** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
@@ -147,6 +148,37 @@ among the `ocr.postHook` hooks, and the `preprocessing` check doesn't see it: th
 check reads the hooks, and a table is in the `routing` section. Give such a table an
 `order` at or above the tokenizer's, so it runs on tokenized text. A table that runs
 first and runs the document again sends untokenized OCR output to the next run.
+
+**When tokenizing fails.** The OCR step writes each page's artifacts (the four
+files above and the page image) to the host's Output bucket before the tokenizer
+runs. When `postOcr` fails for any reason it can catch (a residual value, a detector
+or S3 error, a refused setting), the tokenizer deletes every artifact under the
+document's `pages/` path in the Output bucket, tokenized pages included, with every
+version of it this run wrote, and then fails the document, so no untokenized page
+artifact stays there. For a page the tokenizer had not yet rewritten, the versions
+an earlier run of the same document wrote, which that run's manifest keeps for
+`download_version`, are left as they are; a page it rewrote had its earlier versions
+deleted by the rewrite, as on a run that succeeds. When the document passed to the hook
+cannot be read, its pages are found from the document id in the reference the host
+passed; its start time is unknown then, so every version and delete marker under its
+`pages/` path is deleted, an earlier run's included. The cleanup lists the document's
+pages once and deletes them a thousand objects per call. The tokenizer also stops 90
+seconds before its Lambda timeout, so a document too large to finish in time is
+cleaned up instead of being left by the timeout. Only the document's own page
+artifacts, `<input key>/pages/<page id>/<file>`, are deleted: a document uploaded
+beneath its key (`<input key>/pages/<name>`) keeps its outputs, which sit deeper
+under the same path.
+
+Nothing is kept for a retry because none is needed: reprocessing the document from
+the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer
+again from the uploaded file, and starting it at a later step is refused because its
+pages have no text (the reprocess check answers `OUTPUT_MISSING`, "the document has no page
+text and images; start at the beginning"). The original page images of pages already protected stay in the
+extension's restricted bucket until `TokenizeRetentionDays`, as they do for a document
+that succeeds. Two failures happen outside the tokenizer and leave the artifacts in
+place: the hook dispatcher failing to invoke it at all, and the tokenizer's process
+ending before it can run its cleanup (out of memory, for instance). The document fails
+in both cases.
 
 ### Tokens
 
@@ -162,7 +194,21 @@ first and runs the document again sends untokenized OCR output to the next run.
 - **Addresses are split into components.** An address becomes separate street,
   city, state and ZIP tokens (`[PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001]
   [PII_ZIP_0001]`), so a schema that extracts those as separate fields can still
-  fill and restore each one.
+  fill and restore each one. A ZIP on a part of its own, and a two-letter state code
+  just before it, are recognised as such. A part that is a city, a capitalised state
+  code and a ZIP (`West Raymond NV 44735-6958`), or a city and state code just before a
+  ZIP, becomes city, state and ZIP tokens even when the detector reports it apart from
+  the street, as it does on a form that puts the street and the city on lines with
+  other boxes between them. A detector can report each line of an
+  address as an address of its own, as it does for a handwritten address read line
+  by line. Such lines are joined into one address when they read as one: they sit on
+  consecutive lines, and the last part (after the last comma or line break) is a ZIP,
+  a state and ZIP, or a capitalised state code on its own. An address is complete
+  once it ends in a ZIP or a state, and a line opening with a house number starts a
+  new one, so two separate addresses on adjacent lines are kept apart. A line that is
+  only a ZIP still continues an address that has none yet. A capitalised word at the
+  end of a street, such as `NE` in `Main Street NE`, is not taken for a state, and an
+  address never grows past six parts.
 - **Models are told what a token is.** Each tokenized page's text opens with a
   one-line note saying a token stands for one real value and should be copied
   exactly. Without it, a model treats a token as redacted data and leaves the
@@ -233,6 +279,18 @@ The host's Output bucket is versioned, so the tokenizer also deletes the earlier
 versions of every artifact and image it rewrites. Otherwise the originals would
 stay as noncurrent versions for the bucket's whole retention period.
 
+⚠️ **Reprocessing a tokenized document removes its earlier runs' pages from its
+version history.** [Document Versions](../document-versions.md) pins the S3 version
+of every output object in a per-run manifest, and the web UI shows a past run by
+those pinned versions. The deletion above also removes the versions that earlier
+runs pin, so after a reprocess that runs OCR again the version view of an earlier
+run can no longer show
+its page images or OCR text; the page viewer says so in place of each page image. The
+current results are unaffected. The tokenizer keeps this behaviour on purpose: keeping
+those versions would conflict with keeping no untokenized original, for example when a
+later run finds a value an earlier run missed
+([issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869)).
+
 ### Settings
 
 The tokenizer reads its settings from the `args` of its `ocr.postHook` entry:
@@ -247,6 +305,9 @@ The tokenizer reads its settings from the `args` of its `ocr.postHook` entry:
 | `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none; requires `regex` in `detection_methods`, and is refused otherwise |
 | `llm_model_id` | Bedrock model id, required when `llm` is selected | none |
 | `image_mode` | `text_only` or `masked` | `text_only` |
+| `detect_on_parsed_text` | `true` or `false` | `false` |
+| `detect_on_confidence_text` | `true` or `false` | `false` |
+| `match_misread_names` | `true` or `false` | `false` |
 
 **Dates.** Statement and transaction dates are not tokenized by default, so date
 extraction, date rules and date-based classification keep working. Dates of birth
@@ -262,6 +323,83 @@ fails the document rather than hanging the hook.
 
 **A value no selected method detects is not tokenized.** Add a custom pattern for
 an identifier format the other methods miss.
+
+**Addresses Comprehend reports in numbers.** Comprehend reads a form's text out of
+its layout, and on a W-2 it reports many numbers as addresses: box numbers (`12`,
+`14`), box 12 amounts (`8500`), state ID numbers (`786-41-049`) and the dollars or
+cents of an amount (the `93` of `9061.93`). Tokenized, they replace values the
+extraction model needs, and their tokens sit beside the real ones, so a field can be
+filled from the wrong token. An `ADDRESS` from Comprehend is therefore dropped, not
+tokenized, when it holds no letter at all and is not a whole US ZIP or ZIP+4 code.
+Every address with a letter in it (a street, a city and state, a Canadian postal
+code, `PO Box 12`) and every whole ZIP is tokenized as before, and nothing other
+methods detect is affected. On the sample W-2s in `samples/w2/` this drops every such
+span and leaves every employee and employer street, city and ZIP tokenized.
+A postal code written with digits only that is not a US ZIP (a four-digit code, for
+instance), or a house number on a line of its own, is not tokenized when Comprehend
+reports it as an address by itself; the street, city and state beside it still are.
+Add a custom pattern if your documents carry such values and they must be tokenized.
+
+**Names Comprehend reports as addresses.** On a W-2, Comprehend also reports the
+employee's and employer's names as addresses (`April Hensley`, `Mitchell`,
+`Richardson-Brown PLC`), so they were tokenized as `[PII_ADDRESS_0001]` and the
+extraction model often read the name as an address. An `ADDRESS` from Comprehend is
+typed `NAME` when it has no digit, no street type or unit word (`Road`, `Circles`,
+`Suite`, `Apt`, `PO Box`), no two-letter state code in capitals, does not end in a US
+state name, and has no address around it: no state code or ZIP on one of the three
+lines after it, and no street line (a house number, then a street type or unit word)
+on one of the three lines before it. It is still tokenized; only the token's type
+changes. With `comprehend_entity_types` set to a list without `NAME`, it keeps the
+`ADDRESS` type. A city on its own line with its state below it, or below its street, stays an
+address. On the sample W-2s in `samples/w2/` (cached Textract and Comprehend output)
+every employee name is now a `NAME` token (5 of 20 before), and one city whose state
+is more than three lines away became a `NAME` token too.
+
+**Phone numbers Comprehend reports in amounts.** Comprehend also reports pieces of a
+form's amounts as phone numbers (the `48` of `109979.48`, the `8178` of `8178.06`).
+A `PHONE` from Comprehend is dropped when it has fewer than seven digits, or when it
+is an amount or part of one (a number written with cents or thousands commas).
+Every other phone number is tokenized as before, including one with dashes, dots,
+brackets, a country code or an extension, and a slice of a longer number that is not
+an amount, such as an unspaced phone number.
+
+**Detecting on more than one rendering of the page.** By default the detectors
+read the page's Textract lines, one line per line. That rendering breaks a table row
+apart, so a name in a table cell can end up split over lines with other cells
+between them, and Comprehend's result depends on the surrounding text: it can miss a
+name in that shape that it finds whole when the row stays together. Two settings
+send the detectors the same page in another shape as well, and tokenize every value
+either finds:
+
+- `detect_on_parsed_text` reads the page's `result.json` text, Textract's markdown,
+  where a table row stays on one line.
+- `detect_on_confidence_text` reads the page's `textConfidence.json`, one table row
+  per Textract line.
+
+Handwriting markers (`(HANDWRITING)`) are removed from that text before detection,
+so a detected value never carries one. A multi-word name found this way is also
+tokenized line by line where whole lines hold its words in order, so the line-based
+artifacts lose it too. A line that holds anything besides those words is left alone.
+Each setting adds one detector call per page.
+
+The markdown joins consecutive lines into one paragraph, so an address printed on
+several lines reads there as one run with no comma or line break, and two street
+lines one above the other read as one address. An address found this way that spans
+several Textract lines is tokenized as those lines, each split into street, city,
+state and ZIP as the line-based detection splits them, and never as one token for
+the whole run.
+
+**Handwriting misreads.** OCR misreads handwriting ("Vacentine" for "Valentine"),
+and a detector does not flag the misspelling as a name even when it found the right
+spelling elsewhere. With `match_misread_names: true`, a word Textract typed as
+handwriting is tokenized when it has at least six letters, starts with the same
+letter as a word of a name already detected in the document, and is one edit from
+it (two for a word of nine letters or more). It gets its own token, so restoring it
+returns the spelling OCR read. Printed words are never matched this way.
+
+**One-character values are not tokenized.** A detector can return a single letter,
+such as the `S` of `U.S.`, and its pattern would match every standalone letter on
+the page. A value needs at least two letters or digits.
 
 ### Retention
 
@@ -282,8 +420,10 @@ error naming it.
 ### Setting up a profile
 
 The **Config Pairing** wizard builds it: choose a base profile and the mode **Tokenize
-and restore**, the detection methods, the page-image mode and any custom patterns. It
-creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
+and restore**, the detection methods, the page-image mode and any custom patterns. When
+the methods include **LLM**, the wizard also asks for the detection model and writes it
+as the tokenizer's `llm_model_id` argument, which the tokenizer requires for that method.
+It creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
 checks custom patterns as you type: invalid JSON, a missing name, an over-long pattern
 or a nested quantifier blocks saving, and a pattern the browser cannot compile is only a
 warning, because the tokenizer's regex engine accepts syntax JavaScript does not. The
@@ -380,9 +520,11 @@ value_protection:
 - **The original file is kept in the Input bucket**, where host operations that read
   the Input bucket can reach it.
 - **A document is tokenized in one invocation** of the tokenizer function, which has
-  870 seconds and 2 GB. Its time grows with the number of pages and with the number of
-  distinct PII values, because every page is checked against every value found in the
-  document; with `onError: fail`, a document that runs out of either fails. No supported
+  870 seconds and 2 GB, of which the last 90 seconds are kept for removing the page
+  artifacts of a document that fails (see **When tokenizing fails**). Its time grows
+  with the number of pages and with the number of distinct PII values, because every
+  page is checked against every value found in the document; with `onError: fail`, a
+  document that runs out of either fails. No supported
   page count has been measured yet, so try the mode on your longest documents first.
 
 ## Use cases
@@ -429,6 +571,21 @@ The preprocessing step is **generic** — a Lambda ARN plus key/value args — s
 `preprocessing` section in **View/Edit Configuration** works for any preprocessing
 job, not just PII. This feature's settings (mode, model, redaction, companion,
 store_mapping) live in that hook's `args`.
+
+⚠️ **A hook-only base profile does not cover this feature's model calls.** In both
+redaction modes the detection pass calls Amazon Bedrock directly with the
+PII-detection model, without going through the profile's `LambdaHook`, while a
+profile derived from a hook-only base still reports itself as hook-only. When the
+chosen base is hook-only, the wizard shows a warning before you save and lists it
+again with the saved profiles. Where IAM denies Bedrock to the extension, detection
+fails: under **Redact copy and stop** (`onError: fail`) every document processed
+under the profile fails, and under **Redact copy and continue** the original is
+processed with no redacted copy written. A tokenize profile is warned about only
+when its detection methods include **LLM**: the tokenizer then calls Bedrock directly
+with the chosen model, and because its hooks run with `onError: fail`, a denied call
+fails every document processed under the profile. Comprehend and regex call no model.
+See
+[the hook-only profile rules](../lambda-hook-inference.md#features-turned-off-while-the-active-profile-is-hook-only).
 
 ### Which documents are redacted
 
@@ -498,7 +655,10 @@ Access follows the accelerator's existing **configuration-profile scoping**
   consumer: a caller **restricted** to a set of Configuration Profiles gets the
   mapping only if the **original** document's profile is in that set, an Admin always
   passes, and — deliberately — so does a caller carrying **no** restriction at all,
-  which is the default for a user with no User Management record. Scoping is opt-in
+  which is the default for a user with no User Management record. The exception is a
+  host with `TenantIsolationMode=Strict`, or whose `TenantGrantSource` is `IdpClaim`
+  or `Api`: there a non-Admin caller with no restriction is denied (see
+  [Who grants a tenant](../multi-tenancy.md#who-grants-a-tenant)). Scoping is opt-in
   per user across the whole product and this route is not an exception to it; if the
   mapping should be reachable by fewer people than that, scope them. It **fails
   closed** where the scope cannot be *evaluated*: a lookup that errors for any reason

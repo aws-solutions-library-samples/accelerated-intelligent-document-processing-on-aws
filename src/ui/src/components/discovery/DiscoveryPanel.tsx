@@ -35,6 +35,7 @@ import { generateClient } from '../../api/client-shim';
 
 import { uploadDiscoveryDocument, listDiscoveryJobs, deleteDiscoveryJob, autoDetectSections } from '../../graphql/generated';
 import { parseMultiInstanceHint } from './multiInstanceHint';
+import { sortJobs } from './sortJobs';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { isReplaceOnActive, REPLACE_ON_ACTIVE_MESSAGE } from './replaceGuard';
@@ -55,6 +56,8 @@ import PolicyGroupField from './PolicyGroupField';
 import PolicyGroupChangeField from './PolicyGroupChangeField';
 import usePolicyGroupChange from '../../hooks/use-policy-group-change';
 import useUserRole from '../../hooks/use-user-role';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
@@ -127,6 +130,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
   const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   // Nothing is offered or said until the role is known: an Admin whose role has not
   // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
   const roleKnown = !roleLoading && !sessionError;
@@ -536,16 +541,20 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     setIsDeleting(true);
     setError(null);
     try {
-      await Promise.all(
+      // Settled one by one: a job that is still running is refused, and the others
+      // in the selection are deleted regardless.
+      const outcomes = await Promise.allSettled(
         selectedJobs.map((job) =>
           client.graphql({ query: deleteDiscoveryJob, variables: { jobId: job.jobId } })
         )
       );
-      setSelectedJobs([]);
+      setSelectedJobs(selectedJobs.filter((_, i) => outcomes[i].status === 'rejected'));
       await loadDiscoveryJobs();
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+      if (refused) throw refused.reason;
     } catch (err) {
       console.error('Error deleting discovery jobs:', err);
-      setError(`Failed to delete jobs: ${(err as Error).message}`);
+      setError(`Failed to delete jobs: ${extractGraphQLErrorMessage(err)}`);
     } finally {
       setIsDeleting(false);
     }
@@ -684,25 +693,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     return stripped || fileName;
   };
 
-  // Sort jobs by the selected column
-  const sortedJobs = [...discoveryJobs].sort((a, b) => {
-    const field = sortingColumn.sortingField as keyof DiscoveryJob;
-    const valA = a[field];
-    const valB = b[field];
-
-    // Handle date fields
-    if (field === 'createdAt' || field === 'updatedAt') {
-      const dateA = valA ? new Date(valA as string).getTime() : 0;
-      const dateB = valB ? new Date(valB as string).getTime() : 0;
-      return sortingDescending ? dateB - dateA : dateA - dateB;
-    }
-
-    // Handle string fields
-    const strA = (valA as string) || '';
-    const strB = (valB as string) || '';
-    const cmp = strA.localeCompare(strB);
-    return sortingDescending ? -cmp : cmp;
-  });
+  // Sort jobs by the selected column, text in the UI's language
+  const sortedJobs = sortJobs(discoveryJobs, sortingColumn.sortingField, sortingDescending, intl.locale);
 
   // Compute time range cutoff
   const timeRangeCutoff = selectedTimeRange.value === 'all'
@@ -873,8 +865,13 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
                 disabled={isUploading || versionsLoading || profileOptions.length === 0}
                 loadingText="Loading profiles..."
               />
-              {isAdmin && (
-                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
+              {createAbility.offered && (
+                <Button
+                  iconName="add-plus"
+                  onClick={() => setShowCreateVersionModal(true)}
+                  disabled={isUploading || !createAbility.enabled}
+                  disabledReason={createAbility.disabledReason}
+                >
                   Create profile
                 </Button>
               )}

@@ -23,8 +23,12 @@ import {
 } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
+import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
+import { HOOK_ONLY_POLICY } from '../../utils/hook-only-policy';
+import { hookOnlyFieldMessages } from '../common/hook-only-messages';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import {
+  overrideIsHookOnly,
   overrideKey,
   overrideKeysFor,
   startStepsFor,
@@ -361,13 +365,15 @@ const ROW_KEY_PROBLEMS: Record<NonNullable<OverrideRowProblems['key']>, MessageD
   duplicate: messages.keyDuplicate,
 };
 
-const VALUE_PROBLEMS: Record<OverrideValueProblem, MessageDescriptor> = {
+const VALUE_PROBLEMS: Record<Exclude<OverrideValueProblem, 'hookOnly'>, MessageDescriptor> = {
   required: messages.valueRequired,
   ratio: messages.valueRatio,
   number: messages.valueNumber,
   count: messages.valueCount,
   boolean: messages.valueBoolean,
 };
+
+const LAMBDA_HOOK_OPTION: SelectProps.Option = { value: HOOK_ONLY_POLICY.lambdaHookModel, label: HOOK_ONLY_POLICY.lambdaHookModel };
 
 /** The mark of each kind of outcome: people for review, an arrow back for a new run, settings for an override. */
 const OUTCOME_ICONS: Record<OutcomeKind, IconProps.Name> = {
@@ -544,6 +550,7 @@ const RoutingOutcomeEditor = ({
   readOnly = false,
 }: RoutingOutcomeEditorProps): React.JSX.Element => {
   const intl = useIntl();
+  const hookOnly = useEditedProfileHookOnly();
 
   const shown = <T,>(problem: T | undefined): T | undefined => (showProblems ? problem : undefined);
   const set = (change: Partial<OutcomeDraft>): void => onChange({ ...value, ...change });
@@ -603,6 +610,12 @@ const RoutingOutcomeEditor = ({
     { value: 'true', label: intl.formatMessage(messages.valueOn) },
     { value: 'false', label: intl.formatMessage(messages.valueOff) },
   ];
+  // Only LambdaHook is offered for a model of a hook-only profile. Another model the row
+  // names stays shown, flagged by its error.
+  const hookOnlyOptions = (current: string): SelectProps.Option[] =>
+    current && current !== HOOK_ONLY_POLICY.lambdaHookModel
+      ? [{ value: current, label: current }, LAMBDA_HOOK_OPTION]
+      : [LAMBDA_HOOK_OPTION];
   const selected = (options: SelectProps.Options, current: string): SelectProps.Option | null =>
     options.flatMap((option) => ('options' in option ? option.options : [option])).find((option) => option.value === current) ?? null;
 
@@ -612,6 +625,7 @@ const RoutingOutcomeEditor = ({
   };
   const valueProblem = (index: number): string | undefined => {
     const problem = shown(problems.rows[index]?.value);
+    if (problem === 'hookOnly') return intl.formatMessage(hookOnlyFieldMessages.valueNotAllowed, { value: value.overrides[index].value });
     return problem ? intl.formatMessage(VALUE_PROBLEMS[problem]) : undefined;
   };
 
@@ -653,11 +667,14 @@ const RoutingOutcomeEditor = ({
           {
             label: intl.formatMessage(messages.valueLabel),
             errorText: (_row, index) => valueProblem(index),
-            control: (row, index) =>
-              overrideKey(row.key)?.kind === 'boolean' ? (
+            control: (row, index) => {
+              let options: SelectProps.Option[] | null = null;
+              if (overrideKey(row.key)?.kind === 'boolean') options = booleanOptions;
+              else if (overrideIsHookOnly(value, row.key, { hookOnly, name: currentProfile })) options = hookOnlyOptions(row.value);
+              return options ? (
                 <Select
-                  selectedOption={selected(booleanOptions, row.value)}
-                  options={booleanOptions}
+                  selectedOption={selected(options, row.value)}
+                  options={options}
                   readOnly={readOnly}
                   ariaLabel={intl.formatMessage(messages.valueLabel)}
                   onChange={({ detail }) => setRow(index, { value: detail.selectedOption.value ?? '' })}
@@ -669,7 +686,8 @@ const RoutingOutcomeEditor = ({
                   ariaLabel={intl.formatMessage(messages.valueLabel)}
                   onChange={({ detail }) => setRow(index, { value: detail.value })}
                 />
-              ),
+              );
+            },
           },
         ]}
       />

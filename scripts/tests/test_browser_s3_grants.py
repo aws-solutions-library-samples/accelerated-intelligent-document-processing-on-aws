@@ -189,8 +189,9 @@ def _as_list(value):
 # need to".
 EXPECTED_ROLE_POLICIES = {
     "ChatStreamInvoke": (
-        "lambda:InvokeFunction on the chat-streaming Function URL, which the browser "
-        "invokes with SigV4 under AuthType=AWS_IAM. The identity-side half of that "
+        "lambda:InvokeFunctionUrl and lambda:InvokeFunction on the chat-streaming "
+        "function, whose Function URL the browser invokes with SigV4 under "
+        "AuthType=AWS_IAM. The identity-side half of that "
         "grant has to be on this role; there is no per-user axis it could express, "
         "and the group check for a chat turn is in the component that does the work "
         "(see GAP-07 / AUTH.T14 for the residual)"

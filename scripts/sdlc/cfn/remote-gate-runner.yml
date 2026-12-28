@@ -1,0 +1,282 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# The remote gate runner: one CodeBuild project that runs this repository's offline
+# gates (`make premerge`, or one named target) on on-demand compute in a development
+# account, so a loaded shared development host does not have to. It is CI tooling,
+# not part of the product: nothing in template.yaml refers to it, and no CI job uses
+# it. The client is scripts/remote_gate.py (`make premerge-remote`,
+# `make remote-gate TARGET=...`), and scripts/sdlc/docs/REMOTE_GATE_RUNNER.md
+# describes the whole thing.
+#
+# Every name this stack creates starts with `idp-remote-gate-`.
+#
+# What a build is given: a zip the client uploads under `sources/<run id>/` holding
+# the working tree as a tarball plus a git bundle of the commits GitHub does not
+# have. What it may write: its log stream, its result files under `runs/<run id>/`
+# (as CodeBuild artifacts), and nothing else. The gates themselves run with every
+# AWS credential and Region variable removed from their environment, so a gate that
+# tried to reach AWS would fail here exactly as it does in GitHub CI, which has no
+# credentials at all.
+#
+# Deploy:
+#   aws cloudformation deploy --stack-name idp-remote-gate-runner \
+#     --template-file scripts/sdlc/cfn/remote-gate-runner.yml \
+#     --capabilities CAPABILITY_NAMED_IAM --region us-west-2
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  IDP remote gate runner (developer tooling, not part of the product): a CodeBuild
+  project that runs the repository's offline gates from an uploaded working tree.
+
+Parameters:
+  ComputeType:
+    Type: String
+    Default: BUILD_GENERAL1_XLARGE
+    AllowedValues:
+      - BUILD_GENERAL1_LARGE
+      - BUILD_GENERAL1_XLARGE
+      - BUILD_GENERAL1_2XLARGE
+    Description: >-
+      The default compute type. The client can override it per run with
+      --compute-type. XLARGE (36 vCPU, 72 GiB) was chosen by measuring a full
+      `make premerge`; see scripts/sdlc/docs/REMOTE_GATE_RUNNER.md.
+  BuildImage:
+    Type: String
+    Default: public.ecr.aws/docker/library/python:3.13-bookworm
+    Description: >-
+      The build image. The default is the image both CIs run their Python gate jobs
+      in, so the remote environment starts from the same operating system and
+      interpreter.
+  UpstreamRepositoryUrl:
+    Type: String
+    Default: https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git
+    Description: >-
+      The public repository a build clones history from. The client uploads a git
+      bundle holding only the commits this repository does not have.
+  ObjectExpirationDays:
+    Type: Number
+    Default: 3
+    MinValue: 1
+    MaxValue: 30
+    Description: Days after which uploaded sources and run results are deleted.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: Days the build logs are kept.
+  DefaultTimeoutMinutes:
+    Type: Number
+    Default: 120
+    MinValue: 10
+    MaxValue: 480
+    Description: >-
+      The project's build timeout. The client passes its own (--timeout-minutes)
+      on every run.
+
+Resources:
+  StagingBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W35
+            reason: "Short-lived staging objects for a developer tool; every object expires within days and access logging would outlive them"
+          - id: W51
+            reason: "The bucket policy below denies non-TLS access; no cross-account or public grant exists"
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: "Short-lived staging objects for a developer tool; every object expires within days"
+          - id: CKV_AWS_21
+            comment: "Objects are disposable run inputs and outputs that expire within days; versions would only delay deletion"
+    Properties:
+      BucketName: !Sub "idp-remote-gate-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: idp-remote-gate-expire-objects
+            Status: Enabled
+            ExpirationInDays: !Ref ObjectExpirationDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: Purpose
+          Value: idp-remote-gate-runner
+
+  StagingBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StagingBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceSSLOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt StagingBucket.Arn
+              - !Sub "${StagingBucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": false
+
+  BuildLogGroup:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_158
+            comment: "Gate output from public source code; CloudWatch Logs encrypts it at rest with a service key"
+          - id: CKV_AWS_338
+            comment: "Build logs of a developer tool are useful for days, not a year"
+    Properties:
+      LogGroupName: idp-remote-gate-builds
+      RetentionInDays: !Ref LogRetentionDays
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "idp-remote-gate-codebuild-${AWS::Region}"
+      Description: Service role of the idp-remote-gate-runner CodeBuild project
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "codebuild.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                # The project's name is fixed below, so its ARN is known here
+                # without a reference cycle through the project.
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/idp-remote-gate-runner"
+      Policies:
+        - PolicyName: idp-remote-gate-build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The build's own log stream, in this stack's log group only. The
+              # log group's Arn attribute already ends in `:*`, which covers its
+              # streams; the second entry is the stream ARN spelled out.
+              - Sid: WriteBuildLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !GetAtt BuildLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BuildLogGroup}:log-stream:*"
+              # CodeBuild downloads the source zip the client uploaded.
+              - Sid: ReadSources
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource: !Sub "${StagingBucket.Arn}/sources/*"
+              # CodeBuild uploads the run's result files as build artifacts.
+              - Sid: WriteResults
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource: !Sub "${StagingBucket.Arn}/runs/*"
+              # CodeBuild checks the bucket's location and ACL before it reads a
+              # source or writes an artifact.
+              - Sid: LocateStagingBucket
+                Effect: Allow
+                Action:
+                  - s3:GetBucketAcl
+                  - s3:GetBucketLocation
+                Resource: !GetAtt StagingBucket.Arn
+
+  GateProject:
+    Type: AWS::CodeBuild::Project
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_147
+            comment: "Inputs are this public repository's source and outputs are test reports; S3 and CloudWatch encrypt both at rest"
+    Properties:
+      Name: idp-remote-gate-runner
+      Description: Runs the IDP repository's offline gates from an uploaded working tree
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: !Ref DefaultTimeoutMinutes
+      QueuedTimeoutInMinutes: 30
+      # One build per client invocation, and builds share nothing. Past this many
+      # at once a build queues, and after QueuedTimeoutInMinutes it fails, which
+      # the client reports as 125 (no verdict).
+      ConcurrentBuildLimit: 20
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: !Ref ComputeType
+        Image: !Ref BuildImage
+        ImagePullCredentialsType: CODEBUILD
+        # Docker-in-the-build for `make images-smoke` and the containerised
+        # `make dmn-engine-test`, the two gates that need a Docker daemon.
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: IDP_REMOTE_GATE_UPSTREAM
+            Value: !Ref UpstreamRepositoryUrl
+      Source:
+        Type: S3
+        Location: !Sub "${StagingBucket}/sources/placeholder.zip"
+        BuildSpec: |
+          version: 0.2
+          phases:
+            build:
+              commands:
+                # The zip holds meta.json, worktree.tar.gz, remote_gate_build.sh
+                # and, when the tree has commits the upstream lacks, history.bundle.
+                # The build script is the client's copy, not the uploaded tree's, so
+                # a tree that predates the script can be run too.
+                - bash remote_gate_build.sh "$CODEBUILD_SRC_DIR" /idp-remote-gate/work
+          artifacts:
+            base-directory: /idp-remote-gate/results
+            files:
+              - "**/*"
+      Artifacts:
+        Type: S3
+        Location: !Ref StagingBucket
+        Path: runs
+        NamespaceType: BUILD_ID
+        Packaging: NONE
+        Name: results
+        EncryptionDisabled: false
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref BuildLogGroup
+        S3Logs:
+          Status: DISABLED
+      Tags:
+        - Key: Purpose
+          Value: idp-remote-gate-runner
+
+Outputs:
+  ProjectName:
+    Description: The CodeBuild project the client starts builds on
+    Value: !Ref GateProject
+  StagingBucketName:
+    Description: The bucket for uploaded sources and run results
+    Value: !Ref StagingBucket
+  LogGroupName:
+    Description: The build log group
+    Value: !Ref BuildLogGroup
+  BuildRoleArn:
+    Description: The build's service role
+    Value: !GetAtt BuildRole.Arn

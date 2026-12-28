@@ -86,7 +86,19 @@
 # top-level `templateKey`) are still accepted for one region and still honored
 # by the host as a deprecated fallback. Prefer `regions`.
 
-schemaVersion: "1.1"
+# ---------------------------------------------------------------------------
+# Schema 1.2 — translations
+# ---------------------------------------------------------------------------
+#
+# `translations` (optional) gives the name and description in other languages,
+# keyed by language tag (`fr-CA`, `ko`), each with `displayName` and/or
+# `description`. The web UI shows them in the extension catalog and the side
+# navigation when it is in that language, and the English `displayName` and
+# `description` otherwise, field by field. A host older than 1.2 ignores them.
+# `idp-cli publish` refuses a malformed map, an English tag, or a field other
+# than those two.
+
+schemaVersion: "1.2"
 
 features:
   - featureId: idp-auto-optimizer
@@ -102,6 +114,14 @@ features:
       iteratively tunes extraction/classification/OCR settings within a per-page
       cost budget."
     iconUrl: ""
+    # French (Canada) description (catalog schema 1.2). The name stays the
+    # product name the listing and its EULA use.
+    translations:
+      fr-CA:
+        description: |
+          Optimisation autonome de la configuration : un agent Bedrock AgentCore
+          ajuste par itérations les paramètres d’extraction, de classification et
+          d’OCR dans les limites d’un budget de coût par page.
     showInNav: true
     # AWS Marketplace SaaS product identity, from the seller Management Portal.
     #   productCode — used by the seller-side marketplace-entitlement
@@ -129,8 +149,11 @@ features:
     # Auto Optimizer is listed and published, so the only honest answer for it
     # comes from real AWS Marketplace.
     licenseMode: marketplace-live
+    # 0.2.0 declares HostValueSource and publishes a Terraform module, so the host
+    # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
+    hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.1.1"
+    latestVersion: "0.2.0"
     # Published by the closed-source release tooling to the four buckets listed
     # below, under a separate `artifacts/genai-idp-mp/` prefix so neither release
     # process can overwrite the other's keys. Three of the four are
@@ -177,6 +200,14 @@ features:
       breakdown and trends, failures, throttles, AI insights, and versioned
       dashboard configuration."
     iconUrl: ""
+    # French (Canada) description (catalog schema 1.2). The name stays the
+    # product name the listing and its EULA use.
+    translations:
+      fr-CA:
+        description: |
+          Tableau de bord de surveillance en temps réel : volume de documents,
+          latence, ventilation et tendances des coûts, échecs, limitations de débit,
+          analyses par IA et configuration versionnée du tableau de bord.
     showInNav: true
     # AWS Marketplace SaaS product identity, from the seller Management Portal.
     # Same seller account as Auto Optimizer, but a separate product — the two ids
@@ -189,8 +220,10 @@ features:
     # Listed and published, so — as with Auto Optimizer — the only honest answer
     # comes from real AWS Marketplace rather than a simulator.
     licenseMode: marketplace-live
+    # As above: 0.2.0 declares HostValueSource and publishes a Terraform module.
+    hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.1.2"
+    latestVersion: "0.2.0"
     # Same public buckets, regions and `artifacts/genai-idp-mp/` prefix as Auto
     # Optimizer, under this extension's own featureId. See the notes on the entry
     # above for why the keys are version-free, why the objects are public-read, and
@@ -214,6 +247,10 @@ features:
   #   displayName: "My Paid Extension"
   #   description: "One-line description shown in the nav and on the feature page."
   #   iconUrl: ""                                  # optional https URL
+  #   translations:                                # optional, per language tag
+  #     fr-CA:
+  #       displayName: "Mon extension payante"
+  #       description: "Description d’une ligne."
   #   docsUrl: ""                                  # optional; falls back to the listing URL
   #   showInNav: true                              # false = Browse catalog only
   #   productCode: "REPLACE_WITH_MARKETPLACE_PRODUCT_CODE"
@@ -222,6 +259,9 @@ features:
   #   # none | simulated | marketplace-live. Omit for marketplace-live. Use
   #   # `simulated` while the listing is still in development.
   #   licenseMode: marketplace-live
+  #   # Only once the published template declares HostValueSource: the host then
+  #   # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
+  #   hostValueSources: [exports, ssm]
   #   latestVersion: "1.0.0"
   #   regions:
   #     us-east-1:

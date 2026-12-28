@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_common.bedrock.client import LAMBDA_HOOK_MODEL_ID
 from idp_common.bedrock.guardrail import guardrail_invoke_model_params
 
 from .config_loader import ConfigLoader
@@ -98,6 +99,10 @@ class RuleTranslator:
                     operation="load_config",
                     context={"config_path": config_path},
                 )
+
+        # The shared BedrockClient, built on first use by a ``LambdaHook`` call.
+        self.region = region or os.environ.get("AWS_REGION", "us-east-1")
+        self._shared_bedrock_client = None
 
         # Initialize Bedrock client
         try:
@@ -494,6 +499,21 @@ Do not extract paths from the data structure.
         )
         operation_type = "extraction" if use_extraction_config else "translation"
 
+        # A ``LambdaHook`` model goes through the shared BedrockClient, which
+        # invokes the configured GENAIIDP- function and never calls Bedrock. Every
+        # other model keeps the InvokeModel request below, unchanged.
+        if config.model_id == LAMBDA_HOOK_MODEL_ID:
+            return self._invoke_lambda_hook(
+                prompt,
+                config,
+                rule_id=rule_id,
+                context=(
+                    "Z3ValueExtraction"
+                    if use_extraction_config
+                    else "Z3RuleTranslation"
+                ),
+            )
+
         logger.info(f"Invoking Bedrock for {operation_type} (rule_id: {rule_id})")
         logger.debug(
             f"Model: {config.model_id}, Temperature: {config.temperature}, Max tokens: {config.max_tokens}"
@@ -669,6 +689,61 @@ Do not extract paths from the data structure.
             rule_id=rule_id,
             context={"max_retries": max_attempts},
         )
+
+    def _bedrock_client_for_hook(self):
+        """The shared ``BedrockClient``, built once per translator."""
+        if self._shared_bedrock_client is None:
+            from idp_common.bedrock.client import BedrockClient
+
+            self._shared_bedrock_client = BedrockClient(region=self.region)
+        return self._shared_bedrock_client
+
+    def _invoke_lambda_hook(
+        self,
+        prompt: str,
+        config,
+        rule_id: Optional[str],
+        context: str,
+    ) -> str:
+        """Send the prompt to the configured LambdaHook through ``BedrockClient``.
+
+        The translator folds its system prompt into ``prompt``, so the hook gets an
+        empty ``system`` list and the whole prompt as one text block, which is what
+        the InvokeModel route sends Bedrock. Retries are the client's.
+
+        Raises:
+            TranslationError: If the hook ARN is missing, the invocation fails, or
+                the hook returns no text.
+        """
+        logger.info(f"Invoking LambdaHook for {context} (rule_id: {rule_id})")
+        try:
+            client = self._bedrock_client_for_hook()
+            response = client.invoke_model(
+                model_id=LAMBDA_HOOK_MODEL_ID,
+                system_prompt=[],
+                content=[{"text": prompt}],
+                temperature=config.temperature,
+                top_k=None,
+                top_p=None,
+                max_tokens=config.max_tokens,
+                context=context,
+                model_lambda_hook_arn=config.model_lambda_hook_arn,
+            )
+            llm_output = client.extract_text_from_response(response)
+        except Exception as e:
+            raise TranslationError(
+                message=f"LambdaHook invocation failed: {e}",
+                operation="invoke_lambda_hook",
+                rule_id=rule_id,
+                context={"error_type": type(e).__name__},
+            ) from e
+        if not llm_output:
+            raise TranslationError(
+                message="LambdaHook response contained no text",
+                operation="invoke_lambda_hook",
+                rule_id=rule_id,
+            )
+        return llm_output
 
     def _parse_llm_output(
         self,

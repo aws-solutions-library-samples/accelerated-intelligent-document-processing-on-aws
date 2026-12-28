@@ -27,7 +27,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# The handler, already loaded with ``cfnresponse`` stubbed, and the independent
+# The handler, and the independent
 # prefix rule used there to classify rows. pytest puts this directory on
 # ``sys.path`` before importing either module, so the sibling import is
 # collection-order independent (same pattern as
@@ -256,17 +256,15 @@ def _run_create(monkeypatch: pytest.MonkeyPatch, region: str) -> MagicMock:
 
     Returns the ``ConfigurationManager`` double so a test can read what the
     handler asked it to save. Everything that would reach AWS is replaced: the
-    region lookup, the manager, and the CloudFormation response callback. The
-    ``cfnresponse`` stub installed by ``test_model_mappings`` has only ``send``,
-    so the two status constants the handler reads are supplied here as well.
+    region lookup, the manager, and the CloudFormation response callback.
     """
     manager = MagicMock()
     monkeypatch.setattr(index, "get_current_region", lambda: region)
     monkeypatch.setattr(index, "ConfigurationManager", MagicMock(return_value=manager))
-    monkeypatch.setattr(index.cfnresponse, "SUCCESS", "SUCCESS", raising=False)
-    monkeypatch.setattr(index.cfnresponse, "FAILED", "FAILED", raising=False)
     send = MagicMock()
-    monkeypatch.setattr(index.cfnresponse, "send", send)
+    monkeypatch.setattr(index.custom_resource, "send", send)
+    # The stack status a Create reads to tell a new stack from an update of one.
+    monkeypatch.setattr(index.custom_resource, "stack_status", lambda event: None)
 
     event = {
         "RequestType": "Create",
@@ -296,7 +294,7 @@ def _run_create(monkeypatch: pytest.MonkeyPatch, region: str) -> MagicMock:
     index.handler(event, None)
     # The handler reports failures to CloudFormation instead of raising, so a
     # broken run would otherwise surface only as "nothing was saved".
-    assert send.call_args.args[2] == "SUCCESS", send.call_args
+    assert send.call_args.args[1].status == "SUCCESS", send.call_args
     return manager
 
 

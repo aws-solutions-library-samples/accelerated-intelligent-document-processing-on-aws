@@ -21,8 +21,9 @@ import re
 from pathlib import Path
 
 import gate_premises
+import idp_common_carriers
 import pytest
-from repo_files import tracked_paths
+from repo_files import files_by_directory, tracked_paths
 
 pytestmark = pytest.mark.unit
 
@@ -38,7 +39,7 @@ KNOWN_HANDLERS = {
 }
 PARENT = gate_premises.load_template("template.yaml")
 API_STACK = gate_premises.load_template("nested/api-resolvers/template.yaml")
-_TRACKED_PY = tracked_paths(REPO_ROOT, "*.py")
+_PY_BY_DIRECTORY = files_by_directory(tracked_paths(REPO_ROOT, "*.py"))
 
 
 def _ref(node: object) -> str | None:
@@ -53,9 +54,8 @@ def _ref(node: object) -> str | None:
 def _source(directory: Path) -> str:
     return "\n".join(
         path.read_text(encoding="utf-8", errors="ignore")
-        for path in _TRACKED_PY
-        if directory in path.parents
-        and "tests" not in path.relative_to(directory).parts
+        for path in _PY_BY_DIRECTORY.get(directory, [])
+        if "tests" not in path.relative_to(directory).parts
         and not path.name.startswith(("test_", "conftest"))
     )
 
@@ -72,10 +72,10 @@ def _handlers() -> list[tuple[str, str, dict, dict]]:
         for name, body in (template.get("Resources") or {}).items():
             if not isinstance(body, dict) or body.get("Type") not in FUNCTION_TYPES:
                 continue
-            code = (body.get("Properties") or {}).get("CodeUri")
-            if not isinstance(code, str) or code.startswith("s3://"):
+            # CodeUri, or a container image's Metadata.IdpImage.source.
+            directory = idp_common_carriers.function_code_dir(relative, body)
+            if directory is None:
                 continue
-            directory = (path.parent / code).resolve()
             if directory.is_dir() and HANDLES_QUICK_START.search(_source(directory)):
                 found.append((relative, name, body, template))
     return found

@@ -19,6 +19,7 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 import { generateClient } from '../../api/client-shim';
 import { protectReviewEdits, revealProtectedValues } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
+import { colorBorderDividerSecondary } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 
@@ -562,7 +563,9 @@ export const useProtectedValues = ({
           .filter((id) => images[id])
           .map((id) => (
             <FormattedMessage key={id} {...messages.originalPageAlt} values={{ page: id }}>
-              {(alt) => <img src={images[id]} alt={String(alt)} style={{ width: '100%', border: '1px solid #e9ebed' }} />}
+              {(alt) => (
+                <img src={images[id]} alt={String(alt)} style={{ width: '100%', border: `1px solid ${colorBorderDividerSecondary}` }} />
+              )}
             </FormattedMessage>
           ))}
         {imagesOmitted > 0 && (

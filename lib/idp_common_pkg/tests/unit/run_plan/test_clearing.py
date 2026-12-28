@@ -98,6 +98,7 @@ def _state(document: Document) -> dict:
             if s.confidence_threshold_alerts
             or s.confidence_alert_total
             or s.missing_required_fields
+            or s.missing_required_total
         ],
         "policy": document.rule_validation_result is not None,
         "summary": document.summary_report_uri is not None,
@@ -249,6 +250,7 @@ class TestTheDocument:
         assert section.confidence_threshold_alerts == []
         assert section.confidence_alert_total is None
         assert section.missing_required_fields == []
+        assert section.missing_required_total is None
         # The class and its pages are kept.
         assert (section.classification, section.page_ids) == ("Invoice", ["1"])
 
@@ -270,6 +272,17 @@ class TestTheDocument:
         # Section 1 keeps its total of 40; section 2 was cleared.
         assert document.confidence_alert_count == 40
         assert document.missing_required_field_count == 1
+
+    def test_a_cleared_section_drops_its_missing_total(self, bucket):
+        document = _document()
+        for section in document.sections:
+            section.missing_required_total = 30
+
+        clear_for_start(document, "assessment", sections=["2"], s3=bucket)
+
+        assert document.sections[1].missing_required_total is None
+        # Section 1 keeps its total of 30; section 2 was cleared.
+        assert document.missing_required_field_count == 30
 
     def test_a_later_start_leaves_the_counts_alone(self, bucket):
         document = _document()
@@ -417,6 +430,7 @@ def _fields(document: Document) -> dict:
                 section.confidence_threshold_alerts,
                 section.confidence_alert_total,
                 section.missing_required_fields,
+                section.missing_required_total,
             )
             for section in document.sections
         ],
@@ -492,6 +506,28 @@ class TestRecount:
         # Section 1 keeps its total of 40 and its one missing field.
         assert document.confidence_alert_count == 40
         assert document.missing_required_field_count == 1
+
+    def test_a_capped_section_counts_its_true_missing_total(self):
+        """A section loaded from a capped row holds the stored subset of its
+        missing required fields and the true figure beside it."""
+        document = _document()
+        document.sections[0].missing_required_total = 30
+
+        recount(document)
+
+        # Section 1's 30 (one stored) and section 2's one.
+        assert document.missing_required_field_count == 31
+
+    def test_a_list_longer_than_the_carried_total_wins(self):
+        document = _document()
+        document.sections[0].missing_required_fields = [
+            {"attribute_name": f"f{i}"} for i in range(5)
+        ]
+        document.sections[0].missing_required_total = 3
+
+        recount(document)
+
+        assert document.missing_required_field_count == 6
 
     def test_a_document_without_sections_counts_nothing(self):
         document = _document()

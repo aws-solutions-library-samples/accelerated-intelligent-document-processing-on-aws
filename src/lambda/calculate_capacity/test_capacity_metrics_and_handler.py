@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import re
 from datetime import datetime, timedelta
@@ -105,6 +106,13 @@ CAPACITY_ENV = {
     "BEDROCK_MODEL_QUOTA_CODES": json.dumps({"us.amazon.nova-lite-v1:0": "L-TPM"}),
     "BEDROCK_MODEL_RPM_QUOTA_CODES": json.dumps({"us.amazon.nova-lite-v1:0": "L-RPM"}),
 }
+
+
+@pytest.fixture(autouse=True)
+def _capture_every_log_level(caplog):
+    """The Lambda logs through the root logger at the level LOG_LEVEL names, so the
+    assertions below read the captured log records at every level."""
+    caplog.set_level(logging.DEBUG)
 
 
 @pytest.fixture
@@ -804,7 +812,7 @@ def test_the_history_window_argument_decides_which_documents_are_in_scope(
 
 
 @pytest.mark.unit
-def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, capsys):
+def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, caplog):
     """The window the scan actually used, named in the line an operator reads.
 
     Asserted against the configured default as well as the requested value, so a
@@ -821,7 +829,7 @@ def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, capsy
         metering=durations(OCR=10.0),
     )
     index.get_real_latency_metrics("p", 1)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "last 1h" in printed
     assert "last 24h" not in printed
 
@@ -1544,7 +1552,7 @@ def test_disabling_granular_assessment_excludes_its_recorded_requests(tracking):
 
 @pytest.mark.unit
 def test_turning_off_granular_assessment_costs_its_rpm_row_not_the_whole_report(
-    tracking, capsys
+    tracking, caplog
 ):
     """A history recorded entirely under granular keys leaves nothing to count.
 
@@ -1598,7 +1606,7 @@ def test_turning_off_granular_assessment_costs_its_rpm_row_not_the_whole_report(
     assert ("Assessment", "RPM") not in requirements
     # 3 req/doc x 60 docs / 60 x 1.1 = 3.3 -> 3: the rest of the report survives.
     assert requirements[("Extraction", "RPM")]["requiredQuota"] == "3"
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "granular assessment is disabled" in printed
     assert "no demand and no metering data" not in printed
 
@@ -1727,7 +1735,7 @@ def test_a_configured_step_nobody_is_using_is_dropped_quietly(tracking):
 
 @pytest.mark.unit
 def test_a_step_with_neither_demand_nor_recorded_requests_is_skipped_quietly(
-    tracking, capsys
+    tracking, caplog
 ):
     """Zero configured tokens and nothing in metering means the step is not running.
 
@@ -1747,7 +1755,7 @@ def test_a_step_with_neither_demand_nor_recorded_requests_is_skipped_quietly(
         build(hourly, config=model_config(extraction_model=MODEL, ocr_model=MODEL))
     )
     assert ("OCR", "TPM") not in requirements
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Skipping OCR - no demand and no metering data" in printed
     assert "no OCR tokens configured" not in printed
 
@@ -1780,7 +1788,7 @@ def test_historical_metering_revives_a_step_that_has_no_configured_demand(tracki
 @pytest.mark.unit
 @pytest.mark.parametrize("pattern", ["pattern-2", "pattern-3"])
 def test_a_whitespace_only_ocr_model_is_treated_as_unconfigured(
-    tracking, pattern, capsys
+    tracking, pattern, caplog
 ):
     """Unconfigured at demand assembly, not merely dropped a few lines later.
 
@@ -1813,7 +1821,7 @@ def test_a_whitespace_only_ocr_model_is_treated_as_unconfigured(
         )
     )
     assert ("OCR", "TPM") not in requirements
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     demands = next(
         line
         for line in printed.splitlines()
@@ -1953,7 +1961,7 @@ def test_a_map_shaped_metering_payload_is_converted_before_the_rate_arithmetic(
 
 @pytest.mark.unit
 def test_the_request_sample_is_paginated_and_capped_at_a_hundred_documents(
-    tracking, capsys
+    tracking, caplog
 ):
     """Fifty records a page, two pages, and then it stops.
 
@@ -1968,14 +1976,14 @@ def test_the_request_sample_is_paginated_and_capped_at_a_hundred_documents(
         put_metered(tracking, f"doc-{i:03d}", bedrock("Extraction", 4))
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Found 100 metering records (from 2 pages)" in printed
     assert "Average 4.0 requests/doc from 100 documents" in printed
 
 
 @pytest.mark.unit
 def test_an_unconfigured_metering_table_leaves_the_report_without_request_data(
-    tracking, monkeypatch, capsys
+    tracking, monkeypatch, caplog
 ):
     """The report fails, and the log says the scan was never attempted.
 
@@ -1990,14 +1998,14 @@ def test_an_unconfigured_metering_table_leaves_the_report_without_request_data(
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     with pytest.raises(ValueError, match="No request count data found"):
         build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "METERING_TABLE_NAME not configured - using estimation" in printed
     assert "Could not read metering data" not in printed
 
 
 @pytest.mark.unit
 def test_a_metering_table_that_cannot_be_read_does_not_crash_the_scan(
-    aws, monkeypatch, capsys
+    aws, monkeypatch, caplog
 ):
     """The table is missing entirely; the read is caught and the step then fails.
 
@@ -2010,14 +2018,14 @@ def test_a_metering_table_that_cannot_be_read_does_not_crash_the_scan(
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     with pytest.raises(ValueError, match="No request count data found"):
         build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Could not read metering data for Extraction" in printed
     assert "ResourceNotFoundException" in printed
 
 
 @pytest.mark.unit
 def test_the_reported_page_count_is_the_mean_over_the_sampled_documents(
-    tracking, capsys
+    tracking, caplog
 ):
     """Page counts of 1, 10 and 100 report their mean of 37, not 52.8.
 
@@ -2039,14 +2047,14 @@ def test_the_reported_page_count_is_the_mean_over_the_sampled_documents(
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Actual pages per document from metering: 37.0" in printed
     assert "52.8" not in printed
     assert "mean of 3 metering records" in printed
 
 
 @pytest.mark.unit
-def test_a_zero_page_count_does_not_enter_the_mean(tracking, capsys):
+def test_a_zero_page_count_does_not_enter_the_mean(tracking, caplog):
     """A record contributing no pages is not a measurement of a document's length.
 
     Both writers omit `PageCount` rather than storing a zero, so this shape does not
@@ -2060,14 +2068,14 @@ def test_a_zero_page_count_does_not_enter_the_mean(tracking, capsys):
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Actual pages per document from metering: 37.0" in printed
     assert "mean of 3 metering records" in printed
     assert "27.8" not in printed
 
 
 @pytest.mark.unit
-def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, capsys):
+def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, caplog):
     """A document carrying only `number_of_pages` contributes no measured pages.
 
     `number_of_pages` is a column of the Athena `metering` table, not an attribute
@@ -2085,7 +2093,7 @@ def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, cap
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Using configured page values (no metering data)" in printed
     assert "Actual pages per document from metering" not in printed
 
@@ -2135,7 +2143,7 @@ def test_each_pattern_plans_for_only_the_bedrock_steps_it_runs(
 
 
 @pytest.mark.unit
-def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, capsys):
+def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, caplog):
     """No demand is assembled at all, which is a stronger statement than no rows.
 
     Two independent things produce the empty list here, and the list cannot tell
@@ -2146,7 +2154,7 @@ def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, 
     """
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     assert build(hourly, config=model_config()) == []
-    assert "Processing inference demands: {}" in capsys.readouterr().out
+    assert "Processing inference demands: {}" in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit
@@ -3146,7 +3154,7 @@ def test_a_failed_calculation_over_api_gateway_is_a_500(wired, monkeypatch):
 
 
 @pytest.mark.unit
-def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, capsys):
+def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, caplog):
     """The event carries a Cognito identity, and CloudWatch logs are long-lived.
 
     The 1,000-character cap bounds the volume but redacts nothing, so the sanitizer
@@ -3158,7 +3166,7 @@ def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, capsys
         "token": "abc.def",  # nosec B105 - an opaque request id, not a credential
     }
     index.lambda_handler(event, None)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Received event:" in printed
     assert "operator@example.com" not in printed
     assert "abc.def" not in printed

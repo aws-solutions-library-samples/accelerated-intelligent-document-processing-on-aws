@@ -275,10 +275,19 @@ interface AddHookMenuProps {
   stage: string;
   /** True for a user who cannot change routing tables. */
   readOnly: boolean;
+  /** True when the step's hook list is shown read-only, so nothing can be added to it. */
+  disabled?: boolean;
 }
 
 /** The Add hook menu of a step's hook list: a Lambda function, or a routing table. */
-export const AddHookMenu = ({ onAddLambda, onAddTable, routing, stage, readOnly }: AddHookMenuProps): React.JSX.Element => {
+export const AddHookMenu = ({
+  onAddLambda,
+  onAddTable,
+  routing,
+  stage,
+  readOnly,
+  disabled = false,
+}: AddHookMenuProps): React.JSX.Element => {
   const intl = useIntl();
   const nothingToAdd = tablesToAdd(routing, stage).length === 0;
   let tableDisabledReason: string | undefined;
@@ -286,6 +295,7 @@ export const AddHookMenu = ({ onAddLambda, onAddTable, routing, stage, readOnly 
   else if (nothingToAdd) tableDisabledReason = intl.formatMessage(messages.noTableToAdd);
   return (
     <ButtonDropdown
+      disabled={disabled}
       items={[
         { id: 'lambda', text: intl.formatMessage(messages.addLambda) },
         { id: 'table', text: intl.formatMessage(messages.addTable), disabled: !!tableDisabledReason, disabledReason: tableDisabledReason },
