@@ -1,0 +1,58 @@
+{
+ "benchmark": "Epic #2878 deployed-stack comparison: Simple and Advanced extraction at the shipped defaults",
+ "suite": "extractbenchpro",
+ "release": "0.7.1-develop-94f32a9",
+ "commit": "94f32a9",
+ "measured": "2026-12-28",
+ "region": "us-west-2",
+ "stack": "b71e-ebp, created from this commit with publish.py and idp-cli deploy, EnableTestSetExtractBenchPro=true; deleted after the runs",
+ "test_set": "extractbenchpro-stratified (26 documents, 688 pages)",
+ "dataset": "huggingface:llamaindex/ExtractBenchPro@fdf734a4d241a011bb262948b90cd7fbdf9d9ed7",
+ "profile": "config_library/managed_config/extractbenchpro/config.yaml, uploaded as named copies",
+ "arms": {
+  "simple": {
+   "delta": {},
+   "runs": [
+    "simple-r1",
+    "simple-r2"
+   ]
+  },
+  "advanced": {
+   "delta": {
+    "extraction.mode": "advanced"
+   },
+   "runs": [
+    "advanced-r1",
+    "advanced-r2"
+   ]
+  },
+  "advcorr": {
+   "delta": {
+    "extraction.mode": "advanced",
+    "extraction.agentic.correction_pass.enabled": true
+   },
+   "runs": [
+    "advcorr-r1",
+    "advcorr-r2"
+   ]
+  }
+ },
+ "held": "Claude Sonnet 5.5 extraction; separate confidence, Amazon Nova Lite with escalation; agentic single_agent_token_limit 12000, single_agent_page_limit 30, max_pages_per_shard 5 (shipped defaults)",
+ "run_order": "two waves of one run per arm, the three runs of a wave concurrent, the second wave started while the first was finishing",
+ "metrics": {
+  "mean_value_f1": "ExtractBench unified value F1 (llama-extract-bench 1.2.0, extract_unified_value_f1, grounding not scored), mean over the 26 documents, 0-100; a document that did not complete scores 0",
+  "mean_cell_accuracy": "the stack evaluator's Stickler counts, (tp+tn)/(tp+tn+fa+fd+fn) per document, mean over the 26 documents, 0-100 (the #2873 runs' metric)",
+  "pooled_cell_accuracy": "the same counts pooled over every document",
+  "cost_usd": "each document's tracking-table metering priced with benchmarks/harness/lib.price_metering; Bedrock, Textract and Lambda",
+  "stats": "paired over documents: each arm's two runs averaged per document, then mean difference and two standard errors"
+ },
+ "pricing_yaml_sha256": "4ba0c351a85f",
+ "derived_figures": {
+  "expected_values": "counted as the leaves of each document's expected_output in the dataset at the pinned revision: payment_remittance_01 13480, payroll_audit_packet_01 8966, insurance_schedule_01 3805, utility_invoice_02 3409, demand_response_settlement_01 2480, customs_entry_7501_01 2268, show_entry_check_01 1406",
+  "page_sizes": "from the dataset PDFs: time_location_chart_02 160.6 x 31.9 in, wireline_log_03 8.5 x 182.5 in, one page each",
+  "page_images": "the stored OCR page images of advanced-r1 (pages/1/image.jpg): time_location_chart_02 2601 x 517 px, wireline_log_03 168 x 3601 px; the default ceiling is DEFAULT_TARGET_WIDTH/HEIGHT 2600 x 3600 in idp_common/ocr/service.py",
+  "ocr_text": "the stored Textract responses of advanced-r1 (pages/1/rawText.json): wireline_log_03 no LINE block, time_location_chart_02 four LINE blocks of tick marks",
+  "run_to_run_examples": "per_doc in summary.json; the differing values were read from each run's section result.json"
+ },
+ "guidance_results": "benchmarks/results/guidance/EX-17.json (Test Studio run IDs, weighted accuracy, tokens, usage; Finding pinned)"
+}

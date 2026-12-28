@@ -68,6 +68,30 @@ _ESCAPED_PYTHON_FRAME = re.compile(
 _NODE_FRAME = re.compile(
     rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?:\d+:\d+\)?(?={_NL}|$|\")"
 )
+#: What a reader appends to text it cut short (the CloudWatch logs service's
+#: ``... [truncated]``), kept after a frame withheld at the end of the text.
+_TRUNCATION_TAIL = r"(?P<tail>\.\.\. ?\[truncated\])?"
+#: A frame cut short at the end of the text, which the patterns above, needing a
+#: closing quote and ``, line <n>`` (or ``:<line>:<col>``), do not match: a log line
+#: truncated inside a frame. Its path is withheld like a whole frame's. A Node.js frame
+#: is taken to be one once it has reached its path, an opening parenthesis or a slash.
+#: What may follow a cut frame's path: nothing (the quote never closed), or its
+#: closing quote and a prefix of ``, line <n>``. A line that only begins with
+#: ``File "`` and goes on to say something else is not a frame.
+_CUT_AFTER_PATH = r"(?:,(?: (?:l(?:i(?:n(?:e(?: \d*)?)?)?)?)?)?)?"
+_CUT_FRAMES = (
+    re.compile(
+        rf"(?P<nl>\\n|^)[ \t]*File \\\"(?:[^\"\\]|\\[^n\"])*?"
+        rf"(?:\\\"{_CUT_AFTER_PATH})?\\?{_TRUNCATION_TAIL}\Z"
+    ),
+    re.compile(
+        rf"(?P<nl>\n|^)[ \t]*File \"[^\n\"]*?(?:\"{_CUT_AFTER_PATH})?"
+        rf"{_TRUNCATION_TAIL}\Z"
+    ),
+    re.compile(
+        rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?[(/][^\n\\\"]*?{_TRUNCATION_TAIL}\Z"
+    ),
+)
 _SENTINEL = "\x00"
 _SENTINEL_RUN = re.compile(rf"(?P<nl>{_NL}|^){_SENTINEL}(?:{_NL}?{_SENTINEL})*")
 
@@ -86,6 +110,16 @@ def _without_frames(text: str) -> str:
     marked = text
     for frame in (_ESCAPED_PYTHON_FRAME, _RAW_PYTHON_FRAME, _NODE_FRAME):
         marked = frame.sub(lambda m: m.group("nl") + _SENTINEL, marked)
+    for cut in _CUT_FRAMES:
+        marked = cut.sub(
+            lambda m: (
+                m.group("nl")
+                + _SENTINEL
+                + (" " + m.group("tail") if m.group("tail") else "")
+            ),
+            marked,
+            count=1,
+        )
     if _SENTINEL not in marked:
         return text
     return _SENTINEL_RUN.sub(

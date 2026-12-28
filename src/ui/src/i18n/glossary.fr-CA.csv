@@ -1,8 +1,8 @@
 en,fr-CA,note
-abort,interrompre,"Verb; stopping a document's processing or a test run before it ends (Abort: Interrompre; ABORTED: INTERROMPU, or INTERROMPUE for a test run), as the Abort dialog reads. Never abandonner."
 accepted reasons,motifs d’acceptation,"Noun phrase, plural; a queue's reasons for a completed review."
 access key,clé d’accès,Noun.
 accuracy,exactitude,"Noun; the metric, correct results over all results (Accuracy: Exactitude; Average Accuracy: Exactitude moyenne; Page Level Accuracy: Exactitude au niveau de la page). Never précision, which is precision."
+active reference,référence active,"Noun phrase; the published version of a test set that runs score against unless they pin another (Make this the active reference: Faire de cette version la référence active). See docs/test-studio.md, Run pinning."
 admin,administrateur,Role name; masculine generic. Alternative: administrateur ou administratrice.
 administrator,administrateur,Noun; masculine generic. Inclusive alternative: administrateur ou administratrice.
 agent,agent,Noun in this UI (AI agent); masculine generic. Alternative: agent conversationnel for chat context.
@@ -41,6 +41,7 @@ blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock D
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
+Bronze,Bronze,"Name of the third label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. French keeps the word."
 bucket,compartiment,"Noun; an Amazon S3 bucket (Source Bucket: Compartiment source; the evaluation baseline bucket: le compartiment de la référence d’évaluation), as the AWS documentation in French names it."
 capacity planning,planification de la capacité,Noun phrase.
 case,dossier,"Noun; a workflow case, one business process a workflow runs, such as a claim or a loan application. Never cas."
@@ -49,7 +50,7 @@ change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
 checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."
 circuit breaker,disjoncteur,"Noun; software pattern, kept as the French pattern name."
-claim,prendre en charge,"Verb; a reviewer or Annotator taking a review item or a Test Studio document to work on it (Claim: Prendre en charge; Claimed: pris en charge; the noun: une prise en charge). Never réclamer, nor prendre alone. An insurance claim is une réclamation; an identity provider's claim is une revendication."
+claim,prise en charge,"Noun; a reviewer's or Annotator's hold on a review item or a Test Studio document (Claim expired: Prise en charge expirée; your claim: votre prise en charge). The verb is in the review's style rules. Never réclamation, which is an insurance claim."
 class,classe,Noun (document or page class); never a verb in this UI.
 classification,classification,Noun.
 classification method,méthode de classification,Noun phrase.
@@ -99,6 +100,7 @@ endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 entitlement system,système de droits,"Noun phrase; the customer’s system that grants users their tenants through setUserTenant, as User Management reads."
 error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
+estimated label accuracy,exactitude estimée des étiquettes,"Noun phrase; how accurate a test set's labels are estimated to be, on its page and its queue page, above the label-quality tiers' legend. See accuracy."
 evaluation,évaluation,"Noun; the Evaluation step and feature, which compares a document's results with its evaluation baseline (EVALUATING: ÉVALUATION, evaluation report). Never for the Assessment step (évaluation de la confiance)."
 evaluation baseline,référence d’évaluation,"Noun phrase; one term on every screen (Use As Evaluation Baseline: Utiliser comme référence d’évaluation). Never base de référence."
 evaluation method,méthode d’évaluation,"Noun phrase; how an attribute's value is compared with the evaluation baseline (Exact, Numeric Exact, Fuzzy, Levenshtein, Semantic, Date, LLM, Hungarian)."
@@ -117,6 +119,7 @@ file pattern,motif de fichier,"Noun phrase; a test set’s glob over file names,
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
 fine-tuning,réglage précis,"Noun phrase; training a base model further on labelled documents (Custom Models), as the side navigation’s Custom Models note and the Amazon Bedrock documentation in French say. A fine-tuning job is un travail de réglage précis."
 forced tool,outil forcé,"Noun phrase; a schema enforcement that makes the model answer through one tool, in extraction and in the classification packet calls (Schema Enforcement: Forced Tool: Application du schéma : outil forcé; the option Forced tool: Outil forcé). Never outil imposé."
+Gold,Or,"Name of the highest label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. The tiers are Gold, Silver, Bronze and Unrated."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
@@ -163,7 +166,6 @@ page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
 page type,type de page,"Noun phrase; a named kind of page inside a document class (x-aws-idp-page-types), such as an account summary page; its name is a key and stays as typed."
 page types,types de page,"Noun phrase, plural; see page type. Source Page Types: Types de page sources."
-pan,déplacer la vue,"Verb; moving the view over a zoomed page image (Pan Up: Déplacer la vue vers le haut; Pan: Déplacer la vue). Never déplacer alone, which is Move for a page, a section or an item."
 pattern,patron,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info. Never modèle, which names an AI model. A file-name, scope or format pattern (a glob such as *.pdf, a regular expression) is un motif; a CloudWatch Logs filter pattern is un modèle de filtre."
 PDF viewer,visionneuse PDF,Noun phrase (component).
 peak hour,heure de pointe,Noun phrase; feminine. The busiest hour of the processing schedule (Quebec usage).
@@ -201,6 +203,7 @@ Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpos
 reject reasons,motifs de rejet,"Noun phrase, plural."
 release reasons,motifs de libération,"Noun phrase, plural; Release hands an item back to its queue."
 reroute reasons,motifs de réacheminement,"Noun phrase, plural."
+review effort,effort de révision,"Noun phrase; how much review a test set's labels need, as the Set up team annotation dialog sizes it (Calculating review effort…: Calcul de l’effort de révision…)."
 review history,historique des révisions,Noun phrase.
 review information,informations de révision,Noun phrase; the review screen panel title.
 review management,gestion des révisions,Noun phrase.
@@ -225,7 +228,6 @@ RPM,RPM,"Abbreviation of requests per minute (requêtes par minute), as AWS Serv
 rule validation,validation des règles,Noun phrase.
 RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
-save,enregistrer,"Verb; Save: Enregistrer, Saved: enregistré. Never sauvegarder."
 schema,schéma,"Noun; the JSON Schema of a document or policy class (Document Schema: Schéma de document; Policy Schema: Schéma de politique)."
 scope,périmètre,"Noun; the configuration profiles an account may use (its configuration scope: son périmètre de configuration), as the catalog already writes it."
 secret,secret,Noun (Secrets Manager); alternative: clé secrète.
@@ -243,6 +245,7 @@ shared class,classe partagée,"Noun phrase; a class that is not a document type,
 Show when,Afficher si,"Name of a question's display condition in a questionnaire, used as a noun (a setting): « Afficher si »."
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
+Silver,Argent,"Name of the second label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend."
 single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
 SLA,SLA,Abbreviation of service level agreement; keep it. Its target is la cible de SLA.
 split accuracy,exactitude du fractionnement,"Noun phrase; the evaluation metric of how a packet was split into documents (Split Accuracy With Order: Exactitude du fractionnement avec ordre). In these metrics a split is un fractionnement (Total Splits: Total des fractionnements; Correctly Split With Order: Fractionnements corrects avec ordre)."
@@ -255,11 +258,10 @@ structured outputs,sorties structurées,"Noun phrase, plural; the Amazon Bedrock
 summarization,synthèse,Noun; alternative: résumé automatique.
 system prompt,invite système,Noun phrase.
 tags,étiquettes,"Noun, plural; alternative: balises."
-take over,reprendre en charge,"Verb phrase; an Admin taking a review item that another reviewer holds, to finish it (Take over: Reprendre en charge). Never prendre en charge alone, which is Claim, nor reprendre alone, which is Resume."
-taken over,repris en charge,Past participle; the review history event of a take over (Taken over: Repris en charge). See take over.
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+team annotation,annotation en équipe,"Noun phrase; a test set's scoped annotation queue, worked by annotators (Set up team annotation: Organiser l’annotation en équipe). See docs/test-studio.md, Team annotation."
 tenant,locataire,"Noun; a customer or business unit whose documents and configuration profiles a multi-tenant stack keeps apart, as the tenant switcher reads."
 tenant isolation,isolation des locataires,Noun phrase; feminine. Its two modes are Strict (stricte) and Off (désactivée).
 tenants,locataires,"Noun, plural."
@@ -284,8 +286,8 @@ TPM,TPM,"Abbreviation of tokens per minute (jetons par minute), as AWS Service Q
 training data,données d’entraînement,"Noun phrase, plural; feminine. The test set a fine-tuning job learns from."
 unit price,prix unitaire,Noun phrase; the price of one pricing unit.
 unknown error,erreur inconnue,Noun phrase.
+Unrated,Non classé,"Name of the label-quality tier of a test set whose confidence does not rank errors, so no accuracy is claimed; on its badge (the Test Sets table, a test set's page) and in the tiers' legend."
 unread messages,messages non lus,Noun phrase.
-upload,téléverser,"Verb; sending a file from the computer to the stack (Upload: Téléverser; an upload: un téléversement), as the rest of the UI reads. Never charger, nor télécharger, which is download."
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
@@ -294,5 +296,4 @@ version history,historique des versions,Noun phrase.
 viewer,lecteur,"Role name; masculine generic. Never visualiseur or visionneuse: a viewer component (document viewer, PDF viewer, JSON viewer) is une visionneuse."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.
-worst-first,les moins fiables d’abord,Adverb phrase; the order that puts a test set’s documents with the most confidence alerts first (Sort worst-first: Trier les moins fiables d’abord; worst-first review: la révision des moins fiables d’abord).
 zip file,fichier zip,Noun phrase; an archive of documents to upload (Zip File: Fichier zip; a zip alone is also un fichier zip). Keep folder names such as input/ and baseline/ as written.

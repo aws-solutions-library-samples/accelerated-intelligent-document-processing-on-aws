@@ -46,9 +46,10 @@ each document starts, with the LLM, and the decision model names each section.
 
 The quickest way is to install the
 [Decision Model: Strands Decider](./extensions/decision-model-decider.md)
-extension from the **Extensions** catalog. It builds the Strands Decider's Lambda
-image in your account from pinned source and model commits, deploys it as
-`GENAIIDP-decider` with images enabled, and adds an inactive configuration profile,
+extension from the **Extensions** catalog. It deploys the Strands Decider's Lambda
+image, built from pinned source and model commits when the solution is published
+(the install builds nothing in your account), as `GENAIIDP-decider` with images
+enabled, and adds an inactive configuration profile,
 `decision-model-decider`, that selects it for section classification. Its stack's
 `DeciderEndpoint` output is the ARN for step 2.
 

@@ -627,9 +627,11 @@ def remove_page_artifacts(
 ) -> Dict[str, Any]:
     """Delete every version of a failed document's page artifacts in Output.
 
-    The objects are the versions under ``<input key>/pages/``, which is where the
-    OCR step writes every page artifact, and of each page artifact the document
-    names elsewhere under a ``pages/`` path (``page_artifact_keys``): the current
+    The objects are the versions of the page artifacts under
+    ``<input key>/pages/``, ``<page id>/<file>`` below it, which is where the OCR
+    step writes every page artifact; a deeper key belongs to a document stored
+    beneath this one and is left. Also the versions of each page artifact the
+    document names elsewhere under a ``pages/`` path (``page_artifact_keys``): the current
     versions and those this run wrote, from its ``start_time`` on, so an earlier
     run's noncurrent versions, which its manifest pins for ``download_version``,
     are kept; every version and delete marker when the document has no start
@@ -651,11 +653,20 @@ def remove_page_artifacts(
     targets: List[Dict[str, str]] = []
     seen: set = set()
 
+    def own(key: str, list_prefix: str, exact: Optional[str]) -> bool:
+        if exact is not None:
+            return key == exact
+        # A page artifact is `<input key>/pages/<page id>/<file>`. A deeper key is a
+        # document stored beneath this one (`<input key>/pages/<name>/pages/...`,
+        # `.../runs/<id>/manifest.json`), whose outputs the Output bucket cannot
+        # otherwise tell apart, so it is left (document_versions.is_own_output).
+        return key[len(list_prefix) :].count("/") == 1
+
     def collect(list_prefix: str, exact: Optional[str] = None) -> None:
         try:
             for entry in _versions_under(s3, buckets.output, list_prefix, since):
                 ident = (entry["Key"], entry["VersionId"])
-                if (exact is None or entry["Key"] == exact) and ident not in seen:
+                if own(entry["Key"], list_prefix, exact) and ident not in seen:
                     seen.add(ident)
                     targets.append(entry)
         except Exception as exc:  # noqa: BLE001 - the other keys are still removed

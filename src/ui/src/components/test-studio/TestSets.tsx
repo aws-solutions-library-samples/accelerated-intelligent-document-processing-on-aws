@@ -38,7 +38,7 @@ import { editGroundTruthMessages } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
 import { compareByShownText } from '../../i18n/collate';
-import { headerMinWidth } from './headerWidths';
+import { columnWidthsKey, headerMinWidth } from './headerWidths';
 import { documentClassTypeLabel, documentClassTypeOptions } from './testSetOptions';
 import { colorTextBodySecondary, colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
@@ -1186,7 +1186,7 @@ const TestSets = (): React.JSX.Element => {
       header: intl.formatMessage(messages.columnDescription),
       cell: (item: TestSetItem) => item.description || '-',
       width: 200,
-      minWidth: Math.max(120, headerMinWidth(intl.formatMessage(messages.columnDescription))),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnDescription)),
     },
     {
       id: 'filePattern',
@@ -1437,6 +1437,8 @@ const TestSets = (): React.JSX.Element => {
       )}
 
       <Table
+        // Mounts again when a column's width changes, so a language switch takes the new language's widths.
+        key={columnWidthsKey(columnDefinitions)}
         resizableColumns
         wrapLines
         columnDefinitions={columnDefinitions}

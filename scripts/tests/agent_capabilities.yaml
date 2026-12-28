@@ -910,6 +910,10 @@ entries:
       (contextClassNames), which bounds their characters and length but not their
       wording; the prompt treats them as data. refuse_protected_profile limits activate_config_version as
       well as the write tools, so it activates no 'default' or stack-managed profile.
+      request_document_generation and generate_from_existing_config also hold the
+      signed-in caller to the host's profile-write rule (profile_writer, with the
+      caller_context scope) and put that decision on the job as writer, which the
+      generator's processor applies again to the profile it writes.
       check_generator_availability is a tool function the agent is not built with.
       list_sample_documents reads the bundled samples manifest from the
       configuration bucket, and the sampledoc links the page builds from the
@@ -935,6 +939,8 @@ entries:
       - *safe_markdown_schema
       - {symbol: lib/idp_common_pkg/idp_common/synthesis/bootstrap.py::refuse_protected_profile,
          limits: configuration_write}
+      - {symbol: lib/idp_common_pkg/idp_common/config/profile_writer.py::write_refusal,
+         limits: generation_queue}
       - {symbol: src/ui/src/components/agent-chat/panelContext.ts::contextClassNames,
          limits: document_content}
       - {symbol: lib/idp_common_pkg/idp_common/ui_language/__init__.py::resolve_ui_locale,
@@ -947,6 +953,8 @@ entries:
       - lib/idp_common_pkg/tests/unit/synthesis/test_bootstrap.py::TestSetProcessingOptions::test_a_protected_profile_is_refused
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestActivateConfigVersion::test_a_protected_profile_is_refused_before_anything_is_activated
       - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestRequestGenerationGuards::test_a_protected_profile_is_refused_before_anything_is_queued
+      - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestRequestGenerationGuards::test_a_profile_the_caller_may_not_write_is_refused
+      - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py::TestGenerateFromExistingConfig::test_generate_from_existing_refuses_a_profile_outside_scope
       - "src/ui/src/components/agent-chat/__tests__/panelContext.test.ts::is applied to the names the chat layout sends"
       - lib/idp_common_pkg/tests/unit/test_ui_language.py::test_anything_else_reads_as_english
       - lib/idp_common_pkg/tests/unit/agents/test_ui_language_prompts.py::test_quick_start_prompt_is_unchanged_for_english_and_unknown_values
@@ -1390,7 +1398,8 @@ entries:
       create_config_version; by idp-cli and the SDK through run_bootstrap; and by
       the data generator's bootstrap
       processor (synthesis/bootstrap.py, resolve_schema), which saves the schema into
-      a profile through merge_class_into_version. The catalog includes the classes
+      a profile through merge_class_into_version, after holding the job's writer to
+      the host's profile-write rule (profile_writer). The catalog includes the classes
       of existing profiles, discovered ones included, and a matched class is the
       seed schema the author adapts. The authored schema is saved as written: the
       discovery text cleanup is not applied on this path. With a
@@ -1404,10 +1413,13 @@ entries:
     control:
       - {symbol: lib/idp_common_pkg/idp_common/synthesis/bootstrap.py::refuse_protected_profile,
          limits: configuration_write}
+      - {symbol: lib/idp_common_pkg/idp_common/config/profile_writer.py::write_refusal,
+         limits: configuration_write}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
       - lib/idp_common_pkg/tests/unit/synthesis/test_bootstrap.py::TestProtectedProfiles::test_a_stack_managed_profile_is_refused
+      - feature-platform/idp-data-generator/feature-api/tests/test_profile_write_rule.py::TestTheProcessor::test_a_writer_outside_scope_cannot_create_the_bootstrap_profile
       - *safe_markdown_test
 
   pii-tokenizer-llm-detection:

@@ -14,6 +14,7 @@ import {
   Select,
   CollectionPreferences,
   ExpandableSection,
+  type TableProps,
 } from '@cloudscape-design/components';
 import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
@@ -41,6 +42,7 @@ import {
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
 import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
+import { columnWidthsKey, textColumnWidth } from './headerWidths';
 import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
@@ -496,6 +498,14 @@ const messages = defineMessages<{
 
 /** The metric group in a row label, in grey before the metric's name. */
 const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
+
+/**
+ * A cell's words that wrap inside a table whose lines do not (the page's wrapLines preference starts off): the cost
+ * and usage tables' French phases, units and subtotals are longer than their columns, and widening each column to
+ * its longest one made the cost table wider than the page in French only (ruling 37h). A name with no space, such
+ * as a phase as metered in English, stays on one line, as on develop.
+ */
+const wrapping = (text: string): React.JSX.Element => <span style={{ whiteSpace: 'normal' }}>{text}</span>;
 
 interface TestComparisonProps {
   preSelectedTestRunIds?: string[];
@@ -1621,27 +1631,62 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 });
               }
 
+              // Both tables share their columns. They do not wrap, so Metric fits the longest name either can show on
+              // one line: a French name such as « Classification : Exactitude du fractionnement avec ordre » is wider
+              // than its 410 px. A name is measured as plain text, its group in front; the information icon after it
+              // fits in the estimate's margin (8 px a character, against about 7).
+              const plainGroup = (chunks: React.ReactNode[]): string => chunks.join('');
+              const metricKeys = (field: 'accuracyBreakdown' | 'splitClassificationMetrics'): string[] => [
+                ...new Set(
+                  Object.values(completeTestRuns).flatMap((testRun) =>
+                    Object.keys((testRun[field] as Record<string, unknown> | null) ?? {}),
+                  ),
+                ),
+              ];
+              const metricHeader = intl.formatMessage(messages.columnMetric);
+              const metricColumns: TableProps.ColumnDefinition<Record<string, unknown>>[] = [
+                {
+                  id: 'metric',
+                  header: metricHeader,
+                  cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
+                  width: textColumnWidth(
+                    metricHeader,
+                    [
+                      intl.formatMessage(messages.rowWeightedOverallScore, { group: plainGroup }),
+                      intl.formatMessage(messages.rowPageLevelAccuracy, { group: plainGroup }),
+                      intl.formatMessage(messages.rowSplitAccuracyWithOrder, { group: plainGroup }),
+                      ...metricKeys('accuracyBreakdown').map((key) =>
+                        intl.formatMessage(messages.rowExtractionMetric, { group: plainGroup, name: metricRowName(key, intl) }),
+                      ),
+                      ...metricKeys('splitClassificationMetrics').map((key) =>
+                        intl.formatMessage(messages.rowClassificationMetric, { group: plainGroup, name: metricRowName(key, intl) }),
+                      ),
+                      intl.formatMessage(messages.rowAuroc, { group: plainGroup }),
+                      intl.formatMessage(messages.rowEce, { group: plainGroup }),
+                      intl.formatMessage(messages.rowBrier, { group: plainGroup }),
+                      intl.formatMessage(messages.rowEcarb30, { group: plainGroup }),
+                      intl.formatMessage(messages.rowCoverageRatio, { group: plainGroup }),
+                    ],
+                    410,
+                  ),
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
+                  width: 200,
+                })),
+              ];
+
               return (
                 <>
                   <Table
+                    key={columnWidthsKey(metricColumns)}
                     resizableColumns
                     wrapLines={preferences.wrapLines}
                     preferences={<div />}
                     items={mainItems}
-                    columnDefinitions={[
-                      {
-                        id: 'metric',
-                        header: intl.formatMessage(messages.columnMetric),
-                        cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
-                        width: 410,
-                      },
-                      ...Object.keys(completeTestRuns).map((testRunId) => ({
-                        id: testRunId,
-                        header: createTestRunHeader(testRunId, true),
-                        cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
-                        width: 200,
-                      })),
-                    ]}
+                    columnDefinitions={metricColumns}
                     variant="embedded"
                   />
 
@@ -1649,6 +1694,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   <ExpandableSection headerText={intl.formatMessage(messages.additionalMetrics)}>
                     <Container>
                       <Table
+                        key={columnWidthsKey(metricColumns)}
                         resizableColumns
                         wrapLines={preferences.wrapLines}
                         preferences={<div />}
@@ -1841,20 +1887,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                             return metrics;
                           })(),
                         ]}
-                        columnDefinitions={[
-                          {
-                            id: 'metric',
-                            header: intl.formatMessage(messages.columnMetric),
-                            cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
-                            width: 410,
-                          },
-                          ...Object.keys(completeTestRuns).map((testRunId) => ({
-                            id: testRunId,
-                            header: createTestRunHeader(testRunId, true),
-                            cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
-                            width: 200,
-                          })),
-                        ]}
+                        columnDefinitions={metricColumns}
                         variant="embedded"
                       />
                     </Container>
@@ -2119,56 +2152,69 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
               finalItems.push(totalRow);
 
+              // The table does not wrap. Its phases, units and subtotals, longer in French than their columns, wrap in
+              // them (`wrapping`); widened to one line, they made the table wider than the page in French. The
+              // amounts cannot wrap, so each run's column is as wide as its longest amount on one line. Service/Api's
+              // services and APIs read the same in every language and keep develop's single line.
+              const zeroCost = formatUsDollars(0, { fractionDigits: 4 });
+              const costColumns: TableProps.ColumnDefinition<CostComparisonRow>[] = [
+                {
+                  id: 'context',
+                  header: intl.formatMessage(messages.columnContext),
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : wrapping(phaseLabel(item.context, intl))),
+                  width: 180,
+                },
+                {
+                  id: 'serviceApi',
+                  header: intl.formatMessage(messages.columnServiceApi),
+                  width: 300,
+                  cell: (item: CostComparisonRow) => (
+                    <span
+                      style={{
+                        fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
+                        color: item.isTotal ? colorTextLinkDefault : 'inherit',
+                        whiteSpace: item.isSubtotal || item.isTotal ? 'normal' : undefined,
+                      }}
+                    >
+                      {item.serviceApi}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'unit',
+                  header: intl.formatMessage(messages.columnUnit),
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : wrapping(pricingUnitLabel(item.unit, intl))),
+                  width: 200,
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  width: textColumnWidth(
+                    undefined,
+                    finalItems.map((item) => (item[testRunId] as string) || zeroCost),
+                    100,
+                  ),
+                  cell: (item: CostComparisonRow) => (
+                    <span
+                      style={{
+                        fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
+                        color: item.isTotal ? colorTextLinkDefault : 'inherit',
+                      }}
+                    >
+                      {(item[testRunId] as string) || zeroCost}
+                    </span>
+                  ),
+                })),
+              ];
+
               return finalItems.length > 0 ? (
                 <Table
+                  key={columnWidthsKey(costColumns)}
                   resizableColumns
                   wrapLines={preferences.wrapLines}
                   preferences={<div />}
                   items={finalItems}
-                  columnDefinitions={[
-                    {
-                      id: 'context',
-                      header: intl.formatMessage(messages.columnContext),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
-                      width: 180,
-                    },
-                    {
-                      id: 'serviceApi',
-                      header: intl.formatMessage(messages.columnServiceApi),
-                      width: 300,
-                      cell: (item: CostComparisonRow) => (
-                        <span
-                          style={{
-                            fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
-                          }}
-                        >
-                          {item.serviceApi}
-                        </span>
-                      ),
-                    },
-                    {
-                      id: 'unit',
-                      header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
-                      width: 200,
-                    },
-                    ...Object.keys(completeTestRuns).map((testRunId) => ({
-                      id: testRunId,
-                      header: createTestRunHeader(testRunId, true),
-                      width: 100,
-                      cell: (item: CostComparisonRow) => (
-                        <span
-                          style={{
-                            fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
-                            color: item.isTotal ? colorTextLinkDefault : 'inherit',
-                          }}
-                        >
-                          {(item[testRunId] as string) || formatUsDollars(0, { fractionDigits: 4 })}
-                        </span>
-                      ),
-                    })),
-                  ]}
+                  columnDefinitions={costColumns}
                   variant="embedded"
                 />
               ) : (
@@ -2239,38 +2285,47 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 return a.serviceApi.localeCompare(b.serviceApi);
               });
 
+              // As in the cost table, the phases and units wrap in their columns and each run's column is as wide as
+              // its longest count on one line.
+              const usageColumns: TableProps.ColumnDefinition<Record<string, string>>[] = [
+                {
+                  id: 'context',
+                  header: intl.formatMessage(messages.columnContext),
+                  cell: (item: Record<string, string>) => wrapping(phaseLabel(item.context, intl)),
+                  width: 180,
+                },
+                {
+                  id: 'serviceApi',
+                  header: intl.formatMessage(messages.columnServiceApi),
+                  cell: (item: Record<string, string>) => item.serviceApi,
+                  width: 300,
+                },
+                {
+                  id: 'unit',
+                  header: intl.formatMessage(messages.columnUnit),
+                  cell: (item: Record<string, string>) => wrapping(pricingUnitLabel(item.unit, intl)),
+                  width: 200,
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  width: textColumnWidth(
+                    undefined,
+                    tableItems.map((item) => item[testRunId] || '0'),
+                    150,
+                  ),
+                  cell: (item: Record<string, string>) => item[testRunId] || '0',
+                })),
+              ];
+
               return tableItems.length > 0 ? (
                 <Table
+                  key={columnWidthsKey(usageColumns)}
                   resizableColumns
                   wrapLines={preferences.wrapLines}
                   preferences={<div />}
                   items={tableItems}
-                  columnDefinitions={[
-                    {
-                      id: 'context',
-                      header: intl.formatMessage(messages.columnContext),
-                      cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
-                      width: 180,
-                    },
-                    {
-                      id: 'serviceApi',
-                      header: intl.formatMessage(messages.columnServiceApi),
-                      cell: (item: Record<string, string>) => item.serviceApi,
-                      width: 300,
-                    },
-                    {
-                      id: 'unit',
-                      header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
-                      width: 200,
-                    },
-                    ...Object.keys(completeTestRuns).map((testRunId) => ({
-                      id: testRunId,
-                      header: createTestRunHeader(testRunId, true),
-                      width: 150,
-                      cell: (item: Record<string, string>) => item[testRunId] || '0',
-                    })),
-                  ]}
+                  columnDefinitions={usageColumns}
                   variant="embedded"
                 />
               ) : (
