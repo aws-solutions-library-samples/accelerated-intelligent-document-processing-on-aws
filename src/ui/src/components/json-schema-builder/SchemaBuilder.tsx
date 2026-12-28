@@ -630,11 +630,6 @@ interface ValidationError {
   className?: string;
 }
 
-interface TypeOption {
-  label: string;
-  value: string;
-}
-
 interface SchemaBuilderProps {
   initialSchema?: SchemaClass[] | Record<string, unknown> | null;
   onChange?: ((schema: unknown, isDirty: boolean) => void) | null;
@@ -715,7 +710,8 @@ const SchemaBuilder = ({
   // Only the value is kept; the selected option is read from the type options at render, so its label follows the language.
   const [newAttributeType, setNewAttributeType] = useState('string');
   const [newAttributeDescription, setNewAttributeDescription] = useState('');
-  const [newAttributeReferenceClass, setNewAttributeReferenceClass] = useState<TypeOption | null>(null);
+  // Only the value of the chosen reference class ('' is the inline / simple values choice), so its label follows the language.
+  const [newAttributeReferenceClass, setNewAttributeReferenceClass] = useState<string | null>(null);
   const [showEditClassModal, setShowEditClassModal] = useState(false);
   const [editingClass, setEditingClass] = useState<SchemaClass | null>(null);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
@@ -882,13 +878,13 @@ const SchemaBuilder = ({
       }
 
       // If object or array and a reference class is selected, add $ref
-      if (newAttributeReferenceClass && newAttributeReferenceClass.value) {
+      if (newAttributeReferenceClass) {
         if (newAttributeType === 'object') {
           // Same shape the inspector's "Reference Existing Class" picker writes, so
           // the two routes to a reference cannot drift apart again (#957).
-          Object.assign(updates, refAttributeUpdates(`#/$defs/${newAttributeReferenceClass.value}`));
+          Object.assign(updates, refAttributeUpdates(`#/$defs/${newAttributeReferenceClass}`));
         } else if (newAttributeType === 'array') {
-          updates.items = refNode(newAttributeReferenceClass.value);
+          updates.items = refNode(newAttributeReferenceClass);
         }
       }
 
@@ -916,6 +912,22 @@ const SchemaBuilder = ({
     intl,
     TYPE_OPTIONS.filter((opt) => ['string', 'number', 'boolean', 'object', 'array'].includes(opt.value)),
   );
+
+  // The choices of the Object Type / Array Item Type drop-down, worded at render; the state keeps only the value.
+  const referenceClassOptions = [
+    {
+      label: intl.formatMessage(newAttributeType === 'object' ? messages.inlineProperties : messages.simpleValues),
+      value: '',
+      description: intl.formatMessage(newAttributeType === 'object' ? messages.inlinePropertiesHelp : messages.simpleValuesHelp),
+    },
+    ...classes
+      .filter((cls) => cls.id !== selectedClassId)
+      .map((cls) => ({
+        label: `🔗 ${cls.name}`,
+        value: cls.name,
+        description: cls.description || intl.formatMessage(messages.referenceClass, { name: cls.name }),
+      })),
+  ];
 
   const handleEditClass = (cls: SchemaClass): void => {
     if (readOnly) return;
@@ -1664,24 +1676,13 @@ const SchemaBuilder = ({
                     info={newAttributeType === 'array' ? <Box>{intl.formatMessage(messages.arrayItemTypeInfo)}</Box> : undefined}
                   >
                     <Select
-                      selectedOption={newAttributeReferenceClass}
-                      onChange={({ detail }) => setNewAttributeReferenceClass(detail.selectedOption as TypeOption)}
-                      options={[
-                        {
-                          label: intl.formatMessage(newAttributeType === 'object' ? messages.inlineProperties : messages.simpleValues),
-                          value: '',
-                          description: intl.formatMessage(
-                            newAttributeType === 'object' ? messages.inlinePropertiesHelp : messages.simpleValuesHelp,
-                          ),
-                        },
-                        ...classes
-                          .filter((cls) => cls.id !== selectedClassId)
-                          .map((cls) => ({
-                            label: `🔗 ${cls.name}`,
-                            value: cls.name,
-                            description: cls.description || intl.formatMessage(messages.referenceClass, { name: cls.name }),
-                          })),
-                      ]}
+                      selectedOption={
+                        newAttributeReferenceClass === null
+                          ? null
+                          : (referenceClassOptions.find((option) => option.value === newAttributeReferenceClass) ?? null)
+                      }
+                      onChange={({ detail }) => setNewAttributeReferenceClass(detail.selectedOption.value ?? '')}
+                      options={referenceClassOptions}
                       placeholder={intl.formatMessage(
                         newAttributeType === 'array' ? messages.referencePlaceholderArray : messages.referencePlaceholderObject,
                       )}

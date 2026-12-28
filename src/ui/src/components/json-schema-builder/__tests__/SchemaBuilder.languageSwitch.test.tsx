@@ -91,3 +91,52 @@ describe('SchemaBuilder language switch', () => {
     expect(screen.getByText('Deselect class')).toBeInTheDocument();
   });
 });
+
+describe('SchemaBuilder language switch with a reference class chosen', () => {
+  const openWithReference = async (type: 'object' | 'array', reference: string) => {
+    const view = renderWithIntl(<SchemaBuilder initialSchema={SCHEMA} />, {
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: markedCatalog(),
+    });
+    await screen.findByText('⟦Schema Builder⟧');
+    fireEvent.click(screen.getAllByText('Bad')[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '⟦Add Attribute⟧' })[0]);
+    const modal = () =>
+      createWrapper(document.body)
+        .findAllModals()
+        .find((m) => /Add Attribute/.test(m.findHeader().getElement().textContent ?? ''))!;
+    fireEvent.change(modal().findContent().findInput()!.findNativeInput().getElement(), { target: { value: 'typedName' } });
+    const typeSelect = createWrapper(modal().getElement()).findSelect()!;
+    act(() => typeSelect.openDropdown());
+    act(() => typeSelect.selectOptionByValue(type));
+    const reference$ = () => createWrapper(modal().getElement()).findAllSelects()[1];
+    act(() => reference$().openDropdown());
+    act(() => reference$().selectOptionByValue(reference));
+    return { view, modal, trigger: () => reference$().findTrigger().getElement().textContent };
+  };
+
+  it('words the chosen inline / simple values option in the new language', async () => {
+    const { view, modal, trigger } = await openWithReference('array', '');
+    expect(trigger()).toContain('⟦📝 Simple values (string)⟧');
+    view.setLocale('en');
+    await waitFor(() => expect(trigger()).toContain('📝 Simple values (string)'));
+    expect(trigger()).not.toContain('⟦');
+    expect(modal().findContent().findInput()!.findNativeInput().getElement()).toHaveValue('typedName');
+    // The choice itself is kept: a switch back words it in French again.
+    view.setLocale('fr-CA');
+    await waitFor(() => expect(trigger()).toContain('⟦📝 Simple values (string)⟧'));
+  });
+
+  it('keeps a chosen class and words the option that goes with a changed type', async () => {
+    const { view, modal, trigger } = await openWithReference('object', '');
+    expect(trigger()).toContain('⟦⚙️ Inline properties⟧');
+    // Changing the type to a list re-words the same choice: the held value is the inline / simple one.
+    const typeSelect = createWrapper(modal().getElement()).findSelect()!;
+    act(() => typeSelect.openDropdown());
+    act(() => typeSelect.selectOptionByValue('array'));
+    expect(trigger()).toContain('⟦📝 Simple values (string)⟧');
+    view.setLocale('en');
+    await waitFor(() => expect(trigger()).toContain('📝 Simple values (string)'));
+  });
+});
