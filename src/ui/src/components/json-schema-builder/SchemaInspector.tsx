@@ -644,7 +644,7 @@ const MultiInstanceModeField = ({
   // deliberately conservative (it only offers items that are plainly objects), so a
   // designation the backend accepts — `items` with a `oneOf`, or a `$ref`'d array
   // property — was labelled "will be rejected on save" while Save worked fine.
-  const designationError = designated ? designationProblem(selectedClass, designated) : null;
+  const designationError = designated ? designationProblem(selectedClass, designated, intl) : null;
   const staleDesignation = Boolean(designationError);
   const collides = Object.prototype.hasOwnProperty.call(properties, 'instances');
   // Narrow on purpose: an internal array is NOT evidence of being a list wrapper.

@@ -65,10 +65,12 @@ const FIXTURE_DATA = [
   // The stored JSON of the rule, and the technical text in code style.
   json(RULE_JSON),
   'GenerateRuleJson',
-  // Cloudscape's own French built-ins: alert icon labels, the selected option's note and the expandable section's.
+  // Cloudscape's own French built-ins: alert and form-field error icon labels, the selected option's note
+  // and the expandable section's.
   'Informations',
   'Information',
   'Avertissement',
+  'Erreur',
   'Sélectionné',
 ];
 
@@ -159,10 +161,21 @@ describe('SchemaInspector class view under fr-CA', () => {
       },
       /⟦Record array⟧/,
     ],
+    [
+      // The Record array error comes from designationProblem, the save gate's own predicate.
+      'designating a name that is not a property',
+      {
+        'x-aws-idp-instance-array': 'missing',
+        attributes: { properties: { items: { type: 'array', items: { type: 'object' } }, other: { type: 'string' } }, required: [] },
+      },
+      /⟦Instance Array names "⟧missing⟦", which is not a property of this class\. Available: ⟧items, other⟦\.⟧/,
+    ],
   ])('shows only catalog text for the records-per-section choice: %s', async (_name, overrides, marker) => {
     const { container } = renderWithIntl(<SchemaInspector selectedClass={documentClass(overrides)} onUpdate={vi.fn()} />, FR_CA);
     await screen.findByText(marker);
-    expect(textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'An invoice', 'other'], attributes: ['aria-label'] })).toEqual([]);
+    expect(
+      textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'An invoice', 'other', 'missing'], attributes: ['aria-label'] }),
+    ).toEqual([]);
   });
 });
 

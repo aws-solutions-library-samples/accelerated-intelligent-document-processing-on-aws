@@ -71,12 +71,6 @@ const DATA = [
   // Cloudscape's own French names of the error icon of a form field and the warning/error icon of an alert.
   'Erreur',
   'Avertissement',
-  // The type labels of the Attribute Type drop-down, converted by the schemaConstants commit of this PR.
-  'String',
-  'Number',
-  'Boolean',
-  'Object',
-  'Array',
 ];
 
 const button = (re: RegExp) =>
