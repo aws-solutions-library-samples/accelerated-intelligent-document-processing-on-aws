@@ -49,6 +49,7 @@ import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
 import { phaseLabel } from '../common/phase-labels';
 import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
 import {
@@ -1905,8 +1906,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const { formatFixed, formatPercent, formatUsDollars } = useFormatters();
   const [results, setResults] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
-  // The server's text when it sent one; an empty message is worded at render, in the UI's language.
-  // The load error: the server's text as sent (matched below to tell a run still processing), and the error itself, worded when shown.
+  // The load error: the server's text as sent, matched below to tell a run still processing and worded when shown,
+  // and the error itself, for one the UI raised; an empty message is worded at render, in the UI's language.
   const [error, setError] = useState<{ readonly message: string; readonly cause: unknown } | null>(null);
   const [reRunLoading, setReRunLoading] = useState(false);
   const [showReRunModal, setShowReRunModal] = useState(false);
@@ -2040,13 +2041,18 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       error.message.includes('not complete') ||
       error.message.includes('QUEUED') ||
       error.message.includes('RUNNING');
+    // The text develop showed, worded as the draft-labeling start error is (ruling 34); an error the UI raised
+    // itself is worded as raised.
+    const shownError = !error.message
+      ? intl.formatMessage(messages.unknownError)
+      : error.cause instanceof UiError
+        ? error.cause.wordedWith(intl)
+        : describeServerText(error.message, intl);
 
     return (
       <Container header={<Header variant="h1">{intl.formatMessage(messages.title, { runId: testRunId })}</Header>}>
         <SpaceBetween size="m">
-          <Alert type={isProcessing ? 'info' : 'error'}>
-            {error.message ? getErrorMessage(error.cause, intl) : intl.formatMessage(messages.unknownError)}
-          </Alert>
+          <Alert type={isProcessing ? 'info' : 'error'}>{shownError}</Alert>
           <Button onClick={handleBackClick}>{intl.formatMessage(messages.backToResults)}</Button>
         </SpaceBetween>
       </Container>
