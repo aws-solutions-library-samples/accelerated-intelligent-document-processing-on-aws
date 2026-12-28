@@ -24163,6 +24163,342 @@
     "defaultMessage": "Test Results",
     "description": "Heading of the Test Studio list of test runs."
   },
+  "testStudio.reviewEffort.acceptDefault": {
+    "defaultMessage": "No human review — use the draft labels directly. Fastest; lowest trust.",
+    "description": "Description of the strategy that skips review before the estimate has loaded."
+  },
+  "testStudio.reviewEffort.acceptEstimate": {
+    "defaultMessage": "No human review. Leaves an estimated {error} of fields wrong, unreviewed. Fastest; lowest trust.",
+    "description": "Description of the strategy that skips review, in the Set up team annotation dialog. {error} is the estimated share of wrong fields, a formatted percentage."
+  },
+  "testStudio.reviewEffort.acceptLabel": {
+    "defaultMessage": "Accept machine labels as-is",
+    "description": "Label of the strategy that skips review, in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.accuracyFrom": {
+    "defaultMessage": "from {accuracy} now",
+    "description": "Note under the Est. accuracy after figure. {accuracy} is the current estimated accuracy, a formatted percentage."
+  },
+  "testStudio.reviewEffort.accuracyMetric": {
+    "defaultMessage": "Est. accuracy after",
+    "description": "Label of the figure in the Set up team annotation dialog: estimated label accuracy after the review. Short."
+  },
+  "testStudio.reviewEffort.auditMetric": {
+    "defaultMessage": "Audit sample",
+    "description": "Label of the figure in the Set up team annotation dialog: how many accepted documents are spot-checked. Short."
+  },
+  "testStudio.reviewEffort.auditNote": {
+    "defaultMessage": "spot-check of accepted docs",
+    "description": "Note under the Audit sample figure in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.auroc": {
+    "defaultMessage": "AUROC {value}",
+    "description": "A fact under the Reliability table heading. AUROC is a statistic name; {value} is its formatted value."
+  },
+  "testStudio.reviewEffort.burndownDescription": {
+    "defaultMessage": "Remaining error as more documents are reviewed, worst-first.",
+    "description": "Description of the Error burndown chart."
+  },
+  "testStudio.reviewEffort.burndownHeader": {
+    "defaultMessage": "Error burndown",
+    "description": "Heading of the chart in the Set up team annotation dialog of the remaining error as documents are reviewed."
+  },
+  "testStudio.reviewEffort.calculating": {
+    "defaultMessage": "Calculating review effort…",
+    "description": "Progress text beside a spinner in the Set up team annotation dialog while the estimate loads."
+  },
+  "testStudio.reviewEffort.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.colBlended": {
+    "defaultMessage": "Used in estimate",
+    "description": "Column header of the Reliability table: the accuracy the estimate uses for the range. Short."
+  },
+  "testStudio.reviewEffort.colConfidence": {
+    "defaultMessage": "Confidence",
+    "description": "Column header of the Reliability table: a confidence range. Short."
+  },
+  "testStudio.reviewEffort.colObservations": {
+    "defaultMessage": "Observations",
+    "description": "Column header of the Reliability table: number of measurements in the range. Short."
+  },
+  "testStudio.reviewEffort.colObserved": {
+    "defaultMessage": "Observed accuracy",
+    "description": "Column header of the Reliability table: accuracy measured in the range. Short."
+  },
+  "testStudio.reviewEffort.continue": {
+    "defaultMessage": "Continue to annotation",
+    "description": "Primary button of the Set up team annotation dialog: opens the annotation queue with the chosen strategy."
+  },
+  "testStudio.reviewEffort.curveAggregate": {
+    "defaultMessage": "Using this set's combined curve; no configuration is associated with its labels.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests."
+  },
+  "testStudio.reviewEffort.curveAggregateConfig": {
+    "defaultMessage": "No curve measured yet for configuration \"{config}\" — using this set's combined curve across every configuration it has been labeled or scored under.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile."
+  },
+  "testStudio.reviewEffort.curveAggregateMixed": {
+    "defaultMessage": "This set's labels were drafted under several configurations, so no single configuration curve applies — using its combined curve.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests."
+  },
+  "testStudio.reviewEffort.curveConfig": {
+    "defaultMessage": "Curve measured for configuration \"{config}\" (pooled across its revisions).",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile; a revision is a saved version of it."
+  },
+  "testStudio.reviewEffort.curveConfigFingerprint": {
+    "defaultMessage": "No observations yet for the current model and assessment settings of \"{config}\" — using its curve pooled across earlier revisions, which may reflect different confidence semantics.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile; a revision is a saved version of it."
+  },
+  "testStudio.reviewEffort.curveConfigMixedRevisions": {
+    "defaultMessage": "This set's labels were drafted under several revisions of \"{config}\" with different model or assessment settings — using the profile's pooled curve.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile; a revision is a saved version of it."
+  },
+  "testStudio.reviewEffort.curveConfigPartial": {
+    "defaultMessage": "Some of this set's labels were drafted before revision tracking existed, so their model and assessment settings are unknown — using the curve of \"{config}\" pooled across its revisions.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile; a revision is a saved version of it."
+  },
+  "testStudio.reviewEffort.curveRevision": {
+    "defaultMessage": "Curve measured for configuration \"{config}\" at its current model and assessment settings.",
+    "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile."
+  },
+  "testStudio.reviewEffort.degenerateBody": {
+    "defaultMessage": "Only {bins, number} of 10 confidence bins carry observations, so ranking documents worst-first is close to arbitrary. Reviewing everything is the safer choice.",
+    "description": "Body of a warning in the Set up team annotation dialog. {bins} is how many of the 10 confidence ranges (bins) of the curve have measurements."
+  },
+  "testStudio.reviewEffort.degenerateHeader": {
+    "defaultMessage": "Confidence barely varies across this set",
+    "description": "Header of a warning in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.descriptionChoose": {
+    "defaultMessage": "{testSetId} · {count, plural, one {# document} other {# documents}} with draft labels · choose how much to review",
+    "description": "Description under the Set up team annotation dialog's title. {testSetId} is the test set's id; {count} is the number of documents with draft labels."
+  },
+  "testStudio.reviewEffort.descriptionFullyLabelled": {
+    "defaultMessage": "{testSetId} · no documents with draft labels",
+    "description": "Description under the Set up team annotation dialog's title when every document carries ground truth. {testSetId} is the test set's id."
+  },
+  "testStudio.reviewEffort.descriptionNoDraftsFirst": {
+    "defaultMessage": "{testSetId} · no draft labels among the first {inspected, plural, one {# document} other {# documents}} sampled",
+    "description": "Description under the Set up team annotation dialog's title when the sample held no draft labels and the set's size is not known beyond it. {testSetId} is the test set's id; {inspected} is the number of documents read."
+  },
+  "testStudio.reviewEffort.descriptionNoDraftsOf": {
+    "defaultMessage": "{testSetId} · no draft labels among {inspected, number} of {setDocs, plural, one {# document} other {# documents}} sampled",
+    "description": "Description under the Set up team annotation dialog's title when the sample held no draft labels. {testSetId} is the test set's id; {inspected} is the number of documents read; {setDocs} is the set's size."
+  },
+  "testStudio.reviewEffort.ece": {
+    "defaultMessage": "ECE {value}",
+    "description": "A fact under the Reliability table heading. ECE (expected calibration error) is a statistic name; {value} is its formatted value."
+  },
+  "testStudio.reviewEffort.effortHours": {
+    "defaultMessage": "≈{hours} hrs",
+    "description": "Estimated review effort of an hour or more, in the Set up team annotation dialog. {hours} is a formatted number of hours. Short."
+  },
+  "testStudio.reviewEffort.effortMetric": {
+    "defaultMessage": "Est. effort",
+    "description": "Label of the estimated review effort figure in the Set up team annotation dialog. Short."
+  },
+  "testStudio.reviewEffort.effortMinutes": {
+    "defaultMessage": "≈{minutes, number} min",
+    "description": "Estimated review effort under an hour, in the Set up team annotation dialog. {minutes} is a whole number of minutes. Short."
+  },
+  "testStudio.reviewEffort.estimateEmpty": {
+    "defaultMessage": "The review estimate could not be calculated for this test set.",
+    "description": "Error in the Set up team annotation dialog when the server returned no estimate."
+  },
+  "testStudio.reviewEffort.estimateFailed": {
+    "defaultMessage": "Failed to calculate the review estimate. Please try again.",
+    "description": "Error in the Set up team annotation dialog when the estimate request failed."
+  },
+  "testStudio.reviewEffort.everythingDefault": {
+    "defaultMessage": "Every document gets human eyes. Highest confidence in the result; most effort.",
+    "description": "Description of the review-everything strategy in the Set up team annotation dialog before the estimate has loaded."
+  },
+  "testStudio.reviewEffort.everythingEstimate": {
+    "defaultMessage": "{total, plural, one {The # document gets human eyes ({effort}).} other {All # documents get human eyes ({effort}).}} Highest confidence in the result; most effort.",
+    "description": "Description of the review-everything strategy in the Set up team annotation dialog. {total} is the number of documents; {effort} is the estimated effort, such as \"≈2.5 hrs\"."
+  },
+  "testStudio.reviewEffort.everythingLabel": {
+    "defaultMessage": "Review everything",
+    "description": "Label of the review-everything strategy in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.measuredBody": {
+    "defaultMessage": "Derived from observed confidence-vs-accuracy on these documents under this configuration profile.",
+    "description": "Body of the trust notice of the Set up team annotation dialog when the estimate is measured on this set."
+  },
+  "testStudio.reviewEffort.measuredHeader": {
+    "defaultMessage": "Measured on this set",
+    "description": "Header of the trust notice of the Set up team annotation dialog when the estimate is measured on this set."
+  },
+  "testStudio.reviewEffort.noObservations": {
+    "defaultMessage": "No observations recorded yet.",
+    "description": "Empty state of the Reliability table."
+  },
+  "testStudio.reviewEffort.notReliable": {
+    "defaultMessage": "Confidence is not yet reliable enough to rank documents on this set.",
+    "description": "Status at the foot of the Show the math section when confidence cannot yet rank documents."
+  },
+  "testStudio.reviewEffort.nothingBody": {
+    "defaultMessage": "Every document in this set already carries ground truth, so there are no draft labels to check. Run a test to score a configuration against it, or add documents and generate draft labels for those. Labels can still be corrected one document at a time: choose {reviewDocuments} and open a document's Edit.",
+    "description": "Body of the notice in the Set up team annotation dialog when every document already carries ground truth. {reviewDocuments} is the name of the dialog's button \"Review the set's documents\"; Edit names the queue's row action."
+  },
+  "testStudio.reviewEffort.nothingHeader": {
+    "defaultMessage": "Nothing to review",
+    "description": "Header of the notice in the Set up team annotation dialog when every document already carries ground truth."
+  },
+  "testStudio.reviewEffort.observationsAcross": {
+    "defaultMessage": "{count, plural, one {# observation} other {# observations}} across {bins, number} of 10 bins",
+    "description": "First fact under the Reliability table heading. {count} is the number of measurements; {bins} is how many of the 10 confidence ranges (bins) have one. Further facts follow, separated by \" · \"."
+  },
+  "testStudio.reviewEffort.ofDocuments": {
+    "defaultMessage": "of {count, plural, one {# document} other {# documents}}",
+    "description": "Note under the Review figure (a number of documents) in the Set up team annotation dialog. {count} is the number of documents with draft labels."
+  },
+  "testStudio.reviewEffort.overconfidentBody": {
+    "defaultMessage": "Errors are landing in the high-confidence range that worst-first review never opens, so a small sample would miss them. The audit sample below is the only check on that zone.",
+    "description": "Body of a warning in the Set up team annotation dialog. \"Audit sample\" names the figure of that name below it."
+  },
+  "testStudio.reviewEffort.overconfidentHeader": {
+    "defaultMessage": "Model is overconfident on this set",
+    "description": "Header of a warning in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.partialBody": {
+    "defaultMessage": "Some of this set has been observed, but thin bins are still blended toward a prior. The range will tighten as more documents are reviewed or scored.",
+    "description": "Body of the trust notice of the Set up team annotation dialog when part of the set has been observed. A bin is one confidence range of the measured curve; a prior is the generic curve used before measurements."
+  },
+  "testStudio.reviewEffort.partialHeader": {
+    "defaultMessage": "Partly measured",
+    "description": "Header of the trust notice of the Set up team annotation dialog when part of the set has been observed."
+  },
+  "testStudio.reviewEffort.priorBody": {
+    "defaultMessage": "Based on a generic cross-set confidence curve. It self-corrects as your team reviews, and as scoring runs measure the high-confidence range that review never opens.",
+    "description": "Body of the trust notice of the Set up team annotation dialog when the estimate rests on a generic curve."
+  },
+  "testStudio.reviewEffort.priorHeader": {
+    "defaultMessage": "Rough estimate — nothing measured on this set yet",
+    "description": "Header of the trust notice of the Set up team annotation dialog when the estimate rests on a generic curve."
+  },
+  "testStudio.reviewEffort.recalculate": {
+    "defaultMessage": "Recalculate at {target}",
+    "description": "Button that recalculates the estimate for the chosen target. {target} is the target accuracy, a formatted percentage."
+  },
+  "testStudio.reviewEffort.reliabilityHeader": {
+    "defaultMessage": "Reliability table — the measured curve",
+    "description": "Heading of the table of confidence ranges and their observed accuracy in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.reliable": {
+    "defaultMessage": "Confidence is reliable enough to rank documents on this set.",
+    "description": "Status at the foot of the Show the math section when confidence can rank documents."
+  },
+  "testStudio.reviewEffort.reviewDocuments": {
+    "defaultMessage": "Review the set's documents",
+    "description": "Primary button of the Set up team annotation dialog when every document already carries ground truth: opens the queue with the reviewed documents shown."
+  },
+  "testStudio.reviewEffort.reviewMetric": {
+    "defaultMessage": "Review",
+    "description": "Label of the figure in the Set up team annotation dialog: how many documents to review. Short."
+  },
+  "testStudio.reviewEffort.sampleBodyFirst": {
+    "defaultMessage": "The estimate read the first {inspected, plural, one {# document} other {# documents}} of this set and every one already carries ground truth, so it finds nothing to review. The documents outside the sample were not read; continue to the annotation queue to see them all.",
+    "description": "Body of the notice in the Set up team annotation dialog when the sample holds no draft labels and the set's size is not known beyond it. {inspected} is the number of documents read."
+  },
+  "testStudio.reviewEffort.sampleBodyOf": {
+    "defaultMessage": "The estimate read {inspected, number} of {setDocs, plural, one {# document} other {# documents}} of this set and every one already carries ground truth, so it finds nothing to review. The documents outside the sample were not read; continue to the annotation queue to see them all.",
+    "description": "Body of the notice in the Set up team annotation dialog when the sample holds no draft labels. {inspected} is the number of documents read; {setDocs} is the set's size."
+  },
+  "testStudio.reviewEffort.sampleHeader": {
+    "defaultMessage": "No draft labels in the sample",
+    "description": "Header of the notice in the Set up team annotation dialog when the documents read hold no draft labels but others were not read."
+  },
+  "testStudio.reviewEffort.sampledFirst": {
+    "defaultMessage": "sampled the first {inspected, plural, one {# document} other {# documents}}",
+    "description": "A fact under the Reliability table heading, when the set's size is not known beyond the sample. {inspected} is the number of documents read."
+  },
+  "testStudio.reviewEffort.sampledOf": {
+    "defaultMessage": "sampled {inspected, number} of {setDocs, plural, one {# document} other {# documents}}",
+    "description": "A fact under the Reliability table heading. {inspected} is the number of documents read; {setDocs} is the set's size."
+  },
+  "testStudio.reviewEffort.sampledOfTotal": {
+    "defaultMessage": "sampled {sampled, number} of {total, plural, one {# document} other {# documents}}",
+    "description": "A fact under the Reliability table heading. {sampled} is the number of documents sampled; {total} the number with draft labels."
+  },
+  "testStudio.reviewEffort.showMath": {
+    "defaultMessage": "Show the math — target a specific label accuracy",
+    "description": "Header of the expandable section of the Set up team annotation dialog with the target, the burndown chart and the reliability table."
+  },
+  "testStudio.reviewEffort.strategyLabel": {
+    "defaultMessage": "How much should annotators review?",
+    "description": "Label of the review strategy choice in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.targetCutoff": {
+    "defaultMessage": "Implied confidence cutoff ≈{cutoff} — documents below this get reviewed.",
+    "description": "Help text of the target accuracy slider. {cutoff} is a formatted confidence value between 0 and 1."
+  },
+  "testStudio.reviewEffort.targetDefault": {
+    "defaultMessage": "Documents with the most confidence alerts are reviewed first, until the target is met.",
+    "description": "Help text of the target accuracy slider when no cutoff is known."
+  },
+  "testStudio.reviewEffort.targetLabel": {
+    "defaultMessage": "Target label accuracy",
+    "description": "Label of the target accuracy slider in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.targetLine": {
+    "defaultMessage": "{count, plural, one {# doc → target} other {# docs → target}}",
+    "description": "Label of the line on the Error burndown chart at the review depth that meets the target. {count} is that number of documents. Very short."
+  },
+  "testStudio.reviewEffort.title": {
+    "defaultMessage": "Set up team annotation",
+    "description": "Title of the dialog that sizes how much of a test set a team reviews before annotation starts."
+  },
+  "testStudio.reviewEffort.tooltipLabel": {
+    "defaultMessage": "{count, plural, one {# document reviewed} other {# documents reviewed}}",
+    "description": "Heading of the Error burndown chart tooltip. {count} is the number of documents reviewed at that point."
+  },
+  "testStudio.reviewEffort.tooltipSeries": {
+    "defaultMessage": "Est. remaining error",
+    "description": "Name of the plotted value in the Error burndown chart tooltip. Short."
+  },
+  "testStudio.reviewEffort.undiscriminatingBody": {
+    "defaultMessage": "Confidence ranks correctness no better than chance, so reviewing the documents with the most confidence alerts would find no more errors than reviewing at random. Review everything, or change the confidence model for this configuration profile and re-score.",
+    "description": "Body of a warning in the Set up team annotation dialog, when no AUROC figure is known."
+  },
+  "testStudio.reviewEffort.undiscriminatingBodyAuroc": {
+    "defaultMessage": "Confidence ranks correctness no better than chance (AUROC {auroc}, where {coinFlip} is a coin flip), so reviewing the documents with the most confidence alerts would find no more errors than reviewing at random. Review everything, or change the confidence model for this configuration profile and re-score.",
+    "description": "Body of a warning in the Set up team annotation dialog. AUROC is a statistic name (keep it); {auroc} is its formatted value; {coinFlip} is the formatted value 0.5."
+  },
+  "testStudio.reviewEffort.undiscriminatingHeader": {
+    "defaultMessage": "Confidence does not identify the errors on this set",
+    "description": "Header of a warning in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.unreliableBody": {
+    "defaultMessage": "Confidence cannot be trusted to rank correctness here, so a small worst-first sample is not defensible. Reviewing everything is the honest option.",
+    "description": "Body of the trust notice of the Set up team annotation dialog when confidence cannot rank correctness."
+  },
+  "testStudio.reviewEffort.unreliableHeader": {
+    "defaultMessage": "Confidence is not reliable on this set",
+    "description": "Header of the trust notice of the Set up team annotation dialog when confidence cannot rank correctness."
+  },
+  "testStudio.reviewEffort.worstFirstDefault": {
+    "defaultMessage": "Focus human effort where the model is least sure. Highest accuracy gain per hour.",
+    "description": "Description of the worst-first strategy in the Set up team annotation dialog before the estimate has loaded."
+  },
+  "testStudio.reviewEffort.worstFirstEstimate": {
+    "defaultMessage": "Focus effort where the model is least sure — about {count, number} of {total, plural, one {# document} other {# documents}} ({low, number}–{high, number}). Highest accuracy gain per hour.",
+    "description": "Description of the worst-first strategy in the Set up team annotation dialog. {count} is the estimated number of documents to review, of {total}; {low} and {high} are the range."
+  },
+  "testStudio.reviewEffort.worstFirstLabel": {
+    "defaultMessage": "Review the documents with the most confidence alerts",
+    "description": "Label of the worst-first review strategy in the Set up team annotation dialog."
+  },
+  "testStudio.reviewEffort.xAxisLabel": {
+    "defaultMessage": "documents reviewed",
+    "description": "Label of the horizontal axis of the Error burndown chart. Short."
+  },
+  "testStudio.reviewEffort.yAxisLabel": {
+    "defaultMessage": "est. error %",
+    "description": "Label of the vertical axis of the Error burndown chart: estimated remaining error in percent. Short."
+  },
   "testStudio.runStatus.aborted": {
     "defaultMessage": "ABORTED",
     "description": "Status of a Test Studio test run, in a badge or the Status column: a user stopped the run."
