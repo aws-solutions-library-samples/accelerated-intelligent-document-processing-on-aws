@@ -23555,6 +23555,34 @@
     "defaultMessage": "The set's reference point is left where it is, so the Test Sets table keeps reporting the version it already names.",
     "description": "Note in the Publish version dialog when Make this the active reference is cleared."
   },
+  "testStudio.removeDocuments.body": {
+    "defaultMessage": "Removes {count, plural, one {this document} other {these # documents}} from the test set: the file and every label it carries are deleted. Versions you have already published are not affected.",
+    "description": "Body of the Remove documents dialog: what removing does. {count} is how many documents are selected (at least one; the dialog does not open without a selection)."
+  },
+  "testStudio.removeDocuments.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Remove documents dialog: closes it without removing anything. Short."
+  },
+  "testStudio.removeDocuments.confirm": {
+    "defaultMessage": "Remove {count, plural, one {# document} other {# documents}}",
+    "description": "Confirm button of the Remove documents dialog. {count} is how many documents it removes. Short."
+  },
+  "testStudio.removeDocuments.emptiesSet": {
+    "defaultMessage": "This removes every document. The set stays, empty, and you can add documents to it later.",
+    "description": "Note in the Remove documents dialog when the selection is every document of the set."
+  },
+  "testStudio.removeDocuments.header": {
+    "defaultMessage": "Remove {count, plural, one {# document} other {# documents}}",
+    "description": "Header of the dialog, opened from a test set's page, that removes the selected documents. {count} is how many are selected."
+  },
+  "testStudio.removeDocuments.more": {
+    "defaultMessage": "+ {count, number} more",
+    "description": "Last line of the list of documents in the Remove documents dialog, after the first ten names: {count} more are selected."
+  },
+  "testStudio.removeDocuments.reviewedWarning": {
+    "defaultMessage": "{reviewed, plural, one {# of these carries reviewed labels.} other {# of these carry reviewed labels.}} That review work cannot be recovered.",
+    "description": "Warning in the Remove documents dialog: {reviewed} of the selected documents carry labels a person reviewed."
+  },
   "testStudio.results.aurocIncludingEmpty": {
     "defaultMessage": "AUROC incl. Empty Values",
     "description": "Metric name: AUROC computed over all fields, including fields the extractor returned empty."
