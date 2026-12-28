@@ -220,7 +220,7 @@
     "sourceHash": "14ac11e550410479"
   },
   "agentChat.layout.welcomeChat": {
-    "message": "Clavardage compagnon d’agent",
+    "message": "Clavardage avec l’agent compagnon",
     "sourceHash": "88d5b30e33ea26c5"
   },
   "agentChat.layout.welcomeQuickStart": {
@@ -280,7 +280,7 @@
     "sourceHash": "2956e06ac0651084"
   },
   "agentChat.quickStartWidget.titleChat": {
-    "message": "Clavardage compagnon d’agent",
+    "message": "Clavardage avec l’agent compagnon",
     "sourceHash": "88d5b30e33ea26c5"
   },
   "agentChat.quickStartWidget.titleQuickStart": {
@@ -5228,7 +5228,7 @@
     "sourceHash": "504a773b70ee68fb"
   },
   "configSchema.hitl.bulkSkipSyncLimit.title": {
-    "message": "Limite synchrone de l’omission groupée",
+    "message": "Limite synchrone pour ignorer en bloc",
     "sourceHash": "3455aebfb4fc5f34"
   },
   "configSchema.hitl.confidenceThreshold.description": {
@@ -9340,7 +9340,7 @@
     "sourceHash": "c4643a39de03856a"
   },
   "documents.downloadOptions.layoutBulk": {
-    "message": "<code>{scope} La structure des dossiers reflète les compartiments S3 (<code>output/, baseline/, <code>input/</code>), avec</code> <code>un dossier de niveau</code> supérieur par document et un index racine manifest.json.</code>",
+    "message": "{scope} La structure des dossiers reflète celle des compartiments S3 (<code>output/</code>, <code>baseline/</code>, <code>input/</code>), avec un dossier de niveau supérieur par document et un index <code>manifest.json</code> à la racine.",
     "sourceHash": "bb5545684ccda1d7"
   },
   "documents.downloadOptions.scope.all": {
@@ -10988,7 +10988,7 @@
     "sourceHash": "e2b4286b71d80ff6"
   },
   "documents.panel.field.reviewOwner": {
-    "message": "Propriétaire de la révision",
+    "message": "Responsable de la révision",
     "sourceHash": "03ceb23a5b7c9d1c"
   },
   "documents.panel.field.reviewQueue": {
@@ -11088,7 +11088,7 @@
     "sourceHash": "981f9ba108a251f3"
   },
   "documents.processingFlow.diagram.moreIterations": {
-    "message": "+ {count} plus",
+    "message": "+{count} de plus",
     "sourceHash": "ecccea94c62457a7"
   },
   "documents.processingFlow.diagram.noSteps": {
@@ -11384,11 +11384,11 @@
     "sourceHash": "0258a1dda5f27945"
   },
   "documents.processingIssue.code.extractionFailed": {
-    "message": "échec de l’extraction",
+    "message": "Échec de l’extraction",
     "sourceHash": "9e45a16f005eab3f"
   },
   "documents.processingIssue.code.extractionIncomplete": {
-    "message": "extraction_incomplète",
+    "message": "Extraction incomplète",
     "sourceHash": "0d31774fdf850437"
   },
   "documents.processingIssue.code.extractionListFieldNotAList": {
@@ -11396,15 +11396,15 @@
     "sourceHash": "d762e80044c38b55"
   },
   "documents.processingIssue.code.extractionListTruncated": {
-    "message": "liste_extraction_tronquée",
+    "message": "Liste d’extraction tronquée",
     "sourceHash": "0eccd84933433923"
   },
   "documents.processingIssue.code.extractionMultiInstanceDetected": {
-    "message": "extraction_multi_instance_détectée",
+    "message": "Instances multiples détectées à l’extraction",
     "sourceHash": "d334ea25a2707436"
   },
   "documents.processingIssue.code.extractionMultiInstanceSuspected": {
-    "message": "extraction_multi_instance_suspectée",
+    "message": "Instances multiples soupçonnées à l’extraction",
     "sourceHash": "b929fcd81e8d879c"
   },
   "documents.processingIssue.code.extractionOffSchemaFields": {
@@ -11448,7 +11448,7 @@
     "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
-    "message": "échec de la validation de l’extraction",
+    "message": "Échec de la validation de l’extraction",
     "sourceHash": "11531746392d88f3"
   },
   "documents.processingIssue.code.ruleValidationFailed": {
@@ -11460,7 +11460,7 @@
     "sourceHash": "9350a3b28b85d827"
   },
   "documents.processingIssue.code.sectionProcessingFailed": {
-    "message": "échec du traitement de la section",
+    "message": "Échec du traitement de la section",
     "sourceHash": "1a399b4adbbc3a9c"
   },
   "documents.processingReport.details.avgOcrConfidence": {
@@ -12272,7 +12272,7 @@
     "sourceHash": "02bd349299173f7f"
   },
   "documents.status.hitlInProgress": {
-    "message": "HITL_IN_PROGRESS",
+    "message": "RÉVISION HUMAINE EN COURS",
     "sourceHash": "c043c52a14d50a0e"
   },
   "documents.status.inProgress": {
@@ -14204,7 +14204,7 @@
     "sourceHash": "d452583a74d0e772"
   },
   "editScreen.toolsPanel.heading.documentEditor": {
-    "message": "Éditeur de documents",
+    "message": "Éditeur de document",
     "sourceHash": "6fa8949295791af8"
   },
   "editScreen.toolsPanel.heading.moreActions": {
@@ -15120,7 +15120,7 @@
     "sourceHash": "2e6e000642f70ebd"
   },
   "guidedTour.step.pricing.title": {
-    "message": "Consulter / modifier les prix",
+    "message": "Consulter/modifier les prix",
     "sourceHash": "409ad01d381fb62d"
   },
   "guidedTour.step.testExecutions.content": {
@@ -15604,7 +15604,7 @@
     "sourceHash": "e342b58e11e68763"
   },
   "home.toolsPanels.jobsLinkLimit": {
-    "message": "Limite synchrone pour sauter en bloc",
+    "message": "Limite synchrone pour ignorer en bloc",
     "sourceHash": "3455aebfb4fc5f34"
   },
   "home.toolsPanels.jobsLinkSkipAll": {
@@ -15800,7 +15800,7 @@
     "sourceHash": "ba3bbbe10d8bef66"
   },
   "inbox.bell.markAllRead": {
-    "message": "Marquer tout comme lu",
+    "message": "Tout marquer comme lu",
     "sourceHash": "d7592650e1c90a85"
   },
   "inbox.bell.noUnread": {
@@ -16852,11 +16852,11 @@
     "sourceHash": "a020fcdf2adeddc5"
   },
   "navigation.deploymentInfo.currentVersion": {
-    "message": "Actuellement déployé : <strong>v {version}</strong>",
+    "message": "Actuellement déployée : <strong>v{version}</strong>",
     "sourceHash": "45cb69527f8aad24"
   },
   "navigation.deploymentInfo.latestVersion": {
-    "message": "Dernière version publiée : <strong>v {version}</strong>",
+    "message": "Dernière version publiée : <strong>v{version}</strong>",
     "sourceHash": "f24612d966ccaab3"
   },
   "navigation.deploymentInfo.pattern": {
@@ -17864,7 +17864,7 @@
     "sourceHash": "4e252d33aa80176f"
   },
   "reviewBulk.bulkResultsTable.matches": {
-    "message": "{count, plural, one {# résultat} other {# résultats}}",
+    "message": "{count, plural, one {# correspondance} other {# correspondances}}",
     "sourceHash": "132450e51e34273d"
   },
   "reviewBulk.bulkResultsTable.noMatchDescription": {
@@ -18156,7 +18156,7 @@
     "sourceHash": "5e23ec6a300dc60a"
   },
   "reviewBulk.jobsPage.columnPreferences": {
-    "message": "Préférences de colonne",
+    "message": "Préférences des colonnes",
     "sourceHash": "d734d75121ff81a2"
   },
   "reviewBulk.jobsPage.columnProcessed": {
@@ -18172,7 +18172,7 @@
     "sourceHash": "9199a054972b1489"
   },
   "reviewBulk.jobsPage.columnSkipped": {
-    "message": "Omises",
+    "message": "Ignorées",
     "sourceHash": "12698ce1ea5cd4ab"
   },
   "reviewBulk.jobsPage.columnStatus": {
