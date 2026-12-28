@@ -18,7 +18,10 @@ The backend is read with ``ast``, in two ways:
 
 What this cannot read: a code held in a variable or built at run time
 (``ReviewConflict(code, ...)``, ``f"{code}: ..."``), and a code in a text that does
-not start with it. Such a code needs its label added by hand.
+not start with it. Such a code needs its label added by hand. The one such site that
+reaches the web UI today is Process Changes (``process_changes_resolver/index.py``,
+``f"{answer.code}: {answer.message}"``), whose codes from ``run_plan.eligibility``
+for that request, ``MALWARE_GATE`` and ``RUN_IN_PROGRESS``, are labelled by hand.
 """
 
 from __future__ import annotations

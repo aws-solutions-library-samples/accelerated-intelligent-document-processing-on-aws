@@ -580,6 +580,12 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
     description:
       "Error text the server sent as the code LIVE_ITEM followed by a detail, shown in the message for a failed call. The code means the step of the case already has an item in review. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
   },
+  MALWARE_GATE: {
+    id: 'common.apiError.code.malwareGate',
+    defaultMessage: 'MALWARE_GATE: {detail}',
+    description:
+      "Error text the server sent as the code MALWARE_GATE followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the malware scan holds the document or refused it (its status could not be read, its file is still being scanned, it was aborted before the scan's verdict, or the scan refused it), so it cannot be processed again. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
   NOT_ASSIGNED: {
     id: 'common.apiError.code.notAssigned',
     defaultMessage: 'NOT_ASSIGNED: {detail}',
@@ -693,6 +699,12 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
     defaultMessage: 'REVIEW_UNAVAILABLE: {detail}',
     description:
       "Error text the server sent as the code REVIEW_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the stack has no review queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  RUN_IN_PROGRESS: {
+    id: 'common.apiError.code.runInProgress',
+    defaultMessage: 'RUN_IN_PROGRESS: {detail}',
+    description:
+      "Error text the server sent as the code RUN_IN_PROGRESS followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the document is being processed, so a new run waits until that run finishes or is aborted. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
   },
   STALE_ANSWERS: {
     id: 'common.apiError.code.staleAnswers',
