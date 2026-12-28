@@ -10015,6 +10015,10 @@
     "defaultMessage": "Extraction runs against the assigned class's schema, so the fields for those pages may be wrong even where they look plausible. Correct the class and re-extract before reading the numbers here.",
     "description": "Note at the end of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them."
   },
+  "documents.evaluationReport.misclassified.missingClass": {
+    "defaultMessage": "Missing",
+    "description": "Stands for a class in the warning about misclassified pages in Reports › Evaluation Report on the document page (\"classified as <b>Missing</b>, but ground truth says <b>Invoice</b>\"), when the evaluation recorded no class for those pages: no predicted class, or no class in the ground truth."
+  },
   "documents.evaluationReport.misclassified.pages": {
     "defaultMessage": "{count, plural, one {Page} other {Pages}} <b>{pages}</b> classified as <b>{predicted}</b>, but ground truth says <b>{expected}</b>.",
     "description": "Line of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them. {count} is how many pages the line lists; {pages} lists their numbers, as ranges such as 2-3; {predicted} is the class they were given; {expected} is the class the ground truth gives them. <b> makes a part bold."

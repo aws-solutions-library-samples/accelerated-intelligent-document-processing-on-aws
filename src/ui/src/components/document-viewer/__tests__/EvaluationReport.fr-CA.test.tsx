@@ -344,6 +344,19 @@ describe('Reports › Evaluation Report under fr-CA', () => {
     expect(boldParts(line)).toEqual(['2', 'form', 'W2']);
   });
 
+  it('names a class the evaluation did not record from the catalog, in the misclassified-pages warning', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.doc_split_metrics.page_details[1] = { page_index: 1, ground_truth_class: 'W2', correct: false };
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.misclassified.missingClass': 'aucune classe' },
+    });
+    expect(await screen.findByText('Certaines pages n’ont pas la classe attendue par la vérité terrain')).toBeInTheDocument();
+    const line = byWholeText('P', 'Page 2 : classe aucune classe attribuée, alors que la vérité terrain indique W2.');
+    expect(boldParts(line)).toEqual(['2', 'aucune classe', 'W2']);
+  });
+
   it("gives a section's How to fix steps in French, with the class in its quotes, and leaves the evaluation's reason as written", async () => {
     renderWithIntl(report(), FR_CA);
     expect(await screen.findByText('Cette section n’a pas été évaluée')).toBeInTheDocument();
@@ -470,6 +483,16 @@ describe('Reports › Evaluation Report under en', () => {
     expect(await screen.findByText('Some pages are not the class ground truth expects')).toBeInTheDocument();
     const line = byWholeText('P', 'Page 2 classified as form, but ground truth says W2.');
     expect(boldParts(line)).toEqual(['2', 'form', 'W2']);
+  });
+
+  it("names a class the evaluation did not record as today's Missing, in the misclassified-pages warning", async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.doc_split_metrics.page_details[1] = { page_index: 1, ground_truth_class: 'W2', correct: false };
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report());
+    expect(await screen.findByText('Some pages are not the class ground truth expects')).toBeInTheDocument();
+    const line = byWholeText('P', 'Page 2 classified as Missing, but ground truth says W2.');
+    expect(boldParts(line)).toEqual(['2', 'Missing', 'W2']);
   });
 
   it("gives a section's How to fix steps with today's English, with the class in its quotes", async () => {

@@ -49,7 +49,12 @@ import type {
   SplitAnalysis,
   SplitRow,
 } from './evaluationReportModel';
-import { extractClassificationIndex, formatPageRanges, evaluationResultsUriFrom } from '../common/classification-comparison-utils';
+import {
+  extractClassificationIndex,
+  formatPageRanges,
+  evaluationResultsUriFrom,
+  isMissingClass,
+} from '../common/classification-comparison-utils';
 import {
   attributeRows,
   describeValue,
@@ -188,6 +193,7 @@ const messages = defineMessages<{
     readonly b: MessageTag;
   };
   misclassifiedHint: NoMessageValues;
+  misclassifiedMissingClass: NoMessageValues;
   excludedHeader: { readonly count: number };
   excludedDescription: NoMessageValues;
   excludedExplanation: { readonly key: string; readonly code: MessageTag };
@@ -587,6 +593,12 @@ const messages = defineMessages<{
       '{count, plural, one {Page} other {Pages}} <b>{pages}</b> classified as <b>{predicted}</b>, but ground truth says <b>{expected}</b>.',
     description:
       'Line of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them. {count} is how many pages the line lists; {pages} lists their numbers, as ranges such as 2-3; {predicted} is the class they were given; {expected} is the class the ground truth gives them. <b> makes a part bold.',
+  },
+  misclassifiedMissingClass: {
+    id: 'documents.evaluationReport.misclassified.missingClass',
+    defaultMessage: 'Missing',
+    description:
+      'Stands for a class in the warning about misclassified pages in Reports › Evaluation Report on the document page ("classified as <b>Missing</b>, but ground truth says <b>Invoice</b>"), when the evaluation recorded no class for those pages: no predicted class, or no class in the ground truth.',
   },
   misclassifiedHint: {
     id: 'documents.evaluationReport.misclassified.hint',
@@ -1649,8 +1661,8 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
                     values={{
                       count: group.pages.length,
                       pages: formatPageRanges(group.pages),
-                      predicted: group.predicted,
-                      expected: group.expected,
+                      predicted: isMissingClass(group.predicted) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.predicted,
+                      expected: isMissingClass(group.expected) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.expected,
                       b: bold,
                     }}
                   />
