@@ -31,6 +31,8 @@ const METERING = {
 const FR = {
   'documents.estimatedCost.phase.autoDetectSections': 'Détection automatique des sections',
   'documents.estimatedCost.subtotal': 'Sous-total {context}',
+  'common.pricingUnit.inputTokens': 'jetons d’entrée',
+  'common.pricingUnit.cacheReadInputTokens': 'jetons lus du cache',
   'documents.estimatedCost.costCell': '{label} : {cost}',
 };
 
@@ -69,5 +71,18 @@ describe('the Estimated Cost display', () => {
     renderWithIntl(<MeteringTable meteringData={METERING} />);
     await waitFor(() => expect(bodyRows().map((r) => r[3])).toContain('29,260'));
     expect(bodyRows().map((r) => r[3])).toContain('21.9');
+  });
+
+  it('labels the Unit column under fr-CA, leaves an unlabelled unit as stored, and reads the stored units under en', async () => {
+    renderWithIntl(<MeteringTable meteringData={METERING} />, { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR });
+    await waitFor(() => expect(bodyRows().map((r) => r[2])).toContain('jetons d’entrée'));
+    expect(bodyRows().map((r) => r[2])).toContain('jetons lus du cache');
+    expect(bodyRows().map((r) => r[2])).toContain('requests');
+  });
+
+  it('reads the units as stored under en', async () => {
+    renderWithIntl(<MeteringTable meteringData={METERING} />);
+    await waitFor(() => expect(bodyRows().map((r) => r[2])).toContain('inputTokens'));
+    expect(bodyRows().map((r) => r[2])).toEqual(expect.arrayContaining(['cacheReadInputTokens', 'requests']));
   });
 });

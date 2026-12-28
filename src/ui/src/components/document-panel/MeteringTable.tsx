@@ -6,6 +6,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import usePricing from '../../hooks/use-pricing';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { describePromptCache, summarizeCacheUsage } from '../common/promptCacheModel';
 import type { PromptCacheDescription } from '../common/promptCacheModel';
 import { priceMetering } from './metering-cost';
@@ -497,7 +498,7 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           id: 'unit',
           header: intl.formatMessage(messages.columnUnit),
           minWidth: METERING_COLUMN_MIN_WIDTH.unit,
-          cell: (rowItem: MeteringRowItem) => rowItem.unit,
+          cell: (rowItem: MeteringRowItem) => pricingUnitLabel(rowItem.unit, intl),
         },
         {
           id: 'value',
