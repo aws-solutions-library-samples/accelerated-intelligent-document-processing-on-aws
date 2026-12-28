@@ -23511,6 +23511,50 @@
     "defaultMessage": "Remove {value}",
     "description": "Accessible label of the dismiss button of one value token of the Enum field in the schema builder. {value} is the value, shown as stored."
   },
+  "schemaBuilder.diagram.ariaLabel": {
+    "defaultMessage": "Schema entity-relationship diagram",
+    "description": "Screen reader label of the schema diagram, a picture of the classes and the references between them."
+  },
+  "schemaBuilder.diagram.arrayOfClass": {
+    "defaultMessage": "array[{className}]",
+    "description": "Type shown at the right of an attribute row of a class box in the schema diagram, for a list of another class. {className} is the class name, shown as stored."
+  },
+  "schemaBuilder.diagram.arrayOfItem": {
+    "defaultMessage": "array[item]",
+    "description": "Type shown at the right of an attribute row of a class box in the schema diagram, for a list whose item type is not declared. The word in brackets stands for the unknown item type."
+  },
+  "schemaBuilder.diagram.arrayOfType": {
+    "defaultMessage": "array[{type}]",
+    "description": "Type shown at the right of an attribute row of a class box in the schema diagram, for a list of a simple type. {type} is the JSON Schema type of the items, shown as stored (such as string)."
+  },
+  "schemaBuilder.diagram.documentType": {
+    "defaultMessage": "Document type",
+    "description": "Legend badge under the schema diagram for the classes that are document types (blue header)."
+  },
+  "schemaBuilder.diagram.empty": {
+    "defaultMessage": "Add classes and attributes to see the entity-relationship diagram.",
+    "description": "Shown in the Diagram tab of the schema builder preview when there is no class yet."
+  },
+  "schemaBuilder.diagram.legend": {
+    "defaultMessage": "Document types and the classes they reference via <code>$ref</code>. Solid arrow = single object, dashed arrow = array/list. Click a class to open it.",
+    "description": "Explanation above the schema diagram. $ref is the JSON Schema keyword for a reference, shown in code type; it stays as it is."
+  },
+  "schemaBuilder.diagram.moreAttributes": {
+    "defaultMessage": "… +{count, number} more",
+    "description": "Last row of a class box in the schema diagram when the class has more attributes than the box shows. {count} is how many are not shown. The row is cut when it is too long for the box."
+  },
+  "schemaBuilder.diagram.noRelationships": {
+    "defaultMessage": "No relationships between classes yet. Reference a shared class from an attribute (object or array) to see connections here.",
+    "description": "Notice above the schema diagram when no class refers to another class."
+  },
+  "schemaBuilder.diagram.sharedClass": {
+    "defaultMessage": "Shared class",
+    "description": "Legend badge under the schema diagram for the shared classes that document types refer to (grey header)."
+  },
+  "schemaBuilder.diagram.unreferenced": {
+    "defaultMessage": "Unreferenced shared classes: {names}",
+    "description": "Legend line under the schema diagram naming the shared classes that no class refers to. {names} is their names, shown as stored, separated by commas."
+  },
   "schemaBuilder.inspector.arrayItemClass": {
     "defaultMessage": "Class: {name}",
     "description": "Option of the Array Item Type drop-down of a list attribute in the schema builder: the items are objects of a class. {name} is the class name, shown as stored."
@@ -24035,6 +24079,94 @@
     "defaultMessage": "This class's top level is nothing but the array <strong>{arrayName}</strong>, so it already looks like a packet of records — you would get <strong>instances[i].{arrayName}[j]</strong>, one level too many. Choose <strong>this class already lists them</strong> instead.",
     "description": "Warning in the Resulting shape notice of a document class in the schema builder. {arrayName} is the name of the class's only property, shown as stored. \"instances[i]\" and \"[j]\" are code and stay as they are. The last bold phrase quotes the option \"Several — this class already lists them\"; keep the two worded alike."
   },
+  "schemaBuilder.preview.advancedHeader": {
+    "defaultMessage": "Advanced Features",
+    "description": "Heading of the third box of the Statistics tab of the schema builder preview: how many attributes use constraints, composition or conditions."
+  },
+  "schemaBuilder.preview.diagramTab": {
+    "defaultMessage": "Diagram",
+    "description": "Label of the tab of the schema builder preview that shows the entity-relationship diagram of the classes."
+  },
+  "schemaBuilder.preview.draftNote": {
+    "defaultMessage": "JSON Schema draft 2020-12 representation",
+    "description": "Notice above the exported JSON Schema in the schema builder preview, when there is one schema."
+  },
+  "schemaBuilder.preview.includesDefs": {
+    "defaultMessage": "{count, plural, one {This schema includes # referenced class in $defs} other {This schema includes # referenced classes in $defs}}",
+    "description": "Notice above the exported JSON Schema in the schema builder preview. {count} is how many classes it carries in its $defs, the JSON Schema keyword for definitions, which stays as it is."
+  },
+  "schemaBuilder.preview.jsonSchemaTab": {
+    "defaultMessage": "JSON Schema",
+    "description": "Label of the tab of the schema builder preview that shows the exported JSON Schema, when there is one schema."
+  },
+  "schemaBuilder.preview.optionalAttributes": {
+    "defaultMessage": "Optional Attributes: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many of the attributes of the selected class are optional. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.overviewHeader": {
+    "defaultMessage": "Attribute Overview",
+    "description": "Heading of the first box of the Statistics tab of the schema builder preview."
+  },
+  "schemaBuilder.preview.requiredAttributes": {
+    "defaultMessage": "Required Attributes: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many of the attributes of the selected class are required. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.schemaForType": {
+    "defaultMessage": "JSON Schema for document type: {name}",
+    "description": "Notice above the exported JSON Schema of one document type in the schema builder preview, when there are several schemas. {name} is the document type name or schema id, shown as stored."
+  },
+  "schemaBuilder.preview.schemaTabLabel": {
+    "defaultMessage": "Schema {number, number}",
+    "description": "Label of a tab of the schema builder preview that shows the exported JSON Schema of one document type, used when the schema has no document type name or id. {number} is the position of the schema, counted from 1."
+  },
+  "schemaBuilder.preview.statsNote": {
+    "defaultMessage": "Schema complexity and feature usage statistics (selected class: {name})",
+    "description": "Notice at the top of the Statistics tab of the schema builder preview. {name} is the name of the selected class, shown as stored."
+  },
+  "schemaBuilder.preview.statsTab": {
+    "defaultMessage": "Statistics",
+    "description": "Label of the tab of the schema builder preview that shows statistics of the selected class."
+  },
+  "schemaBuilder.preview.totalAttributes": {
+    "defaultMessage": "Total Attributes: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many attributes the selected class has. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.typeArray": {
+    "defaultMessage": "Array: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are lists (arrays). {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.typeBoolean": {
+    "defaultMessage": "Boolean: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are of type boolean. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.typeHeader": {
+    "defaultMessage": "Type Distribution",
+    "description": "Heading of the second box of the Statistics tab of the schema builder preview: how many attributes there are of each type."
+  },
+  "schemaBuilder.preview.typeNumber": {
+    "defaultMessage": "Number/Integer: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are numbers (number or integer). {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.typeObject": {
+    "defaultMessage": "Object: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are objects. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.typeString": {
+    "defaultMessage": "String: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are of type string. {count} is that number, shown in bold."
+  },
+  "schemaBuilder.preview.withComposition": {
+    "defaultMessage": "Attributes with Composition (oneOf/anyOf/allOf): <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class use a composition keyword. oneOf, anyOf and allOf are JSON Schema keywords and stay as they are. {count} is the number, shown in bold."
+  },
+  "schemaBuilder.preview.withConditionals": {
+    "defaultMessage": "Attributes with Conditionals (if/then/else): <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class have a condition. if, then and else are JSON Schema keywords and stay as they are. {count} is the number, shown in bold."
+  },
+  "schemaBuilder.preview.withConstraints": {
+    "defaultMessage": "Attributes with Constraints: <strong>{count, number}</strong>",
+    "description": "Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class have constraints such as a pattern, a length or a range. {count} is that number, shown in bold."
+  },
   "schemaBuilder.ref.validation.dangling": {
     "defaultMessage": "The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.",
     "description": "Save-blocking validation error in the schema builder when a class refers (with a JSON Schema $ref) to a definition or class that does not exist. {className} is the class holding the reference; {ref} is the reference, such as #/$defs/Address; {location} is where it is in the class, such as /attributes/properties/lines/items. The refusal blocks saving the whole configuration, whichever class is being edited."
@@ -24142,6 +24274,70 @@
   "schemaBuilder.ruleJson.translating": {
     "defaultMessage": "Translating rule to SMT-LIB constraints...",
     "description": "Progress text beside a spinner in the RuleJSON section of a policy rule in the schema builder while RuleJSON is being generated. SMT-LIB is the name of a constraint language."
+  },
+  "schemaBuilder.standardClasses.attributeCount": {
+    "defaultMessage": "{count, plural, one {# attribute} other {# attributes}}",
+    "description": "First part of the summary at the right of a standard class in the Import Standard Class dialog. {count} is how many attributes the class has."
+  },
+  "schemaBuilder.standardClasses.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the standard class list of the Import Standard Class dialog and goes back to the choice of how to create a class."
+  },
+  "schemaBuilder.standardClasses.columnAttribute": {
+    "defaultMessage": "Attribute",
+    "description": "Column heading of the attribute preview of a standard class: the attribute name."
+  },
+  "schemaBuilder.standardClasses.columnDescription": {
+    "defaultMessage": "Description",
+    "description": "Column heading of the attribute preview of a standard class: the description of the attribute."
+  },
+  "schemaBuilder.standardClasses.columnType": {
+    "defaultMessage": "Type",
+    "description": "Column heading of the attribute preview of a standard class: the type of the attribute."
+  },
+  "schemaBuilder.standardClasses.duplicate": {
+    "defaultMessage": "Duplicate",
+    "description": "Red badge beside a standard class in the Import Standard Class dialog when a class of the same name already exists in the schema."
+  },
+  "schemaBuilder.standardClasses.duplicateWarning": {
+    "defaultMessage": "A class with this name already exists. Importing will add a duplicate.",
+    "description": "Warning under a standard class in the Import Standard Class dialog when a class of the same name already exists in the schema."
+  },
+  "schemaBuilder.standardClasses.hasLists": {
+    "defaultMessage": "lists",
+    "description": "Part of the summary at the right of a standard class in the Import Standard Class dialog, after the attribute count: the class has list attributes. Parts are separated by a middle dot."
+  },
+  "schemaBuilder.standardClasses.hasNested": {
+    "defaultMessage": "nested",
+    "description": "Part of the summary at the right of a standard class in the Import Standard Class dialog, after the attribute count: the class has nested (object) attributes. Parts are separated by a middle dot."
+  },
+  "schemaBuilder.standardClasses.importSelected": {
+    "defaultMessage": "Import Selected ({count, number})",
+    "description": "Button of the Import Standard Class dialog that adds the ticked standard classes to the schema. {count} is how many are ticked."
+  },
+  "schemaBuilder.standardClasses.noMatch": {
+    "defaultMessage": "No standard classes match your search.",
+    "description": "Shown in the Import Standard Class dialog when the search matches no standard class."
+  },
+  "schemaBuilder.standardClasses.note": {
+    "defaultMessage": "Standard classes use AWS-optimized schemas from BDA standard blueprints. You can customize attributes after import.",
+    "description": "Note under the list of the Import Standard Class dialog. BDA is Amazon Bedrock Data Automation."
+  },
+  "schemaBuilder.standardClasses.previewAttributes": {
+    "defaultMessage": "Preview attributes",
+    "description": "Title of the expandable section that lists the attributes of a standard class in the Import Standard Class dialog."
+  },
+  "schemaBuilder.standardClasses.search": {
+    "defaultMessage": "Search standard classes...",
+    "description": "Placeholder of the search box of the Import Standard Class dialog of the Document Schema builder."
+  },
+  "schemaBuilder.standardClasses.typeObjectRef": {
+    "defaultMessage": "object ($ref)",
+    "description": "Type badge in the attribute preview of a standard class for an attribute that refers to another class. $ref is the JSON Schema keyword for a reference and stays as it is."
+  },
+  "schemaBuilder.standardClasses.warningLabel": {
+    "defaultMessage": "Warning",
+    "description": "Screen reader label of the icon of the duplicate class warning in the Import Standard Class dialog."
   },
   "schemaBuilder.validation.attributeNoType": {
     "defaultMessage": "Attribute must have a type, $ref, or composition keyword",

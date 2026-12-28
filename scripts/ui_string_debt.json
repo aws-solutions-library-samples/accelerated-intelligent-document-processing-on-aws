@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 87,
-    "findings": 2179
+    "files": 84,
+    "findings": 2134
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -74,9 +74,6 @@
     "src/ui/src/components/edit-screen/test-set-item-edit-model.tsx": 1,
     "src/ui/src/components/genaiidp-layout/navigation.tsx": 4,
     "src/ui/src/components/json-schema-builder/SchemaBuilder.tsx": 133,
-    "src/ui/src/components/json-schema-builder/SchemaDiagram.tsx": 9,
-    "src/ui/src/components/json-schema-builder/SchemaPreviewTabs.tsx": 23,
-    "src/ui/src/components/json-schema-builder/StandardClassCatalog.tsx": 13,
     "src/ui/src/components/model-config-limits-layout/ModelConfigLimitsLayout.tsx": 91,
     "src/ui/src/components/pages-panel/PageTextEditorModal.tsx": 1,
     "src/ui/src/components/pricing-layout/PricingLayout.tsx": 74,
