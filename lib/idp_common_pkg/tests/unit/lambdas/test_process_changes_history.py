@@ -150,6 +150,36 @@ def test_survives_process_changes_reextraction(env):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("changes, code", _SHAPES)
+def test_a_run_a_routing_rule_asked_for_is_given_up(env, changes, code):
+    """The document was aborted before that run was queued. Its late event must not
+    delete the edits and take over the run Process Changes queues."""
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+    from idp_common.run_plan.routing_rerun import already_handed_off, rerun_token
+
+    execution = "arn:aws:states:us-east-1:123456789012:execution:sm:run-1"
+    _seed(
+        env,
+        ObjectStatus="ABORTED",
+        WorkflowExecutionArn=execution,
+        RoutingRerun={
+            "token": rerun_token(execution),
+            "routed_by": {"rule_id": "rescan"},
+        },
+    )
+    documents = DocumentDynamoDBService(table_name=TRACKING)
+    assert not already_handed_off(documents, OBJECT_KEY, execution)
+
+    result = env.mod.handler(_admin_event("processChanges", changes), None)
+
+    assert result["success"] is True, result
+    assert already_handed_off(documents, OBJECT_KEY, execution)
+    entries = {item["Event"]: item for item in _history(env)}
+    assert set(entries) == {code, "rerun_by_routing_not_run"}
+    assert entries["rerun_by_routing_not_run"]["Details"]["reason"] == "aborted"
+
+
+@pytest.mark.unit
 def test_regroup_recorded(env):
     _seed(env)
     result = env.mod.handler(

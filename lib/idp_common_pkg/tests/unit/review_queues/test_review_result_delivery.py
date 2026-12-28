@@ -214,6 +214,7 @@ class TestAReprocessStartsANewList:
         service._output_bucket = "out"
         service._s3 = MagicMock()
         service._documents = MagicMock()
+        service._history_store, service._history_resolved = None, True
         document = _document([{"queue": "a", "cycle_id": CYCLE}])
         answer = SimpleNamespace(start="policy_rule_validation", sections=())
         pins = rp._Pins(
