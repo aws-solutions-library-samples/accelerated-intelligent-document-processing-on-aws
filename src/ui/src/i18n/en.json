@@ -6699,6 +6699,102 @@
     "defaultMessage": "Not set",
     "description": "Configuration comparison: badge in a cell when the setting has no value in that profile (le paramètre, masculine)."
   },
+  "configuration.createProfile.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the Create New Configuration Profile dialog without creating anything."
+  },
+  "configuration.createProfile.copiedFrom": {
+    "defaultMessage": "Copied from {name}",
+    "description": "The description a new configuration profile gets when none is typed in the Create New Configuration Profile dialog. It is stored with the profile and shown later as stored (in the profiles lists), in the language it was written in. {name} is the source profile name, as stored."
+  },
+  "configuration.createProfile.create": {
+    "defaultMessage": "Create profile",
+    "description": "Primary button of the Create New Configuration Profile dialog: creates the profile."
+  },
+  "configuration.createProfile.createFailed": {
+    "defaultMessage": "Failed to create configuration profile.",
+    "description": "Error in the Create New Configuration Profile dialog when saving the new profile failed and the server gave no reason. When the server gives a reason, that text is shown instead."
+  },
+  "configuration.createProfile.descriptionDescription": {
+    "defaultMessage": "Optional description for the new configuration profile",
+    "description": "Help text under the Description field of the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.descriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Label of the field for the description of the new profile, in the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.descriptionPlaceholder": {
+    "defaultMessage": "Optional description",
+    "description": "Placeholder of the Description field of the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.enterNameError": {
+    "defaultMessage": "Please enter a name for the new configuration profile.",
+    "description": "Error in the Create New Configuration Profile dialog when the new profile name is empty."
+  },
+  "configuration.createProfile.header": {
+    "defaultMessage": "Create New Configuration Profile",
+    "description": "Title of the dialog that creates a configuration profile as a copy of an existing one."
+  },
+  "configuration.createProfile.info": {
+    "defaultMessage": "Creates a new, editable configuration profile that inherits its settings and document classes from the selected source profile. The source profile is not modified.",
+    "description": "Information alert at the top of the Create New Configuration Profile dialog, shown unless the screen that opened the dialog supplies its own wording."
+  },
+  "configuration.createProfile.nameCharactersError": {
+    "defaultMessage": "Profile name can only contain letters, numbers, periods, hyphens, and underscores.",
+    "description": "Error in the Create New Configuration Profile dialog when the typed profile name holds a character that is not allowed."
+  },
+  "configuration.createProfile.nameConstraint": {
+    "defaultMessage": "Letters, numbers, periods, hyphens, underscores. Max 50 characters. Cannot be 'default'.",
+    "description": "Constraint text under the New profile name field. The word default is the literal name of the built-in profile."
+  },
+  "configuration.createProfile.nameDescription": {
+    "defaultMessage": "A unique name for the new configuration profile",
+    "description": "Help text under the New profile name field. An Author whose scope is limited by name patterns sees a sentence naming the allowed names instead."
+  },
+  "configuration.createProfile.nameExistsError": {
+    "defaultMessage": "A configuration profile named \"{name}\" already exists. Please choose a different name.",
+    "description": "Error in the Create New Configuration Profile dialog when the typed name is already used by another profile. {name} is the typed profile name, shown as typed."
+  },
+  "configuration.createProfile.nameLabel": {
+    "defaultMessage": "New profile name",
+    "description": "Label of the field for the name of the new profile, in the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.nameLengthError": {
+    "defaultMessage": "Profile name cannot exceed 50 characters.",
+    "description": "Error in the Create New Configuration Profile dialog when the typed profile name is longer than 50 characters."
+  },
+  "configuration.createProfile.namePlaceholder": {
+    "defaultMessage": "e.g., my-custom-config",
+    "description": "Placeholder of the New profile name field: an example profile name."
+  },
+  "configuration.createProfile.nameReservedError": {
+    "defaultMessage": "Cannot use \"default\" as a profile name — it is reserved.",
+    "description": "Error in the Create New Configuration Profile dialog when the typed profile name is default, the name of the built-in profile. The word default in quotes is the literal name and is typed by the user."
+  },
+  "configuration.createProfile.selectSourceError": {
+    "defaultMessage": "Please select a source configuration profile to copy from.",
+    "description": "Error in the Create New Configuration Profile dialog when Create profile is chosen with no source profile selected. A configuration profile is a named, saved set of settings and document classes."
+  },
+  "configuration.createProfile.sourceDescription": {
+    "defaultMessage": "The existing configuration profile to use as the base for the new profile",
+    "description": "Help text under the Copy from profile drop-down in the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.sourceEmpty": {
+    "defaultMessage": "No configuration profiles available",
+    "description": "Shown in the Copy from profile drop-down when there is no profile to choose."
+  },
+  "configuration.createProfile.sourceLabel": {
+    "defaultMessage": "Copy from profile",
+    "description": "Label of the drop-down that picks the existing profile to copy, in the Create New Configuration Profile dialog."
+  },
+  "configuration.createProfile.sourcePlaceholder": {
+    "defaultMessage": "Select a source profile",
+    "description": "Placeholder of the Copy from profile drop-down when no profile is selected."
+  },
+  "configuration.createProfile.unexpectedError": {
+    "defaultMessage": "An unexpected error occurred.",
+    "description": "Error in the Create New Configuration Profile dialog when creating the profile failed for a reason that is not an error message."
+  },
   "configuration.layout.actions": {
     "defaultMessage": "Actions",
     "description": "Configuration page: label of the menu holding the less frequent actions (Export, revisions, blueprint syncs, save as profile or default)."
@@ -7054,6 +7150,14 @@
   "configuration.layout.validationErrorsHeader": {
     "defaultMessage": "Validation errors",
     "description": "Configuration page: header of the warning listing what is invalid in the configuration in the editor."
+  },
+  "configuration.noProfilesInScope.body": {
+    "defaultMessage": "Your account can use only the configuration profiles in its scope, and none of this deployment's profiles are in it. Ask an administrator to add one to your scope.",
+    "description": "Body of the alert shown when the signed-in account's scope (the configuration profiles it may use) holds none of the deployment's profiles."
+  },
+  "configuration.noProfilesInScope.header": {
+    "defaultMessage": "No configuration profiles in your scope",
+    "description": "Header of an information alert shown in place of a configuration when the signed-in account may use no existing configuration profile."
   },
   "configuration.profileCreate.exactScopeReason": {
     "defaultMessage": "Your configuration scope names profiles exactly, so you cannot create a new one. Ask an Admin to create it, or to give you a scope pattern that covers it.",
@@ -7954,6 +8058,18 @@
   "configuration.toolsPanel.versionsHeading": {
     "defaultMessage": "Versions",
     "description": "Configuration info panel: heading of the section about configuration profiles."
+  },
+  "configuration.unrecordedChanges.bodyPublished": {
+    "defaultMessage": "The configuration of <strong>{profileName}</strong> was changed without recording a revision, so documents processed with this profile still run <strong>its published revision</strong>. Make any change and save the profile to record a revision that matches what is shown here; saving it unchanged does not.",
+    "description": "Body of the unrecorded-changes warning on the Configuration page, when the published revision number is not known. {profileName} is the configuration profile name, shown as stored. The two <strong> tags show their text in bold."
+  },
+  "configuration.unrecordedChanges.bodyRevision": {
+    "defaultMessage": "The configuration of <strong>{profileName}</strong> was changed without recording a revision, so documents processed with this profile still run <strong>{revision}</strong>. Make any change and save the profile to record a revision that matches what is shown here; saving it unchanged does not.",
+    "description": "Body of the unrecorded-changes warning on the Configuration page, when the published revision number is known. {profileName} is the configuration profile name, shown as stored; {revision} is the published revision as the letter r and its number, such as r3, a technical label shown as it is. The two <strong> tags show their text in bold."
+  },
+  "configuration.unrecordedChanges.header": {
+    "defaultMessage": "New documents do not run this configuration",
+    "description": "Header of a warning on the Configuration page: the configuration shown for a profile is not the revision (saved snapshot) that newly processed documents use."
   },
   "configuration.validation.atLeast": {
     "defaultMessage": "Field ''{field}'' must be at least {minimum}",
