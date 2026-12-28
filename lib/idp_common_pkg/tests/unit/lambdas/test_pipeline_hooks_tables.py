@@ -165,7 +165,9 @@ def _dispatch(mod, point="postOcr", **event):
         {
             "hookPoint": point,
             "executionArn": "arn:exec",
-            "executionInput": {"runPlan": {"kind": "reprocess"}},
+            "executionInput": {
+                "runPlan": {"kind": "reprocess", "startAt": "beginning"}
+            },
             "document": _DOC,
             **event,
         },
@@ -307,7 +309,9 @@ class TestTheInvocation:
             "hook_stage": "post_ocr",
             "table_id": "ocr-quality",
             "execution_arn": "arn:exec",
-            "execution_input": {"runPlan": {"kind": "reprocess"}},
+            "execution_input": {
+                "runPlan": {"kind": "reprocess", "startAt": "beginning"}
+            },
             "document": _DOC,
             "hook_results": [
                 {
@@ -1185,7 +1189,9 @@ class TestAPoorScanAfterOcr:
             {
                 "hookPoint": "postOcr",
                 "executionArn": "arn:aws:states:us-east-1:111122223333:execution:sm:r1",
-                "executionInput": {"runPlan": {"kind": "reprocess"}},
+                "executionInput": {
+                    "runPlan": {"kind": "reprocess", "startAt": "beginning"}
+                },
                 "document": inbound,
                 "hookResults": {"preprocessing": {"Payload": {"results": []}}},
             },

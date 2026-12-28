@@ -540,7 +540,7 @@ order:
 | Start | Tracking row | Output in S3 | Message body |
 |---|---|---|---|
 | `beginning` | Recreated: no pages, no sections, status `QUEUED`. It keeps `submission_source` and `test_set_id`, so a Test Studio document stays one, its review history (`HITLReviewHistory`), and the caller-supplied attributes of the original intake (`Document.attributes`, #1851) with the warning that intake dropped some. When no row is left, the attributes are read from the input object by the intake rules (`document_attributes.read_object_attributes`) | Everything under `<key>/` is deleted, except `<key>/runs/` | The document's JSON |
-| A later step | Kept and updated: status `QUEUED`, no start time, completion time or execution ARN. The attributes `clear_for_start` names are removed | What `clear_for_start` deletes | A reference to the document in the working bucket, when the service has one |
+| A later step | Kept and updated: status `QUEUED`, no start time, completion time or execution ARN. A routing rule's run still waiting to be queued is given up first (`release_hand_off`). The attributes `clear_for_start` names are removed | What `clear_for_start` deletes | A reference to the document in the working bucket, when the service has one |
 
 **The configuration a run is pinned to:**
 
@@ -687,6 +687,15 @@ tracking row.
   After a refusal it also stays on the row: the workflow tracker fails the
   document and then calls `drop_record`, so an event delivered again after that
   write failed is still acted on.
+- `release_hand_off(document_service, history_store, key)` gives up a request
+  still waiting on the row, before a run a person asked for replaces it:
+  `ReprocessService` calls it before a later start, and Process Changes before it
+  queues its run (a start at the beginning recreates the row). The document was
+  aborted after its run ended, and the event of that run can still arrive. With
+  the record gone, `already_handed_off` is true for it. An aborted document's
+  record goes into `rerun_by_routing_not_run` first. `requeue_for_later_start`
+  does not remove the record, because the sender uses it too and keeps the record
+  until it has sent.
 - `abandon(document_service, history_store, key, execution_arn, *, reason,
   message, ...)` moves a request's routing record into `rerun_by_routing_not_run`,
   with `reason` (`aborted`, `unreadable`, a refusal's code, or the lower-case

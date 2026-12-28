@@ -271,11 +271,32 @@ class TestFailsClosed:
 
 
 class TestWhatIsNotEvaluated:
-    @pytest.mark.parametrize("kind", ["routing_rerun", "review_completed"])
-    def test_run_from_is_skipped_on_the_run_that_follows_and_after_a_review(self, kind):
-        decision = _at_hook(_config(_quality_table()), run_plan={"kind": kind})
+    @pytest.mark.parametrize(
+        "stage",
+        ["post_ocr", "post_classification", "post_extraction", "post_rule_validation"],
+    )
+    @pytest.mark.parametrize(
+        "kind, start_at, expected",
+        [
+            ("reprocess", "beginning", "rerun"),
+            ("routing_rerun", "beginning", "continue"),
+            ("review_completed", "beginning", "continue"),
+            # Process Changes, whose edits the run again would discard.
+            ("saved_edits", "beginning", "continue"),
+            ("saved_edits", "policy_rule_validation", "continue"),
+            ("reprocess", "policy_rule_validation", "continue"),
+        ],
+    )
+    def test_run_from_is_skipped_on_a_run_that_keeps_a_persons_work_or_ran_again(
+        self, stage, kind, start_at, expected
+    ):
+        decision = _at_hook(
+            _config(_quality_table(stage=stage)),
+            stage=stage,
+            run_plan={"kind": kind, "startAt": start_at},
+        )
 
-        assert decision.decision == "continue"
+        assert decision.decision == expected
 
     def test_the_check_is_the_one_the_review_routing_step_asks(self, monkeypatch):
         """C19: a hook table skips run_from on the runs the Review Routing step
@@ -1107,7 +1128,7 @@ class TestAReadThatFailed:
             stage="post_extraction",
             mode="pipeline",
             execution_arn="arn:run",
-            run_plan=None,
+            run_plan=PLAN,
             s3=_SectionS3(*results),
             rerun_check=lambda *args: "",
         )
@@ -1170,7 +1191,7 @@ class TestAReadThatFailed:
                 stage="post_rule_validation",
                 mode="pipeline",
                 execution_arn="arn:run",
-                run_plan=None,
+                run_plan=PLAN,
                 s3=_SectionS3(_s3_error("SlowDown")),
                 rerun_check=lambda *args: "",
             )

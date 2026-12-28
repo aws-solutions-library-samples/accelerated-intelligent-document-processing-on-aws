@@ -71,6 +71,7 @@ from .mode import PIPELINE, ProcessingMode, resolve_processing_mode
 from .models import REVIEW_KINDS, RunKind, RunPlan, encode
 from .resolver_requests import FAILED, QUEUED, REFUSED
 from .restart import SEND_BACK_START
+from .routing_rerun import release_hand_off
 from .sender import EVENT_DOCUMENT_REPROCESSED, send_run
 from .steps import BEGINNING, steps_for_mode
 
@@ -1505,7 +1506,14 @@ class ReprocessService:
             return []
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:
-        """Clear the outputs of the start step and later, and update the row."""
+        """Clear the outputs of the start step and later, and update the row.
+
+        A run a routing rule asked for that is still waiting to be queued is
+        given up first, so its late event cannot take this run over. The sender
+        of that run writes the row with ``requeue_for_later_start`` too, and
+        needs its record until it has sent, so the record is removed here.
+        """
+        release_hand_off(self._documents, self._history(), document.input_key)
         return requeue_for_later_start(
             document,
             answer.start,
