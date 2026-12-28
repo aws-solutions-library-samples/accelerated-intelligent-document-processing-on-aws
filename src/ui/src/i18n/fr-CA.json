@@ -8471,6 +8471,14 @@
     "message": "Textract Insights",
     "sourceHash": "a3aaee0523c15b1a"
   },
+  "configuration.workflow.onByRule": {
+    "message": "Seulement si une règle l’active",
+    "sourceHash": "a33ffbfa6ad726ff"
+  },
+  "configuration.workflow.overrideNoEffect": {
+    "message": "{table}, {row} : remplacer {settings} ne change rien, car ce profil ne l’utilise pas.",
+    "sourceHash": "a5bcba3aad0ba642"
+  },
   "configuration.workflow.pageByPage": {
     "message": "Page par page",
     "sourceHash": "43fb6510f0901fa5"

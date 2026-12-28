@@ -1299,6 +1299,12 @@ its table (`hooks_before(config, table)`: the hooks of the earlier points, and t
 of the table's own point with a lower or the same `order`) gives a warning, not a
 refusal, so a hook a table reads can still be removed.
 
+An outcome that overrides a setting the profile doesn't use gives a warning too, with
+the keys and the reason: `classification.combined.llm` under `split_then_classify`,
+`extraction.confidence` with confidence off or scored by a decision model, and
+`summarization` settings when nothing turns summarization on. It covers `override`
+outcomes and `run_from` outcomes that keep the profile.
+
 `routing_validation.routing_warnings(config)` returns what a configuration's
 `routing` section will not do although a save of it is accepted. It answers only
 when policy rule validation does not run for the configuration

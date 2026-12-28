@@ -8471,6 +8471,14 @@
     "defaultMessage": "Textract Insights",
     "description": "Under the OCR step on the Workflow tab: the step reads text with Amazon Textract Insights. A product name."
   },
+  "configuration.workflow.onByRule": {
+    "defaultMessage": "Only when a rule turns it on",
+    "description": "Under the Summarization step on the Workflow tab, in a profile that has summarization off: it runs only for a document whose routing rule overrides that setting."
+  },
+  "configuration.workflow.overrideNoEffect": {
+    "defaultMessage": "{table}, {row}: overriding {settings} changes nothing, because this profile does not use it.",
+    "description": "Note under the diagram on the Workflow tab. {table} is the name of a routing table; {row} is the name of its routing rule, or Default outcome; {settings} is the list of configuration keys it changes, such as classification.combined.llm.model."
+  },
   "configuration.workflow.pageByPage": {
     "defaultMessage": "Page by page",
     "description": "Under the Classification step on the Workflow tab: each page is classified in its own call."

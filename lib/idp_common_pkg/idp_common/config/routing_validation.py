@@ -1548,6 +1548,81 @@ def _hook_result_warnings(config: Any) -> List[str]:
     return warnings
 
 
+_SUMMARIZATION_ENABLED = "summarization.enabled"
+
+
+def _idle_override_reason(config: Any, key: str, summarization_on: bool) -> str:
+    """Why overriding ``key`` changes nothing in a run under ``config``; ``""`` when
+    it can. ``summarization_on`` is whether a run can have summarization on.
+
+    ``extraction.confidence`` with mode ``integrated`` is not reported: a section can
+    still be scored in a separate pass there.
+    """
+    if key.startswith("classification.combined."):
+        if config.classification.strategy == "split_then_classify":
+            return (
+                "this profile classifies with split_then_classify, which uses its "
+                "own models"
+            )
+    elif key.startswith("extraction.confidence."):
+        confidence = config.extraction.confidence
+        if not confidence.enabled:
+            return "confidence scoring is off for this profile"
+        if confidence.method == "decision_model":
+            return "a decision model scores confidence in this profile"
+    elif key.startswith("summarization.") and key != _SUMMARIZATION_ENABLED:
+        if not summarization_on:
+            return "summarization is off for this profile"
+    return ""
+
+
+def _idle_override_warnings(config: Any) -> List[str]:
+    """One warning for each outcome and reason whose overrides change nothing.
+
+    Read against this profile, so a ``run_from`` outcome that names another profile
+    is not checked. Summarization can be turned on by the outcome's own overrides,
+    or by an ``override`` action of another table, whose settings merge with these.
+    """
+    outcomes = [
+        (table, where, action)
+        for table in getattr(getattr(config, "routing", None), "tables", None) or []
+        for where, actions in [
+            *((f"rule '{r.id}'", r.actions) for r in table.rules if r.enabled),
+            ("default outcome", table.default_outcome.actions),
+        ]
+        for action in actions
+        if action.overrides
+        and (
+            action.type == ACTION_OVERRIDE
+            or (action.type == ACTION_RUN_FROM and not action.profile)
+        )
+    ]
+    warnings: List[str] = []
+    for table, where, action in outcomes:
+        summarization_on = (
+            config.summarization.enabled
+            or action.overrides.get(_SUMMARIZATION_ENABLED) is True
+            or any(
+                other is not table
+                and other.enabled
+                and change.type == ACTION_OVERRIDE
+                and change.overrides.get(_SUMMARIZATION_ENABLED) is True
+                for other, _where, change in outcomes
+            )
+        )
+        idle: dict[str, List[str]] = {}
+        for key in action.overrides:
+            reason = _idle_override_reason(config, key, summarization_on)
+            if reason:
+                idle.setdefault(reason, []).append(key)
+        warnings.extend(
+            f"Routing table '{table.id}', {where}: the override of "
+            f"{', '.join(keys)} has no effect, because {reason}."
+            for reason, keys in idle.items()
+        )
+    return warnings
+
+
 def routing_warnings(config: Any) -> List[str]:
     """What a saved ``routing`` section will not do, though the save is accepted.
 
@@ -1557,15 +1632,17 @@ def routing_warnings(config: Any) -> List[str]:
     rule that does either, and one for the default outcome's reason, while
     policy rule validation is off. And one for each ``hook_result`` condition
     whose hook does not run before its table (:func:`hooks_before`): removing a
-    hook stays possible while a table reads it.
+    hook stays possible while a table reads it. And one for each outcome that
+    overrides settings the profile does not use.
 
     Pure: it reads ``config`` only. It never raises.
     """
     warnings: List[str] = []
-    try:
-        warnings.extend(_hook_result_warnings(config))
-    except Exception:  # noqa: BLE001 — a warning must never fail a save
-        logger.warning("event=routing_warnings_failed", exc_info=True)
+    for collect in (_hook_result_warnings, _idle_override_warnings):
+        try:
+            warnings.extend(collect(config))
+        except Exception:  # noqa: BLE001 — a warning must never fail a save
+            logger.warning("event=routing_warnings_failed", exc_info=True)
     try:
         from idp_common.config.feature_flags import policy_rule_validation_enabled
 

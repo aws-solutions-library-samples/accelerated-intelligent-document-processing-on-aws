@@ -718,7 +718,10 @@ settings on the page, unsaved changes included, and changes nothing.
 - A routing table at a hook point is a decision among that step's hooks. A routing rule
   that runs the document again has an arrow back to the step it starts at. A routing
   rule that overrides settings names them, and has a dotted arrow to the later steps it
-  changes. The legend explains the dotted arrow when the drawing has one.
+  changes. The legend explains the dotted arrow when the drawing has one. An override
+  that changes nothing in this profile has no arrow, and a note under the drawing names
+  it. When summarization is off and an override turns it on, the step is drawn, with a
+  note in it that a routing rule turns it on.
 - The review of a held document follows. **Complete** applies the corrections and runs
   policy rules and routing again. **Send back** processes the document again from
   classification. **Reject** ends it.

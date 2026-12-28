@@ -740,7 +740,8 @@ How the run uses an override:
   a `run_from` outcome's, which started this run, or a table's at an earlier point.
   At one point, tables run in their order.
 - `summarization.enabled: false` skips the summarization step, as a reprocess that
-  skips it does. The summarization hook doesn't fire.
+  skips it does. The summarization hook doesn't fire. `summarization.enabled: true`
+  summarizes the document in a profile that has summarization off.
 - A `run_from` outcome after an override starts its run with its own overrides
   only. That run passes the hook points after its start again, so a table there
   applies its override again.
@@ -1080,6 +1081,19 @@ that does:
 ```
 Routing table 'review-routing', rule 'compliance-check': this routing rule tests a policy rule result (failed_policy_rule_count), and policy rule validation is off for this profile or it has no policies, so the routing rule never matches.
 ```
+
+A save also warns about an outcome that overrides a setting this profile doesn't use,
+so the override would change nothing (see
+[Overriding settings for the run](#overriding-settings-for-the-run)):
+
+```
+Routing table 'ocr-quality', rule 'low': the override of classification.combined.llm.model has no effect, because this profile classifies with split_then_classify, which uses its own models.
+```
+
+The other cases are `extraction.confidence` settings when confidence is off or a
+decision model scores it, and `summarization` settings when summarization is off and no
+override turns it on. An outcome that runs the document again under another profile
+isn't checked.
 
 Every save is checked, not only a save that changes the routing table, because
 turning policy rule validation off is what makes such a routing rule stop
