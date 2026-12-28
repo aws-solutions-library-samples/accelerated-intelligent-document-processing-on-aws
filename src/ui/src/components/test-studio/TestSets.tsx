@@ -38,6 +38,7 @@ import { editGroundTruthMessages } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
 import { compareByShownText } from '../../i18n/collate';
+import { headerMinWidth } from './headerWidths';
 import { documentClassTypeLabel, documentClassTypeOptions } from './testSetOptions';
 import { colorTextBodySecondary, colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
@@ -1165,6 +1166,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'name',
       header: intl.formatMessage(messages.columnName),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnName)),
       // Linked unless the set is still being written, when the detail page would
       // read a half-copied prefix. A settled set is linked whatever its status
       // says — including FAILED, whose detail page the Actions menu already
@@ -1175,6 +1177,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'id',
       header: intl.formatMessage(messages.columnId),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnId)),
       cell: (item: TestSetItem) => item.id,
       sortingField: 'id',
     },
@@ -1183,21 +1186,24 @@ const TestSets = (): React.JSX.Element => {
       header: intl.formatMessage(messages.columnDescription),
       cell: (item: TestSetItem) => item.description || '-',
       width: 200,
-      minWidth: 120,
+      minWidth: Math.max(120, headerMinWidth(intl.formatMessage(messages.columnDescription))),
     },
     {
       id: 'filePattern',
       header: intl.formatMessage(messages.columnFilePattern),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnFilePattern)),
       cell: (item: TestSetItem) => item.filePattern,
     },
     {
       id: 'fileCount',
       header: intl.formatMessage(messages.columnFiles),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnFiles)),
       cell: (item: TestSetItem) => item.fileCount,
     },
     {
       id: 'source',
       header: intl.formatMessage(messages.columnSource),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnSource)),
       cell: (item: TestSetItem) => {
         if (!item.source) {
           return '-';
@@ -1216,6 +1222,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'labelState',
       header: intl.formatMessage(messages.columnLabels),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnLabels)),
       cell: (item: TestSetItem) => {
         // A running job outranks the stored labelState: it is the live one.
         if (item.labelJobStatus === 'RUNNING') {
@@ -1242,11 +1249,14 @@ const TestSets = (): React.JSX.Element => {
       // The tier names are meaningless without the scale, and the per-row popover
       // only ever explains the row you are hovering.
       header: <LabelAccuracyLegend />,
+      // shortcut: the legend's trigger text is not exported, so this fits its longest word ("Exactitude", 10 letters) in French and English; derive it from the message if the wording changes.
+      minWidth: headerMinWidth('Exactitude'),
       cell: (item: TestSetItem) => renderLabelAccuracy(tiers[item.id], item.labelState, estimating[item.id]),
     },
     {
       id: 'version',
       header: intl.formatMessage(messages.columnVersion),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnVersion)),
       cell: (item: TestSetItem) => {
         if (!item.latestVersion) {
           return (
@@ -1275,6 +1285,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'documentClassType',
       header: intl.formatMessage(messages.columnClassType),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnClassType)),
       cell: (item: TestSetItem) => {
         if (!item.documentClassType) {
           return '-';
@@ -1290,6 +1301,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'status',
       header: intl.formatMessage(messages.columnStatus),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnStatus)),
       cell: (item: TestSetItem) => {
         const status = item.status || '-';
 
@@ -1327,6 +1339,7 @@ const TestSets = (): React.JSX.Element => {
     {
       id: 'createdAt',
       header: intl.formatMessage(messages.columnCreated),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnCreated)),
       cell: (item: TestSetItem) => formatDate(new Date(item.createdAt)),
       sortingComparator: compareByCreatedAt,
     },
