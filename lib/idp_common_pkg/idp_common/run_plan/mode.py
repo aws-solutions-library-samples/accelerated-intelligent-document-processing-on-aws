@@ -20,6 +20,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, List, Literal, Optional
 
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.models import ProcessingIssue
 
 logger = logging.getLogger(__name__)
@@ -90,8 +91,7 @@ def runs_in_blueprint_mode(config: Any, bda_project_arn: Optional[str]) -> bool:
     (:func:`resolve_processing_mode`) and the save check of a routing rule's
     ``run_from`` action both decide the mode this way.
     """
-    selects = bool(getattr(config, "use_aws_blueprints", False)) if config else False
-    return selects and bool(bda_project_arn)
+    return flag_is_true(blueprint_mode_value(config)) and bool(bda_project_arn)
 
 
 def resolve_processing_mode(
@@ -107,8 +107,7 @@ def resolve_processing_mode(
         # storage), at the revision the document is pinned to, so routing
         # agrees with every later step (#1619).
         config = routing_configuration(manager, version, revision)
-        use_bda = getattr(config, "use_aws_blueprints", False) if config else False
-        if not use_bda:
+        if not flag_is_true(blueprint_mode_value(config)):
             logger.info(
                 f"Config version '{version}': use_aws_blueprints=False, using pipeline mode"
             )

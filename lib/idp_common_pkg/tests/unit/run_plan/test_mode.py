@@ -23,6 +23,7 @@ from idp_common.run_plan.mode import (
     bda_fallback_issue,
     record_mode_issue,
     resolve_processing_mode,
+    runs_in_blueprint_mode,
 )
 
 _ARN = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p"
@@ -75,6 +76,18 @@ class TestResolveProcessingMode:
 
         assert mode == ProcessingMode(BDA, _ARN, config, False)
         assert manager.project_reads == ["claims"]
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"), [("false", PIPELINE), ("true", BDA)]
+    )
+    def test_a_flag_stored_as_text_is_read_as_a_flag(self, stored, expected):
+        """``bool("false")`` is True; the mode is what the text says."""
+        manager = _Manager(head=_config(stored), project_arn=_ARN)
+
+        mode = resolve_processing_mode(manager, "claims", None)
+
+        assert (mode.mode, mode.fell_back) == (expected, False)
+        assert runs_in_blueprint_mode(_config(stored), _ARN) is (expected == BDA)
 
     def test_a_bda_profile_without_a_project_falls_back(self, caplog):
         config = _config(True)
