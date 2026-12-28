@@ -3,9 +3,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { fetchSharedAuthSession } from '../api/auth-session';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 import useInstalledFeatures from './use-installed-features';
-import { getErrorMessage } from '../utils/errorUtils';
+import { UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useSyntheticDataGenerator');
 
@@ -77,6 +77,7 @@ const messages = defineMessages<{
   notInstalled: NoMessageValues;
   requestFailed: { readonly status: number };
   noJobId: NoMessageValues;
+  noIdToken: NoMessageValues;
 }>({
   notInstalled: {
     id: 'testStudio.syntheticGenerator.notInstalled',
@@ -96,39 +97,25 @@ const messages = defineMessages<{
     description:
       'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator accepted the request but sent back no job id.',
   },
+  noIdToken: {
+    id: 'testStudio.syntheticGenerator.noIdToken',
+    defaultMessage: 'No Cognito idToken available',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the browser holds no sign-in token to send the request with, as when the session has ended; signing in again fixes it. Cognito is the Amazon sign-in service, and idToken its identity token.',
+  },
 });
 
-/** Why a generation request failed, when the generator gave no reason of its own. */
-export type GenerationFailureKind = 'notInstalled' | 'requestFailed' | 'noJobId';
-
-/**
- * What `generateFromPrompt` and `generateFromConfig` reject with when a request failed for a
- * reason of the UI's own (no extension, a status with no reason, no job id): the
- * failure as data, worded by {@link generationErrorText} in the language the screen shows.
- * `message` is the kind, for logs. A reason the generator sent is thrown as a plain `Error`
- * holding that text, shown as it came.
+/*
+ * When a request fails for a reason of the UI's own (no extension, no sign-in token, a status
+ * with no reason, no job id), `generateFromPrompt` and `generateFromConfig` reject with a
+ * `UiError`, which the form words with `getErrorMessage(err, intl)` in the language it shows. A
+ * reason the generator sent is thrown as a plain `Error` holding that text, shown as it came.
  */
-export class GenerationRequestError extends Error {
-  constructor(
-    readonly kind: GenerationFailureKind,
-    readonly status?: number,
-  ) {
-    super(status === undefined ? kind : `${kind} ${status}`);
-  }
-}
-
-/** The text a screen shows for a failed generation request, in the language of `intl`. */
-export const generationErrorText = (intl: IntlShape, err: unknown): string => {
-  if (!(err instanceof GenerationRequestError)) return getErrorMessage(err);
-  if (err.kind === 'requestFailed') return intl.formatMessage(messages.requestFailed, { status: err.status ?? 0 });
-  return intl.formatMessage(messages[err.kind]);
-};
 
 async function _authToken(): Promise<string> {
   const session = await fetchSharedAuthSession();
   const jwt = session.tokens?.idToken?.toString();
-  // shortcut: thrown outside React, so it stays English for now; the lead moves it to UiError after PR 1.
-  if (!jwt) throw new Error('No Cognito idToken available');
+  if (!jwt) throw new UiError(messages.noIdToken);
   return jwt;
 }
 
@@ -150,7 +137,7 @@ const useSyntheticDataGenerator = () => {
   const _post = useCallback(
     async (path: string, body: Record<string, unknown>): Promise<string> => {
       if (!endpoint) {
-        throw new GenerationRequestError('notInstalled');
+        throw new UiError(messages.notInstalled);
       }
       setSubmitting(true);
       try {
@@ -163,10 +150,10 @@ const useSyntheticDataGenerator = () => {
         const data = (await resp.json().catch(() => ({}))) as GenerateResponse;
         if (!resp.ok || data.error) {
           // The generator's own reason is shown as it came; without one, the status is worded at render.
-          throw data.error ? new Error(data.error) : new GenerationRequestError('requestFailed', resp.status);
+          throw data.error ? new Error(data.error) : new UiError(messages.requestFailed, { status: resp.status });
         }
         if (!data.jobId) {
-          throw new GenerationRequestError('noJobId');
+          throw new UiError(messages.noJobId);
         }
         return data.jobId;
       } catch (err) {

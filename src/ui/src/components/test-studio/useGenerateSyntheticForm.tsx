@@ -28,11 +28,12 @@ import {
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
-import useSyntheticDataGenerator, { generationErrorText } from '../../hooks/use-synthetic-data-generator';
+import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import type { CostEstimate } from '../../hooks/use-synthetic-data-generator';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { generateClient } from '../../api/client-shim';
 import { getTestSets } from '../../graphql/generated';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { useFormatters } from '../../i18n/format';
 
 const client = generateClient();
@@ -560,7 +561,7 @@ export const useGenerateSyntheticForm = ({
   const [classesLoading, setClassesLoading] = useState(false);
   // What failed, kept as data and worded while the form renders, so it follows the language.
   const [failure, setFailure] = useState<unknown>(null);
-  const error = failure === null ? '' : generationErrorText(intl, failure);
+  const error = failure === null ? '' : getErrorMessage(failure, intl);
 
   // Destination: create a new test set (by name) or append to an existing one.
   const [destMode, setDestMode] = useState<'new' | 'existing'>(initialDestinationOption ? 'existing' : 'new');

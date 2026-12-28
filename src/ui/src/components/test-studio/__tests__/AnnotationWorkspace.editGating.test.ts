@@ -65,6 +65,7 @@ import {
   saveCapabilities,
 } from '../annotation-edit-flags';
 import type { AnnotationRoles } from '../annotation-edit-flags';
+import { UiError } from '../../../hooks/utils/graphql-error';
 
 const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
@@ -131,6 +132,7 @@ describe('AnnotationWorkspace edit gating', () => {
     expect(NO_REVIEW_RECORD_MESSAGE).toBe('This document has no review record yet — generate draft labels for the test set first.');
     expect(() => requireReviewObjectKey(AUTHORED)).toThrow(NO_REVIEW_RECORD_MESSAGE);
     expect(() => requireReviewObjectKey(null)).toThrow(NO_REVIEW_RECORD_MESSAGE);
+    expect(() => requireReviewObjectKey(null)).toThrow(UiError);
     expect(requireReviewObjectKey(WITH_REVIEW)).toBe('ts1/x.pdf');
   });
 

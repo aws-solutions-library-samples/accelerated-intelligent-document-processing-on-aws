@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Test Set Generator hook keeps a failed request's reason as data
- * (`GenerationRequestError`), and `generationErrorText` words it in the screen's language:
- * from the catalog for the UI's own reasons (no extension, no token, a bare status, no job
- * id), as the generator sent it for the generator's own text.
+ * The Test Set Generator hook rejects a failed request with a `UiError` for the UI's own reasons
+ * (no extension, no sign-in token, a bare status, no job id), which `getErrorMessage(err, intl)`
+ * words from the catalog in the screen's language, and with the generator's own text, shown as it
+ * came. Each `UiError`'s message is today's English.
  */
 
 import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
@@ -26,7 +26,12 @@ vi.mock('../../api/auth-session', () => ({
   fetchSharedAuthSession: async () => ({ tokens: feature.token ? { idToken: { toString: () => feature.token } } : undefined }),
 }));
 
-import useSyntheticDataGenerator, { GenerationRequestError, generationErrorText } from '../use-synthetic-data-generator';
+import { UiError } from '../utils/graphql-error';
+import useSyntheticDataGenerator from '../use-synthetic-data-generator';
+import { getErrorMessage } from '../../utils/errorUtils';
+
+/** The text the form shows for a failed request, in the language of `intl`. */
+const shown = (intl: typeof english, err: unknown): string => getErrorMessage(err, intl);
 
 const french = createIntl({ locale: 'fr-CA', defaultLocale: 'en', messages: markedCatalog() as Record<string, MessageFormatElement[]> });
 const english = createIntl({ locale: 'en', defaultLocale: 'en', messages: {} });
@@ -58,37 +63,40 @@ describe('the Test Set Generator request errors', () => {
   it('words a refusal with no reason from the catalog, with its status', async () => {
     vi.stubGlobal('fetch', reply(500, {}));
     const err = await failure();
-    expect(err).toBeInstanceOf(GenerationRequestError);
-    expect(generationErrorText(french, err)).toBe('⟦Generation request failed (⟧500⟦)⟧');
-    expect(generationErrorText(english, err)).toBe('Generation request failed (500)');
+    expect(err).toBeInstanceOf(UiError);
+    expect((err as Error).message).toBe('Generation request failed (500)');
+    expect(shown(french, err)).toBe('⟦Generation request failed (⟧500⟦)⟧');
+    expect(shown(english, err)).toBe('Generation request failed (500)');
   });
 
   it('words a reply with no job id from the catalog', async () => {
     vi.stubGlobal('fetch', reply(200, {}));
     const err = await failure();
-    expect(generationErrorText(french, err)).toBe('⟦Generation request did not return a job id⟧');
-    expect(generationErrorText(english, err)).toBe('Generation request did not return a job id');
+    expect(shown(french, err)).toBe('⟦Generation request did not return a job id⟧');
+    expect(shown(english, err)).toBe('Generation request did not return a job id');
   });
 
-  it('words a missing extension from the catalog, and keeps the missing-token error as thrown', async () => {
+  it('words a missing sign-in token and a missing extension from the catalog', async () => {
     vi.stubGlobal('fetch', reply(200, { jobId: 'job-1' }));
-    // Thrown outside React by _authToken, so it stays English until it moves to UiError.
+    // Thrown outside React by _authToken, as a UiError.
     feature.token = null;
     const noToken = await failure();
-    expect(generationErrorText(french, noToken)).toBe('No Cognito idToken available');
+    expect(noToken).toBeInstanceOf(UiError);
+    expect(shown(french, noToken)).toBe('⟦No Cognito idToken available⟧');
+    expect(shown(english, noToken)).toBe('No Cognito idToken available');
 
     feature.token = 'jwt';
     feature.endpoint = null;
     const notInstalled = await failure();
-    expect(generationErrorText(french, notInstalled)).toBe('⟦The Test Set Generator extension is not installed⟧');
-    expect(generationErrorText(english, notInstalled)).toBe('The Test Set Generator extension is not installed');
+    expect(shown(french, notInstalled)).toBe('⟦The Test Set Generator extension is not installed⟧');
+    expect(shown(english, notInstalled)).toBe('The Test Set Generator extension is not installed');
   });
 
   it('shows the generator’s own reason as it came', async () => {
     vi.stubGlobal('fetch', reply(400, { error: 'Quota exceeded' }));
     const err = await failure();
-    expect(err).not.toBeInstanceOf(GenerationRequestError);
-    expect(generationErrorText(french, err)).toBe('Quota exceeded');
+    expect(err).not.toBeInstanceOf(UiError);
+    expect(shown(french, err)).toBe('Quota exceeded');
   });
 
   it('still starts a job', async () => {

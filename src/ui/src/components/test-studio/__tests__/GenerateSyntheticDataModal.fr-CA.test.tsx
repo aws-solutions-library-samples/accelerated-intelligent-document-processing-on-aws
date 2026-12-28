@@ -74,7 +74,7 @@ vi.mock('../../../graphql/generated', () => ({ getTestSets: 'getTestSets' }));
 // Imported after the mocks, which vitest hoists.
 import GenerateSyntheticDataModal from '../GenerateSyntheticDataModal';
 import { useGenerateSyntheticForm } from '../useGenerateSyntheticForm';
-import { GenerationRequestError } from '../../../hooks/use-synthetic-data-generator';
+import { UiError } from '../../../hooks/utils/graphql-error';
 
 const SETS = [
   { id: 'invoices', name: 'Invoices', status: 'COMPLETED' },
@@ -243,7 +243,12 @@ describe('the Generate synthetic documents dialog under fr-CA', () => {
   });
 
   it('takes a failed start from the catalog, keeps a generator reason as it came, and follows a switch to English', async () => {
-    generator.generateFromPrompt.mockRejectedValue(new GenerationRequestError('requestFailed', 500));
+    generator.generateFromPrompt.mockRejectedValue(
+      new UiError(
+        { id: 'testStudio.syntheticGenerator.requestFailed', defaultMessage: 'Generation request failed ({status})' },
+        { status: 500 },
+      ),
+    );
     const view = renderModal();
     await screen.findByText(/⟦What should the generator base documents on\?⟧/);
     fireEvent.change(screen.getByPlaceholderText(/⟦e\.g\. Employee payslips/), { target: { value: 'Payslips' } });

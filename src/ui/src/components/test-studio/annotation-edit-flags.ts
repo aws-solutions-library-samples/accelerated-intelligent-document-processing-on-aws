@@ -14,6 +14,7 @@
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import { sharedLabelMessages } from '../common/labels';
+import { UiError } from '../../hooks/utils/graphql-error';
 import { formatPercent } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
@@ -226,21 +227,18 @@ export const annotationEditFlags = (
   };
 };
 
-/**
- * The English of the backstop's error, which is a `.message` for the log: no screen calls
- * `requireReviewObjectKey` today. A screen that catches it words
- * `annotationEditMessages.noReviewRecord` instead of showing this text.
- */
+/** The English of the backstop's error, its `message`. No screen calls `requireReviewObjectKey` today. */
 export const NO_REVIEW_RECORD_MESSAGE = String(annotationEditMessages.noReviewRecord.defaultMessage);
 
 /**
  * The review-save backstop: refuse to call `completeSectionReview` for a document with
  * no review record. The editor's save routing already avoids it; this is what still
- * holds if that routing is ever changed back.
+ * holds if that routing is ever changed back. Its error is a `UiError`, which a screen words
+ * with `getErrorMessage(err, intl)`.
  */
 export const requireReviewObjectKey = (selected: Pick<AnnotationSelection, 'reviewObjectKey'> | null): string => {
   if (!selected?.reviewObjectKey) {
-    throw new Error(NO_REVIEW_RECORD_MESSAGE);
+    throw new UiError(annotationEditMessages.noReviewRecord);
   }
   return selected.reviewObjectKey;
 };
