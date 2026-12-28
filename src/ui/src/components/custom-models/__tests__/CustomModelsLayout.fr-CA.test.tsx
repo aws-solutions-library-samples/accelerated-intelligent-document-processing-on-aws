@@ -179,6 +179,24 @@ describe('Custom Models page under fr-CA', () => {
     expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
+  it('falls back to a catalog sentence when a refused delete gives no reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const listed = [job('j1', 'invoice-extraction-v1', 'COMPLETED', { customModelDeploymentArn: ARN })];
+    mockGraphql.mockImplementation(async ({ query }: { query: string }) => {
+      if (query.includes('DeleteFinetuningJob')) throw new Error('');
+      if (query.includes('ListFinetuningJobs')) return { data: { listFinetuningJobs: { items: listed, nextToken: null, complete: true } } };
+      return { data: {} };
+    });
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('invoice-extraction-v1');
+    act(() => table().findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    act(() => dialog.findFooter()!.findAllButtons()[1].click());
+    expect(await screen.findByText('⟦Failed to delete fine-tuning job.⟧')).toBeInTheDocument();
+    expect(screen.getByText('⟦Error⟧')).toBeInTheDocument();
+    expect(textOutsideCatalog(createWrapper(document.body).findFlashbar()!.getElement())).toEqual([]);
+  });
+
   it('shows only catalog text in the notification of a failed load, and follows a language switch', async () => {
     mockGraphql.mockRejectedValue(new Error('boom'));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

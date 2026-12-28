@@ -3,10 +3,11 @@
 
 /**
  * The fine-tuning job page under `fr-CA` with a marked catalog: both tabs, the not-found page,
- * the delete dialog, the Create Configuration Profile dialog (its fields, each validation
- * message and the server's errors), the notification after a profile is created, and the two
- * help panels show only catalog text. Job names, ARNs, S3 URIs and hyperparameter names are
- * data. Under `en` the same renders read as before.
+ * the delete dialog and its error notifications, the Create Configuration Profile dialog (its
+ * fields, each validation message and the server's errors), the description it saves when the
+ * field is left empty, the notification after a profile is created, and the two help panels
+ * show only catalog text. Job names, ARNs, S3 URIs and hyperparameter names are data. Under `en`
+ * the same renders read as before.
  */
 
 import React from 'react';
@@ -206,7 +207,7 @@ describe('the fine-tuning job page under fr-CA', () => {
     expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it("shows the server's reason for a refused delete as it is, and the fallback as catalog text", async () => {
+  it("shows the server's reason for a refused delete as it is", async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     respond(JOB, (query) => (query.includes('DeleteFinetuningJob') ? Promise.reject(new Error('Not yours to delete.')) : undefined));
     page();
@@ -217,6 +218,20 @@ describe('the fine-tuning job page under fr-CA', () => {
     act(() => confirm.click());
     await screen.findByText('Not yours to delete.');
     expect(screen.getByText('⟦Error⟧')).toBeInTheDocument();
+  });
+
+  it('falls back to a catalog sentence when a refused delete gives no reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    respond(JOB, (query) => (query.includes('DeleteFinetuningJob') ? Promise.reject(new Error('')) : undefined));
+    page();
+    await screen.findByText(/⟦Job Details⟧/);
+    act(() => buttonByText(/⟦Delete⟧/).click());
+    await modalWith(/Delete Fine-tuning Job/);
+    const confirm = createWrapper(document.body).findAllModals()[0].findFooter()!.findAllButtons()[1];
+    act(() => confirm.click());
+    expect(await screen.findByText('⟦Failed to delete fine-tuning job.⟧')).toBeInTheDocument();
+    expect(screen.getByText('⟦Error⟧')).toBeInTheDocument();
+    expect(textOutsideCatalog(createWrapper(document.body).findFlashbar()!.getElement())).toEqual([]);
   });
 });
 
@@ -319,7 +334,7 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     expect(await screen.findByText('⟦Configuration validation failed: ⟧extraction.model: bad; x: y')).toBeInTheDocument();
   });
 
-  it("shows the server's reason as it is and falls back to a catalog sentence", async () => {
+  it("shows the server's reason for a refused create as it is", async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     respond(JOB, (query) =>
       query.includes('UpdateConfiguration')
@@ -379,9 +394,11 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     const { dialog } = await open();
     await pickSource(dialog);
     setName(dialog, 'my-config');
+    expect(dialog.isVisible()).toBe(true);
     submit(dialog);
     const notification = await screen.findByText(/⟦Config Profile Created⟧/);
     expect(notification).toBeInTheDocument();
+    expect(dialog.isVisible()).toBe(false);
     const flash = createWrapper(document.body).findFlashbar()!.getElement();
     expect(screen.getByText('my-config').tagName).toBe('STRONG');
     expect(screen.getByText('⟦Configuration⟧', { selector: 'a' })).toHaveAttribute('href', '#/configuration');
