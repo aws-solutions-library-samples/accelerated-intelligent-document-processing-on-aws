@@ -968,6 +968,9 @@ export const QUALITY_TIER_COLORS: Record<string, 'green' | 'blue' | 'severity-ne
   unrated: 'severity-neutral',
 };
 
+/** The legend's trigger text, the label-accuracy column's header: the Test Sets table sizes the column from it. */
+export const labelAccuracyLegendTrigger = messages.legendTrigger;
+
 /**
  * What the four tiers mean, all of them at once.
  *

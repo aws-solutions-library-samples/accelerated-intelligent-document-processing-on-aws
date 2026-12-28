@@ -32,7 +32,7 @@ import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator'
 import GenerateSyntheticDataModal from './GenerateSyntheticDataModal';
 import CreateTestSetWizard from './CreateTestSetWizard';
 import AddDocumentsModals, { type AddDocumentsMode } from './AddDocumentsModals';
-import { LabelAccuracyLegend, renderLabelAccuracy } from './TestSetDetail';
+import { LabelAccuracyLegend, labelAccuracyLegendTrigger, renderLabelAccuracy } from './TestSetDetail';
 import { testSetDetailHref, testSetAnnotateHref, testSetReviewedHref } from '../../routes/constants';
 import { editGroundTruthMessages } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
@@ -1249,8 +1249,7 @@ const TestSets = (): React.JSX.Element => {
       // The tier names are meaningless without the scale, and the per-row popover
       // only ever explains the row you are hovering.
       header: <LabelAccuracyLegend />,
-      // shortcut: the legend's trigger text is not exported, so this fits its longest word ("Exactitude", 10 letters) in French and English; derive it from the message if the wording changes.
-      minWidth: headerMinWidth('Exactitude'),
+      minWidth: headerMinWidth(intl.formatMessage(labelAccuracyLegendTrigger)),
       cell: (item: TestSetItem) => renderLabelAccuracy(tiers[item.id], item.labelState, estimating[item.id]),
     },
     {
