@@ -339,6 +339,65 @@ describe('AddProcessedDocumentsModal under fr-CA, from the Document List', () =>
   });
 });
 
+describe('AddProcessedDocumentsModal under fr-CA, the plurals not covered above', () => {
+  beforeEach(() => {
+    graphql.mockReset();
+  });
+
+  const picker = () => createWrapper(createWrapper(document.body).findModal()!.getElement()).findSelect()!;
+
+  it('counts an empty test set as « 0 document » in the picker', async () => {
+    graphql.mockImplementation(async ({ query }: { query: string }) => {
+      if (query === 'getTestSets')
+        return { data: { getTestSets: [{ id: 'empty', name: 'Empty Set', status: 'COMPLETED', fileCount: 0, labelState: 'unlabeled' }] } };
+      if (query === 'listDocuments') return { data: { listDocuments: { Documents: [], nextToken: null } } };
+      throw new Error(`unexpected ${query}`);
+    });
+    renderFr(
+      <AddProcessedDocumentsModal
+        visible
+        testSet={null}
+        preselected={[picked('one.pdf', 'NOT_EVALUATED')]}
+        onDismiss={vi.fn()}
+        onSubmitted={vi.fn()}
+      />,
+    );
+    await screen.findByText('Ensemble de test');
+    picker().openDropdown();
+    await waitFor(() => expect(picker().findDropdown().findOptions()).toHaveLength(1));
+    expect(picker().findDropdown().findOptions()[0].getElement()).toHaveTextContent('0 document');
+    expect(picker().findDropdown().findOptions()[0].getElement()).not.toHaveTextContent('0 documents');
+  });
+
+  it('says two selected documents are not included, in the plural', async () => {
+    answer([]);
+    renderFr(
+      <AddProcessedDocumentsModal
+        visible
+        testSet={null}
+        preselected={[picked('ok.pdf', 'NOT_EVALUATED'), picked('run-1.pdf', '', 'RUNNING'), picked('run-2.pdf', '', 'RUNNING')]}
+        onDismiss={vi.fn()}
+        onSubmitted={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('2 documents sélectionnés ne sont pas inclus')).toBeInTheDocument();
+  });
+
+  it('reports one document without ground truth among two added, in the singular', async () => {
+    answer([doc('a.pdf', 'BASELINE_AVAILABLE'), doc('b.pdf', 'NOT_EVALUATED')]);
+    const onSubmitted = vi.fn();
+    renderFr(fixed({ onSubmitted }));
+    await waitFor(() => expect(rowTexts()).toHaveLength(2));
+    tick('a.pdf');
+    tick('b.pdf');
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter 2 documents' }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
+    expect(onSubmitted.mock.calls[0][0].message).toBe(
+      'Ajout de 2 documents à l’ensemble « Invoice Samples ». 1 n’a pas de vérité terrain.',
+    );
+  });
+});
+
 describe('AddProcessedDocumentsModal English for the same messages', () => {
   beforeEach(() => {
     graphql.mockReset();
