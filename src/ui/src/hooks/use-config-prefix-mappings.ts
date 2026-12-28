@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
+import { describeServerText, UiError } from './utils/graphql-error';
 import {
   listConfigPrefixMappings,
   listConfigPrefixMappingHistory,
@@ -66,11 +67,20 @@ export interface ConfigPrefixMappingHistoryPage {
   nextBefore: number | null;
 }
 
+export const historyMessages = defineMessages<{ loadFailed: NoMessageValues }>({
+  loadFailed: {
+    id: 'configPrefixMappings.history.loadFailed',
+    defaultMessage: 'Failed to load the mapping history',
+    description: 'Error shown when the change history could not be read and the server gave no message.',
+  },
+});
+
 /**
  * One page of the change log, newest first. A standalone function rather than
  * hook state because the history panel owns its own paging and filter, and its
  * failures must not paint over the mapping table's error banner. Throws with the
- * server's message on a refusal (empty when it gave none), so the panel can show it.
+ * server's message on a refusal, or a `UiError` carrying the panel's own message when it gave none,
+ * so the panel words either in the UI's language.
  */
 export const fetchMappingHistory = async (prefix?: string | null, before?: number | null): Promise<ConfigPrefixMappingHistoryPage> => {
   const result = await client.graphql({
@@ -79,9 +89,9 @@ export const fetchMappingHistory = async (prefix?: string | null, before?: numbe
   });
   const response = result.data.listConfigPrefixMappingHistory;
   if (!response?.success) {
-    // The server's message when it gave one; otherwise an empty message, so the
-    // panel shows its own translated fallback rather than an English literal.
-    throw new Error(response?.error?.message ?? '');
+    // The server's message when it gave one (the panel words it with `getErrorMessage`); otherwise
+    // the panel's own message, worded where it is shown.
+    throw response?.error?.message ? new Error(response.error.message) : new UiError(historyMessages.loadFailed);
   }
   return {
     entries: (response.entries ?? []).filter(Boolean) as ConfigPrefixMappingHistoryEntry[],
@@ -174,7 +184,7 @@ const useConfigPrefixMappings = () => {
       ? null
       : errorState.kind === 'text'
         ? errorState.detail
-        : errorState.detail ||
+        : (errorState.detail && describeServerText(errorState.detail, intl)) ||
           intl.formatMessage(
             errorState.kind === 'load' ? messages.loadFailed : errorState.kind === 'save' ? messages.saveFailed : messages.deleteFailed,
           );

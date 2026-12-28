@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
+import { describeServerText } from './utils/graphql-error';
 import { listTenants, putTenant, deleteTenant } from '../graphql/generated';
 
 const logger = new ConsoleLogger('useTenants');
@@ -113,7 +114,7 @@ const useTenants = () => {
       ? null
       : errorState.kind === 'text'
         ? errorState.detail
-        : errorState.detail ||
+        : (errorState.detail && describeServerText(errorState.detail, intl)) ||
           intl.formatMessage(
             errorState.kind === 'load' ? messages.loadFailed : errorState.kind === 'save' ? messages.saveFailed : messages.deleteFailed,
           );

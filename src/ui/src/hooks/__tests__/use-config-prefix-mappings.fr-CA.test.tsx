@@ -31,6 +31,7 @@ const FR = {
   'configPrefixMappings.hook.loadFailed': 'Échec du chargement des mappages de préfixes',
   'configPrefixMappings.hook.saveFailed': 'Échec de l’enregistrement du mappage',
   'configPrefixMappings.hook.deleteFailed': 'Échec de la suppression du mappage',
+  'common.apiError.internal': 'Une erreur serveur inattendue s’est produite. ID de requête : {requestId}',
 };
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR } as const;
 
@@ -82,5 +83,17 @@ describe('useConfigPrefixMappings errors under fr-CA', () => {
       await result.current.saveMapping({ prefix: '/acme/', configProfile: 'lending' });
     });
     expect(result.current.error).toBe(refusal);
+  });
+
+  it("words the server's generic error text in French, and keeps it as sent in English", async () => {
+    const text = 'An unexpected server error occurred. Request ID: r-1';
+    graphql.mockResolvedValue({ data: { putConfigPrefixMapping: { success: false, error: { type: 'Error', message: text } } } });
+    const view = renderHookWithIntl(() => useConfigPrefixMappings(), FR_CA);
+    await act(async () => {
+      await view.result.current.saveMapping({ prefix: 'acme/', configProfile: 'lending' });
+    });
+    expect(view.result.current.error).toBe('Une erreur serveur inattendue s’est produite. ID de requête : r-1');
+    view.setLocale('en');
+    expect(view.result.current.error).toBe(text);
   });
 });

@@ -25,6 +25,7 @@ const FR = {
   'tenants.hook.loadFailed': 'Échec du chargement des locataires',
   'tenants.hook.saveFailed': 'Échec de l’enregistrement du locataire',
   'tenants.hook.deleteFailed': 'Échec de la suppression du locataire',
+  'common.apiError.internal': 'Une erreur serveur inattendue s’est produite. ID de requête : {requestId}',
 };
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR } as const;
 
@@ -80,5 +81,17 @@ describe('useTenants errors under fr-CA', () => {
     expect(result.current.error).toBe('Set by the caller');
     act(() => result.current.setError(null));
     expect(result.current.error).toBeNull();
+  });
+
+  it("words the server's generic error text in French, and keeps it as sent in English", async () => {
+    const text = 'An unexpected server error occurred. Request ID: r-1';
+    graphql.mockResolvedValue({ data: { putTenant: { success: false, error: { type: 'Error', message: text } } } });
+    const view = renderHookWithIntl(() => useTenants(), FR_CA);
+    await act(async () => {
+      await view.result.current.saveTenant({ tenantId: 'acme', prefixes: ['clients/acme/'], profilePattern: 'acme-*' });
+    });
+    expect(view.result.current.error).toBe('Une erreur serveur inattendue s’est produite. ID de requête : r-1');
+    view.setLocale('en');
+    expect(view.result.current.error).toBe(text);
   });
 });
