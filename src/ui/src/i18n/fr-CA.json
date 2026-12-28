@@ -26495,6 +26495,10 @@
     "message": "Afficher uniquement la sélection",
     "sourceHash": "92849c6735455b0f"
   },
+  "testStudio.syntheticGenerator.noIdToken": {
+    "message": "Aucun jeton d’identité Cognito n’est disponible",
+    "sourceHash": "343f3762b775f751"
+  },
   "testStudio.syntheticGenerator.noJobId": {
     "message": "La demande de génération n’a renvoyé aucun identifiant du travail",
     "sourceHash": "2c1c0da4276e5f1c"
