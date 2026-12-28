@@ -26,7 +26,7 @@ import { join } from 'node:path';
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { cleanup, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -191,20 +191,33 @@ describe('a section that can only partly be shown on the page', () => {
     expect(source).not.toMatch(/hasFieldData=\{confidenceInfo\.hasConfidenceInfo\}/);
   });
 
-  it('says how many fields without a box hold a value, so a reader knows whether to look', async () => {
+  it('says when no field without a box holds a value, so a reader knows there is none to look for', () => {
     // A reader asking why a value is not highlighted needs a field that has a
     // value and no box. On a long section most fields without a box are empty,
     // and the one with a value can be the last of hundreds of rows, so without
     // this count the only way to learn there is none is to read every row.
     renderSection();
     expect(screen.getByText('Fields with a value but no bounding box: 0')).toBeInTheDocument();
+  });
 
-    cleanup();
+  it('counts a field that has a value but no box', async () => {
     renderSection({ value: { ...INFERENCE_RESULT, SubmitterName: '24 AUG 11' } });
     expect(screen.getByText('Fields with a value but no bounding box: 1')).toBeInTheDocument();
     // The field it counts is the one whose control says the value was not found.
     await userEvent.click(screen.getByRole('button', { name: /Why SubmitterName has no bounding box/i }));
     expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
+  });
+
+  it('still separates values from empty fields when nothing in the section has a box', () => {
+    // With no assessment data at all, every row says no field in the section has
+    // a box, and the coverage line reads 0 of 10. The second line is kept there:
+    // it is the only place that says six of those ten rows hold a value and four
+    // are empty, which is the split a reader needs to decide whether the cause
+    // is the extraction or the missing geometry.
+    renderSection({ explainabilityInfo: null });
+
+    expect(screen.getByText(/^0 of 10 fields have a bounding box$/)).toBeInTheDocument();
+    expect(screen.getByText('Fields with a value but no bounding box: 6')).toBeInTheDocument();
   });
 
   it('scopes the value count to the section while a filter hides fields', () => {
