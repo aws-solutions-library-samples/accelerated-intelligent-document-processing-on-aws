@@ -1443,6 +1443,22 @@
     "message": "Vous n’avez pas la permission de voir ce fichier. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.",
     "sourceHash": "5ab6a11f23e50eda"
   },
+  "common.fileSize.gb": {
+    "message": "{size} Go",
+    "sourceHash": "53a5ad02d44cc4a2"
+  },
+  "common.fileSize.kb": {
+    "message": "{size} Ko",
+    "sourceHash": "9d5d72c6a1cccb0c"
+  },
+  "common.fileSize.mb": {
+    "message": "{size} Mo",
+    "sourceHash": "55aa0a3318ad1002"
+  },
+  "common.fileSize.tb": {
+    "message": "{size} To",
+    "sourceHash": "bccc3e078e4726eb"
+  },
   "common.geometry.highlight": {
     "message": "Surligner {field} sur l’image de la page",
     "sourceHash": "d966dfdfab2f9be1"
@@ -1470,6 +1486,26 @@
   "common.infoLink.info": {
     "message": "Infos",
     "sourceHash": "170322a32f3c35b2"
+  },
+  "common.jsonError.incomplete": {
+    "message": "Fichier JSON incomplet. Le fichier semble tronqué ou il manque des crochets fermants.",
+    "sourceHash": "c32782d2d879d371"
+  },
+  "common.jsonError.invalidCharacter": {
+    "message": "Caractère « {token} » non valide trouvé à la position {position}. Vérifiez s’il manque des guillemets, des virgules ou des crochets.",
+    "sourceHash": "774d2bdb4037b962"
+  },
+  "common.jsonError.invalidPropertyName": {
+    "message": "Nom de propriété non valide. Les noms de propriété doivent être entre guillemets doubles.",
+    "sourceHash": "630b1b1adf366402"
+  },
+  "common.jsonError.invalidString": {
+    "message": "Format de chaîne non valide. Vérifiez s’il y a des guillemets non échappés ou s’il manque des virgules entre les propriétés.",
+    "sourceHash": "56d5e2d10bf0a120"
+  },
+  "common.jsonError.invalidSyntax": {
+    "message": "Syntaxe JSON non valide. Vérifiez s’il manque des guillemets, des virgules ou des crochets.",
+    "sourceHash": "55342c7b0e7f9694"
   },
   "common.labels.nextAlert": {
     "message": "Alerte suivante",
@@ -2074,6 +2110,14 @@
   "common.reportModal.close": {
     "message": "Fermer",
     "sourceHash": "7d9eb7acb13e2462"
+  },
+  "common.resizableModal.handleLabel": {
+    "message": "Redimensionner la boîte de dialogue. Les touches fléchées modifient la largeur; la touche Origine l’ajuste à la fenêtre.",
+    "sourceHash": "4bdc2c9e099560a4"
+  },
+  "common.resizableModal.handleTitle": {
+    "message": "Faites glisser pour redimensionner. Double-cliquez pour ajuster à la fenêtre.",
+    "sourceHash": "10b8c82714ba9115"
   },
   "common.reviewStatus.inReviewQueue.canWork": {
     "message": "Ce document est dans une file d’attente de révision. Choisissez Modifier pour travailler dessus là-bas.",
@@ -10015,6 +10059,10 @@
     "message": "L’extraction s’exécute selon le schéma de la classe attribuée; les champs de ces pages peuvent donc être erronés même s’ils semblent plausibles. Corrigez la classe et relancez l’extraction avant de consulter les chiffres ici.",
     "sourceHash": "dc83311688eb5b4e"
   },
+  "documents.evaluationReport.misclassified.missingClass": {
+    "message": "(aucune)",
+    "sourceHash": "6be36ca49ee85210"
+  },
   "documents.evaluationReport.misclassified.pages": {
     "message": "{count,plural,one{Page <b>{pages}</b> classée comme <b>{predicted}</b>, mais la vérité terrain dit <b>{expected}</b>.} other{Pages <b>{pages}</b> classées comme <b>{predicted}</b>, mais la vérité terrain dit <b>{expected}</b>.}}",
     "sourceHash": "8e86c0f9344226a2"
@@ -10807,6 +10855,10 @@
     "message": "Chargement du rapport d’évaluation…",
     "sourceHash": "c4f052ae965b95fc"
   },
+  "documents.markdownReport.evaluation.printTitle": {
+    "message": "Rapport d’évaluation",
+    "sourceHash": "8477f1912def6117"
+  },
   "documents.markdownReport.ruleValidation.binary": {
     "message": "Ce fichier contient du contenu binaire qui ne peut pas être affiché dans le sommaire de validation des règles de politique.",
     "sourceHash": "acc6412334e74317"
@@ -10819,6 +10871,10 @@
     "message": "Chargement du sommaire de validation des règles de politique…",
     "sourceHash": "5720afb597d029aa"
   },
+  "documents.markdownReport.ruleValidation.printTitle": {
+    "message": "Résumé de la validation des règles de politique",
+    "sourceHash": "f7e71a5e01ad8813"
+  },
   "documents.markdownReport.summary.binary": {
     "message": "Ce fichier contient du contenu binaire qui ne peut pas être visualisé dans le résumé du document.",
     "sourceHash": "c825e05c97ef55cf"
@@ -10830,6 +10886,10 @@
   "documents.markdownReport.summary.loading": {
     "message": "Chargement du résumé du document…",
     "sourceHash": "f7c2e491fcf76ae6"
+  },
+  "documents.markdownReport.summary.printTitle": {
+    "message": "Résumé du document",
+    "sourceHash": "c5d11ca5a113d22d"
   },
   "documents.markdownViewer.download": {
     "message": "Télécharger",
@@ -10846,6 +10906,14 @@
   "documents.markdownViewer.print": {
     "message": "Imprimer",
     "sourceHash": "df0fe79898ef413e"
+  },
+  "documents.markdownViewer.printFallbackDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "documents.markdownViewer.printFallbackTitle": {
+    "message": "Rapport",
+    "sourceHash": "b6ce788d9786917c"
   },
   "documents.markdownViewer.unmatchedItems": {
     "message": "Éléments non concordants",
@@ -10947,6 +11015,10 @@
     "message": "inférieur",
     "sourceHash": "8ada24bf6bf31392"
   },
+  "documents.pageText.binaryContent": {
+    "message": "Le fichier texte contient des données binaires",
+    "sourceHash": "42a2d4ce474216c3"
+  },
   "documents.pageText.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
@@ -10991,6 +11063,10 @@
     "message": "Les régions de signature détectées sont listées à la fin — une faible confiance à cet endroit signifie une marque pâle ou ambiguë plutôt qu’une signature nette.",
     "sourceHash": "f9de4b90cc24ced9"
   },
+  "documents.pageText.invalidS3Uri": {
+    "message": "Format d’URI S3 non valide",
+    "sourceHash": "97b3302f41edac58"
+  },
   "documents.pageText.loadFailed": {
     "message": "Impossible de charger le contenu de la page : {error}",
     "sourceHash": "e1ccbf9971bd8e4e"
@@ -11015,6 +11091,10 @@
     "message": "Page suivante",
     "sourceHash": "6ead5dfdc11ef7da"
   },
+  "documents.pageText.noFileResponse": {
+    "message": "Aucune réponse de getFileContents",
+    "sourceHash": "eb3fc67ff4f2d5ec"
+  },
   "documents.pageText.noGeometry": {
     "message": "Ce moteur OCR n’a pas fourni la géométrie des zones de délimitation pour cette page; les lignes ne peuvent donc pas être mises en surbrillance sur l’image.",
     "sourceHash": "12e6ee7d4cedbf59"
@@ -11030,6 +11110,10 @@
   "documents.pageText.previousPage": {
     "message": "Page précédente",
     "sourceHash": "a163aaa22cf7ce6c"
+  },
+  "documents.pageText.putMethodUnsupported": {
+    "message": "Le serveur a renvoyé la méthode PUT, qui n’est pas prise en charge",
+    "sourceHash": "a8ef06339f975b1e"
   },
   "documents.pageText.rawEditable": {
     "message": "Markdown brut (modifiable)",
@@ -11094,6 +11178,10 @@
   "documents.pageText.unsaved.title": {
     "message": "Modifications non enregistrées",
     "sourceHash": "f507179bd454425e"
+  },
+  "documents.pageText.uploadFailed": {
+    "message": "Échec du téléversement : {error}",
+    "sourceHash": "30ea219c7895af3f"
   },
   "documents.pageText.view.markdown": {
     "message": "Markdown",
@@ -12907,13 +12995,25 @@
     "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
     "sourceHash": "cdafd2d3865b8908"
   },
+  "documents.upload.autoImport.failed": {
+    "message": "Échec de l’importation de la configuration « {configId} »",
+    "sourceHash": "18c071d991ee0d8d"
+  },
   "documents.upload.autoImport.hint": {
     "message": "Cet exemple est réglé pour la configuration de la bibliothèque « {configId} », qui n’est pas encore importée. Il sera enregistré en tant que nouveau profil de configuration et sélectionné pour traitement.",
     "sourceHash": "1a2ff3863d1a8c7f"
   },
+  "documents.upload.autoImport.invalidFormat": {
+    "message": "Format de configuration non valide pour « {configId} »",
+    "sourceHash": "a372fcf4ddf75b48"
+  },
   "documents.upload.autoImport.label": {
     "message": "Importer et utiliser également sa configuration ({configId})",
     "sourceHash": "11747ad41d7a7323"
+  },
+  "documents.upload.autoImport.profileDescription": {
+    "message": "Importé de la bibliothèque de configurations pour le document exemple",
+    "sourceHash": "11d89e0f876c56ab"
   },
   "documents.upload.autoImport.unavailable": {
     "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
@@ -12963,6 +13063,10 @@
     "message": "Avertissement",
     "sourceHash": "e981ddae45d8f4ca"
   },
+  "documents.upload.httpError": {
+    "message": "Erreur HTTP! Statut : {status}",
+    "sourceHash": "a472b9acb8b41502"
+  },
   "documents.upload.importFailed": {
     "message": "Échec de l’importation de la configuration : {error}",
     "sourceHash": "2221b699953ab7c0"
@@ -13003,6 +13107,10 @@
     "message": "Sélectionnez le profil de configuration",
     "sourceHash": "b4a0fa0d3b8073ee"
   },
+  "documents.upload.putMethodUnsupported": {
+    "message": "Le serveur a renvoyé la méthode PUT, qui n’est pas prise en charge. Veuillez mettre à jour le code de votre serveur dorsal.",
+    "sourceHash": "d7b6605ad3c87ffc"
+  },
   "documents.upload.refused": {
     "message": "Ce téléversement serait refusé",
     "sourceHash": "f6c704897aef8d6a"
@@ -13014,6 +13122,10 @@
   "documents.upload.results.failed": {
     "message": "Échec - {error}",
     "sourceHash": "669e1f03cb95acc5"
+  },
+  "documents.upload.results.line": {
+    "message": "{file} : {result}",
+    "sourceHash": "60a13b07a47d389a"
   },
   "documents.upload.results.objectKey": {
     "message": "Clé d’objet : <link>{key}</link>",

@@ -1443,6 +1443,22 @@
     "defaultMessage": "You do not have permission to view this file. If your account is new, ask an administrator to assign it a role.",
     "description": "Shown where a file or page image could not be loaded because the user lacks permission to read it."
   },
+  "common.fileSize.gb": {
+    "defaultMessage": "{size} GB",
+    "description": "Size of a file shown under its name, in gigabytes (1 000 000 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.kb": {
+    "defaultMessage": "{size} KB",
+    "description": "Size of a file shown under its name, in kilobytes (1 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.mb": {
+    "defaultMessage": "{size} MB",
+    "description": "Size of a file shown under its name, in megabytes (1 000 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.tb": {
+    "defaultMessage": "{size} TB",
+    "description": "Size of a file shown under its name, in terabytes (10^12 bytes). {size} is the number, already formatted."
+  },
   "common.geometry.highlight": {
     "defaultMessage": "Highlight {field} on the page image",
     "description": "Screen-reader label of the button beside a field of the edit page's section editor that highlights the field on the page image. {field} is the field's name, as the document holds it."
@@ -1470,6 +1486,26 @@
   "common.infoLink.info": {
     "defaultMessage": "Info",
     "description": "Link beside the Documents table's title that opens the help panel."
+  },
+  "common.jsonError.incomplete": {
+    "defaultMessage": "Incomplete JSON file. The file appears to be cut off or missing closing brackets.",
+    "description": "Error shown when a JSON file the user chose ends before its structure is complete."
+  },
+  "common.jsonError.invalidCharacter": {
+    "defaultMessage": "Invalid character ''{token}'' found at position {position}. Check for missing quotes, commas, or brackets.",
+    "description": "Error shown when a JSON file the user chose cannot be read. {token} is the offending character, shown between single quotes; {position} is its position in the file, counted in characters from 0."
+  },
+  "common.jsonError.invalidPropertyName": {
+    "defaultMessage": "Invalid property name. Property names must be enclosed in double quotes.",
+    "description": "Error shown when a JSON file the user chose has a property name without double quotes."
+  },
+  "common.jsonError.invalidString": {
+    "defaultMessage": "Invalid string format. Check for unescaped quotes or missing commas between properties.",
+    "description": "Error shown when a JSON file the user chose has a string where the syntax does not allow one."
+  },
+  "common.jsonError.invalidSyntax": {
+    "defaultMessage": "Invalid JSON syntax. Check for missing quotes, commas, or brackets.",
+    "description": "Error shown when a JSON file the user chose cannot be read because its syntax is wrong."
   },
   "common.labels.nextAlert": {
     "defaultMessage": "Next alert",
@@ -2074,6 +2110,14 @@
   "common.reportModal.close": {
     "defaultMessage": "Close",
     "description": "Button that closes a report dialog opened from the Reports menu of the document page or the edit page."
+  },
+  "common.resizableModal.handleLabel": {
+    "defaultMessage": "Resize dialog. Arrow keys change the width; Home fits the window.",
+    "description": "Screen-reader name of the handle on the right edge of a dialog that changes its width. Left and Right arrow keys narrow and widen it; the Home key makes it fit the window again."
+  },
+  "common.resizableModal.handleTitle": {
+    "defaultMessage": "Drag to resize. Double-click to fit the window.",
+    "description": "Tooltip of the handle on the right edge of a dialog that changes its width. Shown when the pointer rests on the handle."
   },
   "common.reviewStatus.inReviewQueue.canWork": {
     "defaultMessage": "This document is in a review queue. Choose Edit to work on it there.",
@@ -10811,6 +10855,10 @@
     "defaultMessage": "Loading evaluation report...",
     "description": "Shown in the Evaluation Report dialog while the markdown version of the evaluation report loads."
   },
+  "documents.markdownReport.evaluation.printTitle": {
+    "defaultMessage": "Evaluation Report",
+    "description": "Title of the window that opens to print the evaluation report. It is followed by \" - \" and the document name."
+  },
   "documents.markdownReport.ruleValidation.binary": {
     "defaultMessage": "This file contains binary content that cannot be viewed in the policy rule validation summary.",
     "description": "Shown in the Policy Rule Validation Summary dialog when the document's policy rule validation summary file holds binary content instead of text."
@@ -10823,6 +10871,10 @@
     "defaultMessage": "Loading policy rule validation summary...",
     "description": "Shown in the Policy Rule Validation Summary dialog while the document's policy rule validation summary loads."
   },
+  "documents.markdownReport.ruleValidation.printTitle": {
+    "defaultMessage": "Policy Rule Validation Summary",
+    "description": "Title of the window that opens to print the policy rule validation summary. It is followed by \" - \" and the document name."
+  },
   "documents.markdownReport.summary.binary": {
     "defaultMessage": "This file contains binary content that cannot be viewed in the document summary.",
     "description": "Shown in the Document Summary dialog when the document's summary file holds binary content instead of text."
@@ -10834,6 +10886,10 @@
   "documents.markdownReport.summary.loading": {
     "defaultMessage": "Loading document summary...",
     "description": "Shown in the Document Summary dialog while the document's summary loads."
+  },
+  "documents.markdownReport.summary.printTitle": {
+    "defaultMessage": "Document Summary",
+    "description": "Title of the window that opens to print the document summary. It is followed by \" - \" and the document name."
   },
   "documents.markdownViewer.download": {
     "defaultMessage": "Download",
@@ -10850,6 +10906,14 @@
   "documents.markdownViewer.print": {
     "defaultMessage": "Print",
     "description": "Button in the toolbar of a report shown as markdown: opens the report in a new window and prints it."
+  },
+  "documents.markdownViewer.printFallbackDocument": {
+    "defaultMessage": "Document",
+    "description": "End of the title of the print window, used when the viewer was not given a document name. The title reads \"<report title> - <this>\"."
+  },
+  "documents.markdownViewer.printFallbackTitle": {
+    "defaultMessage": "Report",
+    "description": "Start of the title of the print window, used when the viewer was not given a report title. The title reads \"<this> - <document name>\"."
   },
   "documents.markdownViewer.unmatchedItems": {
     "defaultMessage": "Unmatched Items",
@@ -10951,6 +11015,10 @@
     "defaultMessage": "below",
     "description": "Badge for confidence scores below the lower threshold; it follows the badges ≥ 90 and ≥ 70."
   },
+  "documents.pageText.binaryContent": {
+    "defaultMessage": "Text file contains binary content",
+    "description": "Error in the page text dialog, after \"Failed to load page content:\", when the page's text file is not text."
+  },
   "documents.pageText.cancel": {
     "defaultMessage": "Cancel",
     "description": "Footer button that closes the page text dialog while the text has unsaved changes."
@@ -10995,6 +11063,10 @@
     "defaultMessage": "Detected signature regions are listed at the end — a low confidence there means a faint or ambiguous mark rather than a clear signature.",
     "description": "Last sentence of the hint under OCR Text Lines, when the OCR detected signature regions."
   },
+  "documents.pageText.invalidS3Uri": {
+    "defaultMessage": "Invalid S3 URI format",
+    "description": "Error in the page text dialog, after the save failed, when the address of the page text file (an S3 URI such as s3://bucket/key) is malformed."
+  },
   "documents.pageText.loadFailed": {
     "defaultMessage": "Failed to load page content: {error}",
     "description": "Error in the page text dialog when the page's text could not be loaded. {error} is the error's own text."
@@ -11019,6 +11091,10 @@
     "defaultMessage": "Next Page",
     "description": "Footer button of the page text dialog that shows the next page."
   },
+  "documents.pageText.noFileResponse": {
+    "defaultMessage": "No response from getFileContents",
+    "description": "Error in the page text dialog, after \"Failed to load page content:\", when the server returned nothing for the page's text file. getFileContents is the name of the server call."
+  },
   "documents.pageText.noGeometry": {
     "defaultMessage": "This OCR backend did not provide bounding-box geometry for this page, so lines cannot be highlighted on the image.",
     "description": "Notice above the OCR text lines when the OCR gave no positions for them."
@@ -11034,6 +11110,10 @@
   "documents.pageText.previousPage": {
     "defaultMessage": "Previous Page",
     "description": "Footer button of the page text dialog that shows the previous page."
+  },
+  "documents.pageText.putMethodUnsupported": {
+    "defaultMessage": "Server returned PUT method which is not supported",
+    "description": "Error in the page text dialog, after the save failed, when the server asks for an upload method (PUT) that this dialog does not support. PUT is an HTTP method name."
   },
   "documents.pageText.rawEditable": {
     "defaultMessage": "Raw markdown (editable)",
@@ -11098,6 +11178,10 @@
   "documents.pageText.unsaved.title": {
     "defaultMessage": "Unsaved Changes",
     "description": "Title of the dialog shown when the page text dialog is closed with unsaved changes."
+  },
+  "documents.pageText.uploadFailed": {
+    "defaultMessage": "Upload failed: {error}",
+    "description": "Error in the page text dialog, after the save failed, when storing the file was refused. {error} is the storage service's own response text, in English."
   },
   "documents.pageText.view.markdown": {
     "defaultMessage": "Markdown",
@@ -12911,13 +12995,25 @@
     "defaultMessage": "This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
     "description": "Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile."
   },
+  "documents.upload.autoImport.failed": {
+    "defaultMessage": "Failed to import configuration ''{configId}''",
+    "description": "Error when saving the library configuration of a sample document as a new profile failed without a reason from the server. {configId} is the name of the configuration; it is shown between single quotes."
+  },
   "documents.upload.autoImport.hint": {
     "defaultMessage": "This sample is tuned for the “{configId}” library configuration, which is not yet imported. It will be saved as a new configuration profile and selected for processing.",
     "description": "Text under the import checkbox. {configId} is the name of the library configuration the sample is tuned for."
   },
+  "documents.upload.autoImport.invalidFormat": {
+    "defaultMessage": "Invalid configuration format for ''{configId}''",
+    "description": "Error when the library configuration of a sample document is not a valid configuration file. {configId} is the name of the configuration; it is shown between single quotes."
+  },
   "documents.upload.autoImport.label": {
     "defaultMessage": "Also import and use its configuration ({configId})",
     "description": "Checkbox label: also import the library configuration the selected sample is tuned for, and process the sample with it. {configId} is the name of that configuration."
+  },
+  "documents.upload.autoImport.profileDescription": {
+    "defaultMessage": "Imported from configuration library for sample document",
+    "description": "Description saved with the new configuration profile that is created when a sample document is uploaded with its library configuration. Shown in the configuration profile list."
   },
   "documents.upload.autoImport.unavailable": {
     "defaultMessage": "The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.",
@@ -12967,6 +13063,10 @@
     "defaultMessage": "Warning",
     "description": "Screen-reader label of the warning icon next to a chosen file."
   },
+  "documents.upload.httpError": {
+    "defaultMessage": "HTTP error! status: {status}",
+    "description": "Error shown on the upload page when storing the file failed. {status} is the HTTP status code of the response, a number such as 403."
+  },
   "documents.upload.importFailed": {
     "defaultMessage": "Configuration import failed: {error}",
     "description": "Error on the Upload Documents page when the library configuration of a sample could not be imported. {error} is the error message."
@@ -13007,6 +13107,10 @@
     "defaultMessage": "Select configuration profile",
     "description": "Placeholder of the configuration profile selector when no profile is selected."
   },
+  "documents.upload.putMethodUnsupported": {
+    "defaultMessage": "Server returned PUT method which is not supported. Please update your backend code.",
+    "description": "Error shown on the upload page when the server asks for an upload method (PUT) that this page does not support. The user is expected to report it to whoever manages the deployment. PUT is an HTTP method name."
+  },
   "documents.upload.refused": {
     "defaultMessage": "This upload would be refused",
     "description": "Heading of the error alert when the server would refuse an upload under the folder prefix entered. The reason from the server follows."
@@ -13018,6 +13122,10 @@
   "documents.upload.results.failed": {
     "defaultMessage": "Failed - {error}",
     "description": "Result of one file in the upload results, after the file name and a colon: the upload failed. {error} is the error message."
+  },
+  "documents.upload.results.line": {
+    "defaultMessage": "{file}: {result}",
+    "description": "One line of the upload results: {file} is the file name and {result} is how its upload went (documents.upload.results.success or documents.upload.results.failed). Put the language's spacing before the colon."
   },
   "documents.upload.results.objectKey": {
     "defaultMessage": "Object Key: <link>{key}</link>",
