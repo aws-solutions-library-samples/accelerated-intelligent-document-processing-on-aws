@@ -160,6 +160,12 @@ export const phaseMessages = defineMessages<Record<string, NoMessageValues>>({
     description:
       'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label.',
   },
+  Z3ValueExtraction: {
+    id: 'documents.estimatedCost.phase.z3ValueExtraction',
+    defaultMessage: 'Z3ValueExtraction',
+    description:
+      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting, from every section, the values a policy rule checked with the Z3 solver needs. English shows the phase as metered; a translation spells it out as a short readable label.',
+  },
 });
 
 /** A phase as its label: its message for a context the map holds, the context as metered for any other. */

@@ -37,7 +37,7 @@ describe('phaseLabel', () => {
 
   it('keeps the ids the catalogs hold: documents.estimatedCost.phase.<context in camel case>', () => {
     const ids = Object.entries(phaseMessages).map(([context, message]) => [context, message.id]);
-    expect(ids).toHaveLength(25);
+    expect(ids).toHaveLength(26);
     for (const [context, id] of ids) {
       const camel =
         context === 'OCR' ? 'ocr' : context === 'BDAProject' ? 'bdaProject' : context.charAt(0).toLowerCase() + context.slice(1);
