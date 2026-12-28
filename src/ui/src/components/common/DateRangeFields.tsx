@@ -16,6 +16,7 @@ const messages = defineMessages<{
   endDate: NoMessageValues;
   endTime: NoMessageValues;
   timeConstraint: NoMessageValues;
+  dateFormat: NoMessageValues;
   chooseStartDate: NoMessageValues;
   chooseStartDateSelected: { readonly selectedDate: string };
   chooseEndDate: NoMessageValues;
@@ -60,6 +61,12 @@ const messages = defineMessages<{
     id: 'common.dateRangeFields.timeConstraint',
     defaultMessage: 'HH:mm:ss',
     description: 'Format hint under a time field: hours, minutes and seconds, 24-hour clock.',
+  },
+  dateFormat: {
+    id: 'common.dateRangeFields.dateFormat',
+    defaultMessage: 'YYYY/MM/DD',
+    description:
+      'Format hint under the start and end date fields, and their placeholder: year, month and day, in that order, with slashes. The date picker reads this order in every language.',
   },
   chooseStartDate: {
     id: 'common.dateRangeFields.chooseStartDate',
@@ -132,14 +139,15 @@ interface DateRangeFieldsProps {
 const DateRangeFields = ({ value, onChange }: DateRangeFieldsProps): React.JSX.Element => {
   const intl = useIntl();
   const timeConstraint = intl.formatMessage(messages.timeConstraint);
+  const dateFormat = intl.formatMessage(messages.dateFormat);
   return (
     <SpaceBetween size="m">
       <SpaceBetween size="m" direction="horizontal">
-        <FormField label={intl.formatMessage(messages.startDate)} constraintText="YYYY/MM/DD">
+        <FormField label={intl.formatMessage(messages.startDate)} constraintText={dateFormat}>
           <DatePicker
             value={value.startDate}
             onChange={({ detail }) => onChange({ ...value, startDate: detail.value })}
-            placeholder="YYYY/MM/DD"
+            placeholder={dateFormat}
             openCalendarAriaLabel={(selectedDate) =>
               selectedDate
                 ? intl.formatMessage(messages.chooseStartDateSelected, { selectedDate })
@@ -157,11 +165,11 @@ const DateRangeFields = ({ value, onChange }: DateRangeFieldsProps): React.JSX.E
         </FormField>
       </SpaceBetween>
       <SpaceBetween size="m" direction="horizontal">
-        <FormField label={intl.formatMessage(messages.endDate)} constraintText="YYYY/MM/DD">
+        <FormField label={intl.formatMessage(messages.endDate)} constraintText={dateFormat}>
           <DatePicker
             value={value.endDate}
             onChange={({ detail }) => onChange({ ...value, endDate: detail.value })}
-            placeholder="YYYY/MM/DD"
+            placeholder={dateFormat}
             openCalendarAriaLabel={(selectedDate) =>
               selectedDate
                 ? intl.formatMessage(messages.chooseEndDateSelected, { selectedDate })

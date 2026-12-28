@@ -2109,7 +2109,11 @@ class StackDeployer:
             logger.info(
                 "No retained resources found - CloudFormation deleted everything!"
             )
-            return {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys}
+            return self._with_key_users(
+                {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys},
+                stack_name,
+                retained,
+            )
 
         logger.info(
             f"Found {total} retained resources: "
@@ -2181,7 +2185,7 @@ class StackDeployer:
                 logger.warning(
                     "Skipping S3 bucket deletion to prevent orphaned CloudFront distributions"
                 )
-                return results
+                return self._with_key_users(results, stack_name, retained)
 
         # Phase 4: S3 Buckets (LoggingBucket last)
         if retained["s3_buckets"]:
@@ -2212,7 +2216,99 @@ class StackDeployer:
                         }
                     )
 
+        return self._with_key_users(results, stack_name, retained)
+
+    def _with_key_users(
+        self, results: Dict, stack_name: str, retained: Dict[str, List[Dict]]
+    ) -> Dict:
+        """Add ``kms_key_users`` to a cleanup's ``results``: for each retained
+        key, the tables and buckets that are still encrypted with it after the
+        cleanup, and what could not be checked (``retained_key_users``).
+
+        The caller prints the command that schedules a key's deletion only for a
+        key nothing still uses, because scheduling it makes each of them
+        unreadable: the nested ``FeaturePlatformStack``'s retained
+        ``InstalledFeaturesTable`` was left encrypted with a key scheduled that
+        way, and AWS reports such a table as inaccessible."""
+        keys = results.get("kms_keys_retained") or []
+        if keys:
+            results["kms_key_users"] = self.retained_key_users(
+                keys, stack_name, retained
+            )
         return results
+
+    def retained_key_users(
+        self,
+        key_ids: List[str],
+        stack_name: str,
+        retained: Optional[Dict[str, List[Dict]]] = None,
+    ) -> Dict[str, Dict[str, List[str]]]:
+        """What still uses each of ``key_ids`` (:func:`retained_key_users.key_users`),
+        with the deployment's retained tables and buckets in ``retained`` as
+        candidates besides those named ``<stack_name>-...``."""
+        from idp_sdk._core.retained_key_users import key_users
+
+        retained = retained or {}
+        return key_users(
+            self.region,
+            key_ids,
+            stack_name,
+            tables=[r.get("physical_id") for r in retained.get("dynamodb_tables", [])],
+            buckets=[r.get("physical_id") for r in retained.get("s3_buckets", [])],
+        )
+
+    def retained_kms_keys(self, stack_identifier: str) -> Optional[Dict]:
+        """The retained KMS keys of a deleted stack and what still uses each.
+
+        For a delete that did not run the ``--force-delete-all`` cleanup, which
+        reports the same in ``kms_key_users``. Reads the stack's and its nested
+        stacks' resource lists, which CloudFormation keeps for a deleted stack
+        addressed by its stack id. Returns ``None`` when there is no key to
+        report or the lists could not be read, and never raises."""
+        try:
+            stack_name = stack_identifier
+            if stack_identifier.startswith("arn:"):
+                stack_name = stack_identifier.split("/")[1]
+            keys: List[str] = []
+            retained: Dict[str, List[Dict]] = {"dynamodb_tables": [], "s3_buckets": []}
+            kinds = {
+                "AWS::DynamoDB::Table": "dynamodb_tables",
+                "AWS::S3::Bucket": "s3_buckets",
+            }
+            paginator = self.cfn.get_paginator("list_stack_resources")
+            # Walked here rather than with _get_nested_stacks, which returns what
+            # it read so far when a nested list fails: a nested stack left unread
+            # could hold a table still using the key, so any failure is None.
+            stacks = [stack_identifier]
+            while stacks:
+                stack = stacks.pop()
+                for page in paginator.paginate(StackName=stack):
+                    for r in page.get("StackResourceSummaries", []):
+                        kind = r.get("ResourceType")
+                        if kind == "AWS::CloudFormation::Stack":
+                            if r.get("PhysicalResourceId"):
+                                stacks.append(r["PhysicalResourceId"])
+                            continue
+                        if r.get("ResourceStatus") in (
+                            "DELETE_COMPLETE",
+                            "DELETE_IN_PROGRESS",
+                        ) or not r.get("PhysicalResourceId"):
+                            continue
+                        if kind == "AWS::KMS::Key":
+                            keys.append(r["PhysicalResourceId"])
+                        elif kind in kinds:
+                            retained[kinds[kind]].append(
+                                {"physical_id": r["PhysicalResourceId"]}
+                            )
+            if not keys:
+                return None
+            return {
+                "kms_keys_retained": keys,
+                "kms_key_users": self.retained_key_users(keys, stack_name, retained),
+            }
+        except Exception as e:  # noqa: BLE001 - the caller prints the generic steps
+            logger.warning(f"Retained KMS keys of {stack_identifier} not read: {e}")
+            return None
 
     def _delete_dynamodb_table(self, table_name: str) -> None:
         """

@@ -116,6 +116,24 @@ describe('a notice across a switch from en to fr-CA', () => {
   });
 });
 
+describe('a failure with the server’s coded text', () => {
+  it('words the code at render, so it reads French after a switch from en', async () => {
+    state.onAction.mockImplementation(() => Promise.reject({ errors: [{ message: 'BAD_ARGUMENT: reason is required' }] }));
+    const view = renderWithIntl(dialog, { enabledLocales: ['en', 'fr-CA'] });
+    fireEvent.click(screen.getByRole('button', { name: 'Resume processing' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Bedrock quota raised' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    });
+    expect(await screen.findByText('BAD_ARGUMENT: reason is required')).toBeInTheDocument();
+
+    setFixtureCatalog('fr-CA', { 'common.apiError.code.badArgument': 'Argument non valide : {detail}' });
+    view.setLocale('fr-CA');
+    expect(await screen.findByText('Argument non valide : reason is required')).toBeInTheDocument();
+    expect(screen.queryByText('BAD_ARGUMENT: reason is required')).toBeNull();
+  });
+});
+
 describe('the circuit breaker dialog under en', () => {
   it('reads today’s English', () => {
     renderWithIntl(dialog);

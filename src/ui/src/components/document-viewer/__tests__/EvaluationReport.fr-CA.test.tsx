@@ -344,12 +344,50 @@ describe('Reports › Evaluation Report under fr-CA', () => {
     expect(boldParts(line)).toEqual(['2', 'form', 'W2']);
   });
 
+  it('names a class the evaluation did not record from the catalog, in the misclassified-pages warning', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.doc_split_metrics.page_details[1] = { page_index: 1, ground_truth_class: 'W2', correct: false };
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.misclassified.missingClass': 'aucune classe' },
+    });
+    expect(await screen.findByText('Certaines pages n’ont pas la classe attendue par la vérité terrain')).toBeInTheDocument();
+    const line = byWholeText('P', 'Page 2 : classe aucune classe attribuée, alors que la vérité terrain indique W2.');
+    expect(boldParts(line)).toEqual(['2', 'aucune classe', 'W2']);
+  });
+
   it("gives a section's How to fix steps in French, with the class in its quotes, and leaves the evaluation's reason as written", async () => {
     renderWithIntl(report(), FR_CA);
     expect(await screen.findByText('Cette section n’a pas été évaluée')).toBeInTheDocument();
     expect(screen.getByText('Comment corriger')).toBeInTheDocument();
     expect(screen.getByText("Ajoutez une configuration pour 'Payslip' dans la configuration d’évaluation")).toBeInTheDocument();
     expect(screen.getByText('No evaluation configuration found for Payslip')).toBeInTheDocument();
+  });
+
+  it('spells the no_extractable_schema exclusion reason out, in the sections table and the not-scored notice, and leaves other reasons as written', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.excluded_sections = [
+      { section_id: '3', classification: 'Cover', exclusion_reason: 'no_extractable_schema', page_ids: ['3'] },
+      { section_id: '4', classification: 'Cover', exclusion_reason: 'Cover pages are not scored', page_ids: ['4'] },
+    ];
+    state.graphql.mockResolvedValue(contents(recorded));
+    const table = renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.exclusionReason.noExtractableSchema': 'aucun schéma extractible' },
+    });
+    expect(await screen.findByText('aucun schéma extractible')).toBeInTheDocument();
+    expect(screen.getByText('Cover pages are not scored')).toBeInTheDocument();
+    expect(screen.queryByText('no_extractable_schema')).toBeNull();
+    table.unmount();
+
+    const notScored = { ...recorded, overall_metrics: { evaluation_excluded: true, exclusion_reason: 'no_extractable_schema' } };
+    state.graphql.mockResolvedValue(contents(notScored));
+    renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.exclusionReason.noExtractableSchema': 'aucun schéma extractible' },
+    });
+    expect((await screen.findAllByText(/aucun schéma extractible/)).length).toBeGreaterThan(1);
   });
 
   it('leaves the comparison method names and the metric keys as the evaluation writes them', async () => {
@@ -398,6 +436,14 @@ describe('Reports › Evaluation Report under fr-CA', () => {
 });
 
 describe('Reports › Evaluation Report under en', () => {
+  it('shows the no_extractable_schema exclusion reason as the evaluation records it', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.excluded_sections = [{ section_id: '3', classification: 'Cover', exclusion_reason: 'no_extractable_schema', page_ids: ['3'] }];
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report());
+    expect(await screen.findByText('no_extractable_schema')).toBeInTheDocument();
+  });
+
   it("labels the headline scores, their notes and their ratings with today's English", async () => {
     renderWithIntl(report());
     expect(await screen.findByText('Extraction accuracy')).toBeInTheDocument();
@@ -437,6 +483,16 @@ describe('Reports › Evaluation Report under en', () => {
     expect(await screen.findByText('Some pages are not the class ground truth expects')).toBeInTheDocument();
     const line = byWholeText('P', 'Page 2 classified as form, but ground truth says W2.');
     expect(boldParts(line)).toEqual(['2', 'form', 'W2']);
+  });
+
+  it("names a class the evaluation did not record as today's Missing, in the misclassified-pages warning", async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.doc_split_metrics.page_details[1] = { page_index: 1, ground_truth_class: 'W2', correct: false };
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report());
+    expect(await screen.findByText('Some pages are not the class ground truth expects')).toBeInTheDocument();
+    const line = byWholeText('P', 'Page 2 classified as Missing, but ground truth says W2.');
+    expect(boldParts(line)).toEqual(['2', 'Missing', 'W2']);
   });
 
   it("gives a section's How to fix steps with today's English, with the class in its quotes", async () => {

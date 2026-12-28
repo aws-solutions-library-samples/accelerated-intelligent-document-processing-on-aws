@@ -4,8 +4,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
-import { useIntl } from 'react-intl';
+import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import { fetchSharedAuthSession } from '../../api/auth-session';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { UiError } from '../../hooks/utils/graphql-error';
 
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import useCatalogFeatures from '../../hooks/use-catalog-features';
@@ -77,10 +79,20 @@ export interface FeaturePageProps {
   landing?: boolean;
 }
 
-async function getAuthToken(): Promise<string> {
+const messages = defineMessages<{ noIdToken: NoMessageValues }>({
+  noIdToken: {
+    id: 'featurePage.noIdToken',
+    defaultMessage: 'No Cognito idToken available',
+    description:
+      "Error an installed extension's page can show when it asked for the user's sign-in token and the browser holds none, as when the session has ended. Cognito is the Amazon sign-in service and idToken the name of the token; keep both as they are.",
+  },
+});
+
+/** The extension shows the error's own text, so it is worded here, in the UI's language. */
+async function getAuthToken(intl: IntlShape): Promise<string> {
   const session = await fetchSharedAuthSession();
   const jwt = session.tokens?.idToken?.toString();
-  if (!jwt) throw new Error('No Cognito idToken available');
+  if (!jwt) throw new Error(intl.formatMessage(messages.noIdToken));
   return jwt;
 }
 
@@ -330,7 +342,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         licenseMode={entitlement?.licenseMode}
         onSubscribe={isAdmin ? handleSubscribe : undefined}
         subscribing={subscribing}
-        subscribeError={subscribeError?.message ?? null}
+        subscribeError={subscribeError ? getErrorMessage(subscribeError, intl) : null}
       />,
     );
   }
@@ -357,7 +369,8 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           unverified={unverifiedGrant}
           loading={launchLoading}
           onInstall={handleInstall}
-          errorMessage={launchError?.message ?? null}
+          // Matched against the server's English (TerraformUnavailableReason), so passed as sent; an error the UI raised is worded.
+          errorMessage={launchError ? (launchError instanceof UiError ? launchError.wordedWith(intl) : launchError.message) : null}
           installTool={catalogEntry?.installTool}
           terraformUnavailable={terraformUnavailable}
         />
@@ -377,7 +390,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
         canSubscribe={isAdmin}
         onSubscribe={isAdmin ? handleSubscribe : undefined}
         subscribing={subscribing}
-        subscribeError={subscribeError?.message ?? null}
+        subscribeError={subscribeError ? getErrorMessage(subscribeError, intl) : null}
       />,
     );
   }
@@ -389,7 +402,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     featureId,
     installedVersion: installed.installedVersion,
     featureApiEndpoint: installed.featureApiEndpoint ?? null,
-    getAuthToken,
+    getAuthToken: () => getAuthToken(intl),
     mainStackName,
     uiAccessAllowed: state === 'ACTIVE',
     entitlementSource,
@@ -495,7 +508,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           canCancel={canCancelSubscription}
           onCancel={canCancelSubscription ? handleCancel : undefined}
           cancelling={cancelling}
-          cancelError={cancelError?.message ?? null}
+          cancelError={cancelError ? getErrorMessage(cancelError, intl) : null}
         />
       ) : (
         entitlement &&
@@ -507,7 +520,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
             canCancel={canCancelSubscription}
             onCancel={canCancelSubscription ? handleCancel : undefined}
             cancelling={cancelling}
-            cancelError={cancelError?.message ?? null}
+            cancelError={cancelError ? getErrorMessage(cancelError, intl) : null}
           />
         )
       )}

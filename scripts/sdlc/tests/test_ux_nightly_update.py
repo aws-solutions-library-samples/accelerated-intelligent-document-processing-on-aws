@@ -813,10 +813,8 @@ def test_an_iam_pre_stack_without_a_service_role_stops_before_the_deploy(
 
 @pytest.mark.unit
 def test_the_deploy_command_is_exactly_the_update_and_nothing_more(cbd, monkeypatch):
-    """No --custom-config: a local file would land in a bucket the sweep reaps.
-
-    No --admin-email or --parameters either: the update path needs neither, and
-    every parameter keeps its previous value.
+    """No --custom-config, --admin-email or --parameters: the update path needs
+    none of them, and every parameter keeps its previous value.
     """
     installed = _install(cbd, monkeypatch)
 
