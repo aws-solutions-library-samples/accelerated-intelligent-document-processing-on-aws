@@ -13,7 +13,7 @@ import {
   Badge,
   CollectionPreferences,
 } from '@cloudscape-design/components';
-import type { IconProps } from '@cloudscape-design/components';
+import type { IconProps, TableProps } from '@cloudscape-design/components';
 import { type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
 import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
@@ -35,7 +35,7 @@ import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { testRunsCsv } from './TestResultsList.export';
-import { headerWidth } from './headerWidths';
+import { columnWidthsKey, dateTimeColumnWidth, headerWidth } from './headerWidths';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
@@ -847,6 +847,74 @@ const TestResultsList = ({
   if (loading) return <div>{intl.formatMessage(messages.loadingRuns)}</div>;
   if (error) return <div>{intl.formatMessage(messages.loadError, { error })}</div>;
 
+  // Each column fits its header in the language shown, and the two date columns their dates too.
+  const columnDefinitions: TableProps.ColumnDefinition<TestRunItem>[] = [
+    {
+      id: 'testRunId',
+      header: intl.formatMessage(column('testRunId')),
+      cell: getTestRunIdCell,
+      sortingField: 'testRunId',
+      width: headerWidth(intl.formatMessage(column('testRunId')), 300),
+    },
+    {
+      id: 'testSetName',
+      header: intl.formatMessage(column('testSetName')),
+      cell: getTestSetNameCell,
+      sortingField: 'testSetName',
+      width: headerWidth(intl.formatMessage(column('testSetName')), 150),
+    },
+    {
+      id: 'filesCount',
+      header: intl.formatMessage(column('filesCount')),
+      cell: (item) => item.filesCount,
+      sortingField: 'filesCount',
+      width: headerWidth(intl.formatMessage(column('filesCount')), 100),
+    },
+    {
+      id: 'configVersion',
+      header: intl.formatMessage(column('configVersion')),
+      cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
+      sortingField: 'configVersion',
+      width: headerWidth(intl.formatMessage(column('configVersion')), 150),
+    },
+    {
+      id: 'status',
+      header: intl.formatMessage(column('status')),
+      cell: getStatusCell,
+      sortingField: 'status',
+      // By the status label in the UI's language, not by the stored code. That label is what the
+      // column shows once a run has finished; a running run sorts by its status label too, not by
+      // the live progress text it shows meanwhile, which changes on every poll.
+      sortingComparator: compareByShownText(
+        (item: TestRunItem) => statusLabel(item.status),
+        intl.locale,
+        (item) => item.status ?? '',
+      ),
+      width: headerWidth(intl.formatMessage(column('status')), 200),
+    },
+    {
+      id: 'context',
+      header: intl.formatMessage(column('context')),
+      cell: getContextCell,
+      sortingField: 'context',
+      width: headerWidth(intl.formatMessage(column('context')), 200),
+    },
+    {
+      id: 'createdAt',
+      header: intl.formatMessage(column('createdAt')),
+      width: dateTimeColumnWidth(intl.formatMessage(column('createdAt')), formatDateTime, 120),
+      cell: (item) => formatDateTime(new Date(item.createdAt)),
+      sortingField: 'createdAt',
+    },
+    {
+      id: 'completedAt',
+      header: intl.formatMessage(column('completedAt')),
+      width: dateTimeColumnWidth(intl.formatMessage(column('completedAt')), formatDateTime, 120),
+      cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
+      sortingField: 'completedAt',
+    },
+  ];
+
   const timePeriodItems = TIME_PERIOD_OPTIONS.map(({ id, message }) => ({ id, text: intl.formatMessage(message) }));
   const selectedTimePeriod = TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours);
 
@@ -943,6 +1011,8 @@ const TestResultsList = ({
         }
       />
       <Table
+        // Mounts again when a column's width changes, so a language switch takes the new language's widths.
+        key={columnWidthsKey(columnDefinitions)}
         resizableColumns
         items={items}
         selectedItems={selectedItems}
@@ -952,72 +1022,7 @@ const TestResultsList = ({
         sortingDescending={collectionProps.sortingDescending}
         onSortingChange={collectionProps.onSortingChange}
         wrapLines={false}
-        columnDefinitions={[
-          {
-            id: 'testRunId',
-            header: intl.formatMessage(column('testRunId')),
-            cell: getTestRunIdCell,
-            sortingField: 'testRunId',
-            width: headerWidth(intl.formatMessage(column('testRunId')), 300),
-          },
-          {
-            id: 'testSetName',
-            header: intl.formatMessage(column('testSetName')),
-            cell: getTestSetNameCell,
-            sortingField: 'testSetName',
-            width: headerWidth(intl.formatMessage(column('testSetName')), 150),
-          },
-          {
-            id: 'filesCount',
-            header: intl.formatMessage(column('filesCount')),
-            cell: (item) => item.filesCount,
-            sortingField: 'filesCount',
-            width: headerWidth(intl.formatMessage(column('filesCount')), 100),
-          },
-          {
-            id: 'configVersion',
-            header: intl.formatMessage(column('configVersion')),
-            cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
-            sortingField: 'configVersion',
-            width: headerWidth(intl.formatMessage(column('configVersion')), 150),
-          },
-          {
-            id: 'status',
-            header: intl.formatMessage(column('status')),
-            cell: getStatusCell,
-            sortingField: 'status',
-            // By the status label in the UI's language, not by the stored code. That label is what the
-            // column shows once a run has finished; a running run sorts by its status label too, not by
-            // the live progress text it shows meanwhile, which changes on every poll.
-            sortingComparator: compareByShownText(
-              (item: TestRunItem) => statusLabel(item.status),
-              intl.locale,
-              (item) => item.status ?? '',
-            ),
-            width: headerWidth(intl.formatMessage(column('status')), 200),
-          },
-          {
-            id: 'context',
-            header: intl.formatMessage(column('context')),
-            cell: getContextCell,
-            sortingField: 'context',
-            width: headerWidth(intl.formatMessage(column('context')), 200),
-          },
-          {
-            id: 'createdAt',
-            header: intl.formatMessage(column('createdAt')),
-            width: headerWidth(intl.formatMessage(column('createdAt')), 120),
-            cell: (item) => formatDateTime(new Date(item.createdAt)),
-            sortingField: 'createdAt',
-          },
-          {
-            id: 'completedAt',
-            header: intl.formatMessage(column('completedAt')),
-            width: headerWidth(intl.formatMessage(column('completedAt')), 120),
-            cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
-            sortingField: 'completedAt',
-          },
-        ]}
+        columnDefinitions={columnDefinitions}
         selectionType="multi"
         filter={
           <SpaceBetween size="s">

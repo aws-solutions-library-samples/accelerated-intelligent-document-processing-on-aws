@@ -1347,22 +1347,22 @@ once more.
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
   the warning's first sentence is translated, and the list of runs and reasons after it is the
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
-  not one of the common cases the UI words itself (a stray character, a cut-off file, an
-  unquoted property name), the YAML reader's own message for a YAML text that does not parse
-  in a profile's **YAML View**, and the PDF reader's own reason when the page previews of a PDF
-  chosen on the **Discovery** page cannot be drawn (such as `Invalid PDF structure.`). The other
-  text the backend writes is the backend's too: the status and progress messages of Discovery
-  jobs (such as `Discovery complete. Added document class 'Invoice'`), the last of a Policy
-  Discovery job's warnings when it only counts the further rules (`…and 3 more rules may hold
-  values from one document.`), the warnings it adds after **Note:** when a profile is saved
-  (such as a model not offered in the stack's Region), and the result of a blueprint sync (such
-  as `Successfully synchronized 3 document classes to the Amazon Bedrock Data Automation
-  project`);
+  not one of the common cases the UI words itself (such as a stray character, a cut-off file,
+  an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
+  text that does not parse in a profile's **YAML View**, and the PDF reader's own reason when
+  the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
+  `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
+  and progress messages of Discovery jobs (such as `Discovery complete. Added document class
+  'Invoice'`), the last of a Policy Discovery job's warnings when it only counts the further
+  rules (`…and 3 more rules may hold values from one document.`), the warnings it adds after
+  **Note:** when a profile is saved (such as a model not offered in the stack's Region), and the
+  result of a blueprint sync (such as `Successfully synchronized 3 document classes to the
+  Amazon Bedrock Data Automation project`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
   the sample documents on the **Upload** page;
-- the database schema the **Document Analytics** page shows when an agent read it, which is the
-  schema the Analytics agent is given, word for word;
+- the database schema the **Document Analytics** page shows when an agent read it, which mirrors
+  the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a
