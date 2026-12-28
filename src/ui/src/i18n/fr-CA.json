@@ -1683,6 +1683,18 @@
     "message": "Sélectionnez une plage de dates personnalisée",
     "sourceHash": "65bd9ef45147d875"
   },
+  "common.discoveryZipUpload.noUploadUrl": {
+    "message": "Impossible d’obtenir une URL de téléversement",
+    "sourceHash": "252d344e90941d91"
+  },
+  "common.discoveryZipUpload.uploadHttpError": {
+    "message": "Échec du téléversement : HTTP {status} {statusText}",
+    "sourceHash": "8f374595f5c19b52"
+  },
+  "common.discoveryZipUpload.uploadHttpStatus": {
+    "message": "Échec du téléversement : HTTP {status}",
+    "sourceHash": "d06a1196165f735d"
+  },
   "common.documentGrouping.notSaved": {
     "message": "Le regroupement de pages n’a pas pu être enregistré.",
     "sourceHash": "eb4506530fa09c1a"
