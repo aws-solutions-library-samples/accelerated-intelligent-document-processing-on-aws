@@ -772,11 +772,11 @@ def _print_retained_kms_keys(
         return
     console.print(
         "    Once no retained data encrypted with it is needed, delete every "
-        "retained resource it encrypts: the retained buckets, the "
-        "FeaturePlatformStack nested stack's InstalledFeaturesTable DynamoDB table "
-        "and ExtensionTerraformStateBucket, and an extension stack's retained "
-        "bucket. Then schedule the key's deletion (7 to 30 days; it can be "
-        "cancelled until then):"
+        "retained resource it encrypts: the retained buckets, the nested stacks' "
+        "retained DynamoDB tables (the FeaturePlatformStack's "
+        "InstalledFeaturesTable, and the workflows stack's tables when it was "
+        "enabled) and an extension stack's retained bucket. Then schedule the "
+        "key's deletion (7 to 30 days; it can be cancelled until then):"
     )
     for key_id in key_ids or ["<key-id>"]:
         console.print(

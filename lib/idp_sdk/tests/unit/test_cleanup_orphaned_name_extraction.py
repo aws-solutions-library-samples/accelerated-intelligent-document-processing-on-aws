@@ -599,6 +599,10 @@ BUCKET_CASES: List[Tuple[str, str]] = [
     ("idp-mystack-discoverybucket-1a2b3c", "idp-mystack"),
     ("idp-mystack-evaluationbaselinebucket-1a2b3c", "idp-mystack"),
     ("idp-mystack-reportingbucket-1a2b3c", "idp-mystack"),
+    # Retained buckets the list used to miss, each encrypted with the stack's key.
+    ("idp-mystack-mcpcontentbucket-1a2b3c", "idp-mystack"),
+    ("idp-mystack-finetuningdatabucket-1a2b3c", "idp-mystack"),
+    ("idp-mystack-webuibucket-1a2b3c", "idp-mystack"),
     ("idp-team-demo-01-inputbucket-1a2b3c", "idp-team-demo-01"),
     # The suffix must be bracketed by hyphens on both sides: a bucket whose name
     # merely ends in the role word is not matched.
@@ -697,6 +701,13 @@ TABLE_CASES: List[Tuple[str, str]] = [
     # name no host stack, so they are not attributed.
     ("IDP1-TF-FeaturePlatformStack-InstalledFeaturesTable-1794599087", ""),
     ("solo-InstalledFeaturesTable-1AB2C", ""),
+    # The workflows nested stack's retained tables, likewise.
+    ("IDPUpgWF-WORKFLOWSSTACK-HA1G72J2ISRJ-CasesTable-EYIHRRQFDI1B", "IDPUpgWF"),
+    ("IDPUpgWF-WORKFLOWSSTACK-HA1G72J2ISRJ-PoliciesTable-1X8F", "IDPUpgWF"),
+    ("IDPUpgWF-WORKFLOWSSTACK-HA1G72J2ISRJ-WorkflowsTable-KLU6", "IDPUpgWF"),
+    ("IDP1-TF2-WORKFLOWSSTACK-CasesTable-1797986049", ""),
+    # A nested table under the wrong nested stack is not attributed.
+    ("IDP-x-FeaturePlatformStack-1AB-CasesTable-1CD", ""),
     # Suffix must be hyphen-bracketed on both sides.
     ("IDP-mystack-TrackingTable", ""),
     ("IDP-mystack-TrackingTables-1AB", ""),

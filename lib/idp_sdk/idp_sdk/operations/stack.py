@@ -262,7 +262,8 @@ class StackOperation:
             retained_kms_keys = None
             try:
                 if (
-                    not force_delete_all
+                    effective_wait
+                    and not force_delete_all
                     and result.get("success")
                     and result.get("stack_id")
                 ):

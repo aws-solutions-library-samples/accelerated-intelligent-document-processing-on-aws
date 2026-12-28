@@ -5,8 +5,9 @@
 
 A deployment's customer-managed key (``CustomerManagedEncryptionKey``) is retained
 when the deployment is deleted, and so are several resources it encrypts: the
-retained buckets of the main template, and the nested ``FeaturePlatformStack``'s
-``InstalledFeaturesTable`` and ``ExtensionTerraformStateBucket``. An extension
+retained buckets of the main template, the nested ``FeaturePlatformStack``'s
+``InstalledFeaturesTable`` and ``ExtensionTerraformStateBucket``, and the nested
+workflows stack's tables. An extension
 stack's retained bucket (the PII anonymizer's ``RestrictedBucket``) is encrypted
 with the host's key too. Scheduling the key's deletion makes every one of them
 unreadable once the waiting period ends; a DynamoDB table whose key is pending
@@ -82,8 +83,12 @@ class KeyUsers:
             key: Optional[str] = None
             try:
                 table = self.dynamodb.describe_table(TableName=name)["Table"]
-                arn = (table.get("SSEDescription") or {}).get("KMSMasterKeyArn")
-                key = self._key_id(arn) if arn else None
+                # DeleteTable returns before the table is gone, and describe
+                # answers until it is, so a table the cleanup has just deleted
+                # is DELETING here and uses no key any more.
+                if table.get("TableStatus") != "DELETING":
+                    arn = (table.get("SSEDescription") or {}).get("KMSMasterKeyArn")
+                    key = self._key_id(arn) if arn else None
             except Exception as e:  # noqa: BLE001 - classified below
                 if _error_code(e) not in _NOT_FOUND:
                     self._unreadable[f"{TABLE} {name}"] = str(e)

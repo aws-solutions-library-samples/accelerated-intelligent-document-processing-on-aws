@@ -170,9 +170,18 @@ _LOG_GROUP_ARN = re.compile(
 )
 
 
-#: The nested feature-platform stack's name inside a table name,
-#: ``<root>-FeaturePlatformStack-<random>``; group 1 is the root stack.
-_NESTED_FEATURE_PLATFORM = re.compile(r"^(.+)-FeaturePlatformStack-[A-Z0-9]+$")
+#: The tables a nested stack retains when the stack is deleted, by the name part
+#: CloudFormation gives them, and the nested stack's logical id in the root
+#: template. Such a table is named
+#: ``<root>-<nested logical id>-<random>-<logical id>-<random>``.
+_NESTED_RETAINED_TABLES = {
+    # feature-platform/main-stack-extensions/template.yaml (DeletionPolicy: Retain)
+    "-InstalledFeaturesTable-": "FeaturePlatformStack",
+    # nested/workflows/template.yaml (DeletionPolicy: RetainExceptOnCreate)
+    "-WorkflowsTable-": "WORKFLOWSSTACK",
+    "-CasesTable-": "WORKFLOWSSTACK",
+    "-PoliciesTable-": "WORKFLOWSSTACK",
+}
 
 
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
@@ -858,6 +867,9 @@ class OrphanedResourceCleanup:
         - {stack-name}-discoverybucket-{random}
         - {stack-name}-evaluationbaselinebucket-{random}
         - {stack-name}-reportingbucket-{random}
+        - {stack-name}-mcpcontentbucket-{random}
+        - {stack-name}-finetuningdatabucket-{random}
+        - {stack-name}-webuibucket-{random}
         """
         bucket_suffixes = [
             "-inputbucket-",
@@ -870,6 +882,9 @@ class OrphanedResourceCleanup:
             "-discoverybucket-",
             "-evaluationbaselinebucket-",
             "-reportingbucket-",
+            "-mcpcontentbucket-",
+            "-finetuningdatabucket-",
+            "-webuibucket-",
         ]
 
         bucket_lower = bucket_name.lower()
@@ -888,15 +903,17 @@ class OrphanedResourceCleanup:
         - {stack-name}-TrackingTable-{random}
         - {stack-name}-ConfigTable-{random}
         - {stack-name}-AgentTable-{random}
-        - {stack-name}-FeaturePlatformStack-{random}-InstalledFeaturesTable-{random},
-          the nested stack's retained table, attributed to the root stack
+        - {stack-name}-MeteringTable-{random}
+        - {stack-name}-{NestedLogicalId}-{random}-{Table}-{random}, a nested
+          stack's retained table (:data:`_NESTED_RETAINED_TABLES`), attributed to
+          the root stack
         """
         table_suffixes = [
             "-TrackingTable-",
             "-ConfigTable-",
             "-AgentTable-",
             "-MeteringTable-",
-            "-InstalledFeaturesTable-",
+            *_NESTED_RETAINED_TABLES,
         ]
 
         for suffix in table_suffixes:
@@ -904,11 +921,12 @@ class OrphanedResourceCleanup:
                 idx = table_name.find(suffix)
                 if idx > 0:
                     head = table_name[:idx]
-                    if suffix == "-InstalledFeaturesTable-":
-                        # Only the nested stack's shape: a table of a
-                        # FeaturePlatformStack deployed as a stack of its own is
-                        # that stack's, and its name says nothing about a host.
-                        match = _NESTED_FEATURE_PLATFORM.match(head)
+                    nested = _NESTED_RETAINED_TABLES.get(suffix)
+                    if nested:
+                        # Only the nested stack's shape: a table of such a stack
+                        # deployed on its own, or of a Terraform deployment, is
+                        # not a host stack's, and its name says nothing about one.
+                        match = re.match(rf"^(.+)-{nested}-[A-Z0-9]+$", head)
                         return match.group(1) if match else ""
                     return head
         return ""

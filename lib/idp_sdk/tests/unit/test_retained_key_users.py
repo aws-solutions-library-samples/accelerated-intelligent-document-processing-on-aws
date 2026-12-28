@@ -122,6 +122,33 @@ def test_a_key_nothing_uses_any_more_reports_no_users(aws):
     assert report == {key["id"]: {"users": [], "unchecked": []}}
 
 
+def test_a_table_still_being_deleted_uses_no_key(aws):
+    """DeleteTable returns while the table is DELETING and describe still answers
+    with its old encryption; moto deletes at once, so the status is set here."""
+    key = _key()
+    _table(NESTED_TABLE, key["arn"])
+    real = boto3.client("dynamodb", region_name=REGION)
+
+    class DeletingDynamo:
+        def get_paginator(self, name):
+            return real.get_paginator(name)
+
+        def describe_table(self, **kwargs):
+            out = real.describe_table(**kwargs)
+            out["Table"]["TableStatus"] = "DELETING"
+            return out
+
+    finder = KeyUsers(
+        DeletingDynamo(),
+        boto3.client("s3", region_name=REGION),
+        boto3.client("kms", region_name=REGION),
+    )
+
+    assert finder.find([key["id"]], STACK) == {
+        key["id"]: {"users": [], "unchecked": []}
+    }
+
+
 def test_what_could_not_be_read_is_reported_rather_than_read_as_unused(aws):
     """An access-denied describe must not make the key look safe to delete."""
     key = _key()
