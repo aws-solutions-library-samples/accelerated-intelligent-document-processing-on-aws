@@ -22811,6 +22811,354 @@
     "defaultMessage": "array",
     "description": "Type badge of a list attribute that does not say what its items are, in the attribute list and the selection bar of the schema builder."
   },
+  "schemaBuilder.builder.addAnother": {
+    "defaultMessage": "Add another",
+    "description": "Button of the Add Attribute dialog of the schema builder that adds the attribute and keeps the dialog open for the next one."
+  },
+  "schemaBuilder.builder.addAttribute": {
+    "defaultMessage": "Add Attribute",
+    "description": "Button, dialog title and dialog button that add an attribute to the selected class on the Document Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.addClass": {
+    "defaultMessage": "Add Class",
+    "description": "Button, dialog title and dialog button that add a class on the Document Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.addCustomClass": {
+    "defaultMessage": "Add Custom Class",
+    "description": "Title of the Add Class dialog of the schema builder when the user defines a class of their own."
+  },
+  "schemaBuilder.builder.addPolicyClass": {
+    "defaultMessage": "Add Policy Class",
+    "description": "Button, dialog title and dialog button that add a class on the Policy Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.addRule": {
+    "defaultMessage": "Add Rule",
+    "description": "Button, dialog title and dialog button that add a rule to the selected class on the Policy Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.arrayItemType": {
+    "defaultMessage": "Array Item Type",
+    "description": "Label of the field of the Add Attribute dialog of the schema builder that sets what a list attribute holds."
+  },
+  "schemaBuilder.builder.arrayItemTypeHelp": {
+    "defaultMessage": "What type of items will this array contain? Reference a class to create a list of complex objects (e.g., list of persons)",
+    "description": "Description under the Array Item Type field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.arrayItemTypeInfo": {
+    "defaultMessage": "Example: If you have a \"person\" class, select it here to create an array of person objects",
+    "description": "Example shown beside the Array Item Type field of the Add Attribute dialog of the schema builder. The word person in quotes is an example class name."
+  },
+  "schemaBuilder.builder.attributeDescriptionHelp": {
+    "defaultMessage": "Describe what this field contains",
+    "description": "Description under the description field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.attributeDescriptionPlaceholder": {
+    "defaultMessage": "e.g., The unique invoice number for this document",
+    "description": "Placeholder of the description field of the Add Attribute dialog of the schema builder: an example description."
+  },
+  "schemaBuilder.builder.attributeName": {
+    "defaultMessage": "Attribute Name",
+    "description": "Label of the name field of the Add Attribute dialog of the schema builder (Document Schema tab)."
+  },
+  "schemaBuilder.builder.attributeNameHelp": {
+    "defaultMessage": "The field name to extract from documents",
+    "description": "Description under the name field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.attributePlaceholder": {
+    "defaultMessage": "e.g., invoiceNumber, customerName, total",
+    "description": "Placeholder of the name field of the Add Attribute dialog of the schema builder: three example attribute names."
+  },
+  "schemaBuilder.builder.attributeType": {
+    "defaultMessage": "Attribute Type",
+    "description": "Label of the type field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.attributeTypeHelp": {
+    "defaultMessage": "The type of data this field contains",
+    "description": "Description under the type field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.back": {
+    "defaultMessage": "Back",
+    "description": "Button of the Add Class dialog of the schema builder that goes back to the choice of how to create a class."
+  },
+  "schemaBuilder.builder.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes a dialog of the schema builder without making the change (Add Class, Add Attribute, Edit Class, Delete Class, Wipe All)."
+  },
+  "schemaBuilder.builder.classDescriptionHelp": {
+    "defaultMessage": "Describe what this class represents",
+    "description": "Description under the description field of the Add Class and Edit Class dialogs of the schema builder."
+  },
+  "schemaBuilder.builder.classDescriptionPlaceholder": {
+    "defaultMessage": "e.g., Invoice document with line items",
+    "description": "Placeholder of the description field of the Add Class and Edit Class dialogs of the schema builder: an example description."
+  },
+  "schemaBuilder.builder.className": {
+    "defaultMessage": "Class Name",
+    "description": "Label of the name field of the Add Class dialog (Document Schema tab) and of the Edit Class dialog of the schema builder."
+  },
+  "schemaBuilder.builder.classNameDescriptionExtraction": {
+    "defaultMessage": "A unique name for this extraction class",
+    "description": "Description under the name field of the Add Class dialog (Document Schema tab) and of the Edit Class dialog of the schema builder."
+  },
+  "schemaBuilder.builder.classNameDescriptionRule": {
+    "defaultMessage": "A unique name for this rule class",
+    "description": "Description under the name field of the Add Class dialog on the Policy Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.classNameInvalid": {
+    "defaultMessage": "Class name can only contain letters, numbers, hyphens, and underscores",
+    "description": "Error under the class name field of the Add Class and Edit Class dialogs of the schema builder when the name has a character that is not allowed."
+  },
+  "schemaBuilder.builder.classPlaceholder": {
+    "defaultMessage": "e.g., Invoice, Customer, Address",
+    "description": "Placeholder of the name field of the Add Class dialog (Document Schema tab) and of the Edit Class dialog of the schema builder: three example class names."
+  },
+  "schemaBuilder.builder.classesHeader": {
+    "defaultMessage": "{kind, select, policy {Policy Classes ({count, plural, one {# policy type} other {# policy types}})} other {Classes ({count, plural, one {# document type} other {# document types}})}}",
+    "description": "Heading of the class list of the schema builder. kind is policy on the Policy Schema tab and document on the Document Schema tab; {count} is how many classes are marked as document or policy types."
+  },
+  "schemaBuilder.builder.clearSelection": {
+    "defaultMessage": "Clear selection",
+    "description": "Screen reader label of the button that clears the selection in the selection bar of the schema builder."
+  },
+  "schemaBuilder.builder.customClass": {
+    "defaultMessage": "Custom Class",
+    "description": "Title of the card of the Add Class dialog of the schema builder that lets the user define a class of their own."
+  },
+  "schemaBuilder.builder.customClassBody": {
+    "defaultMessage": "Define your own class with custom fields and attributes",
+    "description": "Text of the Custom Class card of the Add Class dialog of the schema builder."
+  },
+  "schemaBuilder.builder.delete": {
+    "defaultMessage": "Delete",
+    "description": "Button of the Delete Class dialog of the schema builder that deletes the class."
+  },
+  "schemaBuilder.builder.deleteAttributes": {
+    "defaultMessage": "{count, plural, one {This class has # attribute that will also be deleted.} other {This class has # attributes that will also be deleted.}}",
+    "description": "Notice in the Delete Class dialog of the schema builder when the class has attributes. {count} is how many."
+  },
+  "schemaBuilder.builder.deleteClass": {
+    "defaultMessage": "Delete {name}",
+    "description": "Screen reader label of the delete button of a class in the class list of the schema builder. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.builder.deleteClassTitle": {
+    "defaultMessage": "Delete Class",
+    "description": "Title of the dialog of the schema builder that asks to confirm deleting a class."
+  },
+  "schemaBuilder.builder.deleteConfirm": {
+    "defaultMessage": "Are you sure you want to delete the class <strong>{name}</strong>? This action cannot be undone.",
+    "description": "Warning in the Delete Class dialog of the schema builder. {name} is the class name, shown as stored, in bold."
+  },
+  "schemaBuilder.builder.descriptionOptional": {
+    "defaultMessage": "Description (Optional)",
+    "description": "Label of the description field of the Add Class, Edit Class and Add Attribute dialogs of the schema builder."
+  },
+  "schemaBuilder.builder.deselectAttribute": {
+    "defaultMessage": "Deselect attribute",
+    "description": "Button in the selection bar of the schema builder that deselects the selected attribute or rule."
+  },
+  "schemaBuilder.builder.deselectClass": {
+    "defaultMessage": "Deselect class",
+    "description": "Button in the selection bar of the schema builder that deselects the selected class."
+  },
+  "schemaBuilder.builder.documentTypes": {
+    "defaultMessage": "Document Types",
+    "description": "Sub-heading of the list of the classes that are document types, on the Document Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.editClass": {
+    "defaultMessage": "Edit {name}",
+    "description": "Screen reader label of the edit button of a class in the class list of the schema builder. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.builder.editClassTitle": {
+    "defaultMessage": "Edit Class",
+    "description": "Title of the dialog of the schema builder that renames a class and changes its description."
+  },
+  "schemaBuilder.builder.export": {
+    "defaultMessage": "Export",
+    "description": "Label of the menu button of the schema builder that downloads the schema as a JSON file."
+  },
+  "schemaBuilder.builder.exportAll": {
+    "defaultMessage": "Export all",
+    "description": "Item of the Export menu of the schema builder that downloads the whole schema as a JSON file."
+  },
+  "schemaBuilder.builder.exportOnlyDocTypes": {
+    "defaultMessage": "Only document types export as a standalone schema. Select a document type (shared classes are included via the document types that reference them).",
+    "description": "Reason shown beside the disabled Export selected item of the schema builder when the selected class is a shared class and not a document type."
+  },
+  "schemaBuilder.builder.exportSelectType": {
+    "defaultMessage": "{kind, select, policy {Select a policy type to export it on its own.} other {Select a document type to export it on its own.}}",
+    "description": "Reason shown beside the disabled Export selected item of the schema builder when no class is selected. kind is policy on the Policy Schema tab and document on the Document Schema tab."
+  },
+  "schemaBuilder.builder.exportSelected": {
+    "defaultMessage": "Export \"{name}\"",
+    "description": "Item of the Export menu of the schema builder that downloads the selected class as a JSON file. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.builder.exportSelectedNone": {
+    "defaultMessage": "Export selected",
+    "description": "Item of the Export menu of the schema builder that downloads the selected class, when no class is selected."
+  },
+  "schemaBuilder.builder.headerDescription": {
+    "defaultMessage": "Build JSON Schema Draft 2020-12 compliant extraction schemas with advanced features",
+    "description": "Description under the Schema Builder title of the Document Schema and Policy Schema editors."
+  },
+  "schemaBuilder.builder.hidePreview": {
+    "defaultMessage": "Hide Preview",
+    "description": "Button of the schema builder that hides the preview (diagram, JSON Schema, statistics) beside the editor."
+  },
+  "schemaBuilder.builder.howToCreate": {
+    "defaultMessage": "How would you like to create your class?",
+    "description": "Question in the first step of the Add Class dialog of the schema builder."
+  },
+  "schemaBuilder.builder.importStandardClass": {
+    "defaultMessage": "Import Standard Class",
+    "description": "Title of the Add Class dialog of the schema builder when it lists the standard classes."
+  },
+  "schemaBuilder.builder.inlineProperties": {
+    "defaultMessage": "⚙️ Inline properties",
+    "description": "Option of the Object Type drop-down of the Add Attribute dialog of the schema builder: the properties are defined inside the object. The gear emoji stays."
+  },
+  "schemaBuilder.builder.inlinePropertiesHelp": {
+    "defaultMessage": "Define properties directly in this object",
+    "description": "Description of the Inline properties option of the Object Type drop-down of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.noSharedClasses": {
+    "defaultMessage": "No shared classes. Shared classes can be referenced by document types via $ref.",
+    "description": "Shown in the Shared Classes list of the schema builder when there is none. $ref is the JSON Schema keyword for a reference and stays as it is."
+  },
+  "schemaBuilder.builder.noTypesBody": {
+    "defaultMessage": "{kind, select, policy {No classes are marked as policy types. Mark at least one class as a policy type to generate policy schemas.} other {No classes are marked as document types. Mark at least one class as a document type to generate document schemas.}}",
+    "description": "Body of the warning shown in the class list of the schema builder when no class is marked as a document or policy type. kind is policy on the Policy Schema tab and document on the Document Schema tab."
+  },
+  "schemaBuilder.builder.noTypesHeader": {
+    "defaultMessage": "{kind, select, policy {No Rule Types} other {No Document Types}}",
+    "description": "Header of the warning shown in the class list of the schema builder when no class is marked as a document or policy type. kind is policy on the Policy Schema tab and document on the Document Schema tab."
+  },
+  "schemaBuilder.builder.noTypesYet": {
+    "defaultMessage": "{kind, select, policy {No policy types yet. Add a class and mark it as a policy type.} other {No document types yet. Add a class and mark it as a document type.}}",
+    "description": "Shown in the class list of the schema builder when no class is marked as a document or policy type. kind is policy on the Policy Schema tab and document on the Document Schema tab."
+  },
+  "schemaBuilder.builder.objectType": {
+    "defaultMessage": "Object Type",
+    "description": "Label of the field of the Add Attribute dialog of the schema builder that sets the structure of an object attribute."
+  },
+  "schemaBuilder.builder.objectTypeHelp": {
+    "defaultMessage": "Define the structure: reference an existing class or create inline properties",
+    "description": "Description under the Object Type field of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.policyClassName": {
+    "defaultMessage": "Policy Class Name",
+    "description": "Label of the name field of the Add Class dialog on the Policy Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.policyClassPlaceholder": {
+    "defaultMessage": "e.g., ComplianceRules, SafetyChecks",
+    "description": "Placeholder of the name field of the Add Class dialog on the Policy Schema tab of the schema builder: two example class names."
+  },
+  "schemaBuilder.builder.referenceClass": {
+    "defaultMessage": "Reference the {name} class",
+    "description": "Description of a class option of the type drop-down of the Add Attribute dialog of the schema builder, when the class has no description of its own. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.builder.referencePlaceholderArray": {
+    "defaultMessage": "e.g., select \"person\" to create list of persons",
+    "description": "Placeholder of the Array Item Type drop-down of the Add Attribute dialog of the schema builder. The word person in quotes is an example class name."
+  },
+  "schemaBuilder.builder.referencePlaceholderObject": {
+    "defaultMessage": "Select a class or define inline",
+    "description": "Placeholder of the Object Type drop-down of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.ruleName": {
+    "defaultMessage": "Rule Name",
+    "description": "Label of the name field of the Add Rule dialog of the schema builder (Policy Schema tab)."
+  },
+  "schemaBuilder.builder.ruleNameHelp": {
+    "defaultMessage": "The rule name",
+    "description": "Description under the name field of the Add Rule dialog of the schema builder."
+  },
+  "schemaBuilder.builder.rulePlaceholder": {
+    "defaultMessage": "e.g., checkCompliance, validateSafety",
+    "description": "Placeholder of the name field of the Add Rule dialog of the schema builder: two example rule names."
+  },
+  "schemaBuilder.builder.ruleType": {
+    "defaultMessage": "Rule Output Data Type",
+    "description": "Label of the type field of the Add Rule dialog of the schema builder."
+  },
+  "schemaBuilder.builder.ruleTypeHelp": {
+    "defaultMessage": "The type of data this rule validates",
+    "description": "Description under the type field of the Add Rule dialog of the schema builder."
+  },
+  "schemaBuilder.builder.saveChanges": {
+    "defaultMessage": "Save Changes",
+    "description": "Button of the Edit Class dialog of the schema builder that applies the changes."
+  },
+  "schemaBuilder.builder.selectClassFirst": {
+    "defaultMessage": "Please select a class first",
+    "description": "Browser alert shown when Add Attribute or Add Rule is used with no class selected in the schema builder."
+  },
+  "schemaBuilder.builder.sharedClassCount": {
+    "defaultMessage": "{count, plural, one {# attribute} other {# attributes}}",
+    "description": "Line under a shared class in the class list of the schema builder: how many attributes the class has."
+  },
+  "schemaBuilder.builder.sharedClasses": {
+    "defaultMessage": "Shared Classes",
+    "description": "Sub-heading of the list of the classes that are not document types and that other classes can refer to, on the Document Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.showPreview": {
+    "defaultMessage": "Show Preview",
+    "description": "Button of the schema builder that shows the preview (diagram, JSON Schema, statistics) beside the editor."
+  },
+  "schemaBuilder.builder.simpleValues": {
+    "defaultMessage": "📝 Simple values (string)",
+    "description": "Option of the Array Item Type drop-down of the Add Attribute dialog of the schema builder: the list holds plain text values. The note emoji stays."
+  },
+  "schemaBuilder.builder.simpleValuesHelp": {
+    "defaultMessage": "Array of simple strings",
+    "description": "Description of the Simple values option of the Array Item Type drop-down of the Add Attribute dialog of the schema builder."
+  },
+  "schemaBuilder.builder.standardClass": {
+    "defaultMessage": "Standard Class",
+    "description": "Title of the card of the Add Class dialog of the schema builder that lets the user pick pre-built classes."
+  },
+  "schemaBuilder.builder.standardClassBody": {
+    "defaultMessage": "Choose from pre-built classes for common document types (Invoice, Receipt, etc.)",
+    "description": "Text of the Standard Class card of the Add Class dialog of the schema builder."
+  },
+  "schemaBuilder.builder.title": {
+    "defaultMessage": "Schema Builder",
+    "description": "Title of the Document Schema and Policy Schema editors."
+  },
+  "schemaBuilder.builder.typeClassCount": {
+    "defaultMessage": "{kind, select, policy {{count, plural, one {# rule} other {# rules}}} other {{count, plural, one {# attribute} other {# attributes}}}}",
+    "description": "Line under a document type or policy type in the class list of the schema builder: how many attributes (or rules, on the Policy Schema tab) the class has. kind is policy on the Policy Schema tab and document on the Document Schema tab; {count} is that number."
+  },
+  "schemaBuilder.builder.unknownClass": {
+    "defaultMessage": "Unknown Class",
+    "description": "Shown in the selection bar at the top of the schema builder in place of the class name when the selected class has no name."
+  },
+  "schemaBuilder.builder.validationError": {
+    "defaultMessage": "{path}: {message}",
+    "description": "One line of the Schema Validation Errors alert, after the class name in bold. {path} is where the problem is in the class, shown as stored (a JSON pointer such as /attributes/properties/lines); {message} says what is wrong."
+  },
+  "schemaBuilder.builder.validationErrorsHeader": {
+    "defaultMessage": "Schema Validation Errors",
+    "description": "Header of the red alert at the top of the schema builder that lists why the schema cannot be saved."
+  },
+  "schemaBuilder.builder.wipeAll": {
+    "defaultMessage": "Wipe All",
+    "description": "Button of the schema builder that deletes every class, and button of its confirmation dialog."
+  },
+  "schemaBuilder.builder.wipeBodyDocument": {
+    "defaultMessage": "All document classes and their attributes will be permanently removed. You will need to recreate them or use the discovery feature to regenerate your schema.",
+    "description": "Text in the Wipe All dialog of the Document Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.wipeBodyPolicy": {
+    "defaultMessage": "All policy classes and their attributes will be permanently removed.",
+    "description": "Text in the Wipe All dialog of the Policy Schema tab of the schema builder."
+  },
+  "schemaBuilder.builder.wipeConfirm": {
+    "defaultMessage": "{kind, select, policy {Are you sure you want to delete {count, plural, =1 {<strong>the only policy class</strong>} other {<strong>all # policy classes</strong>}}? This action cannot be undone.} other {Are you sure you want to delete {count, plural, =1 {<strong>the only document class</strong>} other {<strong>all # document classes</strong>}}? This action cannot be undone.}}",
+    "description": "Warning in the Wipe All dialog of the schema builder. kind is policy on the Policy Schema tab and document on the Document Schema tab; {count} is how many classes there are (at least 1); the phrase in bold names the classes that will be deleted."
+  },
+  "schemaBuilder.builder.wipeTitle": {
+    "defaultMessage": "{kind, select, policy {Wipe All Rule Classes} other {Wipe All Document Classes}}",
+    "description": "Title of the dialog of the schema builder that asks to confirm deleting every class. kind is policy on the Policy Schema tab and document on the Document Schema tab."
+  },
   "schemaBuilder.canvas.addFirst": {
     "defaultMessage": "{kind, select, rule {Add first rule} other {Add first attribute}}",
     "description": "Button shown in the middle column of the schema builder when the selected class is empty. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
