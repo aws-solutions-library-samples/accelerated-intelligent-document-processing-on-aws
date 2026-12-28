@@ -1198,6 +1198,42 @@ def test_every_prefix_family_is_checked_for_sibling_ownership(
     assert sibling not in kept
 
 
+@pytest.mark.parametrize(
+    "group,extension",
+    [
+        # An extension stack names its groups `/<its stack name>/...`.
+        (
+            "/IDP-feature-confbench-testset/lambda/PlannerFunction",
+            "IDP-feature-confbench-testset",
+        ),
+        (
+            "/IDP-feature-idp-data-generator/apigateway/FeatureApi",
+            "IDP-feature-idp-data-generator",
+        ),
+        # The Test Set Generator names a function `<Main>-<FeatureId>-...`.
+        (
+            "/aws/lambda/IDP-idp-data-generator-runtime-manager",
+            "IDP-feature-idp-data-generator",
+        ),
+    ],
+)
+def test_a_live_extensions_groups_are_left_to_it(
+    aws_credentials: str, group: str, extension: str
+):
+    """Deleting the host must not delete the groups of an extension still
+    installed beside it: its role may not create its own group again."""
+    assert _exclude([group], "IDP", [extension]) == []
+
+
+def test_an_extensions_groups_are_swept_once_it_is_gone(aws_credentials: str):
+    """With no extension stack live, its groups are orphans of this teardown."""
+    groups = [
+        "/IDP-feature-confbench-testset/lambda/PlannerFunction",
+        "/aws/lambda/IDP-idp-data-generator-runtime-manager",
+    ]
+    assert _exclude(groups, "IDP", ["IDP-DEV"]) == groups
+
+
 def test_a_candidate_no_stack_claims_is_kept(aws_credentials: str):
     """If nothing owns it, it is not another stack's — so it stays in the sweep
     rather than being dropped on a "could not attribute" basis."""
@@ -1790,6 +1826,41 @@ def test_stack_scoped_log_groups_are_deleted_and_others_are_not(aws_credentials:
 
         remaining = {g["logGroupName"] for g in logs.describe_log_groups()["logGroups"]}
     assert remaining == set(theirs)
+
+
+def test_a_live_extension_stacks_groups_survive_the_hosts_cleanup(
+    aws_credentials: str,
+):
+    """`/S1-` matches `/S1-feature-<id>/lambda/...`, the groups of an extension
+    still installed beside the host, and those are left to the extension."""
+    with mock_aws():
+        boto3.client("cloudformation", region_name=REGION).create_stack(
+            StackName="S1-feature-x",
+            TemplateBody=_template({"Topic": {"Type": "AWS::SNS::Topic"}}),
+        )
+        logs = boto3.client("logs", region_name=REGION)
+        mine = "/S1-PATTERNSTACK-A/lambda/OCR"
+        extension = "/S1-feature-x/lambda/PlannerFunction"
+        for name in (mine, extension):
+            logs.create_log_group(logGroupName=name)
+
+        StackDeployer(region=REGION)._cleanup_additional_resources("S1")
+
+        remaining = {g["logGroupName"] for g in logs.describe_log_groups()["logGroups"]}
+    assert remaining == {extension}
+
+
+def test_every_page_of_stack_scoped_log_groups_is_swept(aws_credentials: str):
+    """DescribeLogGroups answers 50 groups a page; the ones after the first page
+    are this stack's too."""
+    with mock_aws():
+        logs = boto3.client("logs", region_name=REGION)
+        for i in range(60):
+            logs.create_log_group(logGroupName=f"/S1-PATTERNSTACK-{i:02d}/lambda/F")
+
+        StackDeployer(region=REGION)._cleanup_additional_resources("S1")
+
+        assert logs.describe_log_groups()["logGroups"] == []
 
 
 def test_an_arn_identifier_is_reduced_to_the_stack_name(aws_credentials: str):
