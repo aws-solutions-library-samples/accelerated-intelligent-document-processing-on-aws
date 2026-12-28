@@ -3075,6 +3075,28 @@
       "ratchetGap": "Single member, no staleness check.",
       "memberKind": "property name"
     },
+    "scripts/tests/test_server_error_code_labels.py::EXCLUDED": {
+      "kind": "exemption",
+      "memberKind": "an error code the backend writes at the head of a text as CODE: (BAD_CURSOR, NOTICE, IDP)",
+      "turnsOff": "test_every_backend_error_code_has_a_label_in_the_web_ui's requirement that the code have a message in apiErrorCodeMessages (src/ui/src/hooks/utils/graphql-error.ts), per member",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a code whose text the web UI words another way or never shows as an API error, and the value beside it in the test says which: BAD_CURSOR is worded by describeApiError as a refused page token (isRefusedPageToken), NOTICE heads a note in the table parser's tool output for the agent, and IDP heads the subject of an SNS alert for malware scanning. Why JUDGEMENT: whether a text reaches a screen as an API error is read from its emitter and from the UI by a person.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_server_error_code_labels.py"
+    },
+    "scripts/tests/test_server_error_code_labels.py::SKIP_DIRS": {
+      "kind": "prune",
+      "memberKind": "directory name under one of the scanned backend roots (SCAN_ROOTS)",
+      "turnsOff": "the scan for CODE: texts, for test code, caches, installed packages and SAM or package output under the scanned roots",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The scan reads the backend's own Python under SCAN_ROOTS, not the whole repository. tests and test hold test code, whose CODE: strings are fixtures and assertions rather than errors the backend sends; __pycache__, node_modules, .venv, venv, .aws-sam and build hold caches, installed packages and SAM or package output; .git is the repository's object store.",
+      "ratchet": "none",
+      "ratchetGap": "No check that every member still names a directory that holds no backend module: a module the backend ships under a directory named tests or build inside a scanned root would go unscanned, and a code it sends could then lack a label with nothing failing."
+    },
     "scripts/tests/test_testing_doc.py::LIVE_TIER_EXEMPT": {
       "kind": "exemption",
       "turnsOff": "the 'every live-tier make target is documented' requirement",
