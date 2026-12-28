@@ -4,8 +4,10 @@
 // What a Discovery screen has to say, kept as data until it is drawn. An error or a progress text
 // stored in state as a formatted string stays in the language it was formatted in; stored as a
 // `Said` (the message and its values), it is formatted at render and follows a language switch.
-// A value of a message may itself be a `Said` (an error naming its cause) or text received from
-// the server, which is shown as received.
+// A value of a message may itself be a `Said` (an error naming its cause), a text made with the
+// screen's `intl`, or a string: the server's own text, or a name (a class, a profile, a job id).
+// A string goes through PR 1's `describeServerText`, which words the server's codes and its generic
+// error and leaves any other line, a name included, as it is.
 
 import { type IntlShape, type MessageDescriptor } from 'react-intl';
 import { describeServerText, extractGraphQLErrorMessage, UiError } from '../../hooks/utils/graphql-error';
@@ -34,8 +36,8 @@ const formatValue = (intl: IntlShape, value: SaidValue): string | number =>
         : value;
 
 /**
- * The text of `said` in the language of `intl`. A string, as the whole or as a value, is text received from the server:
- * its codes and its generic error are worded, any other line is shown as received.
+ * The text of `said` in the language of `intl`. A string, as the whole or as a value, is the server's text or a name:
+ * the server's codes and its generic error are worded, any other line (a name included) is shown as received.
  */
 export const formatSaid = (intl: IntlShape, said: Said | string): string => {
   if (typeof said === 'string') return describeServerText(said, intl);
