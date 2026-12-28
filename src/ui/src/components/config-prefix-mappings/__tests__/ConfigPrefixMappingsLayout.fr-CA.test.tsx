@@ -118,13 +118,12 @@ const ALLOWED = [
   'acme-*',
   'tenant.acme',
   // Cloudscape's own French built-ins: the Alert status icons' labels, the Alert dismiss
-  // button and the Modal close button.
+  // button.
   'Informations',
   'Avertissement',
   'Erreur',
   'Réussi',
   "Ignorer l'alerte",
-  'Fermer le modal',
 ];
 
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
