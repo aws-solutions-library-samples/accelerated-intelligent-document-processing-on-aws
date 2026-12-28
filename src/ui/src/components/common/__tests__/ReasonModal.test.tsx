@@ -6,7 +6,7 @@
 import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 
 import ReasonModal from '../ReasonModal';
@@ -67,5 +67,72 @@ describe('ReasonModal', () => {
     modal.findContent().findTextarea()!.setTextareaValue('   ');
     confirm();
     expect(onConfirm).toHaveBeenCalledWith('Other (see note)', undefined);
+  });
+});
+
+describe('ReasonModal for an action that ends a review', () => {
+  const renderWith = (props: Partial<React.ComponentProps<typeof ReasonModal>>) => {
+    const onConfirm = vi.fn();
+    render(
+      <ReasonModal
+        visible
+        header="Finish"
+        reasons={[]}
+        confirmLabel="Confirm"
+        onDismiss={() => undefined}
+        onConfirm={onConfirm}
+        {...props}
+      />,
+      { wrapper: English },
+    );
+    const modal = createWrapper(document.body).findModal()!;
+    const confirm = () =>
+      modal
+        .findFooter()!
+        .findAllButtons()
+        .find((b) => b.getElement().textContent === 'Confirm')!
+        .click();
+    return { modal, confirm, onConfirm };
+  };
+
+  it("offers keyed entries by their label, with a description, and sends the entry's key", () => {
+    const { modal, confirm, onConfirm } = renderWith({
+      reasons: [
+        { value: 'fraud_team', label: 'Reroute to Fraud team', description: 'Fraud team' },
+        { value: 'verified', label: 'Verified' },
+      ],
+    });
+    const select = modal.findContent().findSelect()!;
+    select.openDropdown();
+    expect(
+      select
+        .findDropdown()
+        .findOptions()
+        .map((o) => o.getElement().textContent),
+    ).toEqual(['Reroute to Fraud teamFraud team', 'Verified']);
+    select.selectOptionByValue('fraud_team');
+    confirm();
+    expect(onConfirm).toHaveBeenCalledWith('fraud_team', undefined);
+  });
+
+  it('asks no reason when the list is empty, says so, and confirms without one', () => {
+    const { modal, confirm, onConfirm } = renderWith({ reasons: [] });
+    expect(modal.findContent().findSelect()).toBeNull();
+    expect(modal.findContent().getElement().textContent).toContain('This queue lists no reasons for this action, so none is asked.');
+    confirm();
+    expect(onConfirm).toHaveBeenCalledWith(undefined, undefined);
+  });
+
+  it('labels the note "Review note" for an action that ends a review, and "Note" otherwise', () => {
+    const labels = () =>
+      createWrapper(document.body)
+        .findAllFormFields()
+        .map((f) => f.findLabel()?.getElement().textContent);
+    renderWith({ reasons: ['Out of time'], noteLabel: 'reviewNote' });
+    expect(labels()).toContain('Review note');
+    cleanup();
+    renderWith({ reasons: ['Out of time'] });
+    expect(labels()).toContain('Note');
+    expect(labels()).not.toContain('Review note');
   });
 });

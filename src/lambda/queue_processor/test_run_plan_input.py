@@ -23,6 +23,7 @@ from test_idempotent_start import (  # noqa: F401 - pytest fixture
     index_module,
 )
 
+from idp_common.run_plan.mode import bda_fallback_issue
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 
 #: Every key of the block, which is always written whole.
@@ -70,7 +71,7 @@ def _configuration(
     index_module,  # noqa: F811
     monkeypatch,
     *,
-    use_bda=False,
+    use_aws_blueprints=False,
     project="arn:aws:bedrock:us-east-1:111122223333:data-automation-project/p",
     rule_validation=True,
     policies=({"$id": "lending"},),
@@ -79,7 +80,7 @@ def _configuration(
     monkeypatch.setenv("CONFIG_TABLE", "test-config-table")
     manager = MagicMock()
     manager.get_merged_configuration.return_value = SimpleNamespace(
-        use_bda=use_bda,
+        use_aws_blueprints=use_aws_blueprints,
         rule_validation=SimpleNamespace(enabled=rule_validation),
         policy_classes=list(policies),
     )
@@ -223,7 +224,7 @@ class TestTheModeTheRunTakes:
         """One BDA call does OCR, classification and extraction, so the step is
         the beginning there. That is an alias, not a fallback: nothing is
         reported."""
-        _configuration(index_module, monkeypatch, use_bda=True)
+        _configuration(index_module, monkeypatch, use_aws_blueprints=True)
         index_module._emit_concurrency_event_metric = MagicMock()
 
         index_module.process_message(_planned(_reprocess("classification")))
@@ -235,7 +236,7 @@ class TestTheModeTheRunTakes:
             "beginning",
             "bda",
         )
-        assert payload["document"]["use_bda"] is True
+        assert payload["document"]["use_aws_blueprints"] is True
         index_module._emit_concurrency_event_metric.assert_not_called()
 
     def test_a_step_the_mode_does_not_have_falls_back_and_is_reported(
@@ -243,10 +244,10 @@ class TestTheModeTheRunTakes:
         index_module,  # noqa: F811
         monkeypatch,
     ):
-        """The plan was built for pipeline mode and the run takes BDA mode, which
+        """The plan was built for pipeline mode and the run takes Blueprint mode, which
         has no assessment step. The run starts at the beginning, with a WARNING
         and a metric an operator can alarm on."""
-        _configuration(index_module, monkeypatch, use_bda=True)
+        _configuration(index_module, monkeypatch, use_aws_blueprints=True)
         index_module._emit_concurrency_event_metric = MagicMock()
         plan = RunPlan(kind=RunKind.REPROCESS, start="assessment")
 
@@ -268,7 +269,7 @@ class TestTheModeTheRunTakes:
         index_module,  # noqa: F811
         monkeypatch,
     ):
-        _configuration(index_module, monkeypatch, use_bda=True, project=None)
+        _configuration(index_module, monkeypatch, use_aws_blueprints=True, project=None)
 
         index_module.process_message(_planned(_reprocess("classification")))
 
@@ -278,7 +279,48 @@ class TestTheModeTheRunTakes:
             "pipeline",
             "pipeline.classification",
         )
-        assert payload["document"]["use_bda"] is False
+        assert payload["document"]["use_aws_blueprints"] is False
+
+    def test_the_pipeline_fallback_is_recorded_on_the_document(
+        self,
+        index_module,  # noqa: F811
+        monkeypatch,
+    ):
+        """A BDA profile with no project completes in pipeline mode, so the
+        document itself must say so: a warning processing issue the steps carry
+        through to the tracking row, and a WARNING naming the document."""
+        _configuration(index_module, monkeypatch, use_aws_blueprints=True, project=None)
+
+        with patch.object(index_module.logger, "warning") as warning:
+            index_module.process_message(_record())
+
+        assert _input(index_module)["document"]["use_aws_blueprints"] is False
+        # On the document object the workflow input is serialized from (the
+        # fixture's document is a mock whose ``to_dict`` is fixed).
+        issues = index_module._doc.processing_issues
+        fallback = [i for i in issues if i.code == "routing_bda_project_not_linked"]
+        assert len(fallback) == 1
+        assert fallback[0].severity == "warning"
+        assert "no blueprint project is linked" in fallback[0].message
+        assert any(
+            "no blueprint project is linked" in str(call.args[0])
+            for call in warning.call_args_list
+        )
+
+    def test_a_linked_project_clears_an_earlier_fallback(
+        self,
+        index_module,  # noqa: F811
+        monkeypatch,
+    ):
+        """A document resubmitted after its profile was synced to BDA arrives
+        carrying the previous run's warning; this run took Blueprint mode, so it goes."""
+        _configuration(index_module, monkeypatch, use_aws_blueprints=True)
+        index_module._doc.processing_issues = [bda_fallback_issue("default")]
+
+        index_module.process_message(_record())
+
+        assert _input(index_module)["document"]["use_aws_blueprints"] is True
+        assert index_module._doc.processing_issues == []
 
     def test_no_configuration_table_is_pipeline_mode(self, index_module):  # noqa: F811
         index_module.process_message(_planned(_reprocess("assessment")))

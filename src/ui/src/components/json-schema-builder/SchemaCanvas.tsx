@@ -1,9 +1,34 @@
 import React, { useState } from 'react';
-import { Box, SpaceBetween, Header, Button, Badge, Icon, Container } from '@cloudscape-design/components';
+import { Box, SpaceBetween, Header, Button, Badge, Icon, Container, StatusIndicator } from '@cloudscape-design/components';
+import { FormattedMessage, defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { getTypeColor, getTypeBadgeText } from './utils/badgeHelpers';
+import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings, type SpecificityFlag } from './utils/specificity';
+import { X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
+import {
+  colorBackgroundItemSelected,
+  colorBorderDividerDefault,
+  colorBorderItemSelected,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
+import { useSchemaBuilderReadOnly } from '../../contexts/schema-builder-read-only';
+
+const messages = defineMessages<{ readOnlyAttributes: NoMessageValues; readOnlyRules: NoMessageValues }>({
+  readOnlyAttributes: {
+    id: 'schemaBuilder.canvas.readOnlyAttributes',
+    defaultMessage: 'Click an attribute to view its properties, or click the expand arrow to preview nested content.',
+    description:
+      'Description under the Attributes heading of the Document Schema editor when the configuration profile is read-only, so attributes cannot be changed or reordered.',
+  },
+  readOnlyRules: {
+    id: 'schemaBuilder.canvas.readOnlyRules',
+    defaultMessage: 'Click a rule to view its properties, or click the expand arrow to preview nested content.',
+    description:
+      'Description under the Rules heading of the Policy Schema editor when the configuration profile is read-only, so rules cannot be changed or reordered.',
+  },
+});
 
 interface SchemaAttribute {
   type?: string;
@@ -42,6 +67,8 @@ interface SortableAttributeItemProps {
   onNavigateToClass?: ((classId: string) => void) | null;
   onNavigateToAttribute?: ((classId: string, attributeName: string | null) => void) | null;
   availableClasses?: AvailableClass[];
+  /** Whether the rule may hold values from one document (Policy Schema only). */
+  specificity?: SpecificityFlag;
 }
 
 interface SelectedClass {
@@ -65,6 +92,8 @@ interface SchemaCanvasProps {
   onAddAttribute?: (() => void) | null;
   availableClasses?: AvailableClass[];
   isRuleSchema?: boolean;
+  /** The server's document-specific findings, for the Policy Schema tab. */
+  specificityFindings?: PolicyRuleFindings | null;
 }
 
 const SortableAttributeItem = ({
@@ -78,10 +107,13 @@ const SortableAttributeItem = ({
   onNavigateToClass,
   onNavigateToAttribute,
   availableClasses,
+  specificity = 'none',
 }: SortableAttributeItemProps) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const readOnly = useSchemaBuilderReadOnly();
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
     id,
+    disabled: readOnly,
   });
 
   const style = {
@@ -182,6 +214,15 @@ const SortableAttributeItem = ({
     return <Badge color="blue">{compositionType}</Badge>;
   };
 
+  const getSpecificityBadge = (): React.JSX.Element | null => {
+    if (specificity !== 'flagged') return null;
+    return (
+      <StatusIndicator type="warning">
+        <FormattedMessage {...specificityMessages.badge} />
+      </StatusIndicator>
+    );
+  };
+
   const getConditionalBadge = (): React.JSX.Element | null => {
     if (!hasConditional) return null;
     return <Badge color="blue">if/then</Badge>;
@@ -193,11 +234,15 @@ const SortableAttributeItem = ({
         <Box padding={{ left: 'l' }}>
           <SpaceBetween size="xs">
             {Object.entries(attribute.properties as Record<string, SchemaAttribute>).map(([propName, propValue]) => (
-              <Box key={propName} padding="xs" {...({ style: { borderLeft: '2px solid #ddd' } } as Record<string, unknown>)}>
+              <Box
+                key={propName}
+                padding="xs"
+                {...({ style: { borderLeft: `2px solid ${colorBorderDividerDefault}` } } as Record<string, unknown>)}
+              >
                 <div style={{ fontSize: '12px' }}>
                   <strong>{propName}</strong>:{' '}
                   <Badge color={getTypeColor(propValue.type) as 'blue' | 'green' | 'grey' | 'red'}>{propValue.type}</Badge>
-                  {propValue.description && <div style={{ color: '#666', marginTop: '2px' }}>{propValue.description}</div>}
+                  {propValue.description && <div style={{ color: colorTextBodySecondary, marginTop: '2px' }}>{propValue.description}</div>}
                 </div>
               </Box>
             ))}
@@ -216,7 +261,7 @@ const SortableAttributeItem = ({
       const schemas = attribute[compositionKey] as Record<string, unknown>[];
       return (
         <Box padding={{ left: 'l' }}>
-          <div style={{ fontSize: '12px', borderLeft: '2px solid #ddd', paddingLeft: '8px' }}>
+          <div style={{ fontSize: '12px', borderLeft: `2px solid ${colorBorderDividerDefault}`, paddingLeft: '8px' }}>
             <strong>{compositionKey}:</strong> {schemas.length} schemas
           </div>
         </Box>
@@ -226,7 +271,7 @@ const SortableAttributeItem = ({
     if (hasConditional) {
       return (
         <Box padding={{ left: 'l' }}>
-          <div style={{ fontSize: '12px', borderLeft: '2px solid #ddd', paddingLeft: '8px' }}>
+          <div style={{ fontSize: '12px', borderLeft: `2px solid ${colorBorderDividerDefault}`, paddingLeft: '8px' }}>
             <strong>Conditional:</strong> if/then{attribute.else ? '/else' : ''}
           </div>
         </Box>
@@ -258,17 +303,19 @@ const SortableAttributeItem = ({
             cursor: 'pointer',
             padding: '12px',
             borderRadius: '8px',
-            border: isSelected ? '2px solid #0972d3' : '2px solid transparent',
-            backgroundColor: isSelected ? '#e8f4fd' : 'transparent',
+            border: isSelected ? `2px solid ${colorBorderItemSelected}` : '2px solid transparent',
+            backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
             transition: 'all 0.2s ease',
           }}
         >
           <SpaceBetween size="xs">
             <Box>
               <SpaceBetween direction="horizontal" size="s" alignItems="center">
-                <span style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }} {...attributes} {...listeners}>
-                  <Icon name="drag-indicator" />
-                </span>
+                {!readOnly && (
+                  <span style={{ cursor: 'grab', display: 'flex', alignItems: 'center' }} {...attributes} {...listeners}>
+                    <Icon name="drag-indicator" />
+                  </span>
+                )}
                 {isExpandable && (
                   <span
                     style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
@@ -301,23 +348,26 @@ const SortableAttributeItem = ({
                     { key: 'enum', component: getEnumBadge() },
                     { key: 'composition', component: getCompositionBadge() },
                     { key: 'conditional', component: getConditionalBadge() },
+                    { key: 'specificity', component: getSpecificityBadge() },
                   ]
                     .filter((item) => item.component)
                     .map((item) => (
                       <React.Fragment key={item.key}>{item.component}</React.Fragment>
                     ))}
                 </div>
-                <Box float="right">
-                  <Button
-                    variant="icon"
-                    iconName="close"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemove(name);
-                    }}
-                    ariaLabel={`Remove ${name}`}
-                  />
-                </Box>
+                {!readOnly && (
+                  <Box float="right">
+                    <Button
+                      variant="icon"
+                      iconName="close"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemove(name);
+                      }}
+                      ariaLabel={`Remove ${name}`}
+                    />
+                  </Box>
+                )}
               </SpaceBetween>
             </Box>
             {attribute.description && (
@@ -347,7 +397,10 @@ const SchemaCanvas = ({
   onAddAttribute = null,
   availableClasses = [],
   isRuleSchema = false,
+  specificityFindings = null,
 }: SchemaCanvasProps) => {
+  const intl = useIntl();
+  const readOnly = useSchemaBuilderReadOnly();
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
@@ -372,6 +425,7 @@ const SchemaCanvas = ({
   const requiredAttributes = selectedClass.attributes.required || [];
 
   const handleDragEnd = (event: DragEndEvent) => {
+    if (readOnly) return;
     const { active, over } = event;
 
     if (!over || !active) return;
@@ -387,9 +441,13 @@ const SchemaCanvas = ({
     <Box>
       <Header
         variant="h3"
-        description={`Click ${
-          isRuleSchema ? 'a rule' : 'an attribute'
-        } to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.`}
+        description={
+          readOnly
+            ? intl.formatMessage(isRuleSchema ? messages.readOnlyRules : messages.readOnlyAttributes)
+            : `Click ${
+                isRuleSchema ? 'a rule' : 'an attribute'
+              } to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.`
+        }
       >
         {attributesLabel} ({attributes.length})
       </Header>
@@ -421,6 +479,16 @@ const SchemaCanvas = ({
                   onNavigateToClass={onNavigateToClass}
                   onNavigateToAttribute={onNavigateToAttribute}
                   availableClasses={availableClasses}
+                  specificity={
+                    isRuleSchema
+                      ? specificityFlag(
+                          findingFor(specificityFindings, selectedClass.name, attributeName),
+                          attributeName,
+                          attribute.description,
+                          (attribute as Record<string, unknown>)[X_AWS_IDP_SPECIFICITY_REVIEWED],
+                        )
+                      : 'none'
+                  }
                 />
               ))}
             </SortableContext>

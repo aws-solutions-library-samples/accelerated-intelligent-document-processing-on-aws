@@ -175,7 +175,7 @@ def test_payslip(execution_number, s3_bucket):
         # was removed by the unification and the PRESET lives under `unified`
         # now -- that old path had rotted unnoticed because this test never ran.
         # But `idp_common/config/system_defaults/pattern-2.yaml` still exists and
-        # is still the `use_bda: false` overlay, which is what this preset is, so
+        # is still the `use_aws_blueprints: false` overlay, which is what this preset is, so
         # it is the right argument to `merge_config_with_defaults`.
         / "unified"
         / "lending-package-sample"

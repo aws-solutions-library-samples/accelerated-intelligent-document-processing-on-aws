@@ -19,7 +19,7 @@ const exit = vi.fn();
 
 vi.mock('../test-set-item-edit-adapter', () => ({
   useTestSetItemEdit: () => ({
-    queue: { testSetId: 'ts-1', skipReasons: ['Out of time', 'Needs expert review'], documents: [] },
+    queue: { testSetId: 'ts-1', releaseReasons: ['Out of time', 'Needs expert review'], documents: [] },
     doc: {
       objectKey: 'a.pdf',
       inputKey: 'ts-1/input/a.pdf',
@@ -39,7 +39,7 @@ vi.mock('../test-set-item-edit-adapter', () => ({
     loadSection: vi.fn(),
     reloadToken: 0,
     applyAndComplete: vi.fn(),
-    skip: (...a: unknown[]) => skip(...a),
+    release: (...a: unknown[]) => skip(...a),
   }),
 }));
 vi.mock('../../../hooks/use-configuration', () => ({ default: () => ({ mergedConfig: null }) }));
@@ -101,7 +101,7 @@ describe('Skip on a Test Studio document', () => {
       </MemoryRouter>,
       { wrapper: English },
     );
-    buttonByText('Skip')!.click();
+    buttonByText('Release')!.click();
     expect(skip).not.toHaveBeenCalled();
     const modal = createWrapper(document.body).findModal()!;
     const select = modal.findContent().findSelect()!;
@@ -111,7 +111,7 @@ describe('Skip on a Test Studio document', () => {
     modal
       .findFooter()!
       .findAllButtons()
-      .find((b) => b.getElement().textContent === 'Skip')!
+      .find((b) => b.getElement().textContent === 'Release')!
       .click();
     await waitFor(() => expect(skip).toHaveBeenCalledWith('Needs expert review', 'tax schedule'));
     await waitFor(() => expect(exit).toHaveBeenCalled());

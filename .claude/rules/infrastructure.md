@@ -24,16 +24,34 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
   - Processing goes in `patterns/unified/`.
   - The Feature Platform host goes in `feature-platform/main-stack-extensions/`.
   - The parent must pass every parameter a nested stack requires.
-- Configure Lambdas to the house pattern: `python3.12`, `arm64`, `index.handler`,
-  conditional tracing, and the `LOG_LEVEL`, `METRIC_NAMESPACE` and `STACK_NAME`
-  environment variables.
+- Configure Lambdas to the house pattern, an arm64 container image:
+  - `PackageType: Image` and `Architectures: [arm64]`
+  - an `ImageUri` of the stack's repository with the digest token,
+    `<IMAGE_DIGEST:<image name>>`, which publishing stamps
+  - `Metadata.IdpImage` naming the image's `source` and `recipe`
+  - `DependsOn: ImageBootstrap` in the template that declares `ImageBootstrap`, so
+    the image is in the repository first; in a nested template, the parent's
+    nested-stack resource carries that dependency
+  - no `Runtime`, `Handler`, `CodeUri` or `Layers`
+  - conditional tracing, and the `LOG_LEVEL`, `METRIC_NAMESPACE` and `STACK_NAME`
+    environment variables
+- The one Lambda outside that pattern is each image-owning stack's inline
+  `ImageBootstrapFunction`, which copies the images and so cannot be one.
+- When a custom resource's function is replaced, rename the custom resource with a
+  `G2` suffix (CloudFormation refuses a changed `ServiceToken`), and add the rename to
+  `terraform/translator/renames.yaml`.
+- When a change alters what the `--headless` or `--govcloud` transform removes or
+  rewrites, raise `IdpTransformFormat` in `template.yaml` and
+  `SUPPORTED_TRANSFORM_FORMAT` in `lib/idp_sdk/idp_sdk/_core/template_transform.py`
+  together.
 - Give every Lambda a dedicated `AWS::Logs::LogGroup` with `RetentionInDays`,
   conditional KMS and a `Condition` that matches the function's. Point the
   function at it with `LoggingConfig`. Name new groups
   `/${AWS::StackName}/lambda/<LogicalId>`, or leave the name out entirely.
-- Give a custom-resource handler that has a declared log group a role that
-  denies `logs:CreateLogGroup` on that group, so the last log lines of its
-  stack-delete invocation cannot recreate the group after the stack is gone.
+- Give every function that has a declared log group a role that denies
+  `logs:CreateLogGroup` on that group, so a log delivery after the group is
+  deleted (a stack delete while it runs, or by hand) cannot recreate it with no
+  retention or key.
 - Only one kind of Lambda may keep Lambda's default log group: one that runs only
   during a stack operation (a custom-resource handler or install hook).
 - Every new Lambda task state in a state machine needs:
@@ -55,6 +73,10 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
   `ARN_PARTITION_EXEMPT` (`<path>:<line-pattern>`), with a written justification.
 
 ## Must not
+- Add a CodeBuild project, a Lambda layer or any other build to a deployed stack.
+  Images and the web UI are built when the release is published.
+- Put a non-ASCII character anywhere in a template, comments included.
+  CloudFormation's `GetTemplate` returns it as `?`.
 - Name a log group after its function (`!Sub "/aws/lambda/${MyFunction}"`). That
   reverses the creation order and leaves orphaned groups that never expire.
 - "Fix" existing compliant log-group shapes, or flatten nested stacks into the
@@ -65,12 +87,17 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
 - Add `Resource: "*"`, `Principal: "*"`, a public bucket or topic, or an open
   security group without written justification.
 - Reintroduce AppSync or the SageMaker UDOP endpoint, or describe processing as
-  Pattern 1/2/3. The modes are BDA mode and Pipeline mode, selected by `use_bda`.
+  Pattern 1/2/3. The modes are Blueprint mode and Pipeline mode, selected by
+  `use_aws_blueprints`, with `blueprint_service` choosing Bedrock Data Automation
+  or Textract Insights for Blueprint mode.
 
 ## Verify with
-- `make cfn-lint`, `make check-arn-partitions`, `make validate-buildspec`
+- `make cfn-lint`, `make check-arn-partitions`
 - `scripts/tests/test_lambda_log_groups.py`, `scripts/tests/test_log_group_encryption.py`,
   `scripts/tests/test_nested_stack_parameters.py`
+- `scripts/tests/test_image_inventory.py`, `scripts/tests/test_custom_resource_renames.py`,
+  `scripts/tests/test_template_ascii.py` and
+  `lib/idp_sdk/tests/unit/test_template_transform_format.py`
 - `scripts/tests/test_state_machine_retry_policies.py` and
   `patterns/unified/tests/test_workflow_transient_retry.py`
 - `python3 scripts/sdlc/validate_service_role_permissions.py` and

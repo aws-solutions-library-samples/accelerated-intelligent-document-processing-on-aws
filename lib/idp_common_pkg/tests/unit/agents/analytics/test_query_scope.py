@@ -15,6 +15,7 @@ caller.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from unittest.mock import MagicMock, patch
 
@@ -23,6 +24,7 @@ import pytest
 from idp_common.agents.analytics import query_scope
 from idp_common.agents.analytics.query_scope import (
     REPORTING_TABLES,
+    TEST_RUN_ID_FOLDER_PATTERN,
     QueryLimits,
     scope_query,
 )
@@ -47,6 +49,9 @@ ROWS = [
     ("e.pdf", None, 128),  # no profile recorded
     ("axb.pdf", "axb", 256),  # matched by a_b only if _ were a wildcard
     ("run-1x/a.pdf", "lending", 512),  # a folder that merely starts like a run id
+    # A run since deleted: no longer in the run list, its key still has a run id's
+    # shape (<test set name>-YYYYMMDD-HHMMSS) and its reporting rows remain.
+    ("Gone-Set-20261224-211240/a.pdf", "lending", 1024),
 ]
 ALL = sum(v for _, _, v in ROWS)
 
@@ -77,6 +82,11 @@ def _sqlite():
         3,
         lambda s, d, n: None if s is None else (s.split(d) + [""] * n)[n - 1],
     )
+    conn.create_function(
+        "regexp_like",
+        2,
+        lambda s, p: None if s is None else re.search(p, s) is not None,
+    )
     conn.execute(f'ATTACH DATABASE ":memory:" AS "{DB}"')
     for schema in ("main", f'"{DB}"'):
         for table in ("metering", "document_sections_w2", "document_evaluations"):
@@ -103,8 +113,10 @@ def _total(sql, limits, test_runs=_runs):
 
 
 # The rows each caller may read, by the v values above.
-AUTHOR_ROWS = 1 + 2 + 8 + 16 + 32 + 512  # profiles lending, w2-*; Test Studio rows kept
-VIEWER_ROWS = ALL - 2 - 16 - 32  # every profile; Test Studio rows and keyless rows out
+# profiles lending, w2-*; Test Studio rows kept
+AUTHOR_ROWS = 1 + 2 + 8 + 16 + 32 + 512 + 1024
+# every profile; Test Studio rows (a deleted run's too) and keyless rows out
+VIEWER_ROWS = ALL - 2 - 16 - 32 - 1024
 SCOPED_VIEWER_ROWS = 1 + 8 + 512
 
 
@@ -220,10 +232,33 @@ class TestTheRowsAQueryReturns:
         limits = QueryLimits([STRICT_UNSCOPED_DENY], False)
         assert _total("SELECT COUNT(*) FROM metering", limits) == 0
 
-    def test_a_stack_with_no_test_runs_needs_no_test_run_condition(self):
-        assert _total('SELECT SUM("v") FROM metering', VIEWER, lambda: ([], [])) == ALL
-        _, rewritten = _run('SELECT SUM("v") FROM metering', VIEWER, lambda: ([], []))
-        assert "metering" in rewritten and "SPLIT_PART" not in rewritten.upper()
+    def test_a_deleted_run_is_left_out_with_no_run_listed(self):
+        # Every run deleted, so the run list is empty: the rows its documents left
+        # in the reporting tables are still left out, by the run id's shape.
+        total = _total('SELECT SUM("v") FROM metering', VIEWER, lambda: ([], []))
+        assert total & 1024 == 0
+        assert total == ALL - 32 - 1024
+        assert (
+            TEST_RUN_ID_FOLDER_PATTERN
+            in _run('SELECT SUM("v") FROM metering', VIEWER, lambda: ([], []))[1]
+        )
+
+    def test_the_run_id_shape_is_the_test_runners(self):
+        # The pattern names the shape the test runner gives a run id; a batch id
+        # the SDK generates (a random suffix after the timestamp) does not match.
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[6]
+        runner = (
+            root / "nested/api-resolvers/src/lambda/test_runner/index.py"
+        ).read_text()
+        assert "{test_set_name}-{at.strftime('%Y%m%d-%H%M%S')}" in runner
+        sdk = (root / "lib/idp_sdk/idp_sdk/_core/ids.py").read_text()
+        assert "{prefix}-{timestamp}-{secrets.token_hex(_SUFFIX_BYTES)}" in sdk
+        assert re.search(TEST_RUN_ID_FOLDER_PATTERN, "RealKIE-FCC-20261224-211240")
+        assert not re.search(
+            TEST_RUN_ID_FOLDER_PATTERN, "batch-20261224-211240-1a2b3c4d"
+        )
 
     def test_a_table_with_nothing_to_hide_from_this_caller_is_read_as_is(self):
         rows, rewritten = _run(
@@ -730,15 +765,14 @@ class TestTheRunListIsReadOnlyWhenComplete:
 
 
 #: Exactly the code that records the operator as a turn's caller (the test asserts
-#: equality, so this is the expected set, not a carve-out): the two chat
-#: front ends and the manual agent scripts, all of which run in the operator's own
+#: equality, so this is the expected set, not a carve-out): the SDK's chat, which
+#: `idp-cli chat` is built on, and the manual agent scripts, all of which run in the operator's own
 #: process with the operator's own AWS credentials. Each reason is that file's own.
 OPERATOR_SCOPE_CALLERS = {
-    # IDPClient.chat.send_message: the SDK's chat, run with the caller's boto3
-    # credentials.
+    # IDPClient.chat: the SDK's chat, run with the caller's boto3 credentials.
+    # `idp-cli chat` streams through it (`client.chat.stream_message`), so it
+    # records nothing itself.
     "lib/idp_sdk/idp_sdk/_core/chat_processor.py",
-    # idp-cli chat: streams the same orchestrator itself, in the operator's shell.
-    "lib/idp_cli_pkg/idp_cli/chat.py",
     # A developer's script that builds the Analytics agent and asks it one question
     # from the command line, with the developer's own credentials.
     "lib/idp_common_pkg/manual_tests/agents/test_analytics.py",

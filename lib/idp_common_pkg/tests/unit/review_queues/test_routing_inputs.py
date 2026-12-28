@@ -23,6 +23,7 @@ from idp_common.config.routing_models import (
 from idp_common.config.routing_validation import ROUTING_INPUTS
 from idp_common.decision_tables import evaluate
 from idp_common.review_queues import routing_inputs
+from idp_common.review_queues.models import ReviewResultEntry
 from idp_common.review_queues.routing_dmn import expression_for, to_decision_table
 from idp_common.review_queues.routing_inputs import (
     FailedPolicyRule,
@@ -1093,9 +1094,35 @@ class TestWhatIsRead:
             ): "fail",
             "failed_policy_rule_count": 2,
             "reviewed": False,
+            # Not the run after a completed review: nothing to read.
+            "review_result": None,
+            "review_reason": None,
             "processing_mode": "pipeline",
         }
         assert len(inputs.values) == len(ROUTING_INPUTS)
+
+    def test_review_result_and_reason_values(self):
+        just_finished = ReviewResultEntry(
+            review_result="rerouted",
+            review_reason="fraud_team",
+            review_reason_label="Reroute to Fraud team",
+            review_target="Fraud team",
+            review_note="looks forged",
+            reviewed_at="2026-11-30T10:00:00.000Z",
+        )
+        reader = InputReader(
+            _document(_section("1")),
+            _config(),
+            "pipeline",
+            _S3({}),
+            review_result=just_finished,
+        )
+        assert reader.value(_condition("review_result")) == "rerouted"
+        assert reader.value(_condition("review_reason")) == "fraud_team"
+        assert reader.stale == [] and reader.reads == 0
+        without = InputReader(_document(_section("1")), _config(), "pipeline", _S3({}))
+        assert without.value(_condition("review_result")) is None
+        assert without.value(_condition("review_reason")) is None
 
     def test_only_the_inputs_the_table_uses_cause_reads(self):
         document = _document(_section("1"), _section("2"), policy=True)

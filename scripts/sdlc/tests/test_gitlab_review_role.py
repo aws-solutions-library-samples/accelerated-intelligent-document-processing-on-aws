@@ -17,15 +17,19 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 CFN = Path(__file__).resolve().parents[1] / "cfn"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(_YamlLoaderBase):
     """Reads a short-form intrinsic as ``{"!Tag": value}`` so it can be compared."""
 
 
-def _tagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+def _tagged(loader: Any, suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         value: Any = loader.construct_scalar(node)
     elif isinstance(node, yaml.SequenceNode):
@@ -146,14 +150,52 @@ def test_the_job_requires_the_name_the_template_renders(
 @pytest.mark.unit
 def test_the_review_job_is_the_only_job_naming_the_review_role() -> None:
     """The UX jobs stay on the integration-test role, which keeps its own Bedrock
-    grant for them; only the two read-only reviewers move: ``ai_mr_review`` and
-    the nightly ``edge_sweep``, which runs the same reviewer's session."""
+    grant for them; only the read-only reviewers move: ``ai_mr_review``, the
+    nightly ``edge_sweep``, which runs the same reviewer's session, and
+    ``ai_review_gate``, which runs ``ai_mr_review``'s review when a head has none."""
     jobs = yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     naming = sorted(
         name
         for name, job in jobs.items()
         if isinstance(job, dict) and "AI_REVIEW_GITLAB_ROLE_ARN" in str(job)
     )
-    assert naming == ["ai_mr_review", "edge_sweep"]
+    assert naming == ["ai_mr_review", "ai_review_gate", "edge_sweep"]
     for name in naming:
         assert jobs[name]["variables"]["REVIEW_ROLE_NAME"] == "idp-sdlc-GitLabReview"
+
+
+@pytest.mark.unit
+def test_gitlab_role_may_assume_itself_for_the_reviewer_s_renewal(vendor: dict) -> None:
+    """``ai_mr_review._renew_source`` assumes the job's own role again before each
+    renewal of the review role's session, because the runner's session ends an
+    hour after it is minted. That needs the self-assume on both sides: the trust
+    policy (AssumeRole and TagSession, for the transitive project tags) and the
+    identity policy. Without either, a long edge sweep stops about 90 minutes in."""
+    role = vendor["Resources"]["GitLabRole"]["Properties"]
+    own_arn = {
+        "!Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppId}-${EnvId}-GitLab"
+    }
+    account_root = {"!Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}
+    self_trust = {
+        statement["Action"]
+        for statement in role["AssumeRolePolicyDocument"]["Statement"]
+        if isinstance(statement, dict)
+        and statement.get("Principal") == {"AWS": account_root}
+        and statement.get("Condition")
+        == {"StringEquals": {"aws:PrincipalArn": own_arn}}
+    }
+    assert self_trust == {"sts:AssumeRole", "sts:TagSession"}
+    identity = [
+        statement
+        for policy in role["Policies"]
+        if policy["PolicyName"] == "SelfAssumeForCredentialRefresh"
+        for statement in policy["PolicyDocument"]["Statement"]
+    ]
+    assert identity == [
+        {
+            "Sid": "SelfReAssumeAndTag",
+            "Effect": "Allow",
+            "Action": ["sts:AssumeRole", "sts:TagSession"],
+            "Resource": own_arn,
+        }
+    ]

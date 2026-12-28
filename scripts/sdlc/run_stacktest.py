@@ -35,6 +35,7 @@ Requires AWS creds for the deployment account (AWS_PROFILE=default or idp-ci).
 import argparse
 import os
 import sys
+from pathlib import Path
 
 # codebuild_deployment.py lives beside this file; import the shared stack-test
 # machinery (its internal probe table) so the manual runner and CI use IDENTICAL
@@ -54,6 +55,41 @@ OWN_DRIVER_TESTS = (
 )
 
 
+#: The ``make`` target that runs each probe by hand, by ``stack_suffix``. Targets are
+#: not named after suffixes (``apigw`` is ``stacktest-hosting-global``), so the
+#: listing prints this rather than deriving a name; ``None`` means the probe has no
+#: target and runs through this script only. ``test_run_stacktest.py`` asserts every
+#: probe has an entry and every named target exists in the Makefile.
+MAKE_TARGETS = {
+    "apigw": "stacktest-hosting-global",
+    "waf": "stacktest-waf",
+    "apigwpriv": "stacktest-hosting-private",
+    "jobsapi": "stacktest-jobsapi",
+    "zapdast": "stacktest-zap",
+    "tenancy": "stacktest-tenancy",
+    "noocrproj": None,
+    "piitok": "stacktest-pii-tokenize",
+    "ecrrepo": None,
+}
+
+#: Probes whose validator changes what is installed on the stack it is given, so
+#: ``--stack-name`` against an existing stack is refused here: the ``make`` target
+#: runs the same check against an existing stack with installing as an explicit
+#: choice. Self-deploy mode, which uses a throwaway stack, is unaffected.
+NO_EXISTING_STACK = {
+    "piitok": (
+        "it installs the PII Anonymization extension on the stack. Against an "
+        "existing stack, run make stacktest-pii-tokenize STACK_NAME=<stack>, "
+        "adding INSTALL=1 only if installing the extension there is intended"
+    ),
+    "ecrrepo": (
+        "it checks a stack against the repository the probe itself created and "
+        "published into, which an existing stack was not deployed from. Run it in "
+        "self-deploy mode"
+    ),
+}
+
+
 def _tests_by_suffix():
     return {p.stack_suffix: p for p in cbd.PROBE_VARIANTS}
 
@@ -62,13 +98,15 @@ def _print_list():
     print("Available deployment-variant stack-tests (by name):\n")
     for p in cbd.PROBE_VARIANTS:
         vpc = " [requires VPC]" if p.requires_vpc else ""
-        print(f"  {p.stack_suffix:12s} {p.name}{vpc}")
+        target = MAKE_TARGETS.get(p.stack_suffix)
+        how = f"make {target}" if target else f"{Path(__file__).name} {p.stack_suffix}"
+        print(f"  {p.stack_suffix:12s} {p.name}{vpc}  ({how})")
     print("\nWith their own driver (run only through make, not by this script):\n")
     for suffix, description in OWN_DRIVER_TESTS:
         print(f"  {suffix:12s} {description}")
     print(
-        "\nRun one with:  make stacktest-<name> [STACK_NAME=...] "
-        "[VPC_ID=... SUBNET_IDS=... LAMBDA_SG_ID=... APIGW_VPCE_ID=...]"
+        "\nRun one with the command in brackets, adding [STACK_NAME=...] "
+        "[VPC_ID=... SUBNET_IDS=... LAMBDA_SG_ID=... APIGW_VPCE_ID=...] as needed"
     )
 
 
@@ -103,6 +141,11 @@ def main():
     # because of this.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
+
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("suffix", nargs="?", help="stack-test name (see --list)")
@@ -167,6 +210,13 @@ def main():
             )
             return 2
 
+    if args.stack_name and args.suffix in NO_EXISTING_STACK:
+        print(
+            f"❌ Stack-test '{test.name}' is not run against an existing stack "
+            f"here: {NO_EXISTING_STACK[args.suffix]}."
+        )
+        return 2
+
     if args.stack_name:
         # Validate-only against an existing stack — no deploy, no teardown.
         print(f"🔎 Running stack-test '{test.name}' against {args.stack_name}...")
@@ -194,7 +244,13 @@ def main():
         return 0
     if ok:
         print(f"✅ Stack-test '{test.name}' PASSED")
-        for k in ("zap_alerts", "jobs_url", "web_acl_arn", "tenancy_checks"):
+        for k in (
+            "zap_alerts",
+            "jobs_url",
+            "jobs_api_checks",
+            "web_acl_arn",
+            "tenancy_checks",
+        ):
             if k in result:
                 print(f"   {k}: {result[k]}")
         # Point at the full report file(s) so they're easy to open (the detailed

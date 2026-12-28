@@ -1,5 +1,6 @@
 ---
 title: "Fine-Tuning and Deploying Amazon Nova Models"
+description: "Fine-tuning Amazon Nova models for IDP tasks"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

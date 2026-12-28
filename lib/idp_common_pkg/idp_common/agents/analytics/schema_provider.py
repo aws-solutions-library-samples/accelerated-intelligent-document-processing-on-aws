@@ -6,21 +6,178 @@ Schema provider for analytics agents - generates comprehensive database descript
 """
 
 import logging
-from typing import Any, Dict, Generator, Optional
+import re
+import threading
+import time
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
+import boto3
+from botocore.config import Config
+
+from idp_common import deployment_env
 from idp_common.config import get_config
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
-    SCHEMA_DESCRIPTION,
-    SCHEMA_ITEMS,
     SCHEMA_PROPERTIES,
-    SCHEMA_TYPE,
-    TYPE_ARRAY,
-    TYPE_OBJECT,
     X_AWS_IDP_DOCUMENT_TYPE,
 )
+from idp_common.reporting.object_names import (
+    SECTION_TABLE_PREFIX,
+    resolve_section_table_name,
+)
+from idp_common.reporting.schema_columns import iter_schema_columns
 
 logger = logging.getLogger(__name__)
+
+# How long one listing of the reporting database's section tables is reused.
+# The overview and each table lookup read it, often within seconds of each
+# other, and a class's table appears only when its first section is reported.
+SECTION_TABLE_LISTING_TTL_SECONDS = 60.0
+
+# A failed listing is cached too, so one agent turn pays its timeout once.
+_section_table_cache: Dict[
+    Tuple[Optional[str], str], Tuple[float, Optional[Dict[str, str]]]
+] = {}
+_section_table_cache_lock = threading.Lock()
+
+# The listing is a convenience: a catalog that cannot be reached (a private
+# network with no Glue endpoint) must cost seconds, not the agent's turn.
+_GLUE_CONFIG = Config(
+    connect_timeout=3, read_timeout=10, retries={"max_attempts": 2, "mode": "standard"}
+)
+
+# A table name Athena reads without quoting.
+_PLAIN_TABLE_NAME = re.compile(r"^[a-z0-9_]+$")
+
+
+def _list_section_tables() -> Optional[Dict[str, str]]:
+    """The reporting database's section tables and their storage locations.
+
+    Read from the Glue Data Catalog named by ``ATHENA_DATABASE``. None when
+    that is not set or the catalog cannot be read, in which case each class is
+    described under the name the reporting writer gives a class no other class
+    holds.
+    """
+    database = deployment_env.getenv("ATHENA_DATABASE")
+    if not database:
+        return None
+    # Keyed by Region as well: two stacks in different Regions may name their
+    # reporting databases alike, and one process can chat with both.
+    cache_key = (deployment_env.bound_region(), database)
+    now = time.monotonic()
+    with _section_table_cache_lock:
+        cached = _section_table_cache.get(cache_key)
+        if cached and now - cached[0] < SECTION_TABLE_LISTING_TTL_SECONDS:
+            return cached[1]
+    try:
+        paginator = boto3.client(
+            "glue", config=_GLUE_CONFIG, region_name=deployment_env.bound_region()
+        ).get_paginator("get_tables")
+        locations: Dict[str, str] = {}
+        # Filtered here rather than with ``Expression``, whose pattern syntax
+        # is not one the name's characters can be trusted to pass through.
+        for page in paginator.paginate(DatabaseName=database):
+            for table in page.get("TableList", []):
+                name = str(table.get("Name", "")).lower()
+                if name.startswith(SECTION_TABLE_PREFIX):
+                    locations[name] = table.get("StorageDescriptor", {}).get(
+                        "Location", ""
+                    )
+    except Exception as e:
+        logger.warning(
+            f"Could not list the section tables of {database}; describing each "
+            f"class under its default table name: {e}"
+        )
+        with _section_table_cache_lock:
+            _section_table_cache[cache_key] = (now, None)
+        return None
+    with _section_table_cache_lock:
+        _section_table_cache[cache_key] = (now, locations)
+    return locations
+
+
+def _section_tables(
+    classes: List[Dict[str, Any]],
+) -> Tuple[List[Tuple[Dict[str, Any], str, str]], Optional[Dict[str, str]]]:
+    """Each class with the name of the table that holds its section data.
+
+    The names come from the reporting writer's own rule
+    (``resolve_section_table_name``), applied to the tables that exist, so a
+    class whose default name another class holds is described under its
+    suffixed name. A class with no table of its own is left out. Returns the
+    ``(schema, class name, table name)`` triples and the listing used, which
+    is None when no listing was available.
+    """
+    locations = _list_section_tables()
+    resolved = []
+    for schema in classes:
+        class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+        table_name = resolve_section_table_name(class_name, locations)
+        if table_name is None:
+            logger.warning(
+                f"Class {class_name!r} has no section table of its own: both of "
+                f"its names hold other classes' data"
+            )
+            continue
+        resolved.append((schema, class_name, table_name))
+    return resolved, locations
+
+
+def _sql_table_name(table_name: str) -> str:
+    """``table_name`` as it is written in a query, quoted when it must be."""
+    if _PLAIN_TABLE_NAME.match(table_name):
+        return table_name
+    return '"' + table_name.replace('"', '""') + '"'
+
+
+def _table_listing_entry(
+    table_name: str,
+    locations: Optional[Dict[str, str]],
+    shared: bool = False,
+) -> str:
+    """How the prompt names a section table, noting one not created yet.
+
+    ``shared`` says another class in the same listing resolved to the same
+    name. With a listing that happens only while neither class has a table;
+    without one it is every colliding pair. Either way the name belongs to
+    whichever of them was reported first, and the other has a suffixed one.
+    """
+    entry = f"`{_sql_table_name(table_name)}`"
+    if shared:
+        entry += (
+            " (another class listed here has the same name: it holds the rows of "
+            "whichever of them was reported first, and the other class has a "
+            "suffixed name; call get_table_info to check)"
+            if locations is None
+            else " (not created yet, and another class listed here has the same "
+            "name: the first of them to be reported takes it, and the other "
+            "gets a suffixed name)"
+        )
+    elif locations is not None and table_name not in locations:
+        entry += " (not created yet: no section of this class has been reported)"
+    return entry
+
+
+def _shared_table_note(claimants: List[Tuple[Dict[str, Any], str]]) -> str:
+    """A line naming the other classes that resolve to the same table, if any."""
+    if len(claimants) < 2:
+        return ""
+    others = ", ".join(f'"{name}"' for _schema, name in claimants[1:])
+    return (
+        f"**Shared name**: class(es) {others} resolve to this table name too. "
+        "It holds the rows of whichever class was reported first, and the other "
+        "has a suffixed name; filter on `section_classification` to tell them "
+        "apart.\n"
+    )
+
+
+def _shared_names(section_tables: List[Tuple[Dict[str, Any], str, str]]) -> set:
+    """The table names more than one class in a listing resolved to."""
+    seen: set = set()
+    shared: set = set()
+    for _schema, _class_name, table_name in section_tables:
+        (shared if table_name in seen else seen).add(table_name)
+    return shared
 
 
 def get_metering_table_description() -> str:
@@ -270,11 +427,48 @@ number of (service, unit) rows a doc touched.
 ### 5. `control_plane_hourly`
 - **Grain**: (hour, function_name, component, bedrock_model)
 - **Columns**: `hour_ts`, `function_name`, `component`, `bedrock_model` (nullable),
-  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in`,
+  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in`,
   `bedrock_tokens_out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`, plus partition keys `date` (VARCHAR YYYY-MM-DD) and `hour` (VARCHAR HH)
+- **Column scopes differ — do not assume every column is per-row.**
+  `invocations`, `duration_ms_sum` and `est_lambda_cost` are per
+  (hour, `function_name`) and are carried on ONE of that function's rows,
+  zero on the rest; `athena_bytes_sum`, `athena_queries` and
+  `est_athena_cost` are per (hour, `function_name`, `component`), carried on
+  one row per component. No column double-counts, so `SUM()` never
+  OVER-reports, and reading a single row's `invocations` is wrong — a zero
+  there means "counted on a sibling row", not "idle".
+- ⚠️ **`GROUP BY component` UNDER-reports compute.** `Duration` and
+  `Invocations` have no `Component` dimension, so all of a function's
+  compute is attributed to that function's OWN component. When one Lambda
+  hosts several components, `SELECT component, SUM(est_lambda_cost) ...
+  GROUP BY component` reports the full amount for the host's own component
+  and **zero** for every co-hosted one. This is a measurement limit, not a
+  data error: do not answer "which component costs most to run?" from that
+  grouping. Group `est_lambda_cost` and `invocations` by `function_name`
+  instead; `component` is only a safe grouping key for the Athena and
+  Bedrock columns.
+- **`est_athena_cost` includes Athena's 10 MB-per-query minimum**, so it is
+  `max(athena_bytes_sum, 10 MiB * athena_queries)` priced at $5/TB. When our
+  scans are below the floor — which is usual — the cost is driven by
+  `athena_queries`, not by bytes. Do not re-derive cost from
+  `athena_bytes_sum` alone: that understates by over 500x on the small,
+  frequent queries this solution actually issues. `athena_bytes_sum` remains the bytes actually
+  scanned.
+- ⚠️ **Rows with `athena_queries IS NULL` predate the floor fix** and price
+  Athena on bytes scanned alone. Rollup partitions are immutable, so those
+  hours keep the older, much lower `est_athena_cost` and cannot be
+  recomputed from the row. A window spanning the fix therefore mixes two
+  pricing bases, with the cheaper-looking half being the OLDER one — which
+  makes a cost trend look like a sudden regression. Add
+  `WHERE athena_queries IS NOT NULL` when comparing Athena cost over time,
+  or present the two periods as separate series and say so.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
+  One Lambda can host several components (the agent-chat processor runs the
+  chat orchestrator and its sub-agents in one process), so `component` is
+  finer than `function_name` for Athena and Bedrock spend — and for Lambda
+  compute it is not, which is what the scope note above is about.
   An installed Feature Platform extension appears as `feature:` followed by its
   extension id. The set is open-ended — one value per installed extension — so
   for "what is each extension costing?" filter on the prefix
@@ -289,6 +483,16 @@ number of (service, unit) rows a doc touched.
 - **Use for**: Lambda compute cost of pipeline Lambdas (OCR/Classification/Extraction/etc.).
   Bedrock and Textract API cost for these Lambdas is already in `metering_hourly` per doc,
   so this table intentionally omits those to avoid double-count.
+- **`metering`, `metering_hourly` and `metering_daily` also hold Lambda rows.** The
+  pipeline Lambdas that meter their own compute write `service_api` values
+  `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The
+  step is the separate `context` column on raw `metering`; the rollups do not carry
+  it. This table prices that compute too, from CloudWatch. So for an **all-in
+  total** that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+  metering cost, leave the Lambda rows out of the metering side with
+  `service_api NOT LIKE 'lambda/%'`. The pattern keeps LambdaHook OCR rows
+  (`service_api` `lambda_hook/<function>`), which are an external OCR provider's
+  cost, not the pipeline's compute: their seventh character is `_`, not `/`.
 - **Combine with `control_plane_hourly` for total Lambda compute:**
   `SUM(est_lambda_cost)` over both tables.
 - **Partitioned by**: `date`, `hour`.
@@ -412,19 +616,38 @@ tail AS (
 )
 SELECT (SELECT cost FROM sealed) + (SELECT cost FROM tail) AS cost_24h
 
--- Control-plane cost by component last week.
--- Sum each cost column separately (not `SUM(a + b + c)`): with the
--- combined form, if any single column is NULL in a row the whole row's
--- contribution becomes NULL and that row drops out of the aggregate.
--- Three separate SUMs are NULL-safe by default.
+-- Control-plane SERVICE spend by component last week (Athena + Bedrock).
+-- est_lambda_cost is deliberately NOT here. Athena and Bedrock columns
+-- carry the emitted Component dimension, so grouping them by component is
+-- meaningful; compute does not, and is stamped on the function's own
+-- component row. Adding it would give a shared function's whole compute
+-- to one of its components and report zero for the others. Group compute
+-- by function_name instead - the next query.
+-- Sum each column separately (not `SUM(a + b)`): with the combined form, a
+-- single NULL column makes the whole row's contribution NULL and drops it
+-- from the aggregate. Separate SUMs are NULL-safe by default.
+-- Caveat on a multi-day window: rollup partitions are immutable, so
+-- hours written before the 10 MB-per-query floor shipped keep their
+-- older, lower est_athena_cost and have athena_queries NULL. A week-long
+-- total can therefore straddle both pricings; it cannot be recomputed
+-- from the row for the earlier hours.
 SELECT "component",
-       COALESCE(SUM("est_lambda_cost"), 0)
-         + COALESCE(SUM("est_athena_cost"), 0)
-         + COALESCE(SUM("est_bedrock_cost"), 0) AS total_cost
+       COALESCE(SUM("est_athena_cost"), 0)
+         + COALESCE(SUM("est_bedrock_cost"), 0) AS service_cost
 FROM control_plane_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 GROUP BY "component"
-ORDER BY total_cost DESC
+ORDER BY service_cost DESC
+
+-- Control-plane Lambda COMPUTE last week, by function.
+-- function_name is the finest key est_lambda_cost can be grouped by,
+-- because Duration and Invocations are AWS/Lambda metrics with no
+-- Component dimension. Do not group this column by component.
+SELECT "function_name", SUM("est_lambda_cost") AS compute_cost
+FROM control_plane_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+GROUP BY "function_name"
+ORDER BY compute_cost DESC
 
 -- Total Lambda compute (data plane + control plane) last 7 days
 SELECT SUM("est_lambda_cost") AS lambda_cost
@@ -435,6 +658,16 @@ FROM (
   SELECT "est_lambda_cost" FROM data_plane_lambda_hourly
   WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 )
+
+-- Metering cost for an all-in total that also adds control_plane_hourly and
+-- data_plane_lambda_hourly: leave out metering's Lambda rows, which
+-- data_plane_lambda_hourly already prices, or pipeline compute counts twice.
+-- sum_cost is NULL for an unpriced group: COALESCE it, and report how many.
+SELECT SUM(COALESCE("sum_cost", 0)) AS api_cost,
+       COUNT_IF("sum_cost" IS NULL) AS unpriced_groups
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND "service_api" NOT LIKE 'lambda/%'
 ```
 """
 
@@ -703,35 +936,32 @@ def get_dynamic_document_sections_description(
 
 **Key Usage**: Use these tables to query the actual extracted content and attributes from processed documents
 
-**IMPORTANT**: Based on your current configuration, the following tables DEFINITELY exist. Do NOT use discovery queries (SHOW TABLES, DESCRIBE) for these - use them directly.
+**IMPORTANT**: The table names below are the ones the reporting step writes for your configuration's classes. Do NOT use discovery queries (SHOW TABLES, DESCRIBE) for these - use them directly. Write a name in double quotes when it is shown quoted.
 
 """
 
-        # Generate table list
-        table_names = []
-        for doc_class in classes:
-            class_name = doc_class.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
-            # Apply exact table name transformation logic
-            table_name = f"document_sections_{_get_table_suffix(class_name)}"
-            table_names.append(table_name)
+        # The names the reporting writer gives these classes' tables.
+        section_tables, locations = _section_tables(classes)
+        shared = _shared_names(section_tables)
 
         description += "### Known Document Sections Tables:\n\n"
-        for table_name in table_names:
-            description += f"- `{table_name}`\n"
+        for _schema, _class_name, table_name in section_tables:
+            entry = _table_listing_entry(table_name, locations, table_name in shared)
+            description += f"- {entry}\n"
 
         description += "\n### Complete Table Schemas:\n\n"
         description += "Each table has the following structure:\n\n"
 
         # Generate detailed schema for each table
-        for schema in classes:
-            class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+        for schema, class_name, table_name in section_tables:
             class_desc = schema.get("description", "No description available")
-            table_name = f"document_sections_{_get_table_suffix(class_name)}"
             properties = schema.get(SCHEMA_PROPERTIES, {})
             # Get $defs for resolving $ref references
             defs = schema.get("$defs", {})
 
-            description += f'**`{table_name}`** (Class: "{class_name}"):\n'
+            description += (
+                f'**`{_sql_table_name(table_name)}`** (Class: "{class_name}"):\n'
+            )
             description += f"- **Description**: {class_desc}\n"
 
             # Standard columns always present
@@ -903,19 +1133,6 @@ ORDER BY "timestamp" DESC
             )
 
 
-def _get_table_suffix(class_name: str) -> str:
-    """
-    Convert class name to table suffix using exact transformation rules.
-
-    Args:
-        class_name: The class name from configuration
-
-    Returns:
-        Table suffix for use in document_sections_{suffix}
-    """
-    return class_name.lower().replace("-", "_").replace(" ", "_")
-
-
 def _walk_properties_for_columns(
     properties: Dict[str, Any],
     parent_path: str = "inference_result",
@@ -924,6 +1141,12 @@ def _walk_properties_for_columns(
 ) -> Generator[tuple[str, int], None, None]:
     """
     Walk JSON Schema properties and yield (column_description, count) tuples.
+
+    The columns themselves come from
+    ``idp_common.reporting.schema_columns.iter_schema_columns``, the same walk
+    the reporting writer uses for the Glue column comments, so the prompt and
+    those comments describe the same columns. The catalog's column list itself
+    comes from the Parquet the writer produces, which this walk does not read.
 
     Args:
         properties: JSON Schema properties dict
@@ -934,46 +1157,14 @@ def _walk_properties_for_columns(
     Yields:
         Tuples of (description_text, columns_added_count)
     """
-    for prop_name, prop_schema in properties.items():
-        # Handle $ref by resolving to the actual definition
-        if "$ref" in prop_schema and defs:
-            ref_path = prop_schema["$ref"]
-            # Extract the definition name from the reference (e.g., "#/$defs/employer_info")
-            if ref_path.startswith("#/$defs/"):
-                def_name = ref_path.replace("#/$defs/", "")
-                if def_name in defs:
-                    # Merge the referenced definition with any override fields
-                    resolved_schema = {**defs[def_name], **prop_schema}
-                    # Remove $ref from the resolved schema
-                    resolved_schema.pop("$ref", None)
-                    prop_schema = resolved_schema
-
-        prop_type = prop_schema.get(SCHEMA_TYPE)
-        prop_desc = prop_schema.get(SCHEMA_DESCRIPTION, "")
-        column_path = f"{parent_path}.{prop_name.lower()}"
-
-        if prop_type == TYPE_OBJECT:
-            # Group - recurse to get leaf columns only (no group header)
-            # Groups don't become columns themselves - only leaf attributes do
-            nested_props = prop_schema.get(SCHEMA_PROPERTIES, {})
-            yield from _walk_properties_for_columns(
-                nested_props, column_path, indent, defs
+    for column in iter_schema_columns(properties, defs=defs, parent_path=parent_path):
+        desc = f'{indent}- `"{column.path}"` (string): {column.description}\n'
+        if column.item_names:
+            desc += (
+                f"{indent}  - JSON array containing items with: "
+                f"{', '.join(column.item_names)}\n"
             )
-
-        elif prop_type == TYPE_ARRAY:
-            # List - single array column
-            items_schema = prop_schema.get(SCHEMA_ITEMS, {})
-            item_props = items_schema.get(SCHEMA_PROPERTIES, {})
-            item_names = list(item_props.keys())
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            if item_names:
-                desc += f"{indent}  - JSON array containing items with: {', '.join(item_names)}\n"
-            yield (desc, 1)
-
-        else:
-            # Simple - single column
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            yield (desc, 1)
+        yield (desc, 1)
 
 
 def _get_error_aware_fallback(
@@ -1043,10 +1234,13 @@ Table name: `metering_docs_hourly` / `metering_docs_daily`
 ### Operational cost (Lambda compute, control-plane vs data-plane)
 Table name: `control_plane_hourly`
 **Purpose**: Per-hour compute + service cost for CONTROL-PLANE Lambdas (rollup Lambda, resolvers, agents).
-**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Do NOT derive Athena cost from `athena_bytes_sum`**: Athena bills a 10 MB minimum per query, so `est_athena_cost` is priced on `max(athena_bytes_sum, 10 MiB x athena_queries)`. Bytes alone understate it — by over 500x on a real stack, where the queries are small and frequent. Use `est_athena_cost`.
+**Column scopes differ, so always `SUM()` with `GROUP BY`**: compute columns are per (function, hour), Athena columns per (function, component), Bedrock columns per (function, component, model). A single row showing `invocations = 0` means the compute was counted on a sibling row, NOT that the function was idle.
 
 Table name: `data_plane_lambda_hourly`
 **Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is already in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes.
+**`metering_hourly` also has Lambda rows** (`service_api` `lambda/requests` and `lambda/duration`), part of the same compute this table prices. An all-in total that adds both hourly tables to metering cost must exclude them: `service_api NOT LIKE 'lambda/%'` on the metering side.
 **Key columns**: `function_name`, `component`, `invocations`, `duration_ms_sum`, `est_lambda_cost`. Partition: `date`, `hour`.
 **Total-compute query**: SUM(est_lambda_cost) across `control_plane_hourly` + `data_plane_lambda_hourly` gives full Lambda spend.
 
@@ -1061,18 +1255,22 @@ Table name: `attribute_evaluations` - Detailed attribute-level comparisons
 
         if classes:
             overview += "**Configuration-based tables in your deployment:**\n"
-            for schema in classes:
-                class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "Unknown")
+            section_tables, locations = _section_tables(classes)
+            shared = _shared_names(section_tables)
+            for schema, _class_name, table_name in section_tables:
                 class_desc = schema.get("description", "")
-                table_name = f"document_sections_{_get_table_suffix(class_name)}"
-                overview += f"Table name: `{table_name}` - {class_desc}\n"
+                entry = _table_listing_entry(
+                    table_name, locations, table_name in shared
+                )
+                overview += f"Table name: {entry} - {class_desc}\n"
+            overview += "Write a table name in double quotes when it is shown quoted.\n"
         overview += """
 **Use for**: Extracted document content, classification results, specific field values
 
 ## Critical Query Guidance
 
 ### Question-to-Table Mapping:
-- **"How many X documents?"** → Use `document_sections_x` table
+- **"How many X documents?"** → Use class X's table, by the exact name listed above
 - **"What document types processed?"** → Query multiple `document_sections_*` tables
 - **"Processing costs/volume?"** → Use `metering` table
 - **"Document accuracy?"** → Use evaluation tables (if available)
@@ -1120,7 +1318,7 @@ def get_table_info(table_names: list[str], config: Optional[IDPConfig] = None) -
     emitted_groups: set[str] = set()
 
     for table_name in table_names:
-        table_name = table_name.lower().strip()
+        table_name = table_name.lower().strip().strip('"`')
 
         if table_name == "metering":
             detailed_info += get_metering_table_description()
@@ -1194,13 +1392,17 @@ def _get_specific_document_sections_table_info(
         classes = config.classes
         table_name = f"document_sections_{table_suffix}"
 
-        # Find the matching class for this table
+        # Find the class whose section table has this name, by the reporting
+        # writer's own naming rule.
         matching_schema = None
-        for schema in classes:
-            class_name = schema.get(X_AWS_IDP_DOCUMENT_TYPE, "")
-            if _get_table_suffix(class_name) == table_suffix:
-                matching_schema = schema
-                break
+        section_tables, _locations = _section_tables(classes or [])
+        claimants = [
+            (schema, name)
+            for schema, name, resolved_name in section_tables
+            if resolved_name == table_name
+        ]
+        if claimants:
+            matching_schema = claimants[0][0]
 
         if not matching_schema:
             msg = f"**Error**: Could not find configuration for table `{table_name}`."
@@ -1217,7 +1419,7 @@ def _get_specific_document_sections_table_info(
 
 **Class**: "{class_name}"  
 **Description**: {class_desc}
-
+{_shared_table_note(claimants)}
 ### Complete Schema:
 
 #### Standard Columns (present in all document_sections tables):
@@ -1268,12 +1470,12 @@ def _get_specific_document_sections_table_info(
 ```sql
 -- Count documents of this type today
 SELECT COUNT(DISTINCT "document_id") as document_count
-FROM {table_name}
+FROM {_sql_table_name(table_name)}
 WHERE "date" = CAST(CURRENT_DATE AS VARCHAR)
 
 -- Get documents with extracted data
 SELECT "document_id", "section_classification"
-FROM {table_name}
+FROM {_sql_table_name(table_name)}
 WHERE "date" >= '2024-01-01'
 ORDER BY "timestamp" DESC
 LIMIT 10

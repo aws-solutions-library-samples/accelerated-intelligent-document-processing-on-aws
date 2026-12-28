@@ -1,0 +1,19 @@
+query ValidateRoutingCondition(
+  $condition: AWSJSON!
+  $classes: AWSJSON
+  $policyClasses: AWSJSON
+  $tableId: String
+  $ruleId: String
+) {
+  validateRoutingCondition(
+    condition: $condition
+    classes: $classes
+    policyClasses: $policyClasses
+    tableId: $tableId
+    ruleId: $ruleId
+  ) {
+    valid
+    message
+    column
+  }
+}

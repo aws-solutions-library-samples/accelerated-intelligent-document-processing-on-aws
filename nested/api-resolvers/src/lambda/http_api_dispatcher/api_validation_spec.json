@@ -5,6 +5,12 @@
       "MULTI_CLASS",
       "PACKET_SPLITTING"
     ],
+    "DocumentHistoryKind": [
+      "ALL",
+      "FIELD_EDITS",
+      "REVIEW",
+      "REVIEW_RESULTS"
+    ],
     "DocumentView": [
       "PRODUCTION",
       "TEST"
@@ -47,6 +53,17 @@
           "name": "objectKeys",
           "non_null": true,
           "type": "String"
+        }
+      ]
+    },
+    "activateRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -182,6 +199,17 @@
         }
       ]
     },
+    "answerTask": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "applyFeatureConfigPreset": {
       "args": [
         {
@@ -190,6 +218,28 @@
           "name": "input",
           "non_null": true,
           "type": "ApplyFeatureConfigPresetInput"
+        }
+      ]
+    },
+    "approveFeatureServiceRoles": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "approveRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -334,6 +384,17 @@
         }
       ]
     },
+    "claimTask": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "claimTestSetDocument": {
       "args": [
         {
@@ -402,6 +463,17 @@
         }
       ]
     },
+    "compileRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "completeReviewItem": {
       "args": [
         {
@@ -428,7 +500,21 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewResult",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reason",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         },
@@ -445,6 +531,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -468,6 +561,17 @@
           "elem_non_null": false,
           "is_list": false,
           "name": "editedData",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "confirmCaseVerdict": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
           "non_null": false,
           "type": "AWSJSON"
         }
@@ -660,6 +764,17 @@
         }
       ]
     },
+    "deleteCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteChatSession": {
       "args": [
         {
@@ -802,6 +917,17 @@
         }
       ]
     },
+    "deleteServicePrincipal": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteTenant": {
       "args": [
         {
@@ -846,6 +972,17 @@
         }
       ]
     },
+    "diffCalibrationSet": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "estimateReviewEffort": {
       "args": [
         {
@@ -868,6 +1005,17 @@
           "name": "configVersion",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "evaluateDecision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -908,6 +1056,17 @@
           "name": "ruleDescription",
           "non_null": true,
           "type": "String"
+        }
+      ]
+    },
+    "getAccumulators": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -1001,6 +1160,39 @@
           "name": "nextToken",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "getCalibrationRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "getCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "getCaseState": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -1147,6 +1339,49 @@
         }
       ]
     },
+    "getExtensionTerraformConfiguration": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
+          "type": "String"
+        }
+      ]
+    },
+    "getExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "runId",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "logToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "getFeatureLaunchUrl": {
       "args": [
         {
@@ -1246,6 +1481,17 @@
           "name": "itemLimit",
           "non_null": false,
           "type": "Int"
+        }
+      ]
+    },
+    "getPolicy": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -1381,6 +1627,17 @@
         }
       ]
     },
+    "getRuleSet": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "getSampleDocumentUrl": {
       "args": [
         {
@@ -1403,6 +1660,17 @@
         }
       ]
     },
+    "getTask": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "getTestRun": {
       "args": [
         {
@@ -1411,6 +1679,13 @@
           "name": "testRunId",
           "non_null": true,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "includeConfig",
+          "non_null": false,
+          "type": "Boolean"
         }
       ]
     },
@@ -1510,6 +1785,28 @@
     "getTestSets": {
       "args": []
     },
+    "getWorkflow": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "getWorkflowRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "labelConfigProfileRevision": {
       "args": [
         {
@@ -1561,7 +1858,15 @@
       ]
     },
     "listAnnotators": {
-      "args": []
+      "args": [
+        {
+          "elem_non_null": true,
+          "is_list": true,
+          "name": "items",
+          "non_null": false,
+          "type": "ReviewItemRefInput"
+        }
+      ]
     },
     "listAvailableAgents": {
       "args": []
@@ -1609,6 +1914,50 @@
           "name": "nextToken",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "listCalibrationCases": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listCalibrationRuns": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listCalibrationSetVersions": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listCases": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -1695,6 +2044,38 @@
     },
     "listDiscoveryJobs": {
       "args": []
+    },
+    "listDocumentHistory": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "kind",
+          "non_null": false,
+          "type": "DocumentHistoryKind"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "limit",
+          "non_null": false,
+          "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "nextToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
     },
     "listDocumentReviewResults": {
       "args": [
@@ -1912,6 +2293,17 @@
     "listMyTestSetTasks": {
       "args": []
     },
+    "listPolicies": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "listReviewQueueItems": {
       "args": [
         {
@@ -1969,8 +2361,41 @@
         }
       ]
     },
+    "listRuleSets": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "listSampleDocuments": {
       "args": []
+    },
+    "listServicePrincipals": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listTasks": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
     },
     "listTenants": {
       "args": []
@@ -1980,6 +2405,17 @@
     },
     "listUsers": {
       "args": []
+    },
+    "listWorkflows": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
     },
     "lookupDocumentsByAttribute": {
       "args": [
@@ -2056,6 +2492,13 @@
           "name": "targetQueue",
           "non_null": true,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2117,6 +2560,24 @@
         }
       ]
     },
+    "protectReviewEdits": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "edits",
+          "non_null": true,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "publishCircuitBreakerStatus": {
       "args": [
         {
@@ -2136,6 +2597,17 @@
           "name": "input",
           "non_null": true,
           "type": "PublishTestSetVersionInput"
+        }
+      ]
+    },
+    "putCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2224,6 +2696,39 @@
         }
       ]
     },
+    "putPolicy": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "putRuleSetDraft": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "putServicePrincipal": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "putTenant": {
       "args": [
         {
@@ -2260,6 +2765,17 @@
           "name": "grantedBy",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "putWorkflowDraft": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2365,7 +2881,7 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         },
@@ -2382,6 +2898,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2422,7 +2945,50 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "releaseTask": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "releaseTestSetDocument": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "testSetId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reason",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -2453,31 +3019,6 @@
           "is_list": false,
           "name": "featureId",
           "non_null": true,
-          "type": "String"
-        }
-      ]
-    },
-    "removeReviewItem": {
-      "args": [
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "objectKey",
-          "non_null": true,
-          "type": "String"
-        },
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "cycleId",
-          "non_null": true,
-          "type": "String"
-        },
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "note",
-          "non_null": false,
           "type": "String"
         }
       ]
@@ -2617,6 +3158,53 @@
         }
       ]
     },
+    "retireRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "revealProtectedValues": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "content",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": true,
+          "name": "pageIds",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "reverseCaseVerdict": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "revokeMcpCredential": {
       "args": [
         {
@@ -2643,6 +3231,52 @@
           "name": "overlapDays",
           "non_null": false,
           "type": "Int"
+        }
+      ]
+    },
+    "saveDocumentSectionEdits": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "sectionId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "editedData",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baseHash",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baselineData",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baselineBaseHash",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2675,6 +3309,13 @@
           "name": "baseRevision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2813,6 +3454,17 @@
         }
       ]
     },
+    "searchCases": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "selectActiveTenant": {
       "args": [
         {
@@ -2867,6 +3519,13 @@
           "name": "toolMetadata",
           "non_null": false,
           "type": "ToolMetadataInput"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2889,7 +3548,7 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -2966,6 +3625,13 @@
           "name": "isProcessing",
           "non_null": false,
           "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3084,19 +3750,19 @@
         }
       ]
     },
-    "skipTestSetDocument": {
+    "skipReviewItem": {
       "args": [
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "testSetId",
+          "name": "objectKey",
           "non_null": true,
           "type": "String"
         },
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "objectKey",
+          "name": "cycleId",
           "non_null": true,
           "type": "String"
         },
@@ -3110,8 +3776,48 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "startCalibrationRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "startCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "startExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
           "type": "String"
         }
       ]
@@ -3188,6 +3894,13 @@
           "name": "agentIds",
           "non_null": true,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3210,6 +3923,45 @@
       ]
     },
     "syncBdaIdp": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "direction",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "versionName",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "bdaProjectArn",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "saveArn",
+          "non_null": false,
+          "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "syncMode",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "syncBlueprints": {
       "args": [
         {
           "elem_non_null": false,
@@ -3392,6 +4144,17 @@
         }
       ]
     },
+    "updateCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "updateChatSessionTitle": {
       "args": [
         {
@@ -3524,6 +4287,13 @@
           "name": "multiInstanceHint",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "warnings",
+          "non_null": false,
+          "type": "AWSJSON"
         },
         {
           "elem_non_null": false,
@@ -3998,6 +4768,56 @@
         }
       ]
     },
+    "validateDraft": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "validateRoutingCondition": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "condition",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "classes",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "policyClasses",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "tableId",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "ruleId",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "validateTestFileName": {
       "args": [
         {
@@ -4098,7 +4918,7 @@
       {
         "elem_non_null": false,
         "is_list": false,
-        "name": "note",
+        "name": "reviewNote",
         "non_null": false,
         "type": "String"
       },
@@ -4681,6 +5501,22 @@
         "type": "String"
       }
     ],
+    "ReviewItemRefInput": [
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "objectKey",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "cycleId",
+        "non_null": true,
+        "type": "String"
+      }
+    ],
     "ReviewQueueDefinitionInput": [
       {
         "elem_non_null": false,
@@ -4727,9 +5563,23 @@
       {
         "elem_non_null": true,
         "is_list": true,
-        "name": "skipReasons",
+        "name": "releaseReasons",
         "non_null": false,
         "type": "String"
+      },
+      {
+        "elem_non_null": true,
+        "is_list": true,
+        "name": "acceptedReasons",
+        "non_null": false,
+        "type": "ReviewReasonEntryInput"
+      },
+      {
+        "elem_non_null": true,
+        "is_list": true,
+        "name": "reroutedReasons",
+        "non_null": false,
+        "type": "ReviewReasonEntryInput"
       },
       {
         "elem_non_null": false,
@@ -4779,6 +5629,29 @@
         "name": "version",
         "non_null": false,
         "type": "Int"
+      }
+    ],
+    "ReviewReasonEntryInput": [
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "key",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "label",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "target",
+        "non_null": false,
+        "type": "String"
       }
     ],
     "SectionInput": [
@@ -4959,7 +5832,7 @@
       {
         "elem_non_null": true,
         "is_list": true,
-        "name": "skipReasons",
+        "name": "releaseReasons",
         "non_null": false,
         "type": "String"
       }

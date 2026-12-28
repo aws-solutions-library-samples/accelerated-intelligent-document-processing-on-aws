@@ -12,7 +12,6 @@ import {
   Alert,
   Spinner,
   Form,
-  SegmentedControl,
   ExpandableSection,
   Table,
   Input,
@@ -27,6 +26,10 @@ import usePricing from '../../hooks/use-pricing';
 import useUserRole from '../../hooks/use-user-role';
 import { defaultUnitPriceLookup, hasPricingCustomizations, pricesDiffer } from './pricing-customizations';
 import { findInvalidPrices, parsePrice } from './price-format';
+import ViewModeDropdown, { type ViewMode } from '../common/ViewModeDropdown';
+
+/** The views this page offers in its view switch; the first is the default. */
+const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
 const messages = defineMessages<{
   invalidPrice: NoMessageValues;
@@ -129,7 +132,7 @@ const PricingLayout = (): React.JSX.Element => {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
-  const [viewMode, setViewMode] = useState('form');
+  const [viewMode, setViewMode] = useState<ViewMode>('form');
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
   const [exportFileName, setExportFileName] = useState('pricing');
@@ -160,18 +163,23 @@ const PricingLayout = (): React.JSX.Element => {
 
   // Get display name for a service
   const getServiceDisplayName = (service: string): string => {
-    return serviceDisplayNames[service] || service.charAt(0).toUpperCase() + service.slice(1);
+    // Own keys only: a service name is the user's, and `constructor` or `toString`
+    // would otherwise read the inherited member as a display name.
+    return Object.hasOwn(serviceDisplayNames, service) ? serviceDisplayNames[service] : service.charAt(0).toUpperCase() + service.slice(1);
   };
 
   // Group pricing entries by service (extracted from name before "/")
   const groupPricingByService = (pricingArray: PricingEntry[]): Record<string, PricingEntry[]> => {
     if (!Array.isArray(pricingArray)) return {};
 
-    const grouped: Record<string, PricingEntry[]> = {};
+    // A null-prototype record, because the service name is the user's: on a plain
+    // object a service named `constructor`, `toString` or `__proto__` reads the
+    // inherited member, and `.push` on it throws and takes the whole page down.
+    const grouped: Record<string, PricingEntry[]> = Object.create(null) as Record<string, PricingEntry[]>;
     pricingArray.forEach((entry) => {
       if (entry.name && entry.name.includes('/')) {
         const [service] = entry.name.split('/');
-        if (!grouped[service]) {
+        if (!Object.prototype.hasOwnProperty.call(grouped, service)) {
           grouped[service] = [];
         }
         grouped[service].push(entry);
@@ -635,8 +643,8 @@ const PricingLayout = (): React.JSX.Element => {
 
   const groupedPricing = groupPricingByService(formValues.pricing || []);
   const services = Object.keys(groupedPricing).sort((a, b) => {
-    const orderA = serviceDisplayOrder[a] || 999;
-    const orderB = serviceDisplayOrder[b] || 999;
+    const orderA = Object.hasOwn(serviceDisplayOrder, a) ? serviceDisplayOrder[a] : 999;
+    const orderB = Object.hasOwn(serviceDisplayOrder, b) ? serviceDisplayOrder[b] : 999;
     if (orderA !== orderB) {
       return orderA - orderB;
     }
@@ -803,15 +811,7 @@ const PricingLayout = (): React.JSX.Element => {
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <SegmentedControl
-                  selectedId={viewMode}
-                  onChange={({ detail }) => setViewMode(detail.selectedId)}
-                  options={[
-                    { id: 'form', text: 'Form View' },
-                    { id: 'json', text: 'JSON View' },
-                    { id: 'yaml', text: 'YAML View' },
-                  ]}
-                />
+                <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 <Button variant="normal" onClick={() => setShowExportModal(true)}>
                   Export
                 </Button>

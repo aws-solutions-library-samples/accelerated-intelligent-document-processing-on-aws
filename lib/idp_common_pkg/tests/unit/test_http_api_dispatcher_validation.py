@@ -463,11 +463,17 @@ def test_required_arg_count_is_stable(spec):
     the 163rd, and lookupDocumentsByAttribute (key, value) the 164th;
     listIndexedAttributeKeys takes none; putConfigAttributeMapping (attributeKey,
     attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
-    attributeValue) 165-166; listConfigAttributeMappings takes none; and the
-    questionnaire ops saveReviewAnswers (objectKey, cycleId, answers),
-    getReviewResult (objectKey, cycleId), getReviewQuestionnaire (queueId,
-    version) and listDocumentReviewResults (objectKey) 167-170)."""
+    attributeValue) 165-166; listConfigAttributeMappings takes none;
+    listDocumentHistory (objectKey), validateRoutingCondition (condition) and
+    saveDocumentSectionEdits (objectKey, sectionId, editedData, baseHash)
+    167-169; and the questionnaire ops saveReviewAnswers (objectKey, cycleId,
+    answers), getReviewResult (objectKey, cycleId), getReviewQuestionnaire
+    (queueId, version) and listDocumentReviewResults (objectKey) 170-173).
+    revealProtectedValues (objectKey, content) and protectReviewEdits (objectKey,
+    edits) 174-175; the extension Terraform ops getExtensionTerraformConfiguration
+    (featureId, action), startExtensionTerraformRun (featureId, action) and
+    getExtensionTerraformRun (featureId) 176-178."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 170
+    assert len(required) == 178

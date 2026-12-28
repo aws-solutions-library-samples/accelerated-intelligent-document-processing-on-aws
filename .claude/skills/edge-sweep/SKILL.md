@@ -13,9 +13,11 @@ whose sides those commits changed, and runs one review per edge with no human in
 the loop. On the weekly full sweep it reviews every edge, changed or not. Your
 review is written into the sweep's report, which a person reads the next morning.
 
-It is **advisory**. It files nothing, posts nothing and gates nothing; a person
-decides what each finding is worth. Write findings that a reader can act on without
-needing to ask you anything.
+It is **advisory**. It files nothing and gates nothing; a person decides what each
+finding is worth. Write findings that a reader can act on without needing to ask you
+anything. The night's summary goes to the team's Slack channel: the first sentence
+of each **high** finding, under its edge's participants, with every other finding
+counted by its severity.
 
 ## What an edge is
 
@@ -49,6 +51,30 @@ when a judgement needs more, say under **Not checked** what you could not see.
 
 When `metadata.json` says the edge was not touched, this is the full sweep: the
 diff is empty, and you review the edge as it stands.
+
+`diff.patch` is cut at the sweep's `--max-diff-bytes`. When it was, `metadata.json`
+says `"diffTruncated": true` and the prompt says so too. Name the cut under **Not
+checked**, and scope every finding to the part you read. The report marks the edge
+as truncated whatever your text says.
+
+## Finding the project's conventions
+
+No project instructions load by themselves, so read the ones that bear on the
+edge's sides yourself, in this order:
+
+1. **Start from `.claude/rules/`.** Its `README.md` lists one short rule file per
+   area (Lambda and library code, the web UI, infrastructure, API authorization,
+   the SDK and CLI, agents, configuration and models, the Feature Platform, and
+   more), with the paths each applies to. Each rule file is a few dozen lines, and
+   each names the skill or `CLAUDE.md` section it summarizes. Read the files whose
+   paths cover the edge's sides, and follow their links for detail.
+2. **Read `CLAUDE.md` in ranges, never whole.** It is far longer than one `Read`
+   returns, and a `Read` with no range gives the first part only, with nothing to
+   say where it stopped. `Grep` it for the headings and terms the edge's sides use,
+   then `Read` the sections they fall in with an `offset` and a `limit`.
+3. **Read every other long file the same way**, a skill, a template or a test
+   module included: `Grep` first, then `Read` the range. A claim about a part of a
+   file you did not read goes under **Not checked**.
 
 ## The three questions, and nothing else
 
@@ -135,6 +161,10 @@ Rules for the output:
 
 - **The verdict line comes first**, in exactly that form: the sweep reads it. Use
   `could not tell` when a question needed something you could not see.
+- **Each finding opens with its tag**, `**<kind> · <severity>**`, then ` — ` and one
+  sentence, in exactly that form: the Slack summary reads the severity from the tag
+  and quotes that first sentence, so a finding whose tag is spelled another way is
+  not counted, and one with no sentence after its tag is posted without one.
 - **Rank findings** by severity, high first, then in question order (breakage,
   staleness, UX drift). **High**: a user or a deploy hits it, such as a call that
   fails, a grant that refuses, or a message field that is lost. **Medium**: a

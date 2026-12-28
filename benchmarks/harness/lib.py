@@ -640,11 +640,100 @@ def read_metering(tracking, run_id, doc_name) -> Reading[dict]:
     return metering_of_item(r.get("Item"), where=pk)
 
 
+# ------------------------------------------------------------- processing path
+#: The two branches the unified workflow routes between (``CheckProcessingMode``).
+PATH_BDA = "bda"
+PATH_PIPELINE = "pipeline"
+
+#: Metering phases only the BDA branch writes, and phases only the pipeline branch
+#: writes. ``BDAProject/`` is emitted by the Blueprint-mode process-results step
+#: (pages Bedrock Data Automation processed, or the ``documents-skip`` counter),
+#: and ``TextractInsights/`` by the same step when the profile's blueprint service
+#: is Textract Insights; ``OCR/``, ``Classification/`` and
+#: ``Extraction/`` are the pipeline's own steps. The shared tail (assessment,
+#: summarization, evaluation) meters under names neither branch owns, so it says
+#: nothing about which one ran.
+_BDA_PHASES = ("BDAProject", "TextractInsights")
+_PIPELINE_PHASES = ("OCR", "Classification", "Extraction")
+
+
+def processing_path_of_metering(metering) -> str | None:
+    """Which branch a run took, from the phases its ``Metering`` map names.
+
+    ``"bda"``, ``"pipeline"``, or ``None`` when the map names phases of neither
+    branch or of both, so a run that failed before either branch metered anything
+    is unknown rather than assigned a branch. A ``use_bda: true`` profile with no
+    BDA project linked runs the pipeline, and its metering says so: OCR,
+    classification and extraction phases and no ``BDAProject/`` key. Needs no AWS,
+    so it reads a committed summary row's ``cost_by_phase`` / ``tokens_by_phase``
+    keys exactly as well as a live metering map.
+    """
+    if not isinstance(metering, dict):
+        return None
+    phases = {str(k).split("/", 1)[0] for k in metering}
+    bda = any(p in phases for p in _BDA_PHASES)
+    pipeline = any(p in phases for p in _PIPELINE_PHASES)
+    if bda and not pipeline:
+        return PATH_BDA
+    if pipeline and not bda:
+        return PATH_PIPELINE
+    return None
+
+
+def processing_path_of_execution_input(execution_input) -> str | None:
+    """The branch ``CheckProcessingMode`` took, from the execution's input.
+
+    The queue processor writes ``document.use_bda`` into the input after resolving
+    the mode, and the state machine's routing Choice reads exactly that value, so
+    it is the routing decision itself rather than an inference from its effects.
+    ``None`` when the input is not JSON or carries no ``use_bda`` (an execution
+    started by something other than the queue processor).
+    """
+    try:
+        data = (
+            json.loads(execution_input)
+            if isinstance(execution_input, str)
+            else execution_input
+        )
+    except ValueError:
+        return None
+    doc = data.get("document") if isinstance(data, dict) else None
+    flag = (
+        doc.get("use_aws_blueprints", doc.get("use_bda"))
+        if isinstance(doc, dict)
+        else None
+    )
+    if not isinstance(flag, bool):
+        return None
+    return PATH_BDA if flag else PATH_PIPELINE
+
+
+def read_execution_path(execution_arn) -> Reading[str]:
+    """The branch an execution took, read from Step Functions.
+
+    ``present`` with ``"bda"`` or ``"pipeline"``; ``absent`` when there is no
+    execution ARN or its input names no branch; ``failed`` when the describe call
+    did not succeed (Step Functions keeps a finished execution for 90 days, so an
+    old grid answers this way, and :func:`processing_path_of_metering` is the
+    fallback that still works).
+    """
+    if not execution_arn:
+        return Reading.absent("no workflow execution ARN on the tracking row")
+    try:
+        desc = client("stepfunctions").describe_execution(executionArn=execution_arn)
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, not swallowed
+        return Reading.failed(f"{type(exc).__name__}: {exc}")
+    path = processing_path_of_execution_input(desc.get("input"))
+    if path is None:
+        return Reading.absent("the execution input names no use_bda routing flag")
+    return Reading.present(path)
+
+
 def doc_row(
     tracking,
     run_id,
     doc_name,
-    attrs="ObjectStatus,EvaluationStatus,WorkflowStartTime,CompletionTime,PageCount,WorkflowStatus",
+    attrs="ObjectStatus,EvaluationStatus,WorkflowStartTime,CompletionTime,PageCount,WorkflowStatus,WorkflowExecutionArn",
 ):
     pk = f"doc#{run_id}/{doc_name}"
     r = ddb().get_item(

@@ -16,7 +16,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from rich.console import Console
 
+from idp_cli import review_queues
 from idp_cli.cli import cli
 from idp_sdk import IDPValidationError
 from idp_sdk.models import ReviewQueueDefinition, ReviewQueuePage
@@ -33,7 +35,7 @@ def _queue(queue_id="claims", **fields) -> ReviewQueueDefinition:
         "priority": 50,
         "checklist": [],
         "reject_reasons": [],
-        "skip_reasons": [],
+        "release_reasons": [],
         "time_limit_minutes": 120,
         "eligible_annotators": ["a@example.com"],
         "is_default_queue": queue_id == "default",
@@ -45,8 +47,18 @@ def _queue(queue_id="claims", **fields) -> ReviewQueueDefinition:
 
 
 @pytest.fixture
-def run():
-    """Invoke ``review-queues`` with the SDK client replaced; returns (result, queues, class)."""
+def run(monkeypatch):
+    """Invoke ``review-queues`` with the SDK client replaced; returns (result, queues, class).
+
+    stderr is written by a Rich console, which wraps at its width (80 columns when
+    not attached to a terminal). A message that names a file path then wraps
+    wherever the path happens to end, so an assertion on a phrase after the path
+    would pass or fail on the length of pytest's temporary directory. A console too
+    wide to wrap makes what the tests read independent of that.
+    """
+    monkeypatch.setattr(
+        review_queues, "err_console", Console(stderr=True, width=10_000)
+    )
 
     def invoke(*arguments, queues=None, **kwargs):
         queues = queues if queues is not None else MagicMock()
@@ -185,8 +197,15 @@ class TestCreate:
             "Checked totals",
             "--reject-reason",
             "Illegible",
-            "--skip-reason",
+            "--release-reason",
             "Not mine",
+            "--accepted-reason",
+            "verified",
+            "Verified with the customer",
+            "--rerouted-reason",
+            "fraud_team",
+            "Reroute to Fraud team",
+            "Fraud team",
             "--disabled",
             queues=queues,
         )
@@ -201,12 +220,83 @@ class TestCreate:
                 "eligible_annotators": ["a@example.com", "b@example.com"],
                 "checklist": ["Checked totals"],
                 "reject_reasons": ["Illegible"],
-                "skip_reasons": ["Not mine"],
+                "release_reasons": ["Not mine"],
+                "accepted_reasons": [
+                    {"key": "verified", "label": "Verified with the customer"}
+                ],
+                "rerouted_reasons": [
+                    {
+                        "key": "fraud_team",
+                        "label": "Reroute to Fraud team",
+                        "target": "Fraud team",
+                    }
+                ],
                 "enabled": False,
             }
         )
         assert "Created the review queue" in result.stderr
         assert _stdout(result) == ""
+
+    def test_the_skip_reason_option_is_gone(self, run):
+        result, queues, _ = run(
+            "create", *STACK, "--id", "claims", "--skip-reason", "x"
+        )
+        assert result.exit_code != 0
+        queues.create.assert_not_called()
+
+    def test_a_reason_list_can_be_cleared(self, run):
+        queues = MagicMock()
+        queues.update.return_value = _queue()
+
+        result, _, _ = run(
+            "update",
+            *STACK,
+            "--id",
+            "claims",
+            "--no-accepted-reasons",
+            "--no-rerouted-reasons",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        sent = queues.update.call_args.args[0]
+        assert sent == {"id": "claims", "accepted_reasons": [], "rerouted_reasons": []}
+
+    def test_a_list_given_and_cleared_is_refused(self, run):
+        result, queues, _ = run(
+            "create",
+            *STACK,
+            "--id",
+            "claims",
+            "--accepted-reason",
+            "ok",
+            "OK",
+            "--no-accepted-reasons",
+        )
+        assert result.exit_code != 0
+        queues.create.assert_not_called()
+
+    def test_a_created_queue_prints_its_four_reason_lists(self, run):
+        from idp_sdk import ReviewReasonEntry
+
+        queues = MagicMock()
+        queues.create.return_value = _queue(
+            reject_reasons=["Illegible"],
+            release_reasons=["Out of time"],
+            rerouted_reasons=[
+                ReviewReasonEntry(
+                    key="fraud_team", label="Reroute to Fraud team", target="Fraud team"
+                )
+            ],
+        )
+
+        result, _, _ = run("create", *STACK, "--id", "claims", queues=queues)
+
+        assert result.exit_code == 0, result.output
+        assert "Accepted reasons: none" in result.stderr
+        assert "fraud_team (Reroute to Fraud team → Fraud team)" in result.stderr
+        assert "Reject reasons: Illegible" in result.stderr
+        assert "Release reasons: Out of time" in result.stderr
 
     def test_only_what_was_given_is_sent(self, run):
         queues = MagicMock()

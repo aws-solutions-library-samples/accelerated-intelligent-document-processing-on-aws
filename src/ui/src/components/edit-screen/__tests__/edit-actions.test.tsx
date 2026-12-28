@@ -67,9 +67,9 @@ describe('the edit screen action bar', () => {
   it('is one row: the menus, then Skip, Cancel, Save and Process Changes, last', () => {
     renderScreen({ ...ALL, showBaseline: true });
     expect(menuNames()).toEqual(['Reports', 'More Actions']);
-    expect(barButtonLabels()).toEqual(['Skip', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Release', 'Cancel', 'Save', 'Process Changes']);
     const reports = findMenu('Reports')!.getElement();
-    expect(reports.compareDocumentPosition(button('Skip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reports.compareDocumentPosition(button('Release')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('names Cancel for what it does to unsaved edits, the marker the UX test commit guard reads', () => {
@@ -182,7 +182,7 @@ describe('the edit screen action bar', () => {
   });
 
   it.each([
-    ['Skip', 'skip'],
+    ['Release', 'skip'],
     ['Reject', 'reject'],
     ['Cancel', 'cancel'],
     ['Save', 'save'],
@@ -199,7 +199,7 @@ describe('the edit screen action bar', () => {
 
     document.body.innerHTML = '';
     renderScreen({ ...ALL, showReject: true });
-    expect(barButtonLabels()).toEqual(['Skip', 'Reject', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Release', 'Reject', 'Cancel', 'Save', 'Process Changes']);
   });
 
   it('says what Reject does on hover, and why it is unavailable when it is', () => {
@@ -228,7 +228,7 @@ describe('the edit screen action bar', () => {
         .findLoadingIndicator() !== null;
 
     renderScreen({ ...ALL, showReject: true, busy: 'reject' });
-    expect([loading('Reject'), loading('Process Changes'), loading('Skip')]).toEqual([true, false, false]);
+    expect([loading('Reject'), loading('Process Changes'), loading('Release')]).toEqual([true, false, false]);
     for (const b of barButtons()) expect(isDisabled(b), buttonLabel(b) ?? '').toBe(true);
 
     document.body.innerHTML = '';

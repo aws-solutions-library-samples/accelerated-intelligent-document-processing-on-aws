@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import boto3
-from botocore.exceptions import ClientError
+import status_event
+from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 from idp_common.docs_service import (
     create_document_service,  # type: ignore[import-untyped]
@@ -28,6 +30,9 @@ from idp_common.models import (  # type: ignore[import-untyped]
     document_wrapper_status,
     terminal_document_status,
 )
+from idp_common.stored_pages import (
+    is_item_size_error,  # type: ignore[import-untyped]
+)
 from idp_common.utils.log_sanitizer import (
     sanitize_event_for_logging,  # type: ignore[import-untyped]
 )
@@ -40,11 +45,12 @@ from idp_common.utils.metering import (  # type: ignore[import-untyped]
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
 METRIC_NAMESPACE = os.environ["METRIC_NAMESPACE"]
+STACK_NAME = os.environ.get("STACK_NAME")
 REPORTING_BUCKET = os.environ.get("REPORTING_BUCKET")
 SAVE_REPORTING_FUNCTION_NAME = os.environ.get("SAVE_REPORTING_FUNCTION_NAME")
 OUTPUT_BUCKET = os.environ.get("OUTPUT_BUCKET")
@@ -62,14 +68,94 @@ if TYPE_CHECKING:
 else:
     Table = object
 
-dynamodb = boto3.resource("dynamodb")
+# The function's timeout is 30 s, and botocore's default read timeout is 60 s, so
+# one hung call could outlast the invocation before the counter decrement and the
+# status event run. Every client here gets explicit per-attempt timeouts, which
+# bound one attempt, not one call: the retry settings are left at their
+# defaults, and the tracking-table client keeps the library's six attempts, so a
+# call against an endpoint that accepts connections and never answers can still
+# take most of the invocation. The reporting and status-event calls are each held
+# to one attempt, the reporting one also to the remaining time (#2979).
+_CLIENT_CONFIG = BotoConfig(connect_timeout=3, read_timeout=5)
+dynamodb = boto3.resource("dynamodb", config=_CLIENT_CONFIG)
 # TransactWriteItems exists only on the client, not the resource/Table API.
-dynamodb_client = boto3.client("dynamodb")
-cloudwatch = boto3.client("cloudwatch")
-s3 = boto3.client("s3")
-lambda_client = boto3.client("lambda")
-sns = boto3.client("sns")
-document_service = create_document_service()
+dynamodb_client = boto3.client("dynamodb", config=_CLIENT_CONFIG)
+cloudwatch = boto3.client("cloudwatch", config=_CLIENT_CONFIG)
+s3 = boto3.client("s3", config=_CLIENT_CONFIG)
+# Asynchronous invokes only (the circuit-breaker broadcast); the synchronous
+# reporting call uses `_reporting_lambda_client`.
+lambda_client = boto3.client("lambda", config=_CLIENT_CONFIG)
+sns = boto3.client("sns", config=_CLIENT_CONFIG)
+
+#: Time the synchronous SaveReportingData call leaves for what runs after it: the
+#: status event (which starts no attempt with less than ``status_event.RESERVE_MS``
+#: left), the run record, the metrics and the counter decrement.
+REPORTING_RESERVE_MS = status_event.RESERVE_MS + 3000
+#: The shortest read timeout worth waiting with; with less time than this left
+#: above the reserve, the report is handed over without waiting for the answer
+#: (`_hand_over_reporting`).
+REPORTING_MIN_READ_SECONDS = 2
+#: The longest read timeout the reporting call gets, when the invocation's
+#: remaining time is unknown or ample.
+REPORTING_MAX_READ_SECONDS = 15
+_REPORTING_CLIENTS: Dict[int, Any] = {}
+
+
+def _reporting_read_timeout(remaining_ms: Any) -> Optional[int]:
+    """Whole seconds the reporting call may wait for its response, or None when
+    the invocation has too little time left to wait for it."""
+    if remaining_ms is None:
+        return REPORTING_MAX_READ_SECONDS
+    try:
+        left = int(remaining_ms())
+    except (AttributeError, TypeError, ValueError):
+        return REPORTING_MAX_READ_SECONDS
+    budget = (left - REPORTING_RESERVE_MS) // 1000
+    if budget < REPORTING_MIN_READ_SECONDS:
+        return None
+    return int(min(budget, REPORTING_MAX_READ_SECONDS))
+
+
+def _reporting_lambda_client(read_timeout_s: int) -> Any:
+    """A Lambda client for the synchronous reporting call, with ``read_timeout_s``.
+
+    No SDK retries: a retried read timeout would invoke SaveReportingData a second
+    time for the same run. One client per timeout value, kept for warm starts.
+    """
+    if read_timeout_s not in _REPORTING_CLIENTS:
+        _REPORTING_CLIENTS[read_timeout_s] = boto3.client(
+            "lambda",
+            config=BotoConfig(
+                connect_timeout=2,
+                read_timeout=read_timeout_s,
+                # `total_max_attempts`, not `max_attempts`: botocore reads the
+                # latter as a retry count, so 1 there means two attempts.
+                retries={"total_max_attempts": 1, "mode": "standard"},
+            ),
+        )
+    return _REPORTING_CLIENTS[read_timeout_s]
+
+
+# The status-change event (status_event.py). Short timeouts and no SDK retries:
+# its own bounded loop retries it, within the invocation's remaining time.
+events = boto3.client(
+    "events",
+    config=BotoConfig(
+        connect_timeout=2,
+        read_timeout=4,
+        # `total_max_attempts`: `max_attempts: 1` would allow one retry.
+        retries={"total_max_attempts": 1, "mode": "standard"},
+    ),
+)
+# The tracking-table writes, with the library's retries for this table
+# (`idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`) and the timeouts above.
+document_service = create_document_service(
+    client_config=BotoConfig(
+        connect_timeout=3,
+        read_timeout=5,
+        retries={"mode": "standard", "total_max_attempts": 6},
+    )
+)
 
 # Review queues (idp_common.review_queues): no store when HITL_TABLE_NAME
 # is unset, in which case no run is treated as a review run. The store is built
@@ -88,6 +174,71 @@ def review_store():
         else:
             _REVIEW_STORE_CACHE["store"] = None
     return _REVIEW_STORE_CACHE["store"]
+
+
+# The document history (the tracking table): every finished run is recorded there.
+# Built on first use; None when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE
+# is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: Dict[str, Any] = {}
+
+
+def history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import (
+            history_store_from_env,  # type: ignore[import-untyped]
+        )
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def record_run_finished(
+    document: Any,
+    object_key: str,
+    workflow_status: str,
+    execution_arn: Optional[str],
+    *,
+    stop_date: Optional[int] = None,
+    run_id: Optional[str] = None,
+    run_kind: Optional[str] = None,
+) -> None:
+    """Record ``run_finished`` in the document history: one per execution (keyed
+    on its ARN, stamped with its ``stopDate``), whatever its status. Never raises."""
+    if not execution_arn:
+        return
+    try:
+        # Inside the try: building the store imports and reads the environment,
+        # and a failure there must not fail tracking either.
+        store = history_store()
+        if store is None:
+            return
+        from idp_common.document_history import (
+            DocumentHistoryEntry,  # type: ignore[import-untyped]
+        )
+
+        status = getattr(document, "status", None)
+        details: Dict[str, Any] = {
+            "status": workflow_status,
+            "document_status": getattr(status, "value", status),
+            "config_version": getattr(document, "config_version", None),
+        }
+        if run_id:
+            details["run_id"] = run_id
+        if run_kind:
+            details["run_kind"] = run_kind
+        store.record(
+            DocumentHistoryEntry.new(
+                object_key,
+                "run_finished",
+                source="run",
+                source_id=execution_arn,
+                run_id=run_id,
+                details={k: v for k, v in details.items() if v is not None},
+                now_ms=stop_date,
+            )
+        )
+    except Exception as e:  # noqa: BLE001 — history never fails tracking
+        logger.warning(f"Could not record the finished run in the history: {e}")
 
 
 def review_tracker():
@@ -154,6 +305,8 @@ def _delete_superseded_original(object_key: str) -> None:
             s3_client=s3,
             input_bucket=INPUT_BUCKET,
             output_bucket=OUTPUT_BUCKET or "",
+            # So the original's review item, drafts and history go with it.
+            review_store=review_store(),
         )
         # delete_single_document reports a failed step in ``errors`` rather than
         # raising, so ``success`` is what says whether the un-redacted original —
@@ -377,6 +530,86 @@ def _unsuccessful_run_document(
     return row
 
 
+def _write_terminal_status_alone(
+    object_key: str, document: Document, error: Exception
+) -> Document:
+    """Write only ``document``'s terminal status, for an item with no room for more.
+
+    ``update_document`` already makes room in the page list when DynamoDB
+    refuses a write for the item's size (#2499); this is for when that is not
+    enough, because what fills the item is not the page list. The status, the
+    workflow status and the completion time are what the document list and the
+    SDK read to see that the document is finished, so they are written alone,
+    and a document whose execution ended is not shown as running indefinitely.
+    Whatever else the completion would have written (sections, metering,
+    reports) is not stored on the item, and the error log says so.
+
+    Returns ``document``, the completion as this run knows it, for the rest of
+    the tracker. A refusal of this write too propagates.
+    """
+    logger.error(
+        f"The tracking item of {object_key} has no room for the completion update "
+        f"({error}); writing its terminal status alone. Its sections, usage and "
+        "report links from this run are not stored on the item"
+    )
+    document_service.update_document_status(
+        object_key,
+        document.status,
+        extra_attributes={"CompletionTime": document.completion_time},
+    )
+    return document
+
+
+def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> None:
+    """Start SaveReportingData without waiting for its answer, for an invocation
+    with too little time left to wait. Never raises.
+
+    An asynchronous invoke returns once Lambda has accepted the request. Its
+    payload limit is far below a synchronous invoke's, so a request that is too
+    large for it is sent synchronously with the shortest read timeout instead:
+    Lambda runs the function once it has accepted the request whether or not the
+    caller is still reading. No answer comes back either way, so the usage marker
+    is not written, as for a read that timed out, and a save that then fails shows
+    only in SaveReportingData's own log: it answers the failures it catches with a
+    status code rather than an error, so Lambda neither retries those nor records
+    them as failed.
+    """
+    what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
+    client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
+    try:
+        try:
+            client.invoke(
+                FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                InvocationType="Event",
+                Payload=request,
+            )
+        except ClientError as e:
+            if (
+                e.response.get("Error", {}).get("Code")
+                != "RequestEntityTooLargeException"
+            ):
+                raise
+            logger.warning(
+                f"The {len(request)}-byte request for {what} is too large to "
+                "invoke asynchronously; sending it synchronously without waiting"
+            )
+            try:
+                client.invoke(
+                    FunctionName=SAVE_REPORTING_FUNCTION_NAME,
+                    InvocationType="RequestResponse",
+                    Payload=request,
+                )
+            except ReadTimeoutError:
+                pass
+        logger.warning(
+            f"Saving {what} without waiting for the answer: less than "
+            f"{REPORTING_RESERVE_MS} ms plus {REPORTING_MIN_READ_SECONDS} s of the "
+            "invocation left"
+        )
+    except Exception as e:
+        logger.error(f"{what[0].upper()}{what[1:]} was not saved: {e}")
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -385,6 +618,9 @@ def update_document_completion(
     *,
     execution_arn: Optional[str] = None,
     input_data: Optional[Dict[str, Any]] = None,
+    execution_error: Optional[str] = None,
+    execution_cause: Optional[str] = None,
+    remaining_ms: Any = None,
 ) -> Document:
     """
     Update document completion status via document service
@@ -399,6 +635,10 @@ def update_document_completion(
             usage is reported once under it, whatever its status.
         input_data: The execution input, read for the start document when the
             execution did not succeed (see ``_unsuccessful_run_document``)
+        execution_error: The execution's ``error``, carried on the status event
+        execution_cause: The execution's ``cause``, carried on the status event
+        remaining_ms: The invocation's ``get_remaining_time_in_millis``, which
+            bounds the status event's retries
 
     Returns:
         The updated Document object
@@ -539,7 +779,13 @@ def update_document_completion(
         f"Updating document via document service with {len(document.metering)} metering entries "
         f"and {len(document.sections)} sections"
     )
-    updated_doc = document_service.update_document(document)
+    try:
+        updated_doc = document_service.update_document(document)
+    except Exception as e:
+        if not is_item_size_error(e):
+            raise
+        updated_doc = _write_terminal_status_alone(object_key, document, e)
+
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
 
@@ -599,29 +845,38 @@ def update_document_completion(
             data_to_save.append("rule_validation_results")
             logger.info("Found rule validation results")
 
+        read_timeout_s = _reporting_read_timeout(remaining_ms) if data_to_save else None
+        reporting_request = None
         if data_to_save:
             try:
-                logger.info(
-                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
-                )
                 # The baseline is never reported: reporting counts each run's
                 # own usage once.
                 reporting_payload = document.to_dict()
                 reporting_payload.pop("metering_baseline", None)
                 if reporting_arn:
                     reporting_payload["workflow_execution_arn"] = reporting_arn
-                lambda_response = lambda_client.invoke(
+                reporting_request = json.dumps(
+                    {
+                        "document": reporting_payload,
+                        "reporting_bucket": REPORTING_BUCKET,
+                        "data_to_save": data_to_save,
+                        "execution_status": workflow_status,
+                        **({"review": review_payload} if review_payload else {}),
+                    }
+                )
+            except Exception as e:
+                logger.error(f"Error building the SaveReportingData request: {e}")
+        if reporting_request is not None and read_timeout_s is None:
+            _hand_over_reporting(reporting_request, data_to_save, object_key)
+        elif reporting_request is not None:
+            try:
+                logger.info(
+                    f"Saving reporting data ({', '.join(data_to_save)}) to {REPORTING_BUCKET} by calling Lambda {SAVE_REPORTING_FUNCTION_NAME}"
+                )
+                lambda_response = _reporting_lambda_client(read_timeout_s).invoke(
                     FunctionName=SAVE_REPORTING_FUNCTION_NAME,
                     InvocationType="RequestResponse",
-                    Payload=json.dumps(
-                        {
-                            "document": reporting_payload,
-                            "reporting_bucket": REPORTING_BUCKET,
-                            "data_to_save": data_to_save,
-                            "execution_status": workflow_status,
-                            **({"review": review_payload} if review_payload else {}),
-                        }
-                    ),
+                    Payload=reporting_request,
                 )
 
                 # Check the response
@@ -636,13 +891,49 @@ def update_document_completion(
                     logger.info("SaveReportingData Lambda executed successfully")
                     if "metering" in data_to_save:
                         _record_metering_reported(reporting_arn)
+            except ReadTimeoutError as e:
+                # The invoked function keeps running after the read gives up and
+                # usually finishes the save. The usage marker is not written: a
+                # save that did fail would otherwise never be reported, while a
+                # redelivery of this event, the only way it reports twice, is rare.
+                logger.warning(
+                    f"SaveReportingData did not answer within {read_timeout_s} s "
+                    f"for {object_key}; it may still complete the save ({e})"
+                )
             except Exception as e:
                 logger.error(f"Error invoking SaveReportingData Lambda: {str(e)}")
                 # Continue execution - don't fail the entire function if reporting fails
+        elif data_to_save:
+            logger.error(
+                f"Reporting data ({', '.join(data_to_save)}) for {object_key} was "
+                "not sent: its request could not be built"
+            )
         else:
             logger.info(
                 "No reporting data available to save (no metering data or sections with extraction results)"
             )
+
+    # The final status is written, and for a timed-out execution its TIMED_OUT
+    # WorkflowStatus too, and the reporting data is saved: announce it (#2437).
+    # Last, so nothing before it waits on EventBridge, and after the write, so a
+    # consumer that reads the tracking record on this event reads the final one;
+    # never fails the tracker.
+    status_event.publish(
+        events,
+        status_event.build_detail(
+            document_id=object_key,
+            status=getattr(
+                tracked_document.status, "value", str(tracked_document.status)
+            ),
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=execution_error,
+            cause=execution_cause,
+            stack_name=STACK_NAME,
+        ),
+        remaining_ms=remaining_ms,
+        emit_metric=_emit_event_metric,
+    )
 
     if updated_doc is not None:
         # The row read back holds the cumulative total in ``metering``. Restore
@@ -653,6 +944,30 @@ def update_document_completion(
             getattr(tracked_document, "metering_baseline", {}) or {}
         )
     return updated_doc
+
+
+def _recorded_run_id(document: Any, event: Dict[str, Any], workflow_status: str):
+    """The run id ``record_document_run`` gives a succeeded run, or None when no
+    run is recorded for it."""
+    if workflow_status != "SUCCEEDED" or not DOCUMENT_VERSIONING_ENABLED:
+        return None
+    if not OUTPUT_BUCKET:
+        return None
+    stop_date = event["detail"].get("stopDate")
+    run_timestamp = (
+        datetime.fromtimestamp(stop_date / 1000, tz=timezone.utc).isoformat()
+        if stop_date
+        else None
+    )
+    try:
+        return build_run_id(
+            run_timestamp
+            or document.completion_time
+            or datetime.now(timezone.utc).isoformat(),
+            document.workflow_execution_arn,
+        )
+    except Exception:  # noqa: BLE001 — the id is a detail of the history entry
+        return None
 
 
 def record_document_run(
@@ -1030,9 +1345,11 @@ def _read_counter_value() -> Optional[int]:
 
 
 def _emit_event_metric(metric_name: str) -> None:
-    """Publish a single count for an exceptional concurrency event.
+    """Publish a single count for an exceptional event.
 
-    These are the only signal an operator gets for an underflow or a suppressed
+    Used for the concurrency events and for ``DocumentStatusEventPublishFailed``
+    (a status event that could not be published, status_event.py). The concurrency
+    ones are the only signal an operator gets for an underflow or a suppressed
     duplicate — both are invisible in every other metric, because the counter and
     the document both end up in a correct state. Never allowed to affect the
     decrement it reports on.
@@ -1236,6 +1553,9 @@ def handler(event, context):
             review_ctx,
             execution_arn=execution_arn,
             input_data=input_data,
+            execution_error=event["detail"].get("error"),
+            execution_cause=event["detail"].get("cause"),
+            remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
         )
 
         # A REDACTED_SUPERSEDED original was deleted (redact-copy-and-stop): there
@@ -1306,6 +1626,24 @@ def handler(event, context):
             logger.info(
                 f"Workflow did not succeed (status: {workflow_status}), "
                 "skipping latency metrics"
+            )
+
+        if not superseded and updated_doc is not None:
+            record_run_finished(
+                updated_doc,
+                object_key,
+                workflow_status,
+                execution_arn,
+                stop_date=event["detail"].get("stopDate"),
+                run_id=getattr(run_ref, "run_id", None)
+                or _recorded_run_id(updated_doc, event, workflow_status),
+                run_kind=(
+                    None
+                    if review_ctx is None
+                    else "review_phase1"
+                    if review_ctx.kind == "hold"
+                    else "review_final"
+                ),
             )
 
         # Review writes come before the decrement, which runs exactly once

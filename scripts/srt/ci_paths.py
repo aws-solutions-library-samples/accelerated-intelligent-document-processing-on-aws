@@ -161,13 +161,13 @@ _PACKAGED_SOURCE_RE = re.compile(
 #: one `CodeUri` function, so 15 of the 16 source trees under `patterns/unified/src/`
 #: were invisible here and a `test_*.py` beside one of those handlers satisfied both
 #: halves of :func:`is_test_only_path` — the premise that makes the test-shape
-#: heuristic safe, absent for the trees it was most needed on (#1389).
+#: heuristic safe, absent for the trees it was most needed on (#1389). Those functions
+#: are now built at publish time and named by `Metadata.IdpImage` (read below); the
+#: feature stacks' CodeBuild image builds are what this reader still serves.
 #:
-#: The buildspec is resolved from this property rather than found by globbing, which is
-#: what `patterns/unified/tests/test_expected_images_match_the_buildspec.py` does and
-#: for the same reason: the sibling files `buildspec-bda.yml` and
-#: `buildspec-pipeline.yml` carry `export FUNCTION_` lines of their own, so a glob
-#: reads a different and wrong set, and retargeting the project moves this reader
+#: The buildspec is resolved from this property rather than found by globbing: a
+#: sibling buildspec carrying `export FUNCTION_` lines of its own would make a glob
+#: read a different and wrong set, and retargeting the project moves this reader
 #: with it.
 _BUILDSPEC_KEY = "BuildSpec"
 
@@ -216,11 +216,10 @@ def _resolve_candidates(value, base):
     """The two places a build-relative path can mean, repository root first.
 
     A CodeBuild project's source is a zip whose root is not always this
-    repository's root. `patterns/unified/template.yaml` names
-    `patterns/unified/buildspec.yml`, repository-relative, because its zip holds the
-    whole tree; `feature-platform/idp-data-generator/template.yaml` names a bare
-    `buildspec.yml` sitting beside it, because its zip root is that directory. Both
-    spellings are live in this tree, so both are tried and whichever exists wins.
+    repository's root. A zip that holds the whole tree names its buildspec
+    repository-relative; `feature-platform/idp-data-generator/template.yaml` names a
+    bare `buildspec.yml` sitting beside it, because its zip root is that directory.
+    Both spellings are valid, so both are tried and whichever exists wins.
     """
     candidates = []
     for candidate in (_repo_relative("", value), _repo_relative(base, value)):
@@ -536,6 +535,13 @@ def packaged_source_dirs(project_root):
             resolved = _repo_relative(base, value)
             if resolved and (root / resolved).is_dir():
                 found.add(resolved)
+        # A function that is a publish-built image names its tree in
+        # Metadata.IdpImage.source, repository-relative. Counted as packaged, so a
+        # test-shaped file there keeps gating as it did when the tree was a CodeUri.
+        for value in _idp_image_sources(text):
+            resolved = _repo_relative("", value)
+            if resolved and (root / resolved).is_dir():
+                found.add(resolved)
 
         image_dirs = _image_build_source_dirs(root, tracked, rel, text)
         if image_dirs is None:
@@ -550,6 +556,38 @@ def packaged_source_dirs(project_root):
         return None
 
     return frozenset(found)
+
+
+_IDP_IMAGE_RE = re.compile(r"^(?P<indent>[ \t]*)IdpImage:[ \t]*(?P<rest>.*)$")
+_FLOW_SOURCE_RE = re.compile(r"\bsource:\s*(?P<value>[^\s,}#]+)")
+_BLOCK_SOURCE_RE = re.compile(r"^[ \t]+source:[ \t]*(?P<value>[^\s#]+)")
+
+
+def _idp_image_sources(text):
+    """Every ``Metadata.IdpImage.source`` value in a template, block or flow form."""
+    lines = text.splitlines()
+    sources = []
+    for number, line in enumerate(lines):
+        match = _IDP_IMAGE_RE.match(line)
+        if not match:
+            continue
+        rest = match.group("rest").strip()
+        if rest.startswith("{"):
+            flow = _FLOW_SOURCE_RE.search(rest)
+            if flow:
+                sources.append(flow.group("value").strip("'\""))
+            continue
+        indent = len(match.group("indent"))
+        for following in lines[number + 1 :]:
+            if not following.strip() or following.lstrip().startswith("#"):
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
+                break
+            block = _BLOCK_SOURCE_RE.match(following)
+            if block:
+                sources.append(block.group("value").strip("'\""))
+                break
+    return sources
 
 
 def _in_packaged_tree(rel, packaged):

@@ -3,6 +3,7 @@
 
 """Lambda function to complete HITL section review."""
 
+import hashlib
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
@@ -30,6 +32,7 @@ from idp_common.review_queues.testset_docs import (
 from idp_common.review_queues.testset_summaries import summarize_document
 from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
+from idp_common.stored_pages import append_review_history_entries, expand_stored_item
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -47,6 +50,21 @@ TEST_SET_BUCKET = os.environ.get("TEST_SET_BUCKET", "")
 MAX_SKIP_NOTE = 1000
 # Per-container cache of callers' configuration scopes (see config_scope).
 _user_scope_cache: dict = {}
+#: ``_editHistory`` entries of a legacy section review's saves carry this source.
+SECTION_REVIEW_EDIT_SOURCE = "section-review"
+
+# The document history (idp_common.document_history), built on first use: None
+# when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is
+# recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import history_store_from_env
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
 
 
 def handler(event, context):
@@ -63,9 +81,7 @@ def handler(event, context):
     identity = event.get("identity", {})
     username = identity.get("username", "")
     user_email = identity.get("claims", {}).get("email", "")
-    user_groups = identity.get("claims", {}).get("cognito:groups", [])
-    if isinstance(user_groups, str):
-        user_groups = [user_groups]
+    user_groups = groups_from_claim(identity.get("claims", {}).get("cognito:groups"))
     is_admin = "Admin" in user_groups
 
     # RBAC: HITL review operations are Admin+Reviewer, plus Annotator for test-set
@@ -74,8 +90,9 @@ def handler(event, context):
     # Viewer/Author can never reach these operations.
     #
     # Annotator group membership only reaches the operation; _assert_annotator_scope
-    # then narrows it to documents in the caller's allowedTestSets, and keeps a
-    # Reviewer-only caller to production documents.
+    # then narrows it to documents in the caller's allowedTestSets. A Reviewer-only
+    # caller is kept to production documents, and refused a key no document is
+    # tracked under, by _refuse_withheld_document below.
     if not ({"Admin", "Reviewer", "Annotator"}.intersection(user_groups)):
         logger.warning(
             f"Forbidden: caller {user_email} (groups={user_groups}) "
@@ -90,6 +107,12 @@ def handler(event, context):
     # the document is consulted, so an out-of-scope key learns nothing further.
     if object_key:
         _assert_configuration_scope(event, object_key, user_groups)
+
+    # A Reviewer works production review only, and is not shown a Test Studio
+    # run's document or told whether a key names a document; refused before the
+    # queue guard, whose distinct refusal would otherwise say the document exists.
+    if object_key:
+        _refuse_withheld_document(user_groups, object_key)
 
     # Documents in a review queue are worked only through the review-queue
     # operations (leases, dispositions), for every caller (D30).
@@ -195,7 +218,7 @@ def _finish_test_set_task(object_key, user_email):
 
     Its reviewed-section count shows the work in progress on HITL › Queue
     Management; once every section is reviewed the assignment ends and the document
-    leaves the Annotator's My Work › Tasks. Best-effort: the review itself succeeded.
+    leaves the Annotator's Home › Tasks. Best-effort: the review itself succeeded.
     """
     try:
         test_set_id, filename, _ = _test_set_of(object_key)
@@ -218,9 +241,9 @@ def _assert_test_set_assignee(event, object_key, user_email):
     Admins and Authors assign the work and are not held to it. Documents outside a
     test set are unaffected. Refusals leave as ``ValueError`` (400).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if {"Admin", "Author"} & set(groups):
         return
     test_set_id, filename, _ = _test_set_of(object_key)
@@ -266,6 +289,24 @@ def _assert_configuration_scope(event, object_key, user_groups):
     )
 
 
+def _refuse_withheld_document(groups, object_key):
+    """Refuse a caller without Test Studio a document they are not shown.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a
+    Reviewer) is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message and as ``ResourceAccessDenied``, so the answer does not
+    say whether a key names a document or a run's folder. Test-set documents are
+    worked by Annotators. A caller holding one of those groups is not read.
+    """
+    document_scope.refuse_withheld_document(
+        groups,
+        object_key,
+        tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
+    )
+
+
 def _assert_annotator_scope(event, groups, object_key, email):
     """Verify the caller may work this document, given its test set (if any).
 
@@ -274,9 +315,9 @@ def _assert_annotator_scope(event, groups, object_key, email):
     * A scoped Annotator: a review document carries its originating ``TestSetId``,
       which is checked against the caller's allowedTestSets. A document with no test
       set is production HITL work and is refused.
-    * A Reviewer who is not also Admin, Author or Annotator works production review
-      only: a document with a ``TestSetId`` is refused. Test-set documents are
-      worked by Annotators.
+    * A Reviewer who is not also Admin, Author or Annotator is not read here: the
+      handler has already refused such a caller a Test Studio run's document, and a
+      key no document is tracked under (:func:`_refuse_withheld_document`).
 
     Only Admin and Author are exempt — the same set ``testset_scope`` treats as
     unscoped. Exempting Reviewer as well turned object scope *off* for anyone holding
@@ -287,23 +328,10 @@ def _assert_annotator_scope(event, groups, object_key, email):
     """
     if {"Admin", "Author"}.intersection(groups):
         return
-    is_annotator = "Annotator" in groups
-    if not is_annotator and "Reviewer" not in groups:
+    if "Annotator" not in groups:
         return
 
     test_set_id, _filename, _doc = _test_set_of(object_key)
-
-    if not is_annotator:
-        if test_set_id:
-            logger.warning(
-                "Forbidden: reviewer %s may not work test-set document %s",
-                email,
-                object_key,
-            )
-            raise PermissionError(
-                "Unauthorized: test-set documents are worked by Annotators"
-            )
-        return
 
     from idp_common.testset_scope import (
         TestSetAccessDenied,
@@ -399,8 +427,13 @@ def _read_review_row(object_key):
     return legacy_skip.read_review_row(dynamodb.Table(TRACKING_TABLE_NAME), object_key)
 
 
-def _save_section_edits(document, object_key, section_id, edited_data):
-    """Write a section's edited result JSON to its output URI, or raise."""
+def _save_section_edits(document, object_key, section_id, edited_data, actor=""):
+    """Write a section's edited result JSON to its output URI, or raise.
+
+    The server builds the result's ``_editHistory``: the stored list (the edited
+    data's own list is not kept) plus one entry for the changes, which is also
+    recorded as a ``field_edited`` entry in the document's history.
+    """
     section = next((s for s in document.sections if s.section_id == section_id), None)
     if section is None:
         raise ValueError(
@@ -412,7 +445,24 @@ def _save_section_edits(document, object_key, section_id, edited_data):
             f"Cannot save edited data: section '{section_id}' in document "
             f"'{object_key}' has no output URI to write to"
         )
-    save_edited_data_to_s3(section.extraction_result_uri, edited_data)
+    from idp_common.document_history.field_edits import entry_to_history, server_edit
+
+    data = json.loads(edited_data) if isinstance(edited_data, str) else edited_data
+    if not isinstance(data, dict):
+        raise ValueError("editedData must be a JSON object")
+    stored, tag = _read_section_result(section.extraction_result_uri)
+    saved, entry = server_edit(
+        stored,
+        data,
+        edited_by=actor or "unknown",
+        section_id=str(section_id),
+        base_tag=str(tag),
+        source=SECTION_REVIEW_EDIT_SOURCE,
+    )
+    save_edited_data_to_s3(section.extraction_result_uri, saved)
+    store = _history_store()
+    if entry is not None and store is not None:
+        store.record(entry_to_history(object_key, str(section_id), entry))
 
 
 def save_section_review_edits(
@@ -449,7 +499,7 @@ def save_section_review_edits(
             "Only the review owner or an admin can save edits; start the review first"
         )
 
-    _save_section_edits(document, object_key, section_id, edited_data)
+    _save_section_edits(document, object_key, section_id, edited_data, username)
     logger.info(
         f"Saved review edits for section {section_id} of {object_key} by {username}"
     )
@@ -475,7 +525,9 @@ def complete_section_review(
     # loudly instead of marking the section reviewed with the edits silently
     # dropped (which would return success while losing the reviewer's work).
     if edited_data:
-        _save_section_edits(document, object_key, section_id, edited_data)
+        _save_section_edits(
+            document, object_key, section_id, edited_data, user_email or username
+        )
         write_correction_to_test_set_baseline(
             object_key, section_id, edited_data, username, user_email
         )
@@ -546,6 +598,11 @@ def complete_section_review(
         "reviewedByEmail": user_email or "",
         "reviewedAt": datetime.now(timezone.utc).isoformat(),
     }
+    # The document history entry recording the same event has this id, so a read
+    # of the review history does not show it twice.
+    review_record["historyId"] = hashlib.sha256(
+        json.dumps([object_key, review_record], sort_keys=True).encode("utf-8")
+    ).hexdigest()[:32]
     # Appended by DynamoDB rather than by this process, so a second annotator
     # finishing another section in the same window cannot overwrite this record.
     # Reading the array, appending in Python and writing the whole array back is
@@ -573,15 +630,22 @@ def complete_section_review(
         expr_values[":reviewedByEmail"] = user_email or ""
         update_expr += " REMOVE HITLPendingReview"
 
-    table.update_item(
-        Key={"PK": f"doc#{object_key}", "SK": "none"},
-        UpdateExpression=update_expr,
-        ExpressionAttributeValues=expr_values,
+    # The history is folded after the append when it no longer fits the item,
+    # and an append the item has no room for is retried after folding, so a
+    # long-reviewed document does not lose this review (idp_common.stored_pages).
+    append_review_history_entries(
+        table,
+        {
+            "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+            "UpdateExpression": update_expr,
+            "ExpressionAttributeValues": expr_values,
+        },
     )
 
     logger.info(
         f"Section {section_id} marked complete. Remaining: {len(pending)}. All done: {all_completed}"
     )
+    _record_section_reviewed(object_key, review_record, all_completed)
 
     # If all sections are completed, trigger reprocessing for summarization/evaluation
     if all_completed:
@@ -589,6 +653,47 @@ def complete_section_review(
 
     # Return document data
     return build_document_response(object_key)
+
+
+def _read_section_result(s3_uri):
+    """The stored section result and a tag naming it (its ETag); ``({}, "none")``
+    when there is none yet."""
+    from idp_common.document_history.field_edits import sha256_hex
+    from idp_common.utils import parse_s3_uri
+
+    bucket, key = parse_s3_uri(s3_uri)
+    try:
+        response = s3_client.get_object(Bucket=bucket, Key=key)
+    except s3_client.exceptions.NoSuchKey:
+        return {}, "none"
+    body = response["Body"].read()
+    return json.loads(body), response.get("ETag") or sha256_hex(body)
+
+
+def _record_section_reviewed(object_key, review_record, all_completed):
+    """Record ``section_reviewed`` in the document history, keyed on the review
+    history record's ``historyId``. Best-effort, after the review is written."""
+    store = _history_store()
+    if store is None:
+        return
+    from idp_common.document_history import DocumentHistoryEntry
+
+    at = datetime.fromisoformat(review_record["reviewedAt"])
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "section_reviewed",
+            source="doc",
+            source_id=review_record["historyId"],
+            actor=review_record.get("reviewedByEmail")
+            or review_record.get("reviewedBy"),
+            details={
+                "section_id": review_record["sectionId"],
+                "review_completed": bool(all_completed),
+            },
+            now_ms=int(at.timestamp() * 1000),
+        )
+    )
 
 
 def save_edited_data_to_s3(s3_uri, edited_data):
@@ -1081,7 +1186,9 @@ def build_document_response(object_key):
     """Build standard document response."""
     table = dynamodb.Table(TRACKING_TABLE_NAME)
     response = table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    doc = response.get("Item", {})
+    # A long document's page list (#2439) and review history may be stored
+    # compressed; the response carries them as ``Pages`` and ``HITLReviewHistory``.
+    doc = expand_stored_item(response.get("Item", {}))
 
     # Convert all Decimal values for JSON serialization
     doc = _convert_decimals(doc)

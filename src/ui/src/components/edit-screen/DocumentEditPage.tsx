@@ -39,7 +39,7 @@ const DocumentEditPage = (): React.JSX.Element => {
       key={objectKey}
       objectKey={objectKey}
       initialSectionId={searchParams.get('section')}
-      seed={{ document, lock: decision.lock, reviewActivity: decision.reviewActivity }}
+      seed={{ document, lock: decision.lock }}
     />
   );
 };

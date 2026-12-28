@@ -36,6 +36,23 @@
       "maxLength": 500,
       "description": "OSS features: a docs-site slug (e.g. 'extensions/sample-document-status') resolved against the published docs site for the UI 'Learn more' link. May also be an absolute https URL. Marketplace features omit this and fall back to marketplaceListingUrl."
     },
+    "translations": {
+      "type": "object",
+      "description": "The extension's name and description in other languages, keyed by language tag (fr-CA, ko). The host's web UI shows them in the extension catalog and the side navigation when the UI is in that language, and the top-level displayName and description otherwise. English is the top-level text, so an en tag is refused.",
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+        "not": { "pattern": "^en(-|$)" }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "description": { "type": "string", "maxLength": 1500 }
+        }
+      }
+    },
     "showInNav": {
       "type": "boolean",
       "default": true,
@@ -230,6 +247,16 @@
         }
       },
       "description": "Optional vertical-product pack config. When present, `idp-feature-cli publish-pack` produces a single-template deployment wrapper with all artifact URLs baked in as defaults, and `idp-feature-cli deploy-pack` deploys it with minimal arguments."
+    },
+    "workflowServiceRoles": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": ["designer", "case-starter", "verdict-confirmer", "policy-librarian"]
+      },
+      "description": "Workflow API service roles this extension's IAM roles may be registered with (docs/workflows-api.md, 'Who the caller is'). Published into the extension's catalog entry. At install, the extension's registerFeature call passes workflowServicePrincipals (role ARN to service roles); the host accepts only IAM roles that are resources of the registering stack. When the host's catalog entry for the extension carries this list, a request beyond it is refused and the registration takes effect at once; when it carries none (an install from source), the registration waits for an Admin's approveFeatureServiceRoles."
     }
   },
   "$defs": {

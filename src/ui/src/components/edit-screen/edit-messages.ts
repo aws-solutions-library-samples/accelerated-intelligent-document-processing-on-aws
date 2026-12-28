@@ -135,9 +135,9 @@ export const failedActionMessages = defineMessages<{
   },
   skip: {
     id: 'editScreen.productionItem.action.skip',
-    defaultMessage: 'skip the item',
+    defaultMessage: 'release the item',
     description:
-      'Infinitive verb phrase placed inside the shared error sentence ("Failed to {action}: {error}", or the permission sentence) when Skip failed on a review queue item\'s edit page.',
+      'Infinitive verb phrase placed inside the shared error sentence ("Failed to {action}: {error}", or the permission sentence) when Release failed on a review queue item\'s edit page.',
   },
   baseline: {
     id: 'editScreen.productionItem.action.baseline',

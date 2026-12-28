@@ -105,12 +105,12 @@ _STACK_TEMPLATE = {
     },
 }
 
-#: Environment variables the SDK's `_configure_config_env` writes into the process
-#: so that `idp_common` can find the stack's table and bucket. They are set by
-#: production code rather than by the test, so `monkeypatch` does not know about
-#: them and cannot undo them; `config_stack` saves and restores them itself. Left
-#: behind, `CONFIGURATION_TABLE_NAME` names a table from a torn-down moto mock and
-#: the next test in the file fails for a reason that has nothing to do with it.
+#: Environment variables a stack's table, bucket, name and Region could be left
+#: in. The SDK binds them per call and writes none of them
+#: (`lib/idp_sdk/tests/unit/test_config_operations_no_env_export.py`), but if one
+#: were written again, a value left behind would name a table from a torn-down moto
+#: mock and the next test in the file would fail for a reason that has nothing to
+#: do with it, so `config_stack` still saves and restores them.
 _ENV_WRITTEN_BY_THE_SDK = (
     "CONFIGURATION_TABLE_NAME",
     "CONFIGURATION_BUCKET",
@@ -753,6 +753,22 @@ def test_validate_show_merged_prints_the_merged_configuration():
     # have to be present.
     assert "classification:" in result.output
     assert "extraction:" in result.output
+
+
+@pytest.mark.unit
+def test_validate_show_merged_prints_configuration_text_as_written():
+    """A description holding `[/INST]` and longer than a terminal line loads back
+    unchanged: Rich would raise on the unmatched tag and re-wrap the YAML (#3045)."""
+    description = "Use [bold] and [/INST] here. " + "x" * 250 + " end"
+    config = f"classes:\n  - name: invoice\n    description: '{description.strip()}'\n"
+    with write_config(config) as runner:
+        result = runner.invoke(
+            cli, ["config-validate", "--config-file", "config.yaml", "--show-merged"]
+        )
+    assert result.exit_code == 0, result.output
+    dump = result.output.split("Merged configuration:", 1)[1].split("-" * 60, 1)[1]
+    merged = yaml.safe_load(dump)
+    assert merged["classes"][0]["description"] == description.strip()
 
 
 @pytest.mark.unit
@@ -1954,7 +1970,7 @@ def test_activate_reports_a_full_bda_sync():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "Successfully synced 3 classes to BDA" in result.output
+    assert "Successfully synced 3 classes to the blueprint project" in result.output
     assert client.config.activate.call_args.kwargs["config_version"] == "bda-v2"
 
 
@@ -1977,7 +1993,7 @@ def test_activate_reports_a_partial_bda_sync_as_a_warning_but_still_activates():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "BDA sync partial: 2 succeeded, 1 failed" in result.output
+    assert "Blueprint sync partial: 2 succeeded, 1 failed" in result.output
     assert "Successfully activated configuration profile: bda-v2" in result.output
 
 
@@ -1997,7 +2013,7 @@ def test_activate_names_a_class_the_bda_sync_did_not_send():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• Notice" in result.output
 
 
@@ -2017,7 +2033,7 @@ def test_an_aborted_activation_still_names_a_class_the_bda_sync_did_not_send():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 1, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• Notice" in result.output
 
 
@@ -2187,6 +2203,68 @@ def test_delete_answered_yes_removes_the_record():
 
 
 @pytest.mark.unit
+def test_delete_removes_the_profiles_own_project_and_says_so(monkeypatch):
+    """#3030: the Web UI's delete, so the profile's own Blueprint mode project and
+    the blueprint this stack named go with it, and the output says what happened."""
+    from idp_common.blueprints import profile_delete
+
+    project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+    blueprint = "arn:aws:bedrock:us-east-1:123456789012:blueprint/b1"
+    deleted: list = []
+
+    class _Creator:
+        def list_blueprints(self, project_arn, stage="LIVE"):
+            return {"blueprints": [{"blueprintArn": blueprint}]}
+
+        def list_all_blueprints_with_prefix(self, prefix, strict=False):
+            return [{"blueprintArn": blueprint, "blueprintName": f"{prefix}W2-1"}]
+
+        def delete_blueprint(self, arn, version=None):
+            deleted.append(arn)
+            return True
+
+    class _Service:
+        def __init__(self, arn, region, stack_name=None):
+            self.blueprint_creator = _Creator()
+            self.blueprint_name_prefix = stack_name
+
+        def delete_project(self, arn):
+            deleted.append(arn)
+            return True
+
+    monkeypatch.setattr(profile_delete, "_service_for", _Service)
+    with config_stack() as stack:
+        stack.seed("lending", class_name="a", active=True)
+        stack.seed("claims", class_name="b")
+        stack.table.put_item(
+            Item={"Configuration": "BdaProject#claims", "ProjectArn": project}
+        )
+        stack.table.update_item(
+            Key={"Configuration": "Config#claims"},
+            UpdateExpression="SET BdaProjectArn = :a",
+            ExpressionAttributeValues={":a": project},
+        )
+
+        result = invoke(
+            [
+                "config-delete",
+                "--stack-name",
+                STACK,
+                "--config-profile",
+                "claims",
+                "--force",
+            ]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert stack.item("claims") is None
+        assert deleted == [project, blueprint]
+        flat = " ".join(result.output.split())
+        assert f"Linked BDA project deleted: {project}" in flat
+        assert "Deleted 1 of its blueprints." in flat
+
+
+@pytest.mark.unit
 def test_delete_with_force_skips_the_prompt_entirely(api_calls):
     """
     `--force` is for scripts, so it must not read stdin — and it must not pay for
@@ -2328,7 +2406,7 @@ def test_delete_fails_loudly_when_the_stack_does_not_exist():
 
 @contextmanager
 def patched_bda(sync_result=None, project_error=None):
-    """Patch only `BdaBlueprintService`, so the rest of the path runs for real.
+    """Patch only `BlueprintService`, so the rest of the path runs for real.
 
     `moto` has no Bedrock Data Automation backend — `CreateBlueprint` answers 404
     "Not yet implemented" — so this is the narrowest seam that lets the DynamoDB
@@ -2342,7 +2420,7 @@ def patched_bda(sync_result=None, project_error=None):
     `test_config_operations_extended.py` derives the entries from the producer, and
     that is the test to change first if the key moves.
     """
-    with patch("idp_common.bda.bda_blueprint_service.BdaBlueprintService") as svc_cls:
+    with patch("idp_common.blueprints.service.BlueprintService") as svc_cls:
         service = MagicMock()
         svc_cls.return_value = service
         if project_error is not None:
@@ -2398,7 +2476,7 @@ def test_sync_bda_submits_the_underscored_direction_for_the_active_profile():
             "sync_mode": "merge",
         }
 
-        assert "BDA sync completed successfully" in result.output
+        assert "Blueprint sync completed successfully" in result.output
         assert "Classes synced: 2" in result.output
         assert "• invoice" in result.output and "• receipt" in result.output
 
@@ -2451,7 +2529,7 @@ def test_sync_bda_with_nothing_to_change_succeeds_and_records_nothing():
             result = invoke(["config-sync-bda", "--stack-name", STACK])
 
         assert result.exit_code == 0, result.output
-        assert "BDA sync completed successfully" in result.output
+        assert "Blueprint sync completed successfully" in result.output
         assert "Classes synced: 0" in result.output
         assert "BdaSyncStatus" not in stack.attrs("lending")
 
@@ -2474,7 +2552,7 @@ def test_sync_bda_fails_when_the_bda_project_cannot_be_resolved():
             )
 
         assert result.exit_code == 1
-        assert "BDA sync completed with issues" in result.output
+        assert "Blueprint sync completed with issues" in result.output
         assert "Project not found: idp-lending" in result.output
         assert not service.create_blueprints_from_custom_configuration.called
         assert "BdaSyncStatus" not in stack.attrs("lending")
@@ -2588,7 +2666,7 @@ def test_sync_bda_names_a_class_it_did_not_send_and_does_not_count_it():
     assert result.exit_code == 0, result.output
     assert "Classes synced: 1" in result.output
     assert "• invoice" in result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert result.output.count("• notice") == 1
 
 
@@ -2610,7 +2688,7 @@ def test_a_failed_sync_bda_still_names_a_class_it_did_not_send():
             result = invoke(["config-sync-bda", "--stack-name", STACK])
 
     assert result.exit_code == 1, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• notice" in result.output
 
 

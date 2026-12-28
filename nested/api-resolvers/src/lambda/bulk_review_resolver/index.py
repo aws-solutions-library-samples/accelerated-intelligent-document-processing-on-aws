@@ -25,6 +25,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic.alias_generators import to_camel
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.document_scope import assert_profile_in_scope
 from idp_common.review_queues import ReviewAccessDenied, ReviewValidationError
 from idp_common.review_queues.api_models import summarize_validation_error
@@ -67,12 +68,14 @@ class _Services:
         from idp_common.dynamodb.client import DynamoDBClient
         from idp_common.review_queues.bulk_jobs import BulkJobStore, BulkSkipService
         from idp_common.review_queues.bulk_selection import PendingReviewQuery
-        from idp_common.review_queues.store import ReviewStore
+        from idp_common.review_queues.store import create_review_store
 
         hitl_table = os.environ["HITL_TABLE_NAME"]
         tracking_table = os.environ["TRACKING_TABLE"]
         self._local = threading.local()
-        self.store = ReviewStore(hitl_table)
+        # create_review_store, so the document history twin (DOCUMENT_HISTORY_TABLE)
+        # reaches the Send to review entries this function writes.
+        self.store = create_review_store(hitl_table)
         self.tracking_client = DynamoDBClient(table_name=tracking_table)
         self.sqs = boto3.client("sqs", config=_FAST)
         self.job_queue_url = os.environ.get("JOB_QUEUE_URL", "")
@@ -149,8 +152,7 @@ def _services() -> _Services:
 
 def _groups(event: dict) -> list:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_context(event: dict) -> ReviewCaller:
@@ -220,7 +222,7 @@ _INPUT_FIELDS = {
     "submittedFrom": "submitted_from",
     "submittedTo": "submitted_to",
     "reason": "reason",
-    "note": "note",
+    "reviewNote": "review_note",
     "resubmit": "resubmit",
     "dryRun": "dry_run",
     "clientRequestId": "client_request_id",

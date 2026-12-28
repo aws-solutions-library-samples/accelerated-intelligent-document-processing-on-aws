@@ -25,7 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 # Accepted in one CreateBlueprint call, verbatim (after the four-character
 # prefix "All "), as an instruction and as a description. Tab, LF, CR, FF and VT
@@ -115,10 +115,10 @@ def service():
     with (
         patch("boto3.resource"),
         patch("boto3.client"),
-        patch("idp_common.bda.bda_blueprint_service.ConfigurationManager"),
+        patch("idp_common.blueprints.service.ConfigurationManager"),
         patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
     ):
-        service = BdaBlueprintService(
+        service = BlueprintService(
             dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test"
         )
         service.blueprint_creator = MagicMock()
@@ -137,7 +137,7 @@ class TestProbeFacts:
         assert not PROBED_CHARS & set(PROBED_REJECTS)
 
     def test_converter_set_is_exactly_the_probed_set(self):
-        from idp_common.bda.bda_blueprint_service import _BDA_TEXT_CHARS
+        from idp_common.blueprints.service import _BDA_TEXT_CHARS
 
         assert _BDA_TEXT_CHARS == PROBED_CHARS
 

@@ -24,19 +24,19 @@ system_defaults/
    base-agents.yaml            # Error analyzer, chat companion
    base-discovery.yaml         # Schema discovery
    base-rule-discovery.yaml    # Rule discovery from policy documents
-   pattern-1.yaml              # BDA mode root (selective inheritance)
+   pattern-1.yaml              # Blueprint mode root (selective inheritance)
    pattern-2.yaml              # Pipeline mode root (full inheritance)
    prompts/classification/     # One file per default classification prompt
    README.md
 ```
 
 `pattern-1.yaml` and `pattern-2.yaml` are the two inheritance roots, one per
-processing mode: `pattern-1.yaml` is **BDA mode** (`use_bda: true`) and
-`pattern-2.yaml` is **pipeline mode** (`use_bda: false`). Those filenames, the
+processing mode: `pattern-1.yaml` is **Blueprint mode** (`use_aws_blueprints: true`) and
+`pattern-2.yaml` is **pipeline mode** (`use_aws_blueprints: false`). Those filenames, the
 `pattern=` keyword on `load_system_defaults()` / `merge_config_with_defaults()` /
 `validate_config()`, the `VALID_PATTERNS` list in `merge_utils.py`, and the SDK's
 `PATTERN_1` / `PATTERN_2` constants are all historical names for the two modes and
-are the identifiers the code uses today. The stack picks the root from `use_bda`.
+are the identifiers the code uses today. The stack picks the root from `use_aws_blueprints`.
 
 ## Inheritance System
 
@@ -67,9 +67,9 @@ _inherits:
   - base-rule-discovery.yaml
 ```
 
-### Selective inheritance — `pattern-1.yaml` (BDA mode)
+### Selective inheritance — `pattern-1.yaml` (Blueprint mode)
 ```yaml
-# BDA mode - excludes OCR, classification, extraction
+# Blueprint mode - excludes OCR, classification, extraction
 _inherits:
   - base-notes.yaml
   - base-classes.yaml
@@ -88,11 +88,11 @@ BDA handles OCR, classification, and extraction internally, so it doesn't inheri
 is not: from v0.6 onward, per-field confidence lives at `extraction.confidence`,
 bounding-box geometry at `extraction.geometry` and the review thresholds at top-level
 `hitl`, so those two modules contribute only those sub-sections and none of the LLM
-extraction settings BDA does not use. Keeping both is what gives BDA mode the same
+extraction settings BDA does not use. Keeping both is what gives Blueprint mode the same
 confidence, geometry and HITL defaults as pipeline mode.
 
 `base-routing.yaml` is inherited by both roots. The routing table is evaluated in
-BDA mode as it is in pipeline mode, and its values equal the `RoutingConfig` model
+Blueprint mode as it is in pipeline mode, and its values equal the `RoutingConfig` model
 default: the built-in routing rules, `builtin-extraction-failed` first, then
 `builtin-confidence-alerts` and `builtin-missing-required`. A profile or a pinned
 revision that holds no `routing` section takes the table the `default` profile
@@ -162,14 +162,15 @@ The rules the loader enforces:
 - The path is relative to this directory, must stay inside `prompts/` (after
   symlinks are followed) and must end in `.txt`. Those are the files the package
   ships: `pyproject.toml` `package-data` and `MANIFEST.in` both include
-  `prompts/**/*.txt`, and the Lambda layer is built from that wheel.
+  `prompts/**/*.txt`, and every Lambda image that uses `idp_common` installs it
+  from the wheel the publish builds from the checkout.
 - A `{_file: ...}` mapping must hold no other key.
 
 The files are `.txt` rather than `.md` on purpose. GitHub renders a `.md` file as
 Markdown, which drops the prompts' `<tags>` and turns `<<CACHEPOINT>>` into `<>`,
 so a help-text link to the default prompt would show a different prompt from the
-one that is sent. The publisher's layer-rebuild checksum also skips `.md` files, so
-a `.md` prompt edit would not rebuild the layer.
+one that is sent. The package data also names only `prompts/**/*.txt` under
+`prompts/`, so a `.md` prompt would not be in the wheel the images install.
 
 When you change a default prompt on purpose, update its SHA-256 in
 `tests/unit/config/test_default_prompt_files.py`, which pins every prompt's text.
@@ -206,7 +207,7 @@ idp-cli config-download --stack-name my-stack --output config.yaml
 
 `config-create` exposes no mode selector, so it always generates from the
 `pattern-2.yaml` (pipeline mode) defaults. To build a template against the
-`pattern-1.yaml` (BDA mode) defaults, call `IDPClient().config.create(pattern="pattern-1")`
+`pattern-1.yaml` (Blueprint mode) defaults, call `IDPClient().config.create(pattern="pattern-1")`
 from the SDK, or `idp_common.config.merge_utils.generate_config_template(pattern="pattern-1")`
 directly.
 
@@ -229,6 +230,31 @@ there, and those are left out so the reset cannot also switch Review Routing, ch
 policy rule validation on or off, or replace a profile's routing rules with the
 built-in table. The header comment lists the sections the file
 copies, switches off and leaves out.
+
+A Blueprint-mode template (`pattern="pattern-1"`) also writes
+`use_aws_blueprints: true`. `pattern_for_config(config)` is the one reading of that
+flag into a pattern, and the readers that are not given a pattern use it: the SDK's
+`config.validate` (so `idp-cli config-validate`) and `config.upload` validation, the
+`deploy --custom-config` merge, the stack's
+`UpdateConfiguration` custom resource (through its `detect_pattern_from_config`
+wrapper), and
+`get_minimal_config` below. `validate_config` itself merges over the pattern its
+caller passes. The flag also lands in the stored profile, which is what the pipeline
+branches on, so without it the template was stored as Pipeline mode. A Pipeline-mode
+template leaves the flag out, so uploading it over a Blueprint-mode profile keeps that
+profile's mode.
+
+`get_minimal_config(config, pattern=None)` is the reverse direction, what
+`idp-cli config-download --format minimal` writes: the values of `config` that differ
+from the defaults its mode selects (or `pattern` names). It always keeps the keys that
+say which defaults the rest is a diff against: `use_aws_blueprints` as a bool (a
+source holding only `use_bda` is written with the current name), `blueprint_service`
+in Blueprint mode, and every value the two roots hold differently, derived from the
+two files (today `notes` besides the flag). Without them a Blueprint-mode file
+uploaded over the stack's Pipeline-mode default profile became a Pipeline-mode
+profile ([#2905](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2905)).
+Any other value equal to the defaults takes the value of whatever the file is merged
+over, so the full configuration is the exact copy.
 
 ## Example: Minimal User Config
 

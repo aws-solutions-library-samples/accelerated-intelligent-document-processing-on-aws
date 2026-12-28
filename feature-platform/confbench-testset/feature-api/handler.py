@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 import variants as variant_catalog
 from boto3.dynamodb.conditions import Key
+from cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -60,14 +61,33 @@ _JOB_ID_RE = re.compile(r"^[0-9a-f-]{36}$")
 _DATASET_SOURCE = f"huggingface:{variant_catalog.HF_REPO_ID}"
 
 
-def _foreign_test_set(test_set_id: str) -> bool:
-    """Whether the host holds a record for this id that ConfBench did not write."""
-    item = (
+def _host_record(test_set_id: str) -> Optional[Dict[str, Any]]:
+    return (
         _ddb.Table(_HOST_TRACKING_TABLE)
         .get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"})
         .get("Item")
     )
+
+
+def _foreign_test_set(test_set_id: str) -> bool:
+    """Whether the host holds a record for this id that ConfBench did not write."""
+    item = _host_record(test_set_id)
     return bool(item) and item.get("source") != _DATASET_SOURCE
+
+
+def _busy_test_set(test_set_id: str) -> Optional[str]:
+    """The host busy status another writer holds ConfBench's set in, if any.
+
+    Called after ``_active_job_for`` has found no ConfBench job running, so a busy
+    record here belongs to someone else, typically Test Studio adding documents.
+    """
+    item = _host_record(test_set_id) or {}
+    status = item.get("status")
+    if item.get("source") == _DATASET_SOURCE and (
+        status in variant_catalog.CLAIM_REFUSED_STATUSES
+    ):
+        return str(status)
+    return None
 
 
 def _id_in_use(test_set_id: str) -> Dict[str, Any]:
@@ -107,8 +127,10 @@ def _json_default(value: Any) -> Any:
 def _caller_groups(event: Dict[str, Any]) -> List[str]:
     """Cognito groups from the HTTP API JWT authorizer claims.
 
-    The `cognito:groups` claim arrives as a string like "[Admin Author]"
-    (API Gateway stringifies the list) or occasionally a real list — handle both.
+    The authorizer flattens the claim into one string, ``"[Admin Author]"``.
+    ``cognito_groups.groups_from_claim`` (a byte-identical copy of the host's
+    parser, since this function carries no ``idp_common``) reads it exactly as
+    the host does, and reads a malformed claim as no groups.
     """
     claims = (
         event.get("requestContext", {})
@@ -116,12 +138,7 @@ def _caller_groups(event: Dict[str, Any]) -> List[str]:
         .get("jwt", {})
         .get("claims", {})
     )
-    raw = claims.get("cognito:groups")
-    if isinstance(raw, list):
-        return [str(g) for g in raw]
-    if isinstance(raw, str):
-        return raw.strip("[]").split()
-    return []
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _require_admin(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -205,6 +222,11 @@ def _start_ingest(body: Dict[str, Any]) -> Dict[str, Any]:
     # actually keeps a set created after this read.
     if _foreign_test_set(test_set_id):
         return _id_in_use(test_set_id)
+    busy = _busy_test_set(test_set_id)
+    if busy:
+        return _response(
+            409, {"error": variant_catalog.busy_test_set_message(test_set_id, busy)}
+        )
 
     job_id = str(uuid.uuid4())
     item = {

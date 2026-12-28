@@ -14,12 +14,23 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from idp_common import page_tokens
 from idp_common.notifications.api_models import summarize_validation_error
-from idp_common.review_queues.queue_defs import QUEUE_REF_PATTERN
+from idp_common.review_queues.queue_defs import (
+    MAX_REASONS,
+    QUEUE_REF_PATTERN,
+    REASON_KEY_PATTERN,
+)
 from idp_common.run_plan.planned import PlannedRun
 
 __all__ = ["summarize_validation_error"]
@@ -29,8 +40,9 @@ MAX_LIMIT = 100
 MAX_NOTE = 1000
 MAX_DRAFT_BYTES = 2_000_000
 MAX_DRAFT_DEPTH = 64
-#: The largest ``answers`` argument, as text: well above a 16 KB result, so the
-#: size refusal comes from the result check, which names it.
+#: The largest ``answers`` or ``drafts`` argument, as text: well above the 16 KB of
+#: answers and 64 KB of drafts an item takes, so the size refusal comes from their
+#: own checks, which name it.
 MAX_ANSWERS_BYTES = 256 * 1024
 CYCLE_ID_PATTERN = r"^[0-9a-f]{21}$"
 
@@ -139,8 +151,68 @@ class RoutingTestResult(_View):
     reason_source: Optional[str] = None
 
 
-class ReviewItemView(_View):
+class ReviewReasonEntryView(_View):
+    """One entry of a queue's reason list (accepted or rerouted reasons)."""
+
+    key: str
+    label: str
+    target: Optional[str] = None
+
+
+class ReviewResultView(_View):
+    """How one review ended (``ReviewResultEntry``)."""
+
+    review_result: str
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    review_queue: Optional[str] = None
+    #: The queue's name as people see it (a readable form of the id when the
+    #: queue is no longer defined). In views only, not in the status object.
+    review_queue_name: Optional[str] = None
+
+
+class ReviewCaseDocumentView(_View):
+    """A document a case item names."""
+
     object_key: str
+    label: Optional[str] = None
+
+
+class ReviewCaseView(_View):
+    """The workflow case a case item is about (``CaseSubject``)."""
+
+    case_id: str
+    workflow_id: str
+    workflow_name: Optional[str] = None
+    workflow_revision: int
+    step_id: str
+    step_title: Optional[str] = None
+    #: The seq of the step's ``task_created`` event.
+    seq: int
+    correlation_id: str
+    #: The case's title, as the item's creator gave it.
+    title: str
+    reason: Optional[str] = None
+    due_at: Optional[str] = None
+    timeout_at: Optional[str] = None
+    documents: list[ReviewCaseDocumentView] = Field(default_factory=list)
+    #: Set when a test case created the item.
+    test: bool = False
+
+
+class ReviewItemView(_View):
+    #: A document's key, or a case item's ``CASE#<caseId>#<stepId>``.
+    object_key: str
+    #: ``document``, or ``case`` for a case item.
+    subject: str = "document"
+    #: The workflow case a case item is about; ``None`` for a document's item.
+    case: Optional[ReviewCaseView] = None
+    #: A document's item, when a workflow case's step read the document: the case's title.
+    case_title: Optional[str] = None
     cycle_id: str
     profile: str
     queue: str
@@ -161,11 +233,11 @@ class ReviewItemView(_View):
     draft_updated_at: Optional[str] = None
     draft_updated_by: Optional[str] = None
     escalated: bool = False
-    escalation_note: Optional[str] = None
-    disposition: Optional[str] = None
-    disposed_by: Optional[str] = None
-    disposed_at: Optional[str] = None
-    reject_reason: Optional[str] = None
+    #: The latest review result, without its note (listings carry no notes).
+    review_result: Optional[str] = None
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
     version: int = 0
     sent_to_review: Optional[ReviewSendInfoView] = None
     #: ``None`` for an item placed before routing rules existed, or by hand.
@@ -247,7 +319,14 @@ class ReviewItemDetail(_View):
     sections: list[ReviewSectionDetail] = Field(default_factory=list)
     checklist: list[str] = Field(default_factory=list)
     reject_reasons: list[str] = Field(default_factory=list)
-    skip_reasons: list[str] = Field(default_factory=list)
+    release_reasons: list[str] = Field(default_factory=list)
+    accepted_reasons: list[ReviewReasonEntryView] = Field(default_factory=list)
+    rerouted_reasons: list[ReviewReasonEntryView] = Field(default_factory=list)
+    #: The latest review result of the document's current processing, note
+    #: included; ``None`` before any review ended.
+    review_result: Optional[ReviewResultView] = None
+    #: The earlier review results, oldest first.
+    review_results: list[ReviewResultView] = Field(default_factory=list)
     claim_cap: int = 10
     my_claim_count: int = 0
     history: list[ReviewHistoryEntryView] = Field(default_factory=list)
@@ -271,6 +350,12 @@ class ReviewItemDetail(_View):
     #: first, each with the notes left on that item (AWSJSON list of
     #: ``{result, notes}``), or ``None`` when there are none.
     earlier_results: Optional[str] = None
+    #: The content parts the item shows, in order (AWSJSON list of ``{type,
+    #: data}``, ``parts``), or ``None`` when it has none.
+    content: Optional[str] = None
+    #: The edited text of its editable draft parts saved with the answers, by
+    #: name (AWSJSON), or ``None`` when there is none.
+    drafts: Optional[str] = None
 
 
 class ReviewAnswersDraftView(_View):
@@ -279,6 +364,8 @@ class ReviewAnswersDraftView(_View):
     lease_expires_at: Optional[str] = None
     #: The answers as saved (AWSJSON): checked, with hidden questions cleared.
     answers: str
+    #: The drafts as saved (AWSJSON), by draft name.
+    drafts: str
 
 
 class ClaimNextResult(_View):
@@ -338,6 +425,18 @@ class ItemCycleArgs(_Args):
 
 ItemArgs = ItemCycleArgs
 
+#: The most items one Assign dialog asks about (``listAnnotators(items:)``).
+MAX_ASSIGN_ITEMS = 100
+
+
+class ListAnnotatorsArgs(_Args):
+    """``listAnnotators``: every Annotator, or with ``items`` only those every one of
+    those items can be assigned to (the Assign dialog)."""
+
+    items: Optional[list[ItemCycleArgs]] = Field(
+        default=None, min_length=1, max_length=MAX_ASSIGN_ITEMS
+    )
+
 
 class ItemKeyArgs(_Args):
     object_key: str = Field(min_length=1, max_length=1024)
@@ -388,43 +487,46 @@ class SaveDraftArgs(ItemArgs):
         return v
 
 
-def _parse_answers(v: Any) -> Any:
-    """``answers`` as an object: AWSJSON arrives as its text."""
+def _parse_answers(v: Any, info: ValidationInfo) -> Any:
+    """``answers`` or ``drafts`` as an object: AWSJSON arrives as its text."""
     if isinstance(v, str):
         if len(v.encode("utf-8")) > MAX_ANSWERS_BYTES:
-            raise ValueError("answers are too large")
+            raise ValueError(f"{info.field_name} are too large")
         try:
             return json.loads(v)
         except json.JSONDecodeError as exc:
-            raise ValueError("answers must be JSON") from exc
+            raise ValueError(f"{info.field_name} must be JSON") from exc
     return v
 
 
 class _AnswerArgs(ItemArgs):
     #: The questionnaire answers by key (AWSJSON); left out, the saved draft.
     answers: Optional[Any] = None
+    #: The edited text of the item's editable draft parts, by name (AWSJSON); left
+    #: out, the saved ones.
+    drafts: Optional[Any] = None
     #: The channel the client declares: ``web_ui`` or ``api`` (the default).
     channel: Optional[Literal["web_ui", "api"]] = None
 
-    @field_validator("answers", mode="before")
-    @classmethod
-    def parse_answers(cls, v: Any) -> Any:
-        return _parse_answers(v)
+    _parse = field_validator("answers", "drafts", mode="before")(_parse_answers)
 
 
 class CompleteArgs(_AnswerArgs):
     checklist: Optional[list[bool]] = Field(default=None, max_length=20)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    #: ``rerouted`` completes with a reroute reason: routing decides the queue.
+    review_result: Literal["accepted", "rerouted"] = "accepted"
+    #: A key of the queue's accepted or rerouted list.
+    reason: Optional[str] = Field(default=None, max_length=200)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class SaveAnswersArgs(ItemArgs):
     answers: Any
     base_revision: Optional[int] = Field(default=None, ge=0)
+    #: Left out, the saved drafts are kept.
+    drafts: Optional[Any] = None
 
-    @field_validator("answers", mode="before")
-    @classmethod
-    def parse_answers(cls, v: Any) -> Any:
-        return _parse_answers(v)
+    _parse = field_validator("answers", "drafts", mode="before")(_parse_answers)
 
 
 class QuestionnaireVersionArgs(_Args):
@@ -434,16 +536,19 @@ class QuestionnaireVersionArgs(_Args):
 
 class ReleaseArgs(ItemArgs):
     reason: str = Field(min_length=1, max_length=200)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class RejectArgs(_AnswerArgs):
     reason: str = Field(min_length=1, max_length=200)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
-class RemoveArgs(ItemArgs):
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+class SkipReviewArgs(ItemArgs):
+    """An Admin's Skip review: one of the Skip All Reviews reasons."""
+
+    reason: str = Field(min_length=1, max_length=200)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class ReassignArgs(ItemArgs):
@@ -454,6 +559,7 @@ class ReassignArgs(ItemArgs):
 
 class MoveArgs(ItemArgs):
     target_queue: str = Field(pattern=QUEUE_REF_PATTERN)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class SendBackArgs(ItemArgs):
@@ -463,7 +569,7 @@ class SendBackArgs(ItemArgs):
     decision.
     """
 
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class TestRoutingArgs(ItemKeyArgs):
@@ -477,12 +583,20 @@ class TestRoutingArgs(ItemKeyArgs):
     routing: Optional[Any] = None
 
 
+class ReasonEntryArgs(_Args):
+    """One accepted or rerouted reason (``ReviewReasonEntryInput``)."""
+
+    key: str = Field(pattern=REASON_KEY_PATTERN)
+    label: str = Field(min_length=1, max_length=200)
+    target: Optional[str] = Field(default=None, min_length=1, max_length=200)
+
+
 class _QueueDefinitionArgs(_Args):
     """A queue definition as the API takes it (``ReviewQueueDefinitionInput``).
 
     Every field but ``id`` may be left out. The service fills what is missing:
     with the defaults for a new queue, and for an update with the stored
-    ``enabled`` and ``skipReasons``.
+    ``enabled`` and the stored reason lists.
     """
 
     id: str = Field(min_length=1, max_length=64)
@@ -491,7 +605,13 @@ class _QueueDefinitionArgs(_Args):
     priority: Optional[int] = None
     checklist: Optional[list[str]] = None
     reject_reasons: Optional[list[str]] = None
-    skip_reasons: Optional[list[str]] = None
+    release_reasons: Optional[list[str]] = None
+    accepted_reasons: Optional[list[ReasonEntryArgs]] = Field(
+        default=None, max_length=MAX_REASONS
+    )
+    rerouted_reasons: Optional[list[ReasonEntryArgs]] = Field(
+        default=None, max_length=MAX_REASONS
+    )
     time_limit_minutes: Optional[int] = None
     eligible_annotators: Optional[list[str]] = None
     enabled: Optional[bool] = None

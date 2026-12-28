@@ -1,43 +1,26 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React from 'react';
-import { createRoot } from 'react-dom/client';
-import './index.css';
+//
+// Entry point. Loads ./runtime-config.json before anything that reads a
+// stack-specific value is evaluated: those modules are reached only through
+// ./main, which is imported after the config resolves. When the file cannot be
+// used, the error page is imported instead; it renders through the locale
+// provider, so its text is translated like the rest of the UI.
+import { ConsoleLogger } from 'aws-amplify/utils';
+import { loadRuntimeConfig } from './runtime-config';
 
-import App from './App';
+const logger = new ConsoleLogger('index');
 
-// Suppress ResizeObserver loop error - this is a benign browser timing issue
-const originalConsoleError = console.error;
-console.error = (...args: unknown[]): void => {
-  const first = args[0] as { includes?: (s: string) => boolean; message?: { includes?: (s: string) => boolean } } | undefined;
-  if (first?.includes?.('ResizeObserver loop') || first?.message?.includes?.('ResizeObserver loop')) {
-    return;
-  }
-  originalConsoleError(...args);
+const showLoadError = (error: unknown): void => {
+  logger.error('The web UI could not load runtime-config.json', error);
+  const root = document.getElementById('root');
+  if (!root) return;
+  import('./components/runtime-config-error/RuntimeConfigErrorPage')
+    .then(({ renderRuntimeConfigError }) => renderRuntimeConfigError(root, error))
+    .catch((pageError: unknown) => logger.error('The configuration error page did not load either', pageError));
 };
 
-// Catch ResizeObserver errors at the window level
-window.addEventListener('error', (e: ErrorEvent): boolean => {
-  if (e.message?.includes('ResizeObserver loop')) {
-    e.stopImmediatePropagation();
-    e.preventDefault();
-  }
-  return true;
-});
-
-// Catch unhandled promise rejections
-window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent): boolean => {
-  if (e.reason?.message?.includes('ResizeObserver loop')) {
-    e.stopImmediatePropagation();
-    e.preventDefault();
-  }
-  return true;
-});
-
-const rootElement = document.getElementById('root');
-const root = createRoot(rootElement!);
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
+loadRuntimeConfig().then(
+  () => import('./main').catch((error: unknown) => logger.error('The web UI application chunk did not load', error)),
+  showLoadError,
 );

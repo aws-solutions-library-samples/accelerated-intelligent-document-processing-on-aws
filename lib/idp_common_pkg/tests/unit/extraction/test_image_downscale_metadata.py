@@ -227,7 +227,11 @@ def test_agentic_mode_counts_what_one_request_carries_not_the_whole_section():
     12-page section is sent as shards of at most 5 pages — 10 blocks after
     doubling, under the threshold. Counting the section instead would downscale
     all 12 pages for a limit no request comes close to."""
-    svc = _agentic_service(max_concurrent_batches=4, max_pages_per_shard=5)
+    # Pinned to always shard: under the default single_agent_token_limit (#2873)
+    # a 12-page section this short goes to one agent, and this is about shards.
+    svc = _agentic_service(
+        max_concurrent_batches=4, max_pages_per_shard=5, single_agent_token_limit=0
+    )
     assert svc._agentic_images_per_request(12, _uniform_texts(12)) == 5
     images = _load(svc, 12, _uniform_texts(12))
     assert len(images) == 12
@@ -378,7 +382,12 @@ def test_a_section_with_no_ocr_text_is_not_over_clamped():
 
     Above 50 pages the repack fires for real (``ceil(51/5) > 10``), so the large
     tail shard is genuine and the clamp there is correct, not conservatism."""
-    svc = _agentic_service(max_concurrent_batches=10, max_pages_per_shard=5)
+    # Pinned to always shard: under the default single_agent_token_limit (#2873)
+    # an image-only section of up to max_images_per_agent pages goes to one agent,
+    # and this is about how the shard planner bounds images.
+    svc = _agentic_service(
+        max_concurrent_batches=10, max_pages_per_shard=5, single_agent_token_limit=0
+    )
     for pages in (20, 30, 50):
         assert svc._agentic_images_per_request(pages, [""] * pages) == 5
         assert svc._agentic_images_per_request(pages, ["ab"] * pages) == 5
@@ -434,3 +443,34 @@ def test_reset_context_clears_the_record_for_the_next_section(service, document)
     assert service._pending_image_fit_metadata
     service._reset_context()
     assert service._pending_image_fit_metadata is None
+
+
+def test_a_page_beyond_the_aspect_ratio_limit_is_padded_and_recorded(
+    service, document, caplog
+):
+    """#2435: the extraction pool is also what the agentic (Strands) path sends,
+    which bypasses the Bedrock client, so a page whose shape a model rejects has
+    to be padded here — and the change recorded and logged against its page."""
+    from idp_common.image import BEDROCK_IMAGE_MAX_ASPECT_RATIO, aspect_ratio
+
+    strip_size = (100, int(100 * BEDROCK_IMAGE_MAX_ASPECT_RATIO * 1.5))
+    buf = io.BytesIO()
+    Image.new("RGB", strip_size, (0, 0, 0)).save(buf, format="PNG")
+    strip, small = buf.getvalue(), _small_png()
+
+    with (
+        patch("idp_common.image.prepare_image", side_effect=[small, strip]),
+        caplog.at_level("WARNING", logger="idp_common.image"),
+    ):
+        images = service._load_document_images(document, ["1", "2"])
+
+    assert images[0] is small
+    assert aspect_ratio(*_page_dimensions(images[1])) <= BEDROCK_IMAGE_MAX_ASPECT_RATIO
+    pending = service._pending_image_fit_metadata
+    assert pending is not None and [e["page_id"] for e in pending] == ["2"]
+    assert "aspect ratio" in pending[0]["reason"]
+    assert (pending[0]["original_width"], pending[0]["original_height"]) == strip_size
+    assert any(
+        "page 2" in r.getMessage() and "padded" in r.getMessage()
+        for r in caplog.records
+    )

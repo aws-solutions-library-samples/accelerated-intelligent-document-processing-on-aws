@@ -25,18 +25,23 @@ sees their own jobs.
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from idp_common import document_scope, page_tokens, testrun_documents
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.api_arguments import (
     PAGE_CURSOR_REFUSAL,
     encode_page_token,
     validate_start_key,
 )
+from idp_common.cognito_groups import groups_from_claim
+from idp_common.config_scope import caller_sub_from_claims, scope_allows
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +80,8 @@ _DISCOVERY_OPTIONAL_FIELDS = [
     "discoveredClassName",
     "statusMessage",
     "multiInstanceHint",
+    # Policy Discovery's structured warnings, a JSON string (AWSJSON).
+    "warnings",
     "jobType",
     "currentStep",
     "totalDocuments",
@@ -180,9 +187,7 @@ _REQUIRED_GROUPS: Dict[str, Any] = {
 def _caller_groups(event: Dict[str, Any]) -> list:
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return list(groups)
 
 
@@ -311,8 +316,14 @@ def _get_document(event: Dict[str, Any]) -> Any:
 
     A document a Test Studio run submitted (``idp_common.testrun_documents``) is
     refused, with the same message, to a caller who holds no group that has Test
-    Studio. The answer carries ``IsTestRunDocument`` for every caller it is served
-    to.
+    Studio, and so is a key no document is tracked under, so that neither kind of
+    caller can tell a missing key from a withheld one. The answer carries
+    ``IsTestRunDocument`` for every caller it is served to.
+
+    Every refusal here decides about the key the caller named, so each is
+    ``ResourceAccessDenied`` (``authzControl: "resource"``), the class
+    ``document_scope.assert_document_in_scope`` raises for the scope rule too: the
+    label is the same whichever rule refused.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -323,26 +334,47 @@ def _get_document(event: Dict[str, Any]) -> Any:
         document_scope.assert_document_in_scope(
             object_key, scope, config_version_of=lambda _key: version
         )
-    # Decided for an absent row too, from the key alone: answering null for a
-    # missing key under a run's folder and refusing a present one would say which
-    # test-run documents exist.
+    may_read_test_runs = _may_read_test_runs(event)
+    if item is None and not may_read_test_runs:
+        # A caller who is withheld test-run documents is refused a key no document
+        # is tracked under too, with the same message: answering null for a missing
+        # key and refusing one under a run's folder would say which runs exist
+        # (document_scope.assert_not_hidden_test_run_document).
+        logger.warning(
+            "Denied getDocument: no tracked document has that key, and the caller "
+            "has no Test Studio role."
+        )
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     is_test_run = testrun_documents.is_test_run_document(
         object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
     )
-    if is_test_run and not _may_read_test_runs(event):
+    if is_test_run and not may_read_test_runs:
         logger.warning(
             "Denied getDocument: the document was submitted by a Test Studio run, "
             "and the caller has no Test Studio role."
         )
-        raise PermissionError(document_scope.REFUSAL)
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     if item is None:
         return None
     # Computed rather than stored, so the web UI can tell a test-run document from
     # an upload without repeating the rule (it hides Use As Evaluation Baseline,
     # which copyToBaseline refuses for such a document).
-    item = dict(item)
+    item = dict(_expand_stored_item(item))
     item["IsTestRunDocument"] = is_test_run
     return _to_native(item)
+
+
+def _expand_stored_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """The row with its compressed page list and review history expanded.
+
+    A document whose page list does not fit the item inline stores it compressed
+    (``idp_common.stored_pages.pack_pages``, GitHub #2439), and a long review
+    history is folded the same way (``plan_review_history_fit``). The web UI
+    reads ``Pages`` and ``HITLReviewHistory`` from this answer.
+    """
+    from idp_common.stored_pages import expand_stored_item
+
+    return expand_stored_item(item)
 
 
 def _may_read_test_runs(event: Dict[str, Any]) -> bool:
@@ -416,11 +448,74 @@ def _list_documents_date_shard(event: Dict[str, Any]) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Discovery jobs (DiscoveryTableDataSource)
 # --------------------------------------------------------------------------- #
-def _list_discovery_jobs(_event: Dict[str, Any]) -> Dict[str, Any]:
-    resp = _discovery_table().scan(Limit=50)
+# The attribute a discovery job row records its configuration profile in.
+_DISCOVERY_JOB_PROFILE_ATTRIBUTE = "version"
+
+
+def _discovery_job_in_scope(scope, item: Dict[str, Any]) -> bool:
+    """Whether a caller with ``scope`` may see or delete this job row.
+
+    The row's profile is the one the job saves its schema into. A row that
+    records no profile is outside every scope (fail closed), the rule
+    ``scope_allows`` applies to an unstamped document.
+    """
+    return scope_allows(list(scope), item.get(_DISCOVERY_JOB_PROFILE_ATTRIBUTE))
+
+
+#: The rows one discovery-table scan reads, and the jobs one list returns.
+_DISCOVERY_LIST_PAGE = 50
+#: The most scans one listDiscoveryJobs call makes looking for the caller's jobs.
+_DISCOVERY_LIST_MAX_SCANS = 20
+
+#: The groups that see and delete every discovery job, whoever started it.
+_DISCOVERY_ALL_JOBS_GROUPS = ("Admin",)
+
+
+def _discovery_job_is_callers(event: Dict[str, Any], item: Dict[str, Any]) -> bool:
+    """Whether the caller may see or delete this job row by who started it.
+
+    An Admin may, for every row. Anyone else only for a row whose ``createdBy`` is
+    their own verified Cognito ``sub``; a row that records no starter is outside
+    that set (fail closed). The ``sub`` comes from the verified claims only.
+    """
+    if any(group in _DISCOVERY_ALL_JOBS_GROUPS for group in _caller_groups(event)):
+        return True
+    claims = (event.get("identity") or {}).get("claims") or {}
+    caller_sub = caller_sub_from_claims(claims)
+    return bool(caller_sub) and item.get("createdBy") == caller_sub
+
+
+def _list_discovery_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
+    """The discovery job rows the caller started, within their configuration scope.
+
+    An Admin sees every row. Anyone else (an Author) sees only the jobs they
+    started, since a job row names the documents it read and, once it has run, the
+    classes it derived from them. A caller with ``allowedConfigVersions`` sees only
+    the rows whose profile is in that scope, too.
+    """
+    scope = _caller_scope(event)
+    table = _discovery_table()
+    items: list = []
+    start_key = None
+    # The filters run after the scan, so one scanned page can hold none of the
+    # caller's jobs. The scan carries on until a page's worth is found or the table
+    # is exhausted, within a bound, so the panel (which reads one page) shows the
+    # caller's jobs rather than an empty list while they exist.
+    for _ in range(_DISCOVERY_LIST_MAX_SCANS):
+        kwargs: Dict[str, Any] = {"Limit": _DISCOVERY_LIST_PAGE}
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        resp = table.scan(**kwargs)
+        page = resp.get("Items", [])
+        if scope is not None:
+            page = [item for item in page if _discovery_job_in_scope(scope, item)]
+        items.extend(item for item in page if _discovery_job_is_callers(event, item))
+        start_key = resp.get("LastEvaluatedKey")
+        if not start_key or len(items) >= _DISCOVERY_LIST_PAGE:
+            break
     return {
-        "DiscoveryJobs": _to_native(resp.get("Items", [])),
-        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
+        "DiscoveryJobs": _to_native(items),
+        "nextToken": encode_page_token(start_key),
     }
 
 
@@ -446,18 +541,122 @@ def _update_discovery_job_status(event: Dict[str, Any]) -> Any:
         values[":completedAt"] = _now_iso()
         expr += ", #completedAt = :completedAt"
 
-    resp = _discovery_table().update_item(
-        Key={"jobId": args["jobId"]},
-        UpdateExpression=expr,
-        ExpressionAttributeNames=names,
-        ExpressionAttributeValues=values,
-        ReturnValues="ALL_NEW",
-    )
+    try:
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
+        resp = _discovery_table().update_item(
+            Key={"jobId": args["jobId"]},
+            UpdateExpression=expr,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+            ConditionExpression="attribute_exists(jobId)",
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as e:
+        if _conditional_check_failed(e):
+            logger.info("Discovery job row is gone; status not written")
+            return None
+        raise
     return _to_native(resp.get("Attributes"))
 
 
+def _conditional_check_failed(error: ClientError) -> bool:
+    return (
+        error.response.get("Error", {}).get("Code")
+        == "ConditionalCheckFailedException"
+    )
+
+
+#: The refusal for deleting a discovery job that is still running.
+DISCOVERY_JOB_RUNNING_REFUSAL = (
+    "This discovery job is still running. Delete it once it has finished."
+)
+
+#: How long a job that has not finished may go without a status write before it is
+#: treated as no longer running, so a job whose processing stopped without
+#: recording an end can still be deleted. Single-document discovery writes its
+#: status at the start of every attempt and before every stage, and an attempt is
+#: bounded by the 15-minute Lambda limit and the queue's 15-minute visibility
+#: timeout, so a running job is never this quiet. Multi-document discovery writes no
+#: status while it analyzes clusters, which can take longer; a job deleted then is
+#: deleted for good: the save step saves nothing into the profile for it and no
+#: status write recreates its row.
+_DISCOVERY_JOB_STALE_SECONDS = 3600
+
+
+def _discovery_job_running(item: Dict[str, Any], now: float) -> bool:
+    """Whether a discovery job row describes work that is still going on."""
+    status = item.get("status")
+    if not status or status in _DISCOVERY_TERMINAL:
+        return False
+    stamp = str(item.get("updatedAt") or item.get("createdAt") or "")
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return now - when.timestamp() < _DISCOVERY_JOB_STALE_SECONDS
+
+
 def _delete_discovery_job(event: Dict[str, Any]) -> bool:
-    _discovery_table().delete_item(Key={"jobId": event["arguments"]["jobId"]})
+    """Delete a discovery job row, if the caller's configuration scope admits it.
+
+    For a caller with a scope, a row outside the scope, a row recording no profile,
+    and a missing row are all refused with the same message, so the answer does not
+    say whether another profile's job exists. A caller who is not an Admin is also
+    refused, with that message, a job they did not start. A job that is still running is
+    refused for every caller (``DISCOVERY_JOB_RUNNING_REFUSAL``): its processing
+    would carry on and save its result into the profile regardless.
+    """
+    job_id = event["arguments"]["jobId"]
+    scope = _caller_scope(event)
+    table = _discovery_table()
+    item = table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get("Item")
+    if scope is not None:
+        if item is None or not _discovery_job_in_scope(scope, item):
+            logger.warning(
+                "Denied deleteDiscoveryJob: the job's configuration profile is "
+                "outside the caller's allowedConfigVersions."
+            )
+            raise ResourceAccessDenied(document_scope.REFUSAL)
+    if not _discovery_job_is_callers(event, item or {}):
+        # The refusal an out-of-scope job gets, for a job another user started and
+        # for one that does not exist alike, so it does not say whether one exists.
+        # Both branches decide about the job the caller named, so both raise
+        # ResourceAccessDenied: the dispatcher labels them alike (authzControl
+        # "resource"), and the label says nothing about which branch answered.
+        logger.warning("Denied deleteDiscoveryJob: the caller did not start the job.")
+        raise ResourceAccessDenied(document_scope.REFUSAL)
+    if item is None:
+        return True
+    # A running job keeps working after its row is deleted, and would still save
+    # its result into the profile, so the delete would not do what it says.
+    if _discovery_job_running(item, time.time()):
+        raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL)
+    status = item.get("status")
+    condition: Dict[str, Any] = {"ExpressionAttributeNames": {"#status": "status"}}
+    if status:
+        condition["ConditionExpression"] = "#status = :status"
+        condition["ExpressionAttributeValues"] = {":status": status}
+    else:
+        condition["ConditionExpression"] = "attribute_not_exists(#status)"
+    try:
+        # Conditional on the status read above, so a job that started again in
+        # between (a blueprint optimization run) is not deleted under it.
+        table.delete_item(Key={"jobId": job_id}, **condition)
+    except ClientError as e:
+        if not _conditional_check_failed(e):
+            raise
+        # The condition also fails when the row went away after the read above
+        # (another delete, or TTL expiry). That is the outcome the caller asked
+        # for, so only a row that is still present with another status is refused.
+        current = table.get_item(Key={"jobId": job_id}, ConsistentRead=True).get(
+            "Item"
+        )
+        if current is None:
+            return True
+        raise ValueError(DISCOVERY_JOB_RUNNING_REFUSAL) from None
     return True
 
 

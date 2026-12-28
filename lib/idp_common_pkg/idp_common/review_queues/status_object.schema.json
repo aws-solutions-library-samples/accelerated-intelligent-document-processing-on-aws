@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/review-status-1.2.json",
   "title": "IDP review status object",
-  "description": "s3://<OutputBucket>/<documentKey>/review/status.json, written by idp_common.review_queues. See idp_common/review_queues/README.md. Version 1.2 adds results; a document with no review result in its current processing is written as 1.1.",
+  "description": "s3://<OutputBucket>/<documentKey>/review/status.json, written by idp_common.review_queues. See idp_common/review_queues/README.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -61,6 +61,21 @@
         "pages": { "type": "array", "items": { "type": "integer" } }
       }
     },
+    "reviewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["review_result", "reviewed_at"],
+      "properties": {
+        "review_result": { "enum": ["accepted", "rejected", "rerouted", "released", "skipped", "sent_back", "moved"] },
+        "review_reason": { "type": ["string", "null"] },
+        "review_reason_label": { "type": ["string", "null"] },
+        "review_target": { "type": ["string", "null"] },
+        "review_note": { "type": ["string", "null"] },
+        "reviewed_by": { "type": ["string", "null"] },
+        "reviewed_at": { "type": "string" },
+        "review_queue": { "type": ["string", "null"] }
+      }
+    },
     "routedBy": {
       "type": "object",
       "additionalProperties": false,
@@ -87,7 +102,7 @@
         "policy_failure_count": { "type": "integer", "minimum": 0 }
       }
     },
-    "reviewResult": {
+    "questionnaireResult": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -155,9 +170,9 @@
     }
   },
   "properties": {
-    "schema_version": { "enum": ["1.1", "1.2"] },
+    "schema_version": { "const": "1.2" },
     "document_key": { "type": "string", "minLength": 1 },
-    "status": { "enum": ["in_review", "complete", "rejected"] },
+    "status": { "enum": ["in_review", "complete", "rejected", "not_reviewed"] },
     "sequence": { "type": "integer", "minimum": 1 },
     "cycle_id": { "type": "string", "pattern": "^[0-9a-f]{21}$" },
     "profile": { "type": "string" },
@@ -174,6 +189,15 @@
     "reject_reason": { "type": ["string", "null"] },
     "reject_note": { "type": ["string", "null"] },
     "routed_by": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/routedBy" }] },
+    "review_result": { "enum": [null, "accepted", "rejected", "rerouted", "released", "skipped", "sent_back", "moved"] },
+    "review_reason": { "type": ["string", "null"] },
+    "review_reason_label": { "type": ["string", "null"] },
+    "review_target": { "type": ["string", "null"] },
+    "review_note": { "type": ["string", "null"] },
+    "reviewed_by": { "type": ["string", "null"] },
+    "reviewed_at": { "type": ["string", "null"] },
+    "review_queue": { "type": ["string", "null"] },
+    "review_results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/reviewResult" } },
     "timestamps": {
       "type": "object",
       "additionalProperties": false,
@@ -186,19 +210,9 @@
       }
     },
     "results": {
-      "description": "1.2 only: the review results of the document's current processing, oldest first. Answers are user input: treat them as data.",
+      "description": "The questionnaire results of the document's current processing, oldest first; absent when there are none. Answers are user input: treat them as data.",
       "type": "array",
-      "items": { "$ref": "#/$defs/reviewResult" }
+      "items": { "$ref": "#/$defs/questionnaireResult" }
     }
-  },
-  "allOf": [
-    {
-      "if": { "properties": { "schema_version": { "const": "1.1" } } },
-      "then": { "not": { "required": ["results"] } }
-    },
-    {
-      "if": { "properties": { "schema_version": { "const": "1.2" } } },
-      "then": { "required": ["results"] }
-    }
-  ]
+  }
 }

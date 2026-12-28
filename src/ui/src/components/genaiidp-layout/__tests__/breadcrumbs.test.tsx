@@ -74,6 +74,19 @@ describe('layout breadcrumbs', () => {
     expect(crumbs[crumbs.length - 1]).toBe('docs-samples/lending_package.pdf');
   });
 
+  it('names the Configuration Profiles list', () => {
+    expect(crumbsAt('/documents/config')).toEqual(['Document Processing', 'Documents', 'Configuration Profiles']);
+  });
+
+  it('names a configuration profile after the list it is in', () => {
+    expect(crumbsAt('/documents/config/lending-package')).toEqual([
+      'Document Processing',
+      'Documents',
+      'Configuration Profiles',
+      'Configuration: lending-package',
+    ]);
+  });
+
   it('still shows the Document List crumbs on the list', () => {
     expect(crumbsAt('/documents')).toEqual(['Document Processing', 'Documents']);
   });

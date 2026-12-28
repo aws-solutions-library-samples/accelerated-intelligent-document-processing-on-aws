@@ -34,6 +34,8 @@ query GetDocument($objectKey: ID!) {
         code
         message
         rootCause
+        lowerBound
+        extractedCount
       }
     }
     Pages {
@@ -46,6 +48,7 @@ query GetDocument($objectKey: ID!) {
         Probability
       }
       ImageUri
+      ReviewImageUri
       TextUri
       TextConfidenceUri
       OcrPageDataUri
@@ -70,6 +73,10 @@ query GetDocument($objectKey: ID!) {
     ReviewQueue
     ReviewQueueName
     ReviewRoutedBy
+    ReviewResult
+    ReviewReason
+    ReviewReasonLabel
+    ReviewTarget
     ConfigVersion
     ConfigRevision
     HITLCompleted

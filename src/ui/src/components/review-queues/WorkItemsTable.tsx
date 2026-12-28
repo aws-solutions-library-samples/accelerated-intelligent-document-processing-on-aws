@@ -9,7 +9,7 @@
 // column shows why the item is in review, shortened, with the whole text in a popover;
 // it wraps in its column, so the table does not grow wider than its page.
 import React, { useMemo, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, SelectProps, TableProps } from '@cloudscape-design/components';
 import {
   Badge,
@@ -31,15 +31,19 @@ import { usePaginationLabels } from '../common/labels';
 import useLocalStorage from '../common/local-storage';
 import TruncatedText from '../common/TruncatedText';
 import { NoDataState, TableHeader, TableNoMatchState, filterCounterText } from '../common/table';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
+import { isCaseItem } from './review-api';
 import { routedByText, shortened } from './RoutedBy';
-import { workItemView, workSourceLabel } from './work-items';
+import { workItemKinds, workItemView, workSourceLabel } from './work-items';
 import type { WorkItem, WorkItemView, WorkSource } from './work-items';
 import { workItemActions } from './use-work-item-actions';
 
 const messages = defineMessages<{
   columnDocument: NoMessageValues;
+  columnCase: NoMessageValues;
+  columnDocumentOrCase: NoMessageValues;
   columnSource: NoMessageValues;
   columnQueue: NoMessageValues;
   columnPriority: NoMessageValues;
@@ -75,6 +79,18 @@ const messages = defineMessages<{
     defaultMessage: 'Document',
     description:
       "Column header of a review work table (Home › Tasks, a queue page), and the name of that column in the table's settings: the document, as a link to its edit page.",
+  },
+  columnCase: {
+    id: 'reviewQueues.workItemsTable.column.case',
+    defaultMessage: 'Case',
+    description:
+      "Column header of a review work table (Home › Tasks, a queue page) whose items are all about workflow cases, and the name of that column in the table's settings: the case's title, as a link to its item's page. A workflow case is one business process a workflow runs, such as a loan application.",
+  },
+  columnDocumentOrCase: {
+    id: 'reviewQueues.workItemsTable.column.documentOrCase',
+    defaultMessage: 'Document or case',
+    description:
+      "Column header of a review work table (Home › Tasks, a queue page) that lists documents and workflow cases, and the name of that column in the table's settings: the document or the case's title, as a link to its page.",
   },
   columnSource: {
     id: 'reviewQueues.workItemsTable.column.source',
@@ -127,7 +143,7 @@ const messages = defineMessages<{
     id: 'reviewQueues.workItemsTable.openDocument',
     defaultMessage: 'Open {objectKey}',
     description:
-      "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name.",
+      "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name, or a workflow case's title.",
   },
   moreReasons: {
     id: 'reviewQueues.workItemsTable.moreReasons',
@@ -263,10 +279,17 @@ const DOCUMENT_NAME_CHARS = 40;
 /** Characters of a reason shown in its cell; the whole reason is in the cell's popover. */
 export const REASON_CELL_CHARS = 60;
 
+/** The least width of the Reason column, in pixels: room for a few words of a reason per line. */
+export const REASON_COLUMN_MIN_WIDTH = 240;
+
 /** The id of the row menu's column, which is always shown, last. */
 const ROW_ACTIONS_COLUMN = 'row-actions';
 
-/** The base columns: the id, the message naming it (header and column preference), and whether it is always shown. */
+/**
+ * The base columns: the id, the message naming it (header and column preference), and
+ * whether it is always shown. The document column is named for what the table lists
+ * (NAME_COLUMN_LABELS).
+ */
 export const WORK_ITEM_COLUMNS = [
   { id: 'document', label: messages.columnDocument, alwaysVisible: true },
   { id: 'source', label: messages.columnSource },
@@ -324,25 +347,50 @@ const ReasonCell = ({ item, firstAlert }: { item: WorkItem; firstAlert: string |
 
 type Comparator = (a: WorkItem, b: WorkItem) => number;
 
-/** The base columns; `displayName` is the row's distinguishing document name, `view` its labels. */
+/** The name column's header, for what the table lists. */
+const NAME_COLUMN_LABELS = {
+  documents: messages.columnDocument,
+  cases: messages.columnCase,
+  both: messages.columnDocumentOrCase,
+} as const;
+
+/**
+ * The base columns; `nameHeader` heads the name column, `displayName` is the row's
+ * distinguishing document name or its case's title, and `view` its labels.
+ */
 const baseColumns = (
   intl: IntlShape,
+  nameHeader: string,
   displayName: (item: WorkItem) => string,
   view: (item: WorkItem) => WorkItemView,
   sortBy: { queue: Comparator; owner: Comparator },
 ): TableProps.ColumnDefinition<WorkItem>[] => [
   {
     id: 'document',
-    header: intl.formatMessage(messages.columnDocument),
+    header: nameHeader,
     minWidth: 240,
-    cell: (item) => (
-      <Link href={item.href} ariaLabel={intl.formatMessage(messages.openDocument, { objectKey: item.objectKey })}>
-        <TruncatedText maxChars={DOCUMENT_NAME_CHARS} ellipsis="middle" title={item.objectKey}>
-          {displayName(item)}
-        </TruncatedText>
-      </Link>
-    ),
-    sortingComparator: (a, b) => displayName(a).localeCompare(displayName(b)),
+    cell: (item) =>
+      // A case's title is shown whole: the identifiers in it tell cases apart.
+      isCaseItem(item.reviewItem) ? (
+        <Link href={item.href} ariaLabel={intl.formatMessage(messages.openDocument, { objectKey: item.name })}>
+          {item.name}
+        </Link>
+      ) : (
+        <>
+          <Link href={item.href} ariaLabel={intl.formatMessage(messages.openDocument, { objectKey: item.objectKey })}>
+            <TruncatedText maxChars={DOCUMENT_NAME_CHARS} ellipsis="middle" title={item.objectKey}>
+              {displayName(item)}
+            </TruncatedText>
+          </Link>
+          {/* A document a workflow case read: the case it belongs to. */}
+          {item.caseTitle && (
+            <Box variant="small" display="block" color="text-body-secondary">
+              {item.caseTitle}
+            </Box>
+          )}
+        </>
+      ),
+    sortingComparator: compareByShownText(displayName, intl.locale),
     isRowHeader: true,
   },
   {
@@ -351,6 +399,11 @@ const baseColumns = (
     width: 140,
     cell: (item) => <Badge color={item.source === 'production' ? 'blue' : 'grey'}>{workSourceLabel(item.source, intl)}</Badge>,
     sortingField: 'source',
+    sortingComparator: compareByShownText(
+      (item: WorkItem) => workSourceLabel(item.source, intl),
+      intl.locale,
+      (item) => item.source,
+    ),
   },
   {
     id: 'queue',
@@ -377,6 +430,10 @@ const baseColumns = (
   {
     id: 'reason',
     header: intl.formatMessage(messages.columnReason),
+    // Reason has no width, so it shares with Document what the other columns leave, which
+    // on a narrow page was a word per line; a least width keeps the reason readable and
+    // lets the table scroll sideways instead.
+    minWidth: REASON_COLUMN_MIN_WIDTH,
     cell: (item) => <ReasonCell item={item} firstAlert={view(item).reason} />,
   },
   {
@@ -513,13 +570,20 @@ const WorkItemsTable = ({
   // Kept across polls, so a table sorted by one of these columns stays sorted by it.
   const sortBy = useMemo(
     () => ({
-      queue: (a: WorkItem, b: WorkItem) => view(a).queue.localeCompare(view(b).queue),
-      owner: (a: WorkItem, b: WorkItem) => (view(a).assignee ?? '').localeCompare(view(b).assignee ?? ''),
+      queue: compareByShownText((item: WorkItem) => view(item).queue, intl.locale),
+      owner: compareByShownText((item: WorkItem) => view(item).assignee ?? '', intl.locale),
     }),
-    [view],
+    [view, intl.locale],
   );
   const [kept, setKept] = useLocalStorage<Partial<WorkItemsPreferences> | null>(preferencesKey, null);
-  const displayNames = useMemo(() => distinguishingNames(items.map((i) => i.objectKey)), [items]);
+  // A document's distinguishing file name; a case item keeps its case's title, and a document a
+  // case read keeps its file name, which the case's title under it tells apart.
+  const displayNames = useMemo(
+    () => distinguishingNames(items.filter((i) => !isCaseItem(i.reviewItem) && !i.caseTitle).map((i) => i.objectKey)),
+    [items],
+  );
+  // The name column is named for what the table lists: documents, cases, or both.
+  const nameLabel = NAME_COLUMN_LABELS[workItemKinds(items)];
   const visible = useMemo(
     () => items.filter((i) => (!source || i.source === source) && matchesState(view(i), state)),
     [items, source, state, view],
@@ -549,7 +613,7 @@ const WorkItemsTable = ({
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(visible, {
+  } = useLocaleCollection(visible, {
     filtering: {
       empty: empty ? (
         <Box textAlign="center" color="inherit" padding="s">
@@ -571,10 +635,19 @@ const WorkItemsTable = ({
         const t = text.toLowerCase();
         const { queue, assignee, reason } = view(item);
         const rule = [item.routedBy?.ruleLabel ?? '', item.routedBy?.ruleId ?? ''];
-        // A queue is found by the name shown and by its id; a reason by the routing reason, the first alert or the routing rule.
-        return [item.objectKey, item.queue, queue, assignee ?? '', item.routingReason ?? '', reason ?? '', ...rule].some((v) =>
-          v.toLowerCase().includes(t),
-        );
+        // A document is found by its key and its case's title; a queue by the name shown and by its id; a reason by the
+        // routing reason, the first alert or the routing rule.
+        return [
+          item.objectKey,
+          item.name,
+          item.caseTitle ?? '',
+          item.queue,
+          queue,
+          assignee ?? '',
+          item.routingReason ?? '',
+          reason ?? '',
+          ...rule,
+        ].some((v) => v.toLowerCase().includes(t));
       },
     },
     pagination: { pageSize: preferences.pageSize },
@@ -582,9 +655,9 @@ const WorkItemsTable = ({
   });
 
   const columnsOffered = useMemo(() => {
-    const all = baseColumns(intl, (item) => displayNames.get(item.objectKey) ?? item.name, view, sortBy);
+    const all = baseColumns(intl, intl.formatMessage(nameLabel), (item) => displayNames.get(item.objectKey) ?? item.name, view, sortBy);
     return columns.flatMap((id) => all.filter((c) => c.id === id));
-  }, [intl, displayNames, view, sortBy, columns]);
+  }, [intl, nameLabel, displayNames, view, sortBy, columns]);
 
   return (
     <Table
@@ -682,7 +755,7 @@ const WorkItemsTable = ({
             title: intl.formatMessage(messages.columnPreferences),
             options: WORK_ITEM_COLUMNS.filter((column) => columns.includes(column.id)).map((column) => ({
               id: column.id,
-              label: intl.formatMessage(column.label),
+              label: intl.formatMessage(column.id === 'document' ? nameLabel : column.label),
               alwaysVisible: isAlwaysVisible(column.id),
             })),
           }}

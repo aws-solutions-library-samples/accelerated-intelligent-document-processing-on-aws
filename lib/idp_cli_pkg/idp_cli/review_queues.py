@@ -96,7 +96,11 @@ def _definition(
     annotators: tuple,
     checklist: tuple,
     reject_reasons: tuple,
-    skip_reasons: tuple,
+    release_reasons: tuple,
+    accepted_reasons: tuple,
+    rerouted_reasons: tuple,
+    no_accepted_reasons: bool,
+    no_rerouted_reasons: bool,
     enabled: Optional[bool],
     questionnaire_file: Optional[str] = None,
     extracted_data: Optional[str] = None,
@@ -117,7 +121,13 @@ def _definition(
         "eligible_annotators": list(annotators) or None,
         "checklist": list(checklist) or None,
         "reject_reasons": list(reject_reasons) or None,
-        "skip_reasons": list(skip_reasons) or None,
+        "release_reasons": list(release_reasons) or None,
+        "accepted_reasons": _entries(
+            accepted_reasons, ("key", "label"), clear=no_accepted_reasons
+        ),
+        "rerouted_reasons": _entries(
+            rerouted_reasons, ("key", "label", "target"), clear=no_rerouted_reasons
+        ),
         "enabled": enabled,
         "questionnaire": (
             _load_questionnaire(questionnaire_file) if questionnaire_file else None
@@ -133,6 +143,19 @@ def _definition(
     if not definition.get("id"):
         _fail("A queue id is required: give --id, or a --file that has one")
     return definition
+
+
+def _entries(given: tuple, names: tuple, *, clear: bool) -> Optional[list]:
+    """``--accepted-reason``/``--rerouted-reason`` values as reason entries.
+
+    ``[]`` when the list is to be cleared, ``None`` when nothing was given (the
+    stored list, or the file's, is kept).
+    """
+    if clear:
+        if given:
+            _fail("A reason list can't be both given and cleared")
+        return []
+    return [dict(zip(names, values)) for values in given] or None
 
 
 def _api_name(field: str) -> str:
@@ -179,10 +202,39 @@ def _definition_options(command):
             help="A reason a reviewer can reject a document for (repeat)",
         ),
         click.option(
-            "--skip-reason",
-            "skip_reasons",
+            "--release-reason",
+            "release_reasons",
             multiple=True,
-            help="A reason a reviewer can skip a document for (repeat)",
+            help="A reason a reviewer can release a document back to the queue for (repeat)",
+        ),
+        click.option(
+            "--accepted-reason",
+            "accepted_reasons",
+            nargs=2,
+            multiple=True,
+            metavar="KEY LABEL",
+            help="A reason a reviewer can give on Complete (repeat)",
+        ),
+        click.option(
+            "--rerouted-reason",
+            "rerouted_reasons",
+            nargs=3,
+            multiple=True,
+            metavar="KEY LABEL TARGET",
+            help=(
+                "A reason a reviewer can reroute a document for, with its target "
+                "queue or team (repeat)"
+            ),
+        ),
+        click.option(
+            "--no-accepted-reasons",
+            is_flag=True,
+            help="Clear the accepted reasons (no reason is asked on Complete)",
+        ),
+        click.option(
+            "--no-rerouted-reasons",
+            is_flag=True,
+            help="Clear the reroute reasons (the queue offers no reroute)",
         ),
         click.option(
             "--enabled/--disabled",
@@ -217,9 +269,32 @@ def _definition_options(command):
 def _show(queue) -> None:
     err_console.print(
         f"  id: [cyan]{escape(queue.id)}[/cyan]  name: {escape(queue.name or '')}  "
-        f"priority: {queue.priority}  enabled: {queue.enabled}  "
-        f"version: {queue.version}"
+        f"priority: {escape(str(queue.priority))}  "
+        f"enabled: {escape(str(queue.enabled))}  "
+        f"version: {escape(str(queue.version))}"
     )
+    lists = (
+        ("Accepted reasons", queue.accepted_reasons),
+        ("Reroute reasons", queue.rerouted_reasons),
+        ("Reject reasons", queue.reject_reasons),
+        ("Release reasons", queue.release_reasons),
+    )
+    for title, entries in lists:
+        err_console.print(f"  {escape(title)}: {escape(_reasons_text(entries))}")
+
+
+def _reasons_text(entries) -> str:
+    """A reason list on one line: ``key (label → target)`` or the plain text."""
+    if not entries:
+        return "none"
+    parts = []
+    for entry in entries:
+        if isinstance(entry, str):
+            parts.append(entry)
+            continue
+        label = entry.label + (f" → {entry.target}" if entry.target else "")
+        parts.append(f"{entry.key} ({label})")
+    return "; ".join(parts)
 
 
 @click.group(name="review-queues")
@@ -278,11 +353,11 @@ def list_queues(
         table.add_row(
             escape(queue.id) + (" (default)" if queue.is_default_queue else ""),
             escape(queue.name or ""),
-            str(queue.priority),
+            escape(str(queue.priority)),
             "yes" if queue.enabled else "no",
             str(len(queue.eligible_annotators or [])),
-            str(queue.time_limit_minutes),
-            str(queue.version),
+            escape(str(queue.time_limit_minutes)),
+            escape(str(queue.version)),
         )
     err_console.print(table)
     if page.next_token:
@@ -338,9 +413,10 @@ def update_queue(
     """Replace a review queue's definition.
 
     The definition replaces the stored one: a setting left out goes back to its
-    default, except whether the queue is enabled, its skip reasons, its
+    default, except whether the queue is enabled, its reason lists, its
     questionnaire, and its extracted-data and document-pages settings, which are
-    kept. To change one setting, write the whole definition to a file
+    kept (--no-accepted-reasons and --no-rerouted-reasons clear those two reason
+    lists). To change one setting, write the whole definition to a file
     (review-queues list --json shows it) and give the file with the change.
     """
     from idp_sdk import IDPError
@@ -386,7 +462,7 @@ def delete_queue(stack_name: str, region: Optional[str], queue_id: str, yes: boo
         _fail(str(e))
     err_console.print(
         f"[green]✓ Deleted the review queue '{escape(queue_id)}'[/green]; "
-        f"{moved} document(s) moved to the Default queue"
+        f"{escape(str(moved))} document(s) moved to the Default queue"
     )
 
 

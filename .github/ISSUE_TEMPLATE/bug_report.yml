@@ -50,7 +50,7 @@ body:
     id: mode
     attributes:
       label: Accelerator Processing Mode
-      description: Which processing mode did you deploy with? (Pipeline mode, BDA mode, or both)
+      description: Which processing mode did you deploy with? (Pipeline mode, Blueprint mode, or both)
       placeholder: e.g. Pipeline mode
   - type: textarea
     id: version

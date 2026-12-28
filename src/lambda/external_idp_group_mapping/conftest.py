@@ -13,7 +13,7 @@ setup. Issue #988 has the measurements.
 
 Pinning the values here rather than in the caller is what makes the suite
 self-contained: ``pytest`` run directly in this directory, ``make test`` via
-``scripts/run_all_tests.py``, and ``make test-packages-cicd`` all behave the same.
+``scripts/run_all_tests.py``, and ``make coverage-all-cicd`` all behave the same.
 The credentials are fake and no AWS call is made — every Cognito call the handler
 makes is against a ``MagicMock`` assigned to ``index.cognito``.
 

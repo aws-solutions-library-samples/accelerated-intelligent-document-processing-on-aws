@@ -11,7 +11,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, fireEvent } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 
 const state = vi.hoisted(() => ({
   graphql: vi.fn(),
@@ -69,11 +69,13 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-const renderPage = async (hash = '#/documents/config') => {
+const renderPage = async (hash = '#/documents/config/default') => {
   window.location.hash = hash;
   renderWithIntl(
-    <MemoryRouter>
-      <ConfigurationLayout />
+    <MemoryRouter initialEntries={[window.location.hash.slice(1)]}>
+      <Routes>
+        <Route path="/documents/config/:profile" element={<ConfigurationLayout />} />
+      </Routes>
     </MemoryRouter>,
   );
   await settle();
@@ -107,7 +109,7 @@ describe('Preview prompts', () => {
   });
 
   it('opens from a link to the former Prompt Preview tab, on Processing Settings', async () => {
-    await renderPage('#/documents/config?tab=prompt-preview');
+    await renderPage('#/documents/config/default?tab=prompt-preview');
     expect(screen.getByTestId('prompt-preview')).toBeTruthy();
     expect(state.tabs.at(-1)).toBe('configuration');
   });

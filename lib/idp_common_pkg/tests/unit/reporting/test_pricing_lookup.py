@@ -205,7 +205,7 @@ CACHE_RATE_CASES = [
     ("us.anthropic.claude-3-5-sonnet-20241022-v2:0", 3.0e-6, 3.0e-7, 3.75e-6),
     ("us.anthropic.claude-3-7-sonnet-20250219-v1:0", 3.0e-6, 3.0e-7, 3.75e-6),
     ("us.anthropic.claude-sonnet-4-20250514-v1:0", 3.0e-6, 3.0e-7, 3.75e-6),
-    ("us.anthropic.claude-haiku-4-5-20251001-v1:0", 1.1e-6, 1.1e-7, 1.4e-6),
+    ("us.anthropic.claude-haiku-4-5-20251001-v1:0", 1.1e-6, 1.1e-7, 1.375e-6),
     ("eu.anthropic.claude-sonnet-4-5-20250929-v1:0", 3.3e-6, 3.3e-7, 4.125e-6),
     ("global.anthropic.claude-sonnet-4-5-20250929-v1:0", 3.0e-6, 3.0e-7, 3.75e-6),
     # Nova: cache read 0.25x input, cache write $0.00 — NOT a multiple of input.
@@ -794,6 +794,23 @@ def test_bda_skip_counter_is_priced_at_zero(shipped_reporter):
     special-casing counters in the warning code.
     """
     assert shipped_reporter._get_unit_cost("bda/documents-skip", "documents") == 0.0
+
+
+@pytest.mark.unit
+def test_textract_insights_pages_are_priced(shipped_reporter):
+    """Both Textract Insights metering keys the BDA results function emits price
+    at the published rates (Custom $40, Extraction $8.50 per 1,000 pages), and
+    the keys in that function's source are the ones priced here."""
+    source = (
+        Path(__file__).resolve().parents[5]
+        / "patterns/unified/src/bda_processresults_function/index.py"
+    ).read_text()
+    for service, price in (
+        ("textract-insights/documents-custom", 0.04),
+        ("textract-insights/documents-extraction", 0.0085),
+    ):
+        assert f'"TextractInsights/{service}"' in source
+        assert shipped_reporter._get_unit_cost(service, "pages") == price
 
 
 @pytest.mark.unit

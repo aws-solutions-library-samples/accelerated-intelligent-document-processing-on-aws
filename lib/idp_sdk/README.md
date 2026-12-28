@@ -294,6 +294,27 @@ result = client.batch.process(
 )
 ```
 
+### Agent Companion Chat
+
+```python
+reply = client.chat.send_message("How many documents failed today?")
+follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)
+
+# Opt in to the External MCP agents (or the Code Intelligence Agent) for a new session
+first = client.chat.send_message("Ask the tool", enable_external_mcp_agents=True)
+client.chat.send_message(
+    "And then?", session_id=first.session_id, enable_external_mcp_agents=True
+)
+```
+
+A session with the Code Intelligence Agent or External MCP agents can be continued
+only through the client that started it, in the same process, with the same
+opt-ins. Any other request naming it raises `ChatSessionRefusedError` before
+anything is sent, because the SDK cannot tell whether a session it did not start
+holds Analytics or Error Analyzer results, which those agents must never see. A
+request with neither opt-in continues any session by its ID, as before. See
+[Chat Operations](../../docs/idp-sdk.md#chat-operations).
+
 ## Documentation
 
 See [docs/idp-sdk.md](../../docs/idp-sdk.md) for complete API reference.

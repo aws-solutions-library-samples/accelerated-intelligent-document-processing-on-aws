@@ -3,14 +3,14 @@
 
 """Why an item left a reviewer's hands is recorded with it (moto HITLTable).
 
-Skip gives an assigned item back to its queue unfinished. It now takes a reason from
-the queue's skip list, plus an optional note, and both go into the item's history,
-which is what the next reviewer and the Admin read. Reject already required a reason
-but kept it only on the item record; its history entry now carries it as well.
+Release gives an assigned item back to its queue unfinished. It takes a reason from
+the queue's release list, plus an optional review note, and both go into the item's
+history and its review results, which is what the next reviewer and the Admin read.
+Reject requires a reason from the reject list; its history entry carries it as well.
 """
 
 import time
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -18,7 +18,7 @@ from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.exceptions import ReviewValidationError
 from idp_common.review_queues.models import CallerContext, ReviewItemRecord
 from idp_common.review_queues.queue_defs import (
-    DEFAULT_SKIP_REASONS,
+    DEFAULT_RELEASE_REASONS,
     QueueDefinition,
 )
 from idp_common.review_queues.service import ReviewQueueService
@@ -45,7 +45,7 @@ def service(review_table):
         QueueDefinition(
             id="tax",
             eligible_annotators=[ANN.email],
-            skip_reasons=["Needs a tax specialist"],
+            release_reasons=["Needs a tax specialist"],
         ),
         create=True,
     )
@@ -79,29 +79,59 @@ def _assigned(service, doc_key, queue="claims"):
     service.store.client.put_item(item_to_dynamo(record))
 
 
+def _review(result, reason, **more):
+    """A result event's ``details["review"]``: the review result recorded."""
+    return {
+        "review_result": result,
+        "review_reason": reason,
+        "review_reason_label": reason,
+        **more,
+        "reviewed_by": ANN.email,
+        "reviewed_at": ANY,
+        "review_queue": "claims",
+    }
+
+
 def _history(service, doc_key):
     return [(h.event, h.details) for h in service.store.list_history(doc_key, CYCLE)]
 
 
 @pytest.mark.unit
-class TestSkipReason:
-    def test_skip_records_its_reason_and_note_in_the_item_history(self, service):
+class TestReleaseReason:
+    def test_release_records_its_reason_and_note_in_the_item_history(self, service):
         _assigned(service, "a.pdf")
         view = service.release(ANN, "a.pdf", CYCLE, "Out of time", "back tomorrow")
         assert view.state == "OPEN"
         assert _history(service, "a.pdf") == [
-            ("released", {"reason": "Out of time", "note": "back tomorrow"})
+            (
+                "released",
+                {
+                    "reason": "Out of time",
+                    "result": "released",
+                    "note": "back tomorrow",
+                    "review": _review(
+                        "released", "Out of time", review_note="back tomorrow"
+                    ),
+                },
+            )
         ]
 
-    def test_a_skip_without_a_note_records_only_the_reason(self, service):
+    def test_a_release_without_a_note_records_only_the_reason(self, service):
         _assigned(service, "b.pdf")
         service.release(ANN, "b.pdf", CYCLE, "Needs expert review")
         assert _history(service, "b.pdf") == [
-            ("released", {"reason": "Needs expert review"})
+            (
+                "released",
+                {
+                    "reason": "Needs expert review",
+                    "result": "released",
+                    "review": _review("released", "Needs expert review"),
+                },
+            )
         ]
 
     @pytest.mark.parametrize("reason", ["", "   "])
-    def test_a_skip_needs_a_reason(self, service, reason):
+    def test_a_release_needs_a_reason(self, service, reason):
         _assigned(service, "c.pdf")
         with pytest.raises(ReviewValidationError) as exc:
             service.release(ANN, "c.pdf", CYCLE, reason)
@@ -119,14 +149,14 @@ class TestSkipReason:
     def test_each_queue_checks_against_its_own_list(self, service):
         _assigned(service, "e.pdf", queue="tax")
         with pytest.raises(ReviewValidationError):
-            service.release(ANN, "e.pdf", CYCLE, DEFAULT_SKIP_REASONS[0])
+            service.release(ANN, "e.pdf", CYCLE, DEFAULT_RELEASE_REASONS[0])
         service.release(ANN, "e.pdf", CYCLE, "Needs a tax specialist")
         assert service.store.get_item("e.pdf").state == "OPEN"
 
-    def test_the_item_detail_offers_the_queue_skip_list(self, service):
+    def test_the_item_detail_offers_the_queue_release_list(self, service):
         _assigned(service, "f.pdf", queue="tax")
         detail = service.get_item_detail(ANN, "f.pdf")
-        assert detail.skip_reasons == ["Needs a tax specialist"]
+        assert detail.release_reasons == ["Needs a tax specialist"]
 
 
 @pytest.mark.unit
@@ -135,22 +165,32 @@ class TestRejectReasonInHistory:
         _assigned(service, "g.pdf")
         service.reject(ANN, "g.pdf", CYCLE, "Duplicate document", "same as g2.pdf")
         assert _history(service, "g.pdf") == [
-            ("rejected", {"reason": "Duplicate document", "note": "same as g2.pdf"})
+            (
+                "rejected",
+                {
+                    "reason": "Duplicate document",
+                    "note": "same as g2.pdf",
+                    "result": "rejected",
+                    "review": _review(
+                        "rejected", "Duplicate document", review_note="same as g2.pdf"
+                    ),
+                },
+            )
         ]
 
 
 @pytest.mark.unit
-class TestQueueDefinitionSkipReasons:
-    def test_a_definition_stored_before_skip_reasons_reads_the_defaults(self):
+class TestQueueDefinitionReleaseReasons:
+    def test_a_definition_stored_before_release_reasons_reads_the_defaults(self):
         item = QueueDefinition(id="old").to_item()
         del item["SkipReasons"]
-        assert QueueDefinition.from_item(item).skip_reasons == list(
-            DEFAULT_SKIP_REASONS
+        assert QueueDefinition.from_item(item).release_reasons == list(
+            DEFAULT_RELEASE_REASONS
         )
 
-    def test_skip_reasons_round_trip(self):
-        definition = QueueDefinition(id="q", skip_reasons=["A", "B"])
-        assert QueueDefinition.from_item(definition.to_item()).skip_reasons == [
+    def test_release_reasons_round_trip(self):
+        definition = QueueDefinition(id="q", release_reasons=["A", "B"])
+        assert QueueDefinition.from_item(definition.to_item()).release_reasons == [
             "A",
             "B",
         ]

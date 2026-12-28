@@ -23,6 +23,15 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
+
+def _blueprint_mode(config: Any) -> bool:
+    """Whether ``config`` selects Blueprint mode (``use_aws_blueprints``, or
+    ``use_bda`` in a configuration written before the rename)."""
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    return flag_is_true(blueprint_mode_value(config))
+
+
 RECORD_VERSION = 1
 
 
@@ -56,7 +65,7 @@ def profile_settings(config: Dict[str, Any]) -> Dict[str, Any]:
         if cid:
             classes[cid] = list((cls.get("properties") or {}).keys())
     return {
-        "use_bda": bool(config.get("use_bda")),
+        "use_aws_blueprints": _blueprint_mode(config),
         "ocr_backend": ocr.get("backend"),
         "ocr_features": [f for f in features if f],
         "extraction_mode": (config.get("extraction") or {}).get("mode"),

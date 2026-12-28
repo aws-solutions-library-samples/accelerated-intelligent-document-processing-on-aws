@@ -145,3 +145,123 @@ def test_class_regex_matches_the_same_on_or_off():
 
 def test_class_regex_still_sees_the_signature_note():
     assert _classifier("signature")._check_page_content_regex(PAGE_OFF) == "c1"
+
+
+# The removal as it was written before it was made linear. It is the reference
+# for what the marker removal produces, so it is kept here verbatim and must not
+# be "fixed": the comparison is only worth anything against the old behaviour.
+_REFERENCE_MARKER_RE = re.compile(r"[ \t]*" + re.escape(ocr_markup.HANDWRITING_MARKER))
+
+
+def _reference_markers(text):
+    return _REFERENCE_MARKER_RE.sub("", text) if text else text
+
+
+def _reference_markup(text):
+    if not text:
+        return text
+    return _reference_markers(text.replace(f"\n\n{HANDWRITING_LEGEND}", ""))
+
+
+_MARKER = ocr_markup.HANDWRITING_MARKER
+# Every string of up to five of these tokens: markers at the start, at the end,
+# adjacent to each other, after spaces, tabs and newlines, and no marker at all.
+# The fragments are the marker's own prefix and suffix, so a near-miss marker is
+# in the matrix too. A no-break space is whitespace that is not a space or a tab,
+# so neither removal may take it.
+_TOKENS = (" ", "\t", "\n", "x", _MARKER, "(HAND", "WRITING)", "\u00a0")
+
+
+def _token_strings(max_len):
+    strings = [""]
+    frontier = [""]
+    for _ in range(max_len):
+        frontier = [s + t for s in frontier for t in _TOKENS]
+        strings.extend(frontier)
+    return strings
+
+
+_MATRIX = _token_strings(5)
+
+
+def test_the_matrix_covers_markers_and_their_absence():
+    with_marker = [s for s in _MATRIX if _MARKER in s]
+    assert len(with_marker) > 10_000
+    assert len(_MATRIX) - len(with_marker) > 10_000
+    assert f"\t {_MARKER}{_MARKER}" in _MATRIX
+    assert f"x\n {_MARKER}" in _MATRIX
+
+
+def test_marker_removal_is_byte_identical_to_the_regex_it_replaces():
+    mismatches = [
+        s
+        for s in _MATRIX
+        if ocr_markup.without_handwriting_markers(s) != _reference_markers(s)
+    ]
+    assert mismatches == []
+
+
+def test_markup_removal_is_byte_identical_to_the_regex_it_replaces():
+    pages = [
+        PAGE_ON,
+        PAGE_OFF,
+        f"{BODY_ON}\n\n{HANDWRITING_LEGEND}",
+        f" \t{_MARKER}Name: Smlth \t {_MARKER} {_MARKER}\n\t{_MARKER}\n\n"
+        f"{HANDWRITING_LEGEND}\n\n{SIGNATURE_NOTE}",
+        f"{HANDWRITING_LEGEND}",
+        f"x\n\n{HANDWRITING_LEGEND} {_MARKER}",
+    ] + [s + f"\n\n{HANDWRITING_LEGEND}" + s for s in _token_strings(3)]
+    for page in pages:
+        assert ocr_markup.without_handwriting_markup(page) == _reference_markup(page), (
+            repr(page)
+        )
+
+
+# A model used as the OCR engine can emit a page holding a run of about a
+# million spaces. The regex removal was quadratic in the length of a run no
+# marker follows (1.7 s at 40,000 spaces), and took page classification past its
+# 900-second Lambda timeout. Each shape below is a run of n characters; the ones
+# with a marker after other text are the ones an early "no marker" return does
+# not reach.
+_RUN_SHAPES = (
+    lambda n: " " * n,
+    lambda n: "\t" * n,
+    lambda n: " \t" * (n // 2),
+    lambda n: " " * n + _MARKER,
+    lambda n: " " * n + "x" + _MARKER,
+    lambda n: "\t" * n + "x\n" + _MARKER,
+    lambda n: f"{_MARKER}{' ' * n}x{' ' * n}{_MARKER}",
+    lambda n: "\n" + " " * n + "\n\n" + HANDWRITING_LEGEND + " " * n + "x",
+)
+# Generous: the linear removal takes milliseconds at a million characters on a
+# laptop. The quadratic one took about 11 s at 100,000, so the smaller size
+# fails fast and the larger one is reached only by a linear implementation.
+_TIME_BOUND_SECONDS = 2.0
+
+
+@pytest.mark.parametrize("shape", range(len(_RUN_SHAPES)))
+def test_a_long_whitespace_run_is_removed_in_linear_time(shape):
+    import time
+
+    for n in (100_000, 1_000_000):
+        text = _RUN_SHAPES[shape](n)
+        for fn in (
+            ocr_markup.without_handwriting_markers,
+            ocr_markup.without_handwriting_markup,
+            ocr_markup.without_ocr_notes,
+        ):
+            start = time.perf_counter()
+            fn(text)
+            elapsed = time.perf_counter() - start
+            assert elapsed < _TIME_BOUND_SECONDS, (fn.__name__, n, elapsed)
+
+
+def test_the_run_shapes_keep_the_text_around_each_run():
+    # The timing test measures only time, so pin that these shapes reach the
+    # removal and are not short-circuited into a trivially fast wrong answer.
+    n = 1_000
+    assert ocr_markup.without_handwriting_markers(" " * n) == " " * n
+    assert ocr_markup.without_handwriting_markers(" " * n + "x" + _MARKER) == (
+        " " * n + "x"
+    )
+    assert ocr_markup.without_handwriting_markers(" " * n + _MARKER) == ""

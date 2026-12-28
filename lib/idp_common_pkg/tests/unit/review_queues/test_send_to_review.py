@@ -18,7 +18,7 @@ from idp_common.review_queues.bulk_models import (
 )
 from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.exceptions import ReviewValidationError
-from idp_common.review_queues.models import CallerContext
+from idp_common.review_queues.models import CallerContext, ReviewResultEntry
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.send_to_review import SENT_EVENT, SendToReviewService
 from idp_common.review_queues.service import ReviewQueueService
@@ -39,6 +39,14 @@ SCOPED = ReviewCaller(
 )
 
 
+#: The attributes a workflow's run_profile step submits its document with.
+READ_ATTRIBUTES = {
+    "case_id": "c-0193a5b2c4d5",
+    "step_id": "read",
+    "order_number": "1042",
+}
+
+
 def _document(key):
     return SimpleNamespace(
         input_key=key,
@@ -50,6 +58,7 @@ def _document(key):
         ],
         metering=dict(USAGE),
         metering_baseline={},
+        attributes=dict(READ_ATTRIBUTES) if key.startswith("workflows/") else {},
     )
 
 
@@ -133,6 +142,27 @@ class TestSend:
         ]
         env.s3.write_content.assert_called()
 
+    def test_a_document_a_workflow_read_names_its_case(self, env):
+        read = "workflows/c-0193a5b2c4d5/read/packet.pdf"
+        for key in (read, "b.pdf"):
+            _row(env, key)
+        _send(env, read, "b.pdf")
+        assert env.store.get_item(read).case_title == "Order number 1042"
+        assert env.store.get_item("b.pdf").case_title is None
+
+    def test_a_document_no_workflow_read_gets_no_case_title(self, env):
+        # The attributes a workflow sets, on documents no workflow submitted.
+        keys = ("in/packet.pdf", "workflows/c-other/read/packet.pdf")
+        env.sender.get_document = lambda key: SimpleNamespace(
+            **{**vars(_document(key)), "attributes": dict(READ_ATTRIBUTES)}
+        )
+        for key in keys:
+            _row(env, key)
+        _send(env, *keys)
+        for key in keys:
+            assert env.store.get_item(key).state == "OPEN"
+            assert env.store.get_item(key).case_title is None
+
     def test_the_view_carries_the_send_reason(self, env):
         from idp_common.review_queues.service import item_view
 
@@ -184,6 +214,18 @@ class TestSend:
         _row(env, "r.pdf", **attrs)
         assert _send(env, "r.pdf").results[0].outcome is outcome
         assert env.store.get_item("r.pdf") is None
+
+    def test_a_run_document_without_a_test_set_id_is_left_out(self, env):
+        """A Test Studio run's document is recognised by its ``SubmissionSource``,
+        or by its run's folder when the run has a record, as well as by a
+        ``TestSetId``."""
+        _row(env, "s.pdf", SubmissionSource="test-studio")
+        _row(env, "run-7/f.pdf")
+        env.table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        result = _send(env, "s.pdf", "run-7/f.pdf")
+        assert {r.outcome for r in result.results} == {BulkOutcome.TEST_STUDIO_EXCLUDED}
+        assert env.store.get_item("s.pdf") is None
+        assert env.store.get_item("run-7/f.pdf") is None
 
     def test_out_of_scope_reads_like_an_unknown_key(self, env):
         _row(env, "o.pdf", ConfigVersion="other")
@@ -245,6 +287,60 @@ class TestSend:
         assert _send(env, "twice.pdf").results[0].outcome is BulkOutcome.SENT
         again = env.store.get_item("twice.pdf")
         assert again.cycle_id != item.cycle_id and again.state == "OPEN"
+
+    def _finished_review(self, env, key, *, queued):
+        """A sent document whose review finished with a reroute; ``queued`` is the
+        tracking row's ``QueuedTime`` afterwards."""
+        _row(env, key, QueuedTime=queued)
+        _send(env, key)
+        item = env.store.get_item(key)
+        done = item.model_copy(
+            update={
+                "version": item.version + 1,
+                "state": "COMPLETE",
+                "finalized_at": "2026-11-30T11:00:00.000Z",
+                "status_sequence": 6,
+                "recorded_results": [
+                    ReviewResultEntry(
+                        review_result="rerouted",
+                        review_reason="fraud_team",
+                        review_reason_label="Reroute to Fraud team",
+                        review_target="Fraud team",
+                        review_note="forged",
+                        reviewed_at="2026-11-30T10:59:00.000Z",
+                    )
+                ],
+            }
+        )
+        env.store.replace_item(done, expected_version=item.version)
+        env.table.update_item(
+            Key={"PK": f"doc#{key}", "SK": "none"},
+            UpdateExpression="SET HITLStatus = :s",
+            ExpressionAttributeValues={":s": "complete"},
+        )
+        return done
+
+    def test_carries_after_finished_review(self, env):
+        done = self._finished_review(
+            env, "carry.pdf", queued="2026-11-30T08:00:00.000000+00:00"
+        )
+        assert _send(env, "carry.pdf").results[0].outcome is BulkOutcome.SENT
+        again = env.store.get_item("carry.pdf")
+        assert again.recorded_results == done.recorded_results
+        # The next status object is later than the last one.
+        assert again.status_sequence > done.status_sequence
+        row = _tracking(env, "carry.pdf")
+        assert (row["ReviewResult"], row["ReviewTarget"]) == ("rerouted", "Fraud team")
+        assert "ReviewNote" not in row and "forged" not in str(row)
+
+    def test_resets_after_later_reprocess(self, env):
+        self._finished_review(
+            env, "reset.pdf", queued="2026-11-30T12:00:00.000000+00:00"
+        )
+        assert _send(env, "reset.pdf").results[0].outcome is BulkOutcome.SENT
+        again = env.store.get_item("reset.pdf")
+        assert again.recorded_results == []
+        assert "ReviewResult" not in _tracking(env, "reset.pdf")
 
 
 @pytest.mark.unit

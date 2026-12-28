@@ -67,10 +67,18 @@ _CONVERSE_OK = {
 
 
 @pytest.fixture(autouse=True)
-def _no_sleep_no_deadline():
+def _no_sleep_no_deadline(monkeypatch):
+    # Through ``monkeypatch``, not ``patch.object``: a test below monkeypatches the
+    # same attribute, and the conftest's autouse ``bounded_real_sleep`` sets the
+    # shared ``monkeypatch`` up before this fixture. ``monkeypatch`` then records
+    # the stub as the original and puts it back AFTER ``patch.object`` has
+    # restored the real method, leaving every later test in the worker with a
+    # zero backoff on every Bedrock ladder.
     set_lambda_deadline_epoch(None)
-    with patch.object(BedrockClient, "_backoff_within_invocation", lambda self, n: 0.0):
-        yield
+    monkeypatch.setattr(
+        BedrockClient, "_backoff_within_invocation", lambda self, n: 0.0
+    )
+    yield
     set_lambda_deadline_epoch(None)
 
 

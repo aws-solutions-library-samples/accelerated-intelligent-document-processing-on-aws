@@ -113,6 +113,24 @@ describe('the review queue and the routing rule of a document', () => {
     expect(mapped.reviewRoutedBy).toEqual(ROUTED);
   });
 
+  it('maps the latest review result, its reason and a reroute target, and none when absent', () => {
+    const mapped = mapOne({
+      ObjectKey: 'a.pdf',
+      ReviewResult: 'rerouted',
+      ReviewReason: 'fraud_team',
+      ReviewReasonLabel: 'Reroute to Fraud team',
+      ReviewTarget: 'Fraud team',
+    });
+    expect([mapped.reviewResult, mapped.reviewReason, mapped.reviewReasonLabel, mapped.reviewTarget]).toEqual([
+      'rerouted',
+      'fraud_team',
+      'Reroute to Fraud team',
+      'Fraud team',
+    ]);
+    const none = mapOne({ ObjectKey: 'a.pdf' });
+    expect([none.reviewResult, none.reviewReason, none.reviewReasonLabel, none.reviewTarget]).toEqual([null, null, null, null]);
+  });
+
   it('reads the routing rule whether the API sends it as text or as an object', () => {
     expect(mapOne({ ObjectKey: 'a.pdf', ReviewRoutedBy: ROUTED }).reviewRoutedBy).toEqual(ROUTED);
   });

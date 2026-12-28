@@ -4,8 +4,8 @@
 
 """Where does Bedrock actually START caching? A direct sweep, not an assumption.
 
-Anthropic publishes a minimum cacheable prefix per model (512 on Opus 5 / Opus 5.5 /
-Fable 5 / Haiku 5.5 / Sonnet 5.5; 1024 on Sonnet 5 / Sonnet 4.6 / Opus 4.8; 2048 on Opus 4.7;
+Anthropic publishes a minimum cacheable prefix per model (512 on Opus 5 / Opus 5.5 / Opus 5.6 /
+Fable 5 / Haiku 5.5 / Sonnet 5.5 / Sonnet 5.6; 1024 on Sonnet 5 / Sonnet 4.6 / Opus 4.8; 2048 on Opus 4.7;
 4096 on Opus 4.6/4.5 and Haiku 4.5 — note the two Haikus are the smallest and the
 largest tier, and the two Sonnets are a tier apart, so neither the family name nor
 the major version settles anything) and states that a shorter prefix "silently won't

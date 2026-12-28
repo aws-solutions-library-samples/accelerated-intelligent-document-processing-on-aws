@@ -30,6 +30,15 @@ from idp_sdk._core.fit_check.scripts import (
     observed_non_latin,
 )
 
+
+def _blueprint_mode(config: Any) -> bool:
+    """Whether ``config`` selects Blueprint mode (``use_aws_blueprints``, or
+    ``use_bda`` in a configuration written before the rename)."""
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    return flag_is_true(blueprint_mode_value(config))
+
+
 #: The largest list the solution profile records as extracted completely in simple
 #: mode with the shipped default model (limitation simple-extraction-row-limit: every
 #: run complete at 400 rows; 800 not). A table larger than this was not measured as
@@ -97,7 +106,7 @@ def _issues(section: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
 
 def detect_table_rows(doc: Dict[str, Any], config: Dict[str, Any]) -> List[Finding]:
     """Large tables, and lists the extraction step reported as truncated."""
-    if config.get("use_bda"):
+    if _blueprint_mode(config):
         return []
     simple = (config.get("extraction_mode") or "simple") == "simple"
     findings: List[Finding] = []
@@ -148,7 +157,7 @@ def detect_refusal(doc: Dict[str, Any], config: Dict[str, Any]) -> List[Finding]
     pages = doc.get("pages")
     size = f" at {pages} pages" if pages else ""
     if "extractioninputtoolarge" in lowered or "extraction" in lowered:
-        if config.get("use_bda") or (config.get("extraction_mode") or "simple") != (
+        if _blueprint_mode(config) or (config.get("extraction_mode") or "simple") != (
             "simple"
         ):
             return [Finding(f"Extraction refused the request as too large{size}")]
@@ -174,9 +183,9 @@ def detect_refusal(doc: Dict[str, Any], config: Dict[str, Any]) -> List[Finding]
 
 def _latin_only_ocr(config: Dict[str, Any]) -> Optional[str]:
     """A description of the OCR configuration when it reads Latin script only."""
-    if config.get("use_bda"):
+    if _blueprint_mode(config):
         return (
-            "BDA mode, whose listed languages are all written in the Latin script "
+            "Blueprint mode, whose listed languages are all written in the Latin script "
             "and which does not read vertical text"
         )
     if (config.get("ocr_backend") or "textract") != "textract":

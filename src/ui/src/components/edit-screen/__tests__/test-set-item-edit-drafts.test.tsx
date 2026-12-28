@@ -52,7 +52,7 @@ import {
   getAnnotationQueueDocument,
   getFilePresignedUrl,
   saveTestSetDocumentSectionDraft,
-  skipTestSetDocument,
+  releaseTestSetDocument,
 } from '../../../graphql/generated';
 import TestSetItemEdit from '../TestSetItemEdit';
 import { useTestSetItemEdit } from '../test-set-item-edit-adapter';
@@ -70,7 +70,7 @@ const queueReply = () => ({
     getAnnotationQueue: {
       testSetId: 'ts-1',
       name: 'Invoices',
-      skipReasons: ['Out of time'],
+      releaseReasons: ['Out of time'],
       draftVersion: 2,
       baseVersion: 1,
       documents: [
@@ -117,6 +117,11 @@ const renderItem = async () => {
 };
 
 describe('drafts on a Test Studio item', () => {
+  it('offers Add item, remove item and Add field in the editor (#1325)', async () => {
+    await renderItem();
+    expect(editorProps!.structureEdits).toBe(true);
+  });
+
   it('opens a section from its draft, which a later session reads from the queue', async () => {
     await renderItem();
     let loaded: unknown;
@@ -153,7 +158,7 @@ describe('drafts on a Test Studio item', () => {
     const { result } = renderHook(() => useTestSetItemEdit('ts-1', 'a.pdf'));
     await waitFor(() => expect(result.current.doc).not.toBeNull());
     graphql.mockClear();
-    await act(() => result.current.skip('Out of time'));
-    expect(graphql.mock.calls.map(([arg]) => (arg as { query: unknown }).query)).toEqual([skipTestSetDocument]);
+    await act(() => result.current.release('Out of time'));
+    expect(graphql.mock.calls.map(([arg]) => (arg as { query: unknown }).query)).toEqual([releaseTestSetDocument]);
   });
 });

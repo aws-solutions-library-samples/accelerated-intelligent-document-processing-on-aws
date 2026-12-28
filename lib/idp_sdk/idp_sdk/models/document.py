@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from idp_common.review_queues.statuses import ReviewStatus
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus
 
 from .base import DocumentBucket, DocumentState, RerunStep
 
@@ -56,11 +56,49 @@ class ReviewPolicyFailure(BaseModel):
         )
 
 
+class ReviewResultEntry(BaseModel):
+    """How one review ended: one review result, as ``status.json`` holds it."""
+
+    review_result: ReviewResult = Field(
+        description="accepted, rejected, rerouted, released, skipped, sent_back or moved"
+    )
+    review_reason: Optional[str] = Field(
+        default=None, description="The reason's key in the queue's list"
+    )
+    review_reason_label: Optional[str] = Field(
+        default=None, description="The reason as the reviewer chose it"
+    )
+    review_target: Optional[str] = Field(
+        default=None, description="A reroute's target: a queue or an external team"
+    )
+    review_note: Optional[str] = Field(
+        default=None, description="The reviewer's note (may hold personal data)"
+    )
+    reviewed_by: Optional[str] = Field(default=None, description="Reviewer email")
+    reviewed_at: Optional[str] = Field(default=None, description="When it ended")
+    review_queue: Optional[str] = Field(
+        default=None, description="The queue the review ended in"
+    )
+
+    @classmethod
+    def from_status(cls, entry: Dict[str, Any]) -> Optional["ReviewResultEntry"]:
+        """Build from a ``status.json`` result (snake_case); None when invalid."""
+        try:
+            return cls.model_validate({key: entry.get(key) for key in cls.model_fields})
+        except (ValueError, TypeError):
+            return None
+
+
 class ReviewInfo(BaseModel):
     """A document's review-queue status (HITL review queues).
 
     ``status`` is ``in_review`` until a reviewer finishes, then ``complete`` or
-    ``rejected``; the same value as ``<document>/review/status.json``.
+    ``rejected`` (``not_reviewed`` in ``status.json`` for a skipped review); the
+    same value as ``<document>/review/status.json``. The latest review result's
+    ``review_result``, ``review_reason``, ``review_reason_label`` and
+    ``review_target`` come from the tracking row; ``review_note``,
+    ``review_queue`` and ``review_results`` appear on single-document status
+    only, read from ``status.json``.
     """
 
     status: ReviewStatus = Field(description="in_review, complete or rejected")
@@ -70,10 +108,33 @@ class ReviewInfo(BaseModel):
         default=None, description="S3 URI of the review status object"
     )
     reviewed_by: Optional[str] = Field(default=None, description="Reviewer email")
-    disposed_at: Optional[str] = Field(
-        default=None, description="When the reviewer completed or rejected it"
+    reviewed_at: Optional[str] = Field(
+        default=None, description="When the latest review ended"
     )
-    reject_reason: Optional[str] = Field(default=None, description="Reject reason")
+    review_result: Optional[ReviewResult] = Field(
+        default=None, description="How the latest review ended"
+    )
+    review_reason: Optional[str] = Field(
+        default=None, description="The latest review's reason key"
+    )
+    review_reason_label: Optional[str] = Field(
+        default=None, description="The latest review's reason, as chosen"
+    )
+    review_target: Optional[str] = Field(
+        default=None, description="A reroute's target: a queue or an external team"
+    )
+    review_note: Optional[str] = Field(
+        default=None,
+        description="The latest review's note (single-document status only)",
+    )
+    review_queue: Optional[str] = Field(
+        default=None,
+        description="The queue the latest review ended in (single-document status only)",
+    )
+    review_results: List[ReviewResultEntry] = Field(
+        default_factory=list,
+        description="Earlier review results, oldest first (single-document status only)",
+    )
     queue_name: Optional[str] = Field(
         default=None, description="The review queue's name, as people see it"
     )
@@ -120,8 +181,13 @@ class ReviewInfo(BaseModel):
             cycle_id=review.get("cycleId"),
             status_uri=review.get("statusUri"),
             reviewed_by=review.get("reviewedBy"),
-            disposed_at=review.get("disposedAt"),
-            reject_reason=review.get("rejectReason"),
+            # Lambda contract: a lookup function deployed before review results
+            # answers disposedAt; read it until every stack is upgraded.
+            reviewed_at=review.get("reviewedAt") or review.get("disposedAt"),
+            review_result=_review_result(review.get("reviewResult")),
+            review_reason=review.get("reviewReason"),
+            review_reason_label=review.get("reviewReasonLabel"),
+            review_target=review.get("reviewTarget"),
             queue_name=review.get("queueName"),
             routed_by=review.get("routedBy"),
             reason=str(routed.get("reason") or "") or None,
@@ -132,6 +198,49 @@ class ReviewInfo(BaseModel):
             ],
             policy_failure_count=counted[0] if counted else 0,
         )
+
+
+def _review_result(value: Any) -> Optional[ReviewResult]:
+    try:
+        return ReviewResult(value) if value else None
+    except ValueError:
+        return None
+
+
+def with_status_object(
+    info: Optional[ReviewInfo], status: Optional[Dict[str, Any]]
+) -> Optional[ReviewInfo]:
+    """``info`` completed from ``review/status.json`` (schema 1.2 or earlier).
+
+    The status object carries the note, the queue and the earlier results that
+    the tracking row leaves out. An object from before review results changes
+    nothing.
+    """
+    if info is None or not isinstance(status, dict):
+        return info
+    update: Dict[str, Any] = {}
+    latest = _review_result(status.get("review_result"))
+    if latest is not None:
+        update.update(
+            review_result=latest,
+            review_reason=status.get("review_reason"),
+            review_reason_label=status.get("review_reason_label"),
+            review_target=status.get("review_target"),
+            review_note=status.get("review_note"),
+            review_queue=status.get("review_queue"),
+            reviewed_at=status.get("reviewed_at") or info.reviewed_at,
+            reviewed_by=status.get("reviewed_by") or info.reviewed_by,
+        )
+    earlier = status.get("review_results")
+    if isinstance(earlier, list):
+        update["review_results"] = [
+            entry
+            for entry in (
+                ReviewResultEntry.from_status(e) for e in earlier if isinstance(e, dict)
+            )
+            if entry is not None
+        ]
+    return info.model_copy(update=update) if update else info
 
 
 class DocumentStatus(BaseModel):

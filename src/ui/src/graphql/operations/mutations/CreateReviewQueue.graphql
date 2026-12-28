@@ -6,7 +6,17 @@ mutation CreateReviewQueue($input: ReviewQueueDefinitionInput!) {
     priority
     checklist
     rejectReasons
-    skipReasons
+    releaseReasons
+    acceptedReasons {
+      key
+      label
+      target
+    }
+    reroutedReasons {
+      key
+      label
+      target
+    }
     timeLimitMinutes
     eligibleAnnotators
     isDefaultQueue

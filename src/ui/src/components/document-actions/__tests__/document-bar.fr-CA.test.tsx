@@ -46,6 +46,8 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => state.versions }));
 vi.mock('../../../hooks/use-configuration', () => ({ default: () => state.config }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => state.role }));
+// The active profile's hook-only answer is its own request; these tests count the page's.
+vi.mock('../../../hooks/use-active-profile-hook-only', () => ({ default: () => false }));
 vi.mock('../../../hooks/use-pricing', () => ({ default: () => state.pricing }));
 vi.mock('../../../hooks/use-polling', () => ({ default: () => undefined }));
 vi.mock('../../../hooks/use-classification-comparison', () => ({ default: () => null }));
@@ -81,6 +83,7 @@ const FR = {
   'documentActions.bar.startReview': 'Commencer la révision',
   'documentActions.bar.edit': 'Modifier',
   'documentActions.bar.editInQueue': 'Modifier ce document dans sa file de révision',
+  'editScreen.shared.history': 'Historique',
   'documentActions.reports.summary': 'Résumé',
   'documentActions.reports.evaluationReport': 'Rapport d’évaluation',
   'documentActions.reports.ruleValidationSummary': 'Synthèse de la validation des règles',
@@ -271,6 +274,7 @@ describe('the document page bar under fr-CA', () => {
     );
     expect(barButtons().map(buttonLabel)).toEqual(['Actualiser', 'Dépanner', 'Commencer la révision', 'Modifier']);
     expect(itemsOf(menuNamed('Rapports')).map((i) => i.text)).toEqual([
+      'Historique',
       'Résumé',
       'Rapport d’évaluation',
       'Synthèse de la validation des règles',
@@ -339,6 +343,7 @@ describe('the document page bar under en', () => {
     );
     expect(barButtons().map(buttonLabel)).toEqual(['Refresh', 'Troubleshoot', 'Start Review', 'Edit']);
     expect(itemsOf(menuNamed('Reports')).map((i) => i.text)).toEqual([
+      'History',
       'Summary',
       'Evaluation Report',
       'Policy Rule Validation Summary',

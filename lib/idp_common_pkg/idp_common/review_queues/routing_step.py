@@ -52,23 +52,28 @@ from idp_common.config.routing_reason import (
     format_value,
     render_reason,
 )
-from idp_common.config.routing_validation import routing_input
+from idp_common.config.routing_validation import REVIEW_RESULT_CHOICES, routing_input
 from idp_common.decision_tables import evaluate
 from idp_common.decision_tables.models import DecisionResult
 from idp_common.decision_tables.sfeel import display_values
 
 from .api_models import RoutingTestResult
-from .models import PolicyFailure, ReviewItemRecord, RoutedBy
+from .keys import history_ttl
+from .models import PolicyFailure, ReviewItemRecord, ReviewResultEntry, RoutedBy
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, production_queue_lookup
 from .reasons import build_reasons, hitl_threshold
+from .review_results import carried_results, latest_and_earlier
 from .routing import (
     _is_finalize_run,
     _iso,
     _withdraw,
     default_queue,
+    has_test_studio_marker,
     is_test_studio_document,
     place_for_review,
     queue_definitions,
+    row_history_ttl,
+    withdraw_test_run_item,
 )
 from .routing_dmn import (
     KIND_QUEUE,
@@ -238,7 +243,7 @@ def _history(
             event,
             None,
             details,
-            item.expires_after,
+            history_ttl(item),
             now_ms=int(now.timestamp() * 1000),
             now_iso=_iso(now),
         )
@@ -471,7 +476,21 @@ def test_table(
     table = routing_table(config)
     fallback = default_queue(store)
     fallback_id = fallback.id if fallback is not None else DEFAULT_QUEUE_ID
-    reader = InputReader(document, config, mode, s3, MAX_WORKERS)
+    # A document whose review was just completed is tested with that review's
+    # result, as its run would read it.
+    item = store.get_item(document.input_key) if store is not None else None
+    finished = item is not None and item.state in (
+        QueueItemState.FINALIZING.value,
+        QueueItemState.COMPLETE.value,
+    )
+    reader = InputReader(
+        document,
+        config,
+        mode,
+        s3,
+        MAX_WORKERS,
+        review_result=_just_finished(item) if finished else None,
+    )
     built = build_inputs(document, config, table, mode=mode, reader=reader)
     try:
         result = evaluate_table(table, built.values)
@@ -551,6 +570,14 @@ def test_table(
 test_table.__test__ = False  # type: ignore[attr-defined]
 
 
+def _just_finished(item: Optional[ReviewItemRecord]) -> Optional[ReviewResultEntry]:
+    """The latest result of ``item`` when routing may read it (accepted, rerouted)."""
+    latest, _ = latest_and_earlier(item)
+    if latest is not None and latest.review_result in REVIEW_RESULT_CHOICES:
+        return latest
+    return None
+
+
 def _done(
     decision: Literal["hold", "continue", "rejected"],
     reason: str,
@@ -602,8 +629,8 @@ def decide(
 
     In this order:
 
-    1. A Test Studio document continues (``test_studio``): it is never placed
-       in a queue.
+    1. A document a Test Studio marker names (``TestSetId``, ``SubmissionSource``)
+       continues (``test_studio``): it is never placed in a queue.
     2. A stack with no review table continues (``no_review_store``).
     3. The finalize run of a review that was removed or skipped continues, one
        that was rejected ends as rejected, and one that was completed continues
@@ -615,9 +642,12 @@ def decide(
        (``default_queue_off``). A queue definition that could not be read for
        a transient cause raises ``TransientError`` instead, so the state
        retries.
-    6. The routing table is evaluated. ``no_review`` continues, withdrawing a
+    6. A document under a Test Studio run's folder continues (``test_studio``),
+       read here rather than first so a document whose review is off costs no
+       run-record read.
+    7. The routing table is evaluated. ``no_review`` continues, withdrawing a
        live review a run of the same document left behind.
-    7. A queue outcome places the document: in the named queue, or in the Default
+    8. A queue outcome places the document: in the named queue, or in the Default
        queue when that one is missing or disabled. A document whose review was
        just completed can be placed again, up to
        ``routing.max_consecutive_placements`` placements in a row; above it the
@@ -629,7 +659,7 @@ def decide(
     in the Default queue, and lets a document whose review was just completed
     continue.
     """
-    if is_test_studio_document(document):
+    if has_test_studio_marker(document):
         return _done(CONTINUE, REASON_TEST_STUDIO)
     if store is None:
         return _done(CONTINUE, REASON_NO_REVIEW_STORE)
@@ -661,11 +691,31 @@ def decide(
     fallback_queue = default_queue(store, strict=True)
     if fallback_queue is None or not fallback_queue.enabled:
         return _done(CONTINUE, REASON_DEFAULT_QUEUE_OFF)
+    # The run's folder last, so a document whose review is off never pays for the
+    # run-record read.
+    if is_test_studio_document(document):
+        withdraw_test_run_item(
+            item,
+            store,
+            s3=s3,
+            output_bucket=out_bucket,
+            document_service=document_service,
+            now=now,
+        )
+        return _done(CONTINUE, REASON_TEST_STUDIO)
 
     table = routing_table(config)
     # One reader for the whole decision: what the table reads also serves the
-    # reason's placeholders and the failed policy rules.
-    reader = InputReader(document, config, mode, s3, MAX_WORKERS)
+    # reason's placeholders and the failed policy rules. On the run after a
+    # completed review it also reads that review's result (accepted or rerouted).
+    reader = InputReader(
+        document,
+        config,
+        mode,
+        s3,
+        MAX_WORKERS,
+        review_result=_just_finished(item) if finalizing else None,
+    )
     values: Mapping[str, Any] = {}
     rule: Optional[RoutingRule] = None
     fallback_reason = ""
@@ -725,6 +775,14 @@ def decide(
         item is not None
         and item.state == QueueItemState.HOLDING.value
         and item.phase1_execution_arn == execution_arn
+    )
+    # The review results the new cycle carries (D27): the finished review's on its
+    # finalize run, the same ones on a retry, a send-back's; none otherwise.
+    recorded = carried_results(
+        item,
+        finalizing=finalizing,
+        retried=retried,
+        run_kind=(run_plan or {}).get("kind"),
     )
     if retried and item is not None:
         placement_count = item.placement_count
@@ -795,6 +853,9 @@ def decide(
         placement_count=placement_count,
         carried_metering_json=carried,
         previous_event="rerouted" if finalizing else "superseded",
+        recorded_results=recorded,
+        status_sequence=item.status_sequence if item is not None else 0,
+        history_expires_after=row_history_ttl(doc_key),
         s3=s3,
         output_bucket=out_bucket,
         now=now,

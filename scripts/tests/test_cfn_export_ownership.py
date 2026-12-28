@@ -78,6 +78,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PARENT_TEMPLATE = "template.yaml"
 
@@ -105,6 +109,8 @@ EXPECTED_HOST_SOURCES = {
     "nested/api-resolvers/template.yaml",
     "nested/bedrockkb/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    # Created only when EnableWorkflows is true; discovered either way.
+    "nested/workflows/template.yaml",
     NESTED_PLATFORM_TEMPLATE,
 }
 
@@ -134,11 +140,29 @@ EXPECTED_EXTENSION_SOURCES = {
 # current producer to withdraw an export that is in use, so a producer change
 # fails the HOST stack's update for every customer who has that stack installed.
 #
-# All 23 names are produced by the nested platform stack. The main template
-# deliberately declares no export at all: it cannot claim a name the nested stack
-# claims, and it is the parent whose declaration can safely be withdrawn, because
-# an extension can only exist on a platform-ON host.
+# The nested platform stack produces every name but the workflows ones. The main
+# template deliberately declares no export at all: it cannot claim a name the
+# nested stack claims, and it is the parent whose declaration can safely be
+# withdrawn, because an extension can only exist on a platform-ON host.
+#
+# The workflows names (WORKFLOWS_EXPORTS) are produced by the workflows nested
+# stack itself, which exists exactly when EnableWorkflows is true. The platform
+# stack cannot produce them: it would have to read the workflows stack's outputs,
+# and the workflows stack deploys after the API stack, which reads the platform
+# stack's outputs, so that edge would close a dependency cycle.
 # ---------------------------------------------------------------------------
+WORKFLOWS_TEMPLATE = "nested/workflows/template.yaml"
+WORKFLOWS_EXPORTS = (
+    "CasesTableName",
+    "DmnEngineFunctionArn",
+    "PoliciesTableName",
+    # The host REST API's base URL, for clients of the Cognito route. The value is
+    # the API resolver stack's output, passed in by the main template.
+    "WorkflowsApiUrl",
+    "WorkflowsIamApiId",
+    "WorkflowsIamApiUrl",
+    "WorkflowsTableName",
+)
 PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
     (
         "ApplyFeatureConfigPresetFunctionArn",
@@ -147,15 +171,19 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
         "ConfigurationTableName",
         "CustomerManagedEncryptionKeyArn",
         "DiscoveryBucketName",
+        "EvaluationBaselineBucketName",
         "InputBucketName",
         "InstalledFeaturesTableArn",
         "InstalledFeaturesTableName",
+        "LoggingBucketName",
         "OutputBucketName",
         "RegisterFeatureFunctionArn",
         "RegisterFeatureHooksFunctionArn",
         "ReportingBucketArn",
+        "ReportingBucketKmsKeyArn",
         "ReportingBucketName",
         "TestSetBucketName",
+        "TrackingIndexBackfillStateMachineArn",
         "TrackingTableArn",
         "TrackingTableName",
         "UserPoolClientId",
@@ -168,6 +196,7 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
     ),
     NESTED_PLATFORM_TEMPLATE,
 )
+PINNED_PRODUCERS.update(dict.fromkeys(WORKFLOWS_EXPORTS, WORKFLOWS_TEMPLATE))
 
 # Sentinels for pseudo-parameters that are constant across a deployment.
 PSEUDO = {
@@ -180,8 +209,8 @@ PSEUDO = {
 UNRESOLVED = "<unresolved:"
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):
@@ -1074,3 +1103,52 @@ def test_gate_sees_a_duplicate_producer_in_an_extension_subdirectory(
     )
     with pytest.raises(AssertionError, match="more than one stack"):
         test_no_export_name_has_more_than_one_producer()
+
+
+# ---------------------------------------------------------------------------
+# The three install-time host function exports are contracts with extension
+# stacks deployed on their own. This release replaced the functions (zip to
+# image), which changed the exports' values once and is why the host's upgrade
+# must refuse while an old extension still imports one. Each function now has a
+# fixed name, and its export is the ARN built from that name, so a later release
+# cannot change the value by replacing the function: it would need a new name.
+# ---------------------------------------------------------------------------
+FIXED_NAME_FUNCTION_EXPORTS = {
+    "RegisterFeatureFunctionArn": "RegisterFeatureFunction",
+    "RegisterFeatureHooksFunctionArn": "RegisterFeatureHooksFunction",
+    "ApplyFeatureConfigPresetFunctionArn": "ApplyFeatureConfigPresetFunction",
+}
+
+
+def _sub(value: Any) -> Any:
+    if isinstance(value, dict) and set(value) == {"Fn::Sub"}:
+        return value["Fn::Sub"]
+    return value
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("export,function", sorted(FIXED_NAME_FUNCTION_EXPORTS.items()))
+def test_host_function_exports_are_built_from_a_fixed_name(
+    export: str, function: str
+) -> None:
+    from idp_common.cfn import host_functions
+
+    document = _load(NESTED_PLATFORM_TEMPLATE)
+    props = document["Resources"][function]["Properties"]
+    name = _sub(props.get("FunctionName"))
+    assert isinstance(name, str) and re.fullmatch(
+        r"\$\{MainStackName\}-fp-[a-z-]+", name
+    ), f"{function} needs a fixed FunctionName ${{MainStackName}}-fp-..., not {name!r}"
+    value = _sub(document["Outputs"][export]["Value"])
+    assert value == (
+        "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:" + name
+    ), (
+        f"{export} must be the ARN built from {function}'s fixed name, so replacing "
+        f"the function cannot change it; it is {value!r}"
+    )
+    # The extensions resolve the same names at run time (they import none of these).
+    key = name[len("${MainStackName}" + host_functions.FIXED_NAME_INFIX) :]
+    assert host_functions.HOST_FUNCTIONS.get(key) == export
+    assert host_functions.fixed_name("host", key) == name.replace(
+        "${MainStackName}", "host"
+    )

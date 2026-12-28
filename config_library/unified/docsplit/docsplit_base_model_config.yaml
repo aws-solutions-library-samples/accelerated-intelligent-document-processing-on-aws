@@ -3,9 +3,9 @@
 
 # All settings not explicitly defined here are inherited from system defaults.
 
-use_bda: false
+use_aws_blueprints: false
 
-notes: "DocSplit document classification benchmark based on RVL-CDIP - 16 document classes - for pipeline mode (Bedrock LLM). Set use_bda: true for BDA mode. Assessment and summarization disabled by default."
+notes: "DocSplit document classification benchmark based on RVL-CDIP - 15 document classes - for pipeline mode (Bedrock LLM). Set use_aws_blueprints: true for Blueprint mode. Assessment and summarization disabled by default."
 
 extraction:
   confidence:

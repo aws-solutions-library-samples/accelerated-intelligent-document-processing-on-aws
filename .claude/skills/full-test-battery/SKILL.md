@@ -51,11 +51,31 @@ failure in this repo turns out to be.
    therefore not what CI measures, and "it passes in CI because CI is on a different
    Python" is a claim to check against those three files, not to assume.
 3. **`publish.py` must run in a CLEAN env** — the venv on `PATH` breaks SAM's
-   OpenSSL (`OPENSSL_3.4.0 not found` / `_sha2`). Build with:
+   OpenSSL (`OPENSSL_3.4.0 not found` / `_sha2`). Keep the venv off `PATH`, but
+   name its interpreter by absolute path: the login `PATH`'s `python3` can be an
+   older interpreter with no pip and none of the publisher's dependencies (it is
+   3.9 on the EC2 devbox). Put the command in a script under `scratch/` and run
+   it with a login shell:
    ```bash
-   env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default bash -lc \
-     'python3 publish.py <bucket-basename> idp us-west-2 --clean-build'
+   # scratch/run-publish.sh
+   cd <checkout>
+   <checkout>/.venv/bin/python3 publish.py <bucket-basename> idp us-west-2 --clean-build
    ```
+   ```bash
+   env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default \
+     bash -l scratch/run-publish.sh > scratch/publish.log 2>&1
+   ```
+   Nothing else needs to be on `PATH` beyond `aws`, `sam`, `uv`, `docker` (with
+   buildx and a reachable daemon), `node` and `npm`; `make check-build-tools`
+   reports them. The publisher
+   runs the ruff and cfn-lint versions the `Makefile` pins (`RUFF_VERSION`,
+   `CFN_LINT_VERSION`): the copy on `PATH` when its version matches, otherwise
+   through `uv tool run`, which needs network access the first time. A newer ruff
+   in `~/.local/bin` is therefore not used, and a linter it cannot run at the
+   pinned version fails the publish with a message naming both versions, rather
+   than being skipped.
+   Check the log for the `Using ruff …`, `Using cfn-lint …` and `Makefile builds
+   use PYTHON=…` lines: they say what actually ran.
 
 ## The CI gate set in one command: `make premerge`
 
@@ -178,15 +198,17 @@ The check that actually distinguishes them is the **summary line**:
 So: read the totals, and treat a run that printed no summary line as not having run.
 Budget for the **range** rather than one sample: `scripts/tests/` has been measured
 between **5.8 and 11.6 minutes** on this machine (347 s on a quiet one, 696 s loaded),
-and `test-packages-cicd` at about 5 on 4 CPUs (305 s on 2026-11-12, since it stopped
-running the suites a coverage tree measures). A 600-second timeout is therefore too small for
-either whenever anything else is running, which on a shared machine is most of the
-time.
+and the whole of `test-packages-cicd` at about 5 on 4 CPUs (305 s on 2026-11-12,
+when it still ran one suite at a time). That is the time for all its suites
+together, not a limit for one suite, and nobody has measured it on a quiet 4-CPU
+machine since the suites began to run side by side. A 600-second timeout is
+therefore too small for either whenever anything else is running, which on a shared
+machine is most of the time.
 
 **`make test-packages-cicd` does not run `scripts/tests/`**, nor `idp_sdk`, `idp_cli`,
 `idp_feature_sdk`, `main-stack-extensions`, the seller service or the pii-anonymizer
 hook and feature API. In CI those run once, under coverage, in `make coverage-all-cicd`,
-and the recipe leaves them out so they are not run twice. Locally, run them through
+and this target leaves them out so they are not run twice. Locally, run them through
 `python3 scripts/coverage_all.py --only <tree>` for the gate signal with coverage, or
 `pytest scripts/tests/ -q --tb=no -rf` for a readable failure list. Do not run the two concurrently over one worktree either: two
 pytest processes sharing a rootdir contend on its cache, which produces failures
@@ -371,7 +393,10 @@ text` — rather than carrying it in this file; the expected account is recorded
 the `idpagentic-deploy-target` memory.
 Use `AWS_PROFILE=default` for all AWS calls (see `.claude/skills/live-eval-and-cost/SKILL.md`
 and the deploy-target memory). Build (clean env, above) → `aws cloudformation
-update-stack` with `--parameters UsePreviousValue` → wait. Container-image Lambda
-updates rebuild via CodeBuild, so a stack update commonly runs ~15-20 min; the
-CLI `wait` may hit its 590s ceiling — re-issue it. PATTERNSTACK reaching
+update-stack` with `--parameters UsePreviousValue` → wait. The stack builds
+nothing: the publish built the images, and the update's `ImageBootstrap` copies
+only the image blobs the stack's repository does not have yet. The CLI `wait` may
+still hit its 590s ceiling — re-issue it. If the stack is still on a release whose
+functions were zip files, run `idp-cli upgrade check` against the new template
+first and follow `.claude/skills/test-upgrade/SKILL.md`. PATTERNSTACK reaching
 `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` means the function code is already live.

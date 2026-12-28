@@ -1,5 +1,6 @@
 ---
 title: "Configuration Profiles"
+description: "Managing multiple named configurations and their revision history"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -100,13 +101,13 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 
 | Type | Badge | Description |
 |------|-------|-------------|
-| **Managed** | 🔵 Blue | Stack-deployed profiles that ship with the solution (e.g., `fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`). Each corresponds to a pre-deployed test set. |
+| **Managed** | 🔵 Blue | Stack-deployed profiles that ship with the solution (e.g., `fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`, which each correspond to a pre-deployed test set, and `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights`, which process the lending package sample in each mode). |
 | **Custom** | ⚪ Grey | User-created profiles — fully editable and under your control. |
 
 **Managed profiles** have special protections:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution
-- **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
+- **Read-only in the editor** — the "Save changes" button is disabled, a banner explains the config is stack-managed and offers **Save as Profile**, and the settings are shown read-only: the Processing Settings tab's fields, lists and **Restore default**, the Routing Rules tab, the Document Schema and Policy Schema editors, and the JSON and YAML views. In the schema editors you can still select, expand, preview and export classes, but not add, edit, remove, reorder or wipe them or their attributes. The same holds for `default`. To change one, make an editable copy with **Save as Profile** (or **Create profile** on the Configuration Profiles page)
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
   sync and optimization, a discovery Replace and an update through the API or
@@ -148,8 +149,8 @@ configuration meant either destroying the previous one or asking an admin for a 
 name. Revisions give that lineage a home that is **not** an access-control object.
 
 The rule worth remembering: **revisions are content; profiles are access-control
-objects.** An Author scoped to a profile can move its content freely; only an Admin
-can create a new profile.
+objects.** An Author scoped to a profile can move its content freely. Creating a new
+profile follows the rule in [Who can create a profile](#who-can-create-a-profile).
 
 ### Viewing history
 
@@ -235,6 +236,14 @@ profile is chosen you can instead pin an earlier one:
 
 The revision picker appears only when the profile actually has history — a
 dropdown whose only entry is "Current" is noise rather than a choice.
+
+Uploading or reprocessing under a revision other than the current one is allowed to
+the users who could restore that revision: an Author for a profile they can edit, and
+only an Admin for `default` or a stack-managed profile, and the Upload Documents
+and Reprocess Document pickers offer anyone else only the current configuration of
+those profiles. Test Executions and draft
+labels can pin any revision of a profile you can use, because their results stay in
+Test Studio. See [Running a chosen revision](rbac.md#running-a-chosen-revision).
 
 A pinned revision is read the way the profile itself is read. Every setting the
 revision holds is used as saved, an empty one included: a revision that stored an
@@ -349,7 +358,7 @@ r8, and the result would correspond to no single configuration. The pinned
 revision is recorded as `ConfigRevision` on the document and shown next to the
 configuration profile in the document list, document details, and exports.
 
-The choice between BDA mode and Pipeline mode (`use_bda`) is read from the pinned
+The choice between Blueprint mode and Pipeline mode (`use_aws_blueprints`) is read from the pinned
 revision as well, and so is the class list the reporting step writes, so both agree
 with the configuration the rest of the pipeline uses. Those two reads differ from a
 processing step in one way: if the pinned revision cannot be read, they use the
@@ -362,9 +371,27 @@ BDA job has run. A pinned read that fails only briefly can therefore send a docu
 down the branch the current configuration selects while the later steps process it
 under its pinned revision; the queue processor logs a warning naming the revision
 when it falls back. The reporting step runs last, and falls back so that the report
-keeps its class and pricing data. The BDA project a BDA-mode document is sent to is
+keeps its class and pricing data. The BDA project a Blueprint-mode document is sent to is
 always the one currently linked to the profile, because no per-revision project is
 recorded.
+
+A profile that sets `use_aws_blueprints: true` needs a BDA project linked to it, which **Sync to
+BDA** on the Configuration page, `idp-cli config-sync-blueprints` and `config-activate`
+create and link. With no project linked, its documents are processed in Pipeline
+mode instead, because there is no project to send them to. They complete normally,
+so each one records a **warning processing issue**
+(`routing_bda_project_not_linked`) that names the profile and is shown beside its
+configuration in the Document Details panel, and the queue processor logs a warning
+naming the document. Sync the profile to BDA and reprocess the document to process it
+in Blueprint mode.
+
+That fallback needs Pipeline-mode classification prompts, and a profile created in
+Blueprint mode (such as a copy of a stack-managed Blueprint profile) has none. Such a
+document **fails** instead, at its first Pipeline step and before any OCR, with
+`BlueprintProjectNotLinkedError` and a message that names the profile, its
+`blueprint_service` and the remedy: sync the profile's blueprints and reprocess the
+document. A profile that does carry Pipeline prompts falls back and completes as
+described above.
 
 A pinned revision that has been deleted, pruned or expired **fails the step**
 rather than falling back to the profile's current configuration: a run that
@@ -537,20 +564,22 @@ revisions.
 
 ### Configuration Profiles Table
 
-The **View/Edit Configuration** page includes a Configuration Profiles table that lists all profiles with:
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`), whose table, **Configuration Profiles (n)**, lists every
+profile you can see. Profiles are listed, compared, activated, imported, created and
+deleted here, and a profile's revision history opens from here; a profile is edited on
+its own page (see [Editing a Profile](#editing-a-profile)). The table lists:
 
 | Column | Description |
 |--------|-------------|
-| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open in editor |
+| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open the profile's page |
 | **Type** | Badges showing **Managed** (blue) or **Custom** (grey), plus **Active** (green) if applicable. Sortable. |
 | **Description** | Optional description (max 200 characters) |
 | **Updated** | Timestamp of the last modification |
 | **History** | Number of retained revisions — click to open the revision history |
 
 **Created** is available in the preferences gear but hidden by default: two
-timestamps cost a column for something **Updated** already answers, and the table
-sits above the configuration editor, so every column it does not need is vertical
-space taken from the thing you came to edit.
+timestamps cost a column for something **Updated** already answers.
 
 The table includes a **type filter** (All / Managed / Custom) and a **preferences gear** to configure page size and visible columns.
 
@@ -558,28 +587,87 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 
 #### Available Actions
 
-- **Open/Edit**: Click a profile name to open it in the configuration editor
-- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row, or the profile currently open in the editor), give the copy a name and optional description, and the new profile is created and opened in the editor. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
-- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile
-- **Activate**: Set a selected profile as the active profile for processing
+- **Open/Edit**: Click a profile name to open its page
+- **Create profile**: Create a new profile as a copy of an existing one (see [Who can create a profile](#who-can-create-a-profile)). Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
+- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile, whose page then opens
+- **Activate**: Set a selected profile as the active profile for processing. Activation is offered on this page only; a profile's page shows an **Active** badge in its header
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
+Deleting a profile, here or with `idp-cli config-delete`, also deletes the Bedrock Data
+Automation or Textract Insights project the profile links, when this deployment created
+it for that profile and no other profile links it. A project that is only linked is left
+in place. After an owned project is deleted, its blueprints are deleted too, each only
+when its name starts with this stack's name (this stack created it) and no other project
+a profile links or this deployment created uses it. Anything that cannot be read is left
+in place, and the delete's message says what happened to the project and its blueprints.
+The project is deleted only after the profile is, so a profile that cannot be deleted,
+such as the active one, keeps a working project. Both refuse a profile that a prefix
+mapping or attribute mapping names, before anything is deleted.
+
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
+
+### Who can create a profile
+
+A scope entry names profiles exactly or by pattern, so creating a profile can change
+who sees what: a user scoped to `claims-*` sees every new `claims-...` profile. A
+profile is therefore created only under a name the creator's own scope already
+covers, which widens nobody's access. The rule is the same for **Create profile**,
+**Save current edits as new profile**, **Save as Profile**, discovery's **Create
+profile** and the API (`updateConfiguration` naming a new profile):
+
+| Who | May create | Example |
+|-----|-----------|---------|
+| Admin | Any profile | `lending-auto` |
+| Author with no scope | Any new name; none when the stack runs with `TenantIsolationMode=Strict` or grants tenants externally, where an unscoped user's scope matches no profile | `lending-auto` |
+| Author scoped by a pattern | A name one of their patterns matches | Scoped to `claims-*`: `claims-auto`, not `lending-auto` |
+| Author scoped to exact names only | No new profile | Scoped to `claims-auto`: none, not even `claims-auto` |
+
+Whoever creates it:
+
+- `default` and the names of stack-managed profiles are created by an Admin only,
+  even when the deployment does not hold that profile yet.
+- A new profile is not active until an Admin, or an Author within whose scope it is
+  (its creator included), activates it, and receives no uploads from a prefix until
+  an Admin maps one to it. Prefix mappings and deleting a profile stay Admin-only.
+- **Import**, which also creates a profile, is offered to Admins only in the web UI.
+- A copy (**Create profile**, or **Save current edits as new profile**, whose source
+  is the open profile) needs its source profile to be within your scope too, and
+  keeps the source's routing rules, which only an Admin may change.
+- The dialogs name the patterns a scoped Author may use, check the name as it is
+  typed, and explain a refusal. For an Author scoped to exact names, and for an
+  Author with no scope on a stack where that matches no profile, the buttons are
+  shown disabled, with the reason.
+
+To let a scoped Author create profiles, an Admin gives them a pattern entry on the
+**User Management** page (see [Managing User Scope](rbac.md#managing-user-scope)).
+Quick Start, which creates and activates a profile, stays Admin-only.
 
 ### Editing a Profile
 
-When you open a profile in the configuration editor:
+A profile's page is `#/documents/config/<profile>`, with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. Its header holds the **View**
+drop-down (**Form View**, the default, **JSON View** or **YAML View**), **Refresh**,
+**Preview prompts**, the **Actions** menu and **Save changes**, with the profile's
+**Managed**, **Custom** and **Active** badges. A profile that does not exist, or that
+you can't open, shows **Configuration profile not found** with a link back to
+Configuration Profiles.
+
+A link from before profiles had their own page, `#/documents/config?version=<profile>`
+with `tab=` and `highlight=`, opens the profile's page on the same tab and highlight,
+and `?tab=` with no profile opens the active profile's page there.
+
+When you open a profile's page:
 
 1. The full configuration is loaded and displayed in the form editor
 2. Fields that differ from the current `default` are visually highlighted
-3. You can edit any setting — classification, extraction, models, prompts, document classes, etc.
+3. You can edit any setting — classification, extraction, models, prompts, document classes, etc. — unless the profile is `default` or stack-managed, whose settings are shown read-only (see [Managed vs Custom Profiles](#managed-vs-custom-profiles))
 4. Click **Save changes** to persist the full updated configuration
 
 #### Unsaved Changes Indicator
 
 - Individual fields with unsaved edits display an **orange dot** (●) next to the field label
-- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — this appears for **all** profiles, including the stack-managed `default` (where the banner instead points you to **Save as Profile**, since Save changes is disabled)
+- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — on `default` and the stack-managed profiles, whose settings are shown read-only, the banner instead points you to **Save as Profile**, since Save changes is disabled
 - The **Discard changes** button reloads the last-saved configuration from the server
 - A successful save (or Save as Profile / Reset to Default) also shows a brief **success toast** in the top-right notification area, visible even when scrolled deep in a long form
 
@@ -594,7 +682,7 @@ The editor protects against accidental data loss:
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** in the profiles table. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |
@@ -611,11 +699,11 @@ Select two or more profiles using the checkboxes, then click **Compare Selected*
 ### Export and Import
 
 #### Export
-- Click **Export** to download the currently open profile as a JSON or YAML file
+- On a profile's page, choose **Actions › Export…** to download the profile as a JSON or YAML file
 - The export contains the complete configuration — it can be imported into another stack or profile
 
 #### Import as New Profile
-- From the Configuration Profiles table, click **Import** to create a new profile from a file
+- On the Configuration Profiles page, click **Import** to create a new profile from a file
 - Provide a unique profile name and optional description
 - The imported configuration becomes a new independent profile
 
@@ -865,8 +953,10 @@ prefix and the missing profile, and it is not processed under the profile its up
 named or under the active profile. The routing policy for that prefix is known and
 says the documents belong to a profile that cannot run, so processing them under any
 other profile is exactly the re-routing a mapping exists to prevent. The same holds
-on reprocess, which refuses the request, and in the **Test a key** dry run, which
-reports the refusal.
+on a reprocess that reads the mappings (one that names a profile, or one of a
+document with no recorded profile), which refuses the request, and in the **Test a
+key** dry run, which reports the refusal. A reprocess that keeps a document's
+recorded profile reads no mapping, so no mapping refuses it.
 
 It cannot normally happen: creating a mapping refuses a profile that does not exist,
 and deleting a profile is refused while any mapping names it. Reaching it means the
@@ -883,8 +973,12 @@ applied, and `PrefixMappingLookupFailed` is published. Each such document (other
 the Test Studio and PII-anonymizer documents mappings never apply to) also carries
 a **warning processing issue** (`config_prefix_mapping_lookup_failed`), shown beside its
 configuration in the Document Details panel and counted in the document list's issue
-badge, so the documents affected by the window can be found and reprocessed once the
-mappings are readable. The issue records the error's type, never its message, because
+badge, so the documents affected by the window can be found once the mappings are
+readable. Each one normally has a recorded profile, which a reprocess that names no
+profile keeps (one with none is assigned a profile through the mappings), so to apply
+the mapping it missed, reprocess it **naming the mapping's
+profile** (in the Reprocess dialog, or with `--config-profile`), which the mapping
+reads as agreement rather than a conflict. The issue records the error's type, never its message, because
 an AWS error message can carry a role ARN.
 
 ### Change history
@@ -926,8 +1020,20 @@ destination is not theirs.
 
 ### Reprocessing
 
-Reprocessing a document re-resolves the mappings, so moving a mapping and reprocessing
-is how you re-run a backlog under a new profile.
+A reprocess request that names no profile (the SDK, `idp-cli reprocess` without
+`--config-profile`, the MCP `reprocess` tool) keeps each document on the profile it was
+last processed under, so it does not re-resolve prefix or attribute mappings or pick
+up a newly active profile. To re-run a backlog under a new profile, name that profile:
+in the Reprocess dialog, which always names one, or with `--config-profile`. A
+document with no recorded profile is assigned one the way a new upload is, mappings
+included. On such a reprocess from the beginning, a document whose recorded profile
+has since been deleted is refused, with a result naming the profile
+(`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
+profile to reprocess it. A reprocess from the beginning that names a profile that
+does not exist is refused the same way, before anything about the document changes. A reprocess from a later step, a send-back and a restart of
+a failed run also keep the document's profile, but they are not checked this way:
+on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
+profile, so it cannot move a document to another profile.
 
 ⚠️ **A reprocess is not a way around a mapping.** A profile chosen explicitly in the
 Reprocess dialog is adjudicated by the same conflict mode that governs a profile named
@@ -939,9 +1045,9 @@ rather than skipping the offending documents, so a partly-applied routing policy
 cannot be the outcome.
 
 One thing does still take precedence over a mapping, and it is a restriction rather
-than a bypass: for a user restricted by `allowedConfigVersions`, the profile the
-document already carries, which keeps a reprocess from moving their own document out
-of their scope.
+than a bypass: when no profile is named, the profile the document already carries. For
+a user restricted by `allowedConfigVersions` that is also what keeps a reprocess from
+moving their own document out of their scope.
 
 A mapping that applies on reprocess supplies its **pinned revision** along with its
 profile — both, or neither. A `revision` argument is honoured only where the *profile*
@@ -952,15 +1058,17 @@ onto a different profile reads a configuration nobody asked for.
 ### Monitoring
 
 Five CloudWatch metrics in the stack's namespace. They do **not** all come from one
-place: three have more than one emitter, so an alarm on them can fire for a datum the
-queue sender never published. [Monitoring](monitoring.md) has the per-metric list; the
-short form is the queue sender at ingest, the reprocess resolver on a re-run, and the
+place: every one has more than one emitter, so an alarm on them can fire for a datum
+the queue sender never published. [Monitoring](monitoring.md) has the per-metric list;
+the short form is the queue sender at ingest, the reprocess resolver on a re-run that
+names a profile or is of a document with no recorded profile (one that keeps the
+document's own profile reads no mapping), and, for `PrefixMappingLookupFailed`, the
 upload resolver when it mints a presigned POST.
 
 | Metric | Meaning |
 |---|---|
 | `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata |
-| `PrefixMappingConflict` | A mapping and upload metadata disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
+| `PrefixMappingConflict` | A mapping and upload metadata, or the profile a re-run names, disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document |
 | `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour. Each such document carries a warning processing issue |
 | `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused. It is not also counted as `PrefixMappingRejected`. A missing **revision** is not detected — see below |
@@ -1006,7 +1114,8 @@ make, and the existing rules then decide:
 
 So an attribute cannot move a document out from under a prefix mapping that does not
 defer to its producer, and **every scope check that applies to a named profile applies
-to an attribute-claimed one**: an upload, a reprocess, an MCP submission and the
+to an attribute-claimed one**: an upload, a reprocess of a document with no recorded
+profile, an MCP submission and the
 **Test a key** preview are refused for a scoped caller when an attribute mapping would
 claim a profile outside the caller's scope. The tenant boundary at ingest applies to the
 resolved profile whatever chose it, so an attribute mapping cannot carry a document

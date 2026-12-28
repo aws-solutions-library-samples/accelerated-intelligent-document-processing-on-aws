@@ -217,6 +217,30 @@ class FakeBatch:
             "count": len(self.ids),
         }
 
+    def get_documents_status(self, document_ids):
+        """The SDK's read of named documents: one queued, the rest completed."""
+        self.calls.append(("get_documents_status", list(document_ids)))
+        docs = [
+            SimpleNamespace(
+                document_id=i,
+                status=SimpleNamespace(value="QUEUED" if n == 0 else "COMPLETED"),
+                duration_seconds=1,
+                review_status=None,
+                bucket=SimpleNamespace(value="queued" if n == 0 else "completed"),
+            )
+            for n, i in enumerate(document_ids)
+        ]
+        return SimpleNamespace(
+            documents=docs,
+            total=len(docs),
+            completed=len(docs) - 1,
+            in_progress=0,
+            failed=0,
+            queued=1,
+            awaiting_review=0,
+            all_complete=False,
+        )
+
     def get_status(self, batch_id):
         self.calls.append(("get_status", batch_id))
         if batch_id == "missing":
@@ -265,10 +289,47 @@ def lookup(monkeypatch):
     def factory(*_a, **_k):
         return profile_of
 
-    for name in ("batch_status", "batch_results", "batch_reprocess"):
-        module = importlib.import_module(f"tools.{name}")
-        monkeypatch.setattr(module, "config_version_lookup", factory)
+    module = importlib.import_module("tools.batch_reprocess")
+    monkeypatch.setattr(module, "config_version_lookup", factory)
     monkeypatch.setattr(base, "config_version_lookup", factory)
+    # batch_status and batch_results read each row once, through TrackingRows,
+    # for both the profile and the Test Studio markers.
+    for name in ("batch_status", "batch_results"):
+        module = importlib.import_module(f"tools.{name}")
+        monkeypatch.setattr(
+            module, "tracking_rows", lambda *_a, **_k: base.TrackingRows(TRACKING)
+        )
+    TRACKING.run_documents.clear()
+    TRACKING.reads.clear()
+
+
+class FakeTracking:
+    """The tracking table's document rows and ``testrun#`` records, as the Test
+    Studio rule reads them: a key in ``run_documents`` is a row carrying
+    ``TestSetId``, every other key a row with no Test Studio marker, and no test
+    run has a record."""
+
+    def __init__(self):
+        self.run_documents = set()
+        self.reads = []
+
+    def get_item(self, Key, **_kwargs):
+        self.reads.append(Key["PK"])
+        pk = Key["PK"]
+        if pk.startswith("testrun#"):
+            return {}
+        key = pk[len("doc#") :]
+        if key not in PROFILES and key not in self.run_documents:
+            return {}
+        item = {"PK": pk}
+        if key in PROFILES:
+            item["ConfigVersion"] = PROFILES[key]
+        if key in self.run_documents:
+            item["TestSetId"] = "ts-1"
+        return {"Item": item}
+
+
+TRACKING = FakeTracking()
 
 
 SCOPED = caller(scope=["acme-*"])
@@ -331,6 +392,127 @@ def test_get_results_batch_with_nothing_in_scope_reads_as_missing(sdk, lookup):
     hidden = tool.execute(batch_id="x", caller=OTHER)
     missing = tool.execute(batch_id="missing", caller=OTHER)
     assert hidden["message"].replace("x", "missing") == missing["message"]
+
+
+# --- Test Studio run documents ---------------------------------------------------
+#
+# A Viewer or Reviewer is withheld a Test Studio run's documents, as getDocument
+# withholds them; an Admin or Author is not. Here b.pdf is a run's document.
+
+WITHHELD = [caller(roles=("Viewer",)), caller(roles=("Reviewer",))]
+SEES_RUNS = [caller(roles=("Admin",)), caller(roles=("Author",))]
+
+
+@pytest.mark.parametrize("who", WITHHELD + [caller(roles=("Viewer",), scope=["*"])])
+def test_get_results_refuses_a_test_run_document_to_a_role_without_test_studio(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="s3://out/b.pdf/", caller=who)
+    assert out["success"] is False and out["message"].startswith("Unauthorized")
+    assert ("get_document_results", "b.pdf") not in sdk.calls
+
+
+@pytest.mark.parametrize("who", SEES_RUNS)
+def test_get_results_serves_a_test_run_document_to_a_role_with_test_studio(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="b.pdf", caller=who)
+    assert out["success"] is True and out["documents"][0]["document_id"] == "b.pdf"
+    assert TRACKING.reads == []
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_get_results_batch_leaves_out_test_run_documents(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(batch_id="x", caller=who)
+    assert out["total_in_batch"] == 2
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert ("get_document_results", "b.pdf") not in sdk.calls
+    assert not [c for c in sdk.calls if c[0] == "get_results"]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_get_results_batch_of_only_test_run_documents_reads_as_missing(
+    sdk, lookup, who
+):
+    TRACKING.run_documents.update({"a.pdf", "b.pdf", "g.pdf"})
+    tool = tool_module("batch_results").GetResultsTool()
+    hidden = tool.execute(batch_id="x", caller=who)
+    missing = tool.execute(batch_id="missing", caller=who)
+    assert hidden["success"] is False
+    assert hidden["message"].replace("x", "missing") == missing["message"]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_leaves_out_test_run_documents(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=who)
+    assert out["status"]["total"] == 2
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_of_only_test_run_documents_reads_as_missing(sdk, lookup, who):
+    TRACKING.run_documents.update({"a.pdf", "b.pdf", "g.pdf"})
+    tool = tool_module("batch_status").BatchStatusTool()
+    hidden = tool.execute(batch_id="x", caller=who)
+    missing = tool.execute(batch_id="missing", caller=who)
+    assert hidden == {
+        **missing,
+        "batch_id": "x",
+        "error": missing["error"].replace("missing", "x"),
+    }
+
+
+@pytest.mark.parametrize("who", SEES_RUNS)
+def test_status_counts_test_run_documents_for_a_role_with_test_studio(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    assert tool.execute(batch_id="x", caller=who)["status"]["total"] == 3
+    assert TRACKING.reads == []
+
+
+# --- one tracking-row read per document --------------------------------------------
+#
+# A scoped Viewer needs both checks: the document's profile and whether a Test
+# Studio run submitted it. Both come from one read of the document's row.
+
+SCOPED_VIEWER = caller(roles=("Viewer",), scope=["acme-*", "globex-*"])
+
+
+def _document_reads():
+    reads = [pk for pk in TRACKING.reads if pk.startswith("doc#")]
+    return {pk: reads.count(pk) for pk in reads}
+
+
+def test_status_reads_each_document_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_status").BatchStatusTool()
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=SCOPED_VIEWER)
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1, "doc#b.pdf": 1}
+
+
+def test_get_results_batch_reads_each_document_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(batch_id="x", caller=SCOPED_VIEWER)
+    assert {d["document_id"] for d in out["documents"]} == {"a.pdf", "g.pdf"}
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1, "doc#b.pdf": 1}
+
+
+def test_get_results_for_one_document_reads_its_row_once(sdk, lookup):
+    TRACKING.run_documents.add("b.pdf")
+    tool = tool_module("batch_results").GetResultsTool()
+    out = tool.execute(document_id="s3://out/b.pdf/", caller=SCOPED_VIEWER)
+    assert out["success"] is False and out["message"].startswith("Unauthorized")
+    assert _document_reads() == {"doc#b.pdf": 1}
 
 
 # --- the reprocess tool ----------------------------------------------------------
@@ -610,6 +792,154 @@ def test_reprocess_sends_many_documents_in_bounded_requests_each_for_the_caller(
     assert all("identity" not in e for e in resolver.events)
 
 
+# --- following a reprocess by document id (#3013) -----------------------------------
+#
+# A reprocess creates no batch. Its answer names the documents it queued, and the
+# status tool reads those documents through the SDK's get_documents_status rather
+# than as a batch id, which answered "Batch not found: rerun".
+
+
+def test_reprocess_by_document_id_returns_the_queued_documents_and_no_batch_id(
+    sdk, lookup, resolver
+):
+    resolver.refuse = {"b.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf,b.pdf", caller=AUTHOR
+    )
+
+    assert out["success"] is True
+    assert out["batch_id"] is None
+    # A refused document keeps its previous run's status: it is not one to watch.
+    assert out["document_ids"] == ["a.pdf"]
+    assert "rerun" not in json.dumps(out)
+    assert "status tool" in out["message"] and "document_ids" in out["message"]
+
+
+def test_reprocess_of_a_batch_names_the_batch_and_the_queued_documents(
+    sdk, lookup, resolver
+):
+    resolver.refuse = {"g.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(step="extraction", batch_id="x", caller=AUTHOR)
+
+    assert out["batch_id"] == "x"
+    assert out["document_ids"] == ["a.pdf", "b.pdf"]
+
+
+def test_reprocess_that_queues_nothing_points_at_no_status_check(sdk, lookup, resolver):
+    resolver.refuse = {"a.pdf": "MALWARE_GATE"}
+
+    out = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf", caller=AUTHOR
+    )
+
+    assert out["document_ids"] == []
+    assert "status tool" not in out["message"]
+
+
+def test_status_follows_a_reprocess_by_document_id(sdk, lookup, resolver):
+    queued = reprocess_tool().execute(
+        step="extraction", document_ids="a.pdf,b.pdf", caller=AUTHOR
+    )
+
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(
+            document_ids=",".join(queued["document_ids"]),
+            options={"detailed": True},
+            caller=AUTHOR,
+        )
+    )
+
+    assert out["success"] is True
+    assert sdk.calls[-1] == ("get_documents_status", ["a.pdf", "b.pdf"])
+    # Never read as a batch id.
+    assert not [c for c in sdk.calls if c[0] == "get_status"]
+    assert out["batch_id"] is None and out["document_ids"] == ["a.pdf", "b.pdf"]
+    assert out["status"]["total"] == 2 and out["status"]["queued"] == 1
+    assert out["all_complete"] is False
+    assert [d["document_id"] for d in out["documents"]] == ["a.pdf", "b.pdf"]
+
+
+@pytest.mark.parametrize("document_ids", [" a.pdf , b.pdf ", ["a.pdf", "b.pdf"]])
+def test_status_takes_document_ids_as_a_list_or_comma_separated(
+    sdk, lookup, document_ids
+):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids=document_ids, caller=caller())
+    )
+
+    assert out["success"] is True
+    assert sdk.calls == [("get_documents_status", ["a.pdf", "b.pdf"])]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, {"batch_id": "x", "document_ids": "a.pdf"}, {"document_ids": " , "}],
+)
+def test_status_needs_a_batch_or_documents_and_not_both(sdk, lookup, arguments):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(caller=caller(), **arguments)
+    )
+
+    assert out["success"] is False and out["error"] == "missing_identifier"
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_refuses_one_outside_scope(sdk, lookup):
+    tool = tool_module("batch_status").BatchStatusTool()
+
+    outside = tool.execute(document_ids="a.pdf,g.pdf", caller=SCOPED)
+    missing = tool.execute(document_ids="a.pdf,nope.pdf", caller=SCOPED)
+
+    assert outside["success"] is False and "Unauthorized" in outside["error"]
+    # A document outside the scope and one that does not exist read the same.
+    assert outside["error"] == missing["error"]
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_in_scope_is_served(sdk, lookup):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,b.pdf", caller=SCOPED)
+    )
+
+    assert out["success"] is True
+    assert sdk.calls == [("get_documents_status", ["a.pdf", "b.pdf"])]
+
+
+@pytest.mark.parametrize("who", WITHHELD)
+def test_status_of_named_documents_refuses_a_test_run_document(sdk, lookup, who):
+    TRACKING.run_documents.add("b.pdf")
+
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,b.pdf", caller=who)
+    )
+
+    assert out["success"] is False and "Unauthorized" in out["error"]
+    assert sdk.calls == []
+
+
+def test_status_of_named_documents_reads_each_row_once(sdk, lookup):
+    out = (
+        tool_module("batch_status")
+        .BatchStatusTool()
+        .execute(document_ids="a.pdf,g.pdf", caller=SCOPED_VIEWER)
+    )
+
+    assert out["success"] is True
+    assert _document_reads() == {"doc#a.pdf": 1, "doc#g.pdf": 1}
+
+
 def test_reprocess_reads_no_sdk_reprocess():
     """The tool holds no copy of the reprocess and reaches none through the SDK."""
     source = open(os.path.join(HANDLER_DIR, "tools", "batch_reprocess.py")).read()
@@ -844,6 +1174,74 @@ def test_status_without_documents_in_review_carries_no_review_message(sdk, looku
     out = tool.execute(batch_id="x", caller=caller())
     assert out["status"]["awaiting_review"] == 0
     assert "message" not in out
+
+
+def test_detailed_status_carries_the_latest_review_result_without_a_note(
+    sdk, lookup, monkeypatch
+):
+    """A listing names how each document's latest review ended (result, reason,
+    target) and never its note: notes may hold personal data (D24)."""
+    from idp_sdk.models import ReviewInfo
+
+    def get_status(batch_id):
+        def one(document_id, review):
+            return SimpleNamespace(
+                document_id=document_id,
+                status=SimpleNamespace(value="COMPLETED"),
+                duration_seconds=1,
+                review_status=review.status if review else None,
+                review=review,
+                bucket=SimpleNamespace(value="completed"),
+            )
+
+        docs = [
+            one(
+                "a.pdf",
+                ReviewInfo(
+                    status="complete",
+                    review_result="rerouted",
+                    review_reason="fraud_team",
+                    review_reason_label="Reroute to Fraud team",
+                    review_target="Fraud team",
+                    review_note="Signature looks altered",
+                ),
+            ),
+            one("b.pdf", None),
+        ]
+        return SimpleNamespace(
+            documents=docs,
+            total=2,
+            completed=2,
+            in_progress=0,
+            failed=0,
+            queued=0,
+            awaiting_review=0,
+            all_complete=True,
+        )
+
+    monkeypatch.setattr(sdk, "get_status", get_status)
+    tool = tool_module("batch_status").BatchStatusTool()
+
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=caller())
+
+    reviewed, unreviewed = out["documents"]
+    assert {
+        key: reviewed[key]
+        for key in (
+            "review_result",
+            "review_reason",
+            "review_reason_label",
+            "review_target",
+        )
+    } == {
+        "review_result": "rerouted",
+        "review_reason": "fraud_team",
+        "review_reason_label": "Reroute to Fraud team",
+        "review_target": "Fraud team",
+    }
+    assert unreviewed["review_result"] is None
+    assert "Signature looks altered" not in json.dumps(out)
+    assert not any("note" in key for doc in out["documents"] for key in doc)
 
 
 # --- the lookup_documents tool (#1851) ------------------------------------------

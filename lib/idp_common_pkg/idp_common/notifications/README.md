@@ -97,6 +97,21 @@ notify(type_id="...", title="...", source="...", groups=["Admin"], severity="war
 `truncated`, and the counts `delivered`, `muted`, `duplicates`, `failed`), or
 `None` when nothing was posted.
 
+### Messages in the reader's language
+
+`title` and `body` are stored as finished text, in English. A producer that wants the
+web UI to show its message in the reader's language also passes `message_key` (a
+catalog name such as `review.claimExpired`, `^[a-z][A-Za-z0-9_.-]{2,127}$`) and
+`message_args` (at most 20 named strings or numbers, 2 KB as JSON). They are stored
+as `MessageKey` and `MessageArgsJson` and listed as `messageKey` and `messageArgs`;
+the web UI words a key it knows from its catalog
+(`src/ui/src/components/inbox/server-messages.ts`) and shows `title` and `body` for a
+message with no key, a key it does not know, or arguments that do not fit it. A
+message stored before keys existed keeps its text. Keep the English of the key in the
+UI and the stored `title` and `body` identical: the review queue notices are held to
+that by a shared fixture (`review_queues/notify.py`, `mcp_credentials.expiry_notice`,
+`tests/unit/review_queues/test_server_message_keys.py`).
+
 ## Severity and links
 
 `severity` is `info`, `success`, `warning` or `error`; it defaults to the type's
@@ -183,7 +198,9 @@ A Lambda that posts needs (none in this release):
   `BatchGetItem`, `BatchWriteItem` and `ConditionCheckItem` on the table and on
   its `/index/UnreadIndex`
 - read access to the `ConfigurationTable`
-- `cognito-idp:ListUsersInGroup` on the user pool, only if it posts to groups
+- `cognito-idp:ListUsersInGroup` on the user pool, if it has `USER_POOL_ID`, because
+  that variable is what enables group fan-out; without it a group recipient is
+  refused and the producer needs no Cognito grant
 - `cloudwatch:PutMetricData`
 - KMS use of the customer-managed key that encrypts the table
 - environment `NOTIFICATIONS_TABLE_NAME` (the parent stack Output

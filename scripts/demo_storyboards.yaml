@@ -528,7 +528,7 @@ storyboards:
     - Accuracy and cost are measured before a change ships
     - Open source and serverless, in your own AWS account
     not_shown:
-    - BDA mode (one configuration switch; named in the Configuration chapter)
+    - Blueprint mode (one configuration switch; named in the Configuration chapter)
     - Discovery, deployment, GovCloud and Terraform (named in the closing only)
     - The CLI and SDK in a terminal (the recorder captures the browser; the page embeds the
       existing IDP CLI video)
@@ -538,3 +538,495 @@ storyboards:
     last_recorded:
       date: '2026-11-15'
       version: 0.6.15
+
+  - id: dmn-routing-rules-review-results
+    title: DMN Routing Rules
+    source: 'docs/review-routing.md and docs/policy-discovery.md; CHANGELOG [Unreleased] Added — general policy rules and the sample notice, review results and reroute, the review_result and review_reason routing inputs'
+    audience: Admins who set up Policy Discovery and review routing, and the teams downstream of a review
+    hook: >-
+      You can find a bank's policy rules from a sample statement, route the
+      statements that break them to a person with a DMN decision table, and let
+      the reviewer hand a statement on to the fraud team.
+    persona: Admin
+    duration_target: '5:00'
+    fixtures:
+      - The profile from the earlier DMN routing take, with Review Routing on and
+        policy rule validation enabled, its Policy Discovery task prompt restored
+        to the shipped default, and no policy classes or routing rules of its own
+        before the discovery job (only the two built-in routing rules).
+      - A Policy Discovery job on samples/bank-statement-multipage.pdf, run before
+        recording, so chapter 2 opens on the finished job and its saved rules (one
+        policy class; the sample fails its balance rule,
+        new_balance_calculation_is_correct). An older job on the same file is
+        listed below it; it is not opened.
+      - A Fraud team review queue, and the Default queue with one reroute reason
+        (key fraud_team, label Reroute to Fraud team, target Fraud team).
+      - Recorded as the Admin throughout; the Admin works the review item as the
+        reviewer (the stack's Admin signs in through single sign-on, so the
+        recorded tab cannot switch to another persona).
+      - Rehearsal creates the two routing rules; delete them before recording, so
+        the recorded chapters create them again.
+    chapters:
+      - label: The use case
+        say: >-
+          A bank checks every statement against its review policy, and wants a
+          person to see only the statements that break a rule. We set that up with
+          policy rules, a review queue and a routing rule.
+        do:
+          - Configuration › View/Edit Configuration › Configuration Profiles › the
+            profile, which opens its own page; show Review Routing on.
+      - label: Policy rules from a bank statement
+        say: >-
+          Policy Discovery proposes the rules for us. We gave it a sample statement
+          rather than the policy, and it says so: the rules it saved are general
+          ones that any statement can be checked against, with none of this
+          statement's figures.
+        do:
+          - Configuration › Discovery; open the newest job on the sample statement
+            from Discovery Jobs (its top row; every tab lists the jobs, and the job
+            page is titled Policy Discovery Job); show the notice "This document
+            looks like a sample".
+          - View in Configuration opens the Policy Schema tab on the rules that job
+            saved; scroll the rule list.
+      - label: Reasons for each way a review ends
+        say: >-
+          The review queue lists the reasons a reviewer can give for each way a
+          review ends. A reroute reason also names where the document goes: here,
+          the fraud team.
+        do:
+          - Review Studio › Review Management › the Default queue › Settings; scroll
+            to the reason lists and the reroute reason with its target; Cancel.
+      - label: A routing rule that holds a failing statement
+        say: >-
+          Now the routing table. The first rule reads the result of policy rule
+          validation: a statement that fails the balance rule goes to the review
+          queue, with a reason the reviewer reads.
+        do:
+          - The profile's Routing Rules tab › Add routing rule; id and label;
+            condition 1 Policy rule verdict, policy rule
+            new_balance_calculation_is_correct (type in the picker's filter), value
+            fail; condition 2 Reviewed, No (so a reviewed statement is not held
+            again); outcome the Default queue (preselected); click the reason field
+            and type the reviewer reason; Save routing rule. It joins the table
+            after the built-in routing rules.
+      - label: A rule that reads the reviewer's decision
+        say: >-
+          A second rule reads what the reviewer decided. A statement rerouted to the
+          fraud team goes to that team's queue. The table is standard DMN, and we
+          save it.
+        do:
+          - Add routing rule; id and label; condition 1 Review result, rerouted;
+            condition 2 Review reason, type fraud_team and press Tab (the value
+            becomes a token and moves the form down); Review queue › Fraud Team;
+            Save routing rule.
+          - Open More actions to show Import DMN and the DMN 1.5 and 1.3 exports
+            (an export only downloads a file); close the menu; Save changes.
+      - label: A statement is held, with its reason
+        say: >-
+          A statement arrives. It fails the balance rule, so routing holds it in the
+          review queue, and the reviewer can see why.
+        do:
+          - Upload Documents › a folder prefix of its own (a new one for each
+            upload) › choose samples/bank-statement-multipage.pdf › Upload; pause
+            while it processes (about six minutes); resume on Review Management ›
+            the Default queue; open the item; show the Review information panel
+            (the routing rule and its reason), then open Show details (the failed
+            policy rules).
+      - label: The reviewer reroutes it
+        say: >-
+          As the reviewer, we decide this statement belongs with the fraud team. We
+          finish the review with the reroute reason and a short review note.
+        do:
+          - On the item opened from the Default queue (an Admin has no Claim;
+            Process Changes assigns the item) › Process Changes › Reroute the
+            document › Reroute reason, Reroute to Fraud team › click the Review
+            note and type it › Complete review. Pause while the run finishes
+            (about ten minutes).
+      - label: The fraud team sees the earlier review
+        say: >-
+          The statement now waits in the fraud team's queue. Its next reviewer finds
+          the earlier review in the document's history: the result, the reason, the
+          note, and who wrote it.
+        do:
+          - Review Management › the Fraud team queue › the statement › Reports ›
+            History › Review Results.
+      - label: What downstream systems read
+        say: >-
+          Downstream systems read the same review result from the document, so the
+          fraud team's own tools can act on what the reviewer decided.
+        do:
+          - Document List › the statement; its Document Details show Review Result,
+            Review Reason and Review Target.
+    closing: >-
+      Policy rules stay general, routing rules hold the statements that break them,
+      and a reviewer's decision travels with the document. The details are in the
+      review routing documentation.
+    takeaways:
+      - Policy Discovery writes general rules, and says when it was given a sample
+      - A DMN routing table holds the statements that fail a policy rule
+      - Routing rules can act on what the reviewer decided
+      - Earlier reviews and their notes stay in the document's history
+    not_shown:
+      - Skip review and Release (the same dialog pattern; covered by the Document
+        Review and Reprocessing demo and the docs)
+      - The SDK, CLI and MCP views of the review result (the recorder captures the
+        browser)
+      - Policy Discovery on a policy document (the policy's own limits are kept;
+        see the Policy Discovery docs)
+      - The Policy Schema's flags on rules that hold one document's values (the
+        rules discovered here hold none; see Policy rules that may hold document
+        values in the web UI docs)
+    docs: docs/review-routing.md#routing-rules
+    category: Web User Interface
+    last_recorded:
+      date: '2026-12-01'
+      version: 0.6.17.dev1
+
+  - id: document-review-and-reprocessing
+    title: Document Review and Reprocessing
+    source: 'docs/human-review.md (Review Process, What a completed review runs, Document Editor) and docs/review-queues.md#review-results; CHANGELOG [Unreleased] Added — review results, review notes on every ending, the document History'
+    audience: Reviewers and Annotators who work review queues, and the Admins who look after them
+    hook: >-
+      You can see why a document is in review, send it back to be processed again,
+      correct its values against the page, and finish with a review note that the
+      next reviewer and downstream systems can read.
+    persona: Admin
+    duration_target: '4:30'
+    fixtures:
+      - The DMN Routing Rules profile, with the routing rule that holds a statement
+        failing the balance rule.
+      - The Default queue with one accepted reason (for example key values_corrected,
+        label Values corrected), so Complete asks for a reason.
+      - Recorded as the Admin, who works the item as the reviewer (the stack's Admin
+        signs in through single sign-on, so the recorded tab cannot switch persona).
+      - A copy of samples/bank-statement-multipage.pdf uploaded and processed before
+        recording, held in the Default queue and claimed by the Admin.
+    chapters:
+      - label: Why it is in review
+        say: >-
+          A statement is waiting for us. We open it from our tasks, and the Review
+          information panel says why it is here: the routing rule that held it and
+          its reason, and under Show details, the policy rule it failed and its
+          low-confidence fields.
+        do:
+          - Home › Tasks › the statement; show the Review information panel, then
+            open Show details.
+      - label: Send it back for reprocessing
+        say: >-
+          The values on the first page look wrong throughout, so we send the
+          statement back to be processed again, with a review note saying why.
+        do:
+          - Process Changes › Send back › type a review note › confirm. Pause while
+            the statement is processed again and held again.
+      - label: Back in review, with the earlier review
+        say: >-
+          Processed again, the statement is held once more. When we claim it, its
+          history shows the earlier review: we sent it back, with our note.
+        do:
+          - Home › Queues › the Default queue › Next item; Show details, then
+            Reports › History › Review Results; close the dialog.
+      - label: Correct the values against the page
+        say: >-
+          We step through the flagged fields, check each one against the page
+          image, and correct the values that are wrong. Our edits are saved as a
+          draft as we go.
+        do:
+          - Next alert; click the field and type the corrected value; keep to one or
+            two fields so the edit page stays short.
+      - label: Finish with a reason and a review note
+        say: >-
+          We complete the review with a reason and a review note for the teams
+          downstream. The dialog lists what the run does next: apply our
+          corrections and check the policy rules again.
+        do:
+          - Process Changes › Complete review › choose the reason › type a review
+            note › Complete. Pause while the run finishes.
+      - label: Reprocessed with the corrections
+        say: >-
+          The run writes our corrections onto the extracted values and checks the
+          statement again, and it completes. Its review result is on the document
+          for anyone who reads it.
+        do:
+          - Open the document's Document Details; show the status, Review Result,
+            Review Reason and Review Completed By.
+      - label: The history of the review
+        say: >-
+          Everything that happened is kept. The document's History shows every event
+          on its timeline, each field we changed, from and to, and each review result
+          with its note.
+        do:
+          - On the Document Details page › Reports › History; show Timeline, Field
+            Edits, then Review Results.
+    closing: >-
+      A review ends with a result, a reason and a note that travel with the
+      document, and its corrections are applied by processing it again. The
+      details are in the human review documentation.
+    takeaways:
+      - The Review information panel says why a document is in review
+      - Send back processes a document again, and its note follows it
+      - Corrections are saved as a draft and applied when the review completes
+      - Every review ends with a result, a reason and a review note
+      - History keeps each field edit and each review result
+    not_shown:
+      - Reroute (shown in the DMN Routing Rules demo)
+      - Release, Reject and an Admin's Skip review (the same dialog pattern; see the
+        human review docs)
+      - Edit Page Grouping (needs a document split in the wrong place; see
+        Regrouping pages in a review)
+    docs: docs/human-review.md#2-review-process
+    category: Web User Interface
+    last_recorded: null
+
+  - id: pii-tokenize-and-restore
+    title: Tokenize PII, restore real values
+    source: 'Feature docs/extensions/pii-anonymizer.md — Tokenize and restore mode (#2503; PRs #2546, #2547, #2548, #2549)'
+    audience: Teams in regulated settings that cannot send original document content to a generative model
+    hook: >-
+      We'll process a document without its personal data ever reaching a model. Then
+      we'll show a reviewer the real values, and only the reviewer.
+    persona: Admin
+    duration_target: '2:15'
+    fixtures:
+      - A synthetic two-page bank statement letter processed to COMPLETED under a
+        tokenize-and-restore profile with value_protection set (its fields hold
+        tokens such as [PII_CITY_0001]), processed after the tokenized review
+        image shipped so its pages show tokens rather than the blank placeholder.
+        Hard-reload the tab first so it runs the current web UI.
+      - The demo user in the PiiRevealer group plus Admin (ux_test_session.py
+        setup --group Admin, then add PiiRevealer).
+      - A base profile with no existing <base>__pii_tokens profile
+        (lending-package-sample). Delete the profile the demo creates afterwards.
+      - Start on Extensions → PII Anonymization → Config Pairing, side navigation
+        closed.
+    chapters:
+      - label: A tokenize profile from an existing one
+        say: >-
+          We start in the PII Anonymization extension. We pick the profile we
+          already process with, and choose the mode Tokenize and restore.
+        do:
+          - Base configuration profile → lending-package-sample.
+          - Mode → Tokenize and restore.
+      - label: Detection without a generative model
+        say: >-
+          Personal data is found after OCR with Amazon Comprehend and regular
+          expressions, so no model is needed to find it. Page images are replaced
+          by a placeholder, which means no page pixels reach a model either.
+        do:
+          - Leave Comprehend and Regex selected, and Text only page images. Scroll
+            so the fields are on screen.
+      - label: Custom patterns are checked as you type
+        say: >-
+          We can add our own patterns for identifiers the built-in methods don't
+          know. A pattern that could hang the tokenizer is caught before it's
+          saved.
+        do:
+          - Type a nested-quantifier pattern; the error appears and Save is
+            disabled.
+          - Replace it with a loan-number pattern (LN- followed by 8 digits).
+      - label: One profile, ready to use
+        say: >-
+          Saving creates one new profile, which stays inactive until we choose it.
+          The wizard also tells us what it changed in the copy, such as sending
+          text only to classification.
+        do:
+          - Save tokenize profile; let the "Saved, with warnings" panel settle.
+      - label: What the pipeline sees
+        say: >-
+          Here is a statement that was processed under a profile like this one. On
+          the page and in the fields, each personal value is replaced by its token,
+          and the rest of the statement stays readable. The models received only a
+          blank placeholder.
+        do:
+          - pause; open the document's Edit view; wait for the tokenized page image
+            (review-image.jpg) and the fields; resume.
+      - label: Show real values
+        say: >-
+          A reviewer in the PiiRevealer group gets one extra switch. Turning it on
+          shows the real values and the original page. Each opening is recorded in
+          an audit table.
+        do:
+          - Turn on Show real values; wait for the original page and the
+            "Real values are shown" notice.
+      - label: Corrections go back as tokens
+        say: >-
+          The reviewer can correct a value while seeing the real data. When the
+          edit is applied, it's turned back into a token, so a real value is never
+          saved in the results.
+        do:
+          - Change ZIP Code to 62704-1234 → Apply edits.
+          - Turn Show real values off; the ZIP field now reads [PII_ZIP_0002].
+    closing: >-
+      That's tokenize and restore. Models see tokens, and the real values stay with
+      the people allowed to see them. See the PII
+      Anonymization guide, under Tokenize and restore mode.
+    takeaways:
+      - Personal data is found after OCR with Comprehend and regex, so no model is needed
+      - Models get tokens and a blank page; reviewers see each value's token in place on the page
+      - Restored results with the real values are written at the end of processing
+      - PiiRevealer reviewers can see real values on demand, and each view is audited
+      - Corrections made with real values are saved back as tokens
+    not_shown:
+      - The restored result files in the extension's restricted bucket (not
+        browsable in the web UI)
+      - Retention, and what the toggle shows after it expires
+      - The masked page-image mode, and LLM detection
+      - Activating the profile and processing a document (minutes of waiting);
+        the demo uses a document processed beforehand
+    docs: docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode
+    category: Access Control & Tenant Isolation
+    last_recorded:
+      date: '2026-12-15'
+      version: 0.6.19.dev1
+
+  - id: textract-insights-config-results-test-studio
+    title: Amazon Textract Insights in the IDP Accelerator
+    source: CHANGELOG [Unreleased] Added — Blueprint mode runs on Amazon Bedrock Data Automation
+      or Amazon Textract Insights; Textract Insights is an OCR backend in Pipeline mode
+    audience: Solution builders choosing a processing service for their documents
+    hook: Amazon Textract Insights is now built into the accelerator. We'll turn it on in a
+      configuration and look at a document it processed. Then we'll use Test Studio to compare
+      it with Bedrock Data Automation and with Pipeline mode, on accuracy and cost.
+    persona: Admin
+    duration_target: '3:45'
+    fixtures:
+    - The stack-managed lending-package-textract-insights profile, synced to a Textract Insights
+      project, and samples/lending_package.pdf processed under it (textract-insights/ prefix).
+    - 'realkie-fcc-verified-blueprint-bda and realkie-fcc-verified-blueprint-textract-insights:
+      copies of realkie-fcc-verified with use_aws_blueprints true and blueprint_service set,
+      each synced (Textract Insights from the UI, since the CLI needs botocore 1.44.8 or later).'
+    - realkie-fcc-verified-textract-insights (Pipeline mode, ocr.backend textract-insights)
+      for the last segment.
+    - 'Display-only scripts installed after every reload: one replaces the signed-in email and
+      the account id, one draws the highlight box and arrow.'
+    - 'Three RealKIE-FCC-Verified runs with ''3-way'' in the context: realkie-fcc-verified (Pipeline
+      mode) and the two Blueprint-mode copies. A Textract Insights document that runs for hours
+      (see docs/textract-insights.md Limitations) can be stopped so the run finishes.'
+    recording_method: 'See Recording in .claude/skills/product-demo/SKILL.md: one mark per beat
+      listed in the steps, set up and highlighted while paused, mark before resume.'
+    chapters:
+    - label: Choose the blueprint service
+      say: Blueprint mode hands a whole document to an AWS managed service. The service splits
+        it, classifies it and extracts its fields in one step. A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.
+      do:
+      - 'Beat ''Blueprint mode'' (one mark, saying: Blueprint mode hands a whole document to
+        an AWS managed service. The service splits it, classifies it and extracts its fields
+        in one step.): Configuration → lending-package-textract-insights; highlight the Use
+        AWS managed blueprints field.'
+      - 'Beat ''Choose the blueprint service'' (one mark, saying: A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.): Open the Blueprint service dropdown;
+        highlight the field with withListbox so the box covers both options.'
+    - label: One blueprint per document class
+      say: Sync blueprints creates a Textract Insights project for the profile, with one blueprint
+        for each document class. This profile's project is linked and synced. We run the sync
+        from the Actions menu, and run it again whenever the classes change.
+      do:
+      - 'Beat ''One blueprint per document class'' (one mark, saying: Sync blueprints creates
+        a Textract Insights project for the profile, with one blueprint for each document class.
+        This profile''s project is linked and synced.): Scroll to top; highlight the Blueprint
+        project linked banner.'
+      - 'Beat ''Sync from the Actions menu'' (one mark, saying: We run the sync from the Actions
+        menu, and run it again whenever the classes change.): Open Actions; highlight Sync blueprints
+        to project. Do not run it.'
+    - label: A processed document
+      say: This lending package was processed on that profile. Its details name the service
+        that processed it. Textract Insights split the package into six documents and classified
+        each one.
+      do:
+      - 'Beat ''A processed lending package'' (one mark, saying: This lending package was processed
+        on that profile. Its details name the service that processed it.): Open textract-insights/lending_package.pdf;
+        highlight Blueprint service in Document Details.'
+      - 'Beat ''Split and classified'' (one mark, saying: Textract Insights split the package
+        into six documents and classified each one.): Highlight the Document Sections table.'
+    - label: Confidence and location
+      say: Each extracted value has a confidence score and a location on the page. Here the
+        employer name is outlined on the W-2. A value below its confidence threshold is shown
+        in red, so a reviewer knows to check it.
+      do:
+      - 'Beat ''Confidence and location'' (one mark, saying: Each extracted value has a confidence
+        score and a location on the page. Here the employer name is outlined on the W-2.): Section
+        5 (W2) → Edit Data; click Highlight employer_name; highlight the field and the red box
+        on the image.'
+      - 'Beat ''Low confidence is flagged'' (one mark, saying: A value below its confidence
+        threshold is shown in red, so a reviewer knows to check it.): Highlight the employer_address
+        confidence line.'
+    - label: What it cost
+      say: The estimated cost lists the pages under Textract Insights' own metering keys. All
+        six pages matched a blueprint, so they're billed at the custom rate.
+      do:
+      - 'Beat ''What it cost'' (one mark, saying: The estimated cost lists the pages under Textract
+        Insights'' own metering keys. All six pages matched a blueprint, so they''re billed
+        at the custom rate.): Reports → Estimated Cost; highlight the two TextractInsights rows.'
+    - label: Three ways, one test set
+      say: To compare the options, we use Test Studio with Real K I E. It's a public test set
+        of seventy-five invoices from the Federal Communications Commission, with verified labels.
+        We ran the test set three times, each under its own profile. Pipeline mode uses Amazon
+        Textract to read the text and a language model to extract the fields. The other two
+        are Blueprint mode, once on each service. Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.
+      do:
+      - 'Beat ''The Real K I E test set'' (one mark, saying: To compare the options, we use
+        Test Studio with Real K I E. It''s a public test set of seventy-five invoices from the
+        Federal Communications Commission, with verified labels.): Test Executions → choose
+        RealKIE-FCC-Verified; highlight Select Test Set.'
+      - 'Beat ''Three ways to process it'' (one mark, saying: We ran the test set three times,
+        each under its own profile. Pipeline mode uses Amazon Textract to read the text and
+        a language model to extract the fields. The other two are Blueprint mode, once on each
+        service.): Open Configuration Profile; highlight realkie-fcc-verified and the two realkie-fcc-verified-blueprint
+        options.'
+      - 'Beat ''All three runs'' (one mark, saying: Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.): Filter Test Results by ''3-way''; highlight the
+        three rows. The counts are the recorded runs''; re-read them on a re-record.'
+    - label: Compare accuracy and cost
+      say: We select all three runs and open the comparison. Because one run has a document
+        fewer, cost per page is the fair measure. All three cost about four cents a page. On
+        this test set, Pipeline mode scored highest, at 0.814. Textract Insights followed at
+        0.808, and Bedrock Data Automation at 0.800. The configuration comparison shows the
+        two settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.
+      do:
+      - 'Beat ''Compare the runs'' (one mark, saying: We select all three runs and open the
+        comparison.): Select the three rows; highlight Test Comparison (3).'
+      - 'Beat ''Cost per page'' (one mark, saying: Because one run has a document fewer, cost
+        per page is the fair measure. All three cost about four cents a page.): Open the comparison
+        (about 40 s to load, while paused); highlight Avg Cost/Page.'
+      - 'Beat ''Accuracy'' (one mark, saying: On this test set, Pipeline mode scored highest,
+        at 0.814. Textract Insights followed at 0.808, and Bedrock Data Automation at 0.800.):
+        Highlight Average Weighted Overall Score. The figures are the recorded runs''; re-read
+        them on a re-record.'
+      - 'Beat ''What differs'' (one mark, saying: The configuration comparison shows the two
+        settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.): Scroll to Configuration Comparison; box the use_aws_blueprints
+        and blueprint_service rows separately, finding each by its first cell (the notes row
+        also contains the text use_aws_blueprints).'
+    - label: Also an OCR backend
+      say: Textract Insights can also run just the OCR step in Pipeline mode. That takes one
+        setting, the OCR backend.
+      do:
+      - 'Beat ''Also an OCR backend'' (one mark, saying: Textract Insights can also run just
+        the OCR step in Pipeline mode. That takes one setting, the OCR backend.): Configuration
+        → realkie-fcc-verified-textract-insights → OCR; highlight OCR backend.'
+    closing: Textract Insights is one setting away, as the service behind Blueprint mode or
+      as an OCR backend. Test Studio measures what each option does for your own documents.
+      See the Amazon Textract Insights page of the documentation.
+    takeaways:
+    - Blueprint service chooses Bedrock Data Automation or Amazon Textract Insights per profile
+    - Sync blueprints turns your existing classes into a Textract Insights project
+    - Results keep per-field confidence and locations, and pages are metered per service
+    - Test Studio compares Pipeline mode and both Blueprint services on your own documents
+    - Textract Insights can also be the OCR step of Pipeline mode
+    not_shown:
+    - 'ExtractBench Pro in Blueprint mode: many of its classes exceed blueprint field limits,
+      and the account''s BDA blueprint quota was full.'
+    - The long RealKIE invoice's Textract Insights job, which fails after about 2 hours (reported
+      to the service).
+    - Region availability and account access for Textract Insights (in the docs).
+    docs: docs/textract-insights.md
+    category: Configuration & Management
+    last_recorded:
+      date: '2026-12-18'
+      version: 0.6.19.dev2

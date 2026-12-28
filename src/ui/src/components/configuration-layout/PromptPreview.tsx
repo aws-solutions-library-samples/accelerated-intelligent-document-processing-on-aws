@@ -15,6 +15,18 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundStatusSuccess,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderStatusSuccess,
+  colorBorderStatusWarning,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 import { stripPromptCommentsInConfig } from './promptComments';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -86,6 +98,7 @@ const messages = defineMessages<{
   statTokens: Tokens;
   statsCovers: NoMessageValues;
   statsCoversTool: NoMessageValues;
+  statsCoversStructuredOutput: NoMessageValues;
   statsCoversAdvanced: NoMessageValues;
   statsCoversAdvancedRestated: NoMessageValues;
   stepLabel: NoMessageValues;
@@ -343,7 +356,7 @@ const messages = defineMessages<{
     id: 'configuration.promptPreview.stat.toolSchema',
     defaultMessage: 'Tool schema',
     description:
-      'Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on.',
+      'Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement: Forced Tool is on.',
   },
   statTotal: {
     id: 'configuration.promptPreview.stat.total',
@@ -368,6 +381,13 @@ const messages = defineMessages<{
       "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
     description:
       'Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request.',
+  },
+  statsCoversStructuredOutput: {
+    id: 'configuration.promptPreview.stat.coversStructuredOutput',
+    defaultMessage:
+      "Covers the system prompt and task prompt. Excludes the class schema, which structured outputs sends with the request as the reply's format, document text and page images, few-shot examples, and the model's reply.",
+    description:
+      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when Schema Enforcement: Structured Outputs applies: the request then carries the class schema as the format the reply must follow, and the preview does not count it. 'structured outputs' is the Amazon Bedrock feature of that name.",
   },
   statsCoversAdvanced: {
     id: 'configuration.promptPreview.stat.coversAdvanced',
@@ -471,7 +491,7 @@ const messages = defineMessages<{
     defaultMessage:
       '<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.',
     description:
-      "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
+      "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
   },
   divergenceRestatesSchema: {
     id: 'configuration.promptPreview.divergence.restatesSchema',
@@ -490,7 +510,7 @@ const messages = defineMessages<{
   divergenceProbe: {
     id: 'configuration.promptPreview.divergence.probe',
     defaultMessage:
-      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.',
+      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.',
     description:
       "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
   },
@@ -533,7 +553,7 @@ const messages = defineMessages<{
     id: 'configuration.promptPreview.tab.toolSchema',
     defaultMessage: '{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}',
     description:
-      'Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count.',
+      'Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement: Forced Tool is on, with its estimated token count.',
   },
   tabRawTask: {
     id: 'configuration.promptPreview.tab.rawTask',
@@ -946,6 +966,9 @@ const TOOL_PROPERTY_NAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 /** The same pattern as the notes print it. */
 const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
+
+/** The forced-tool section's name as the settings form shows it (its `sectionLabel` in patterns/unified/template.yaml, without "(experimental)"). */
+export const FORCED_TOOL_SETTING = 'Schema Enforcement: Forced Tool';
 
 /** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
 const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
@@ -1400,10 +1423,12 @@ export const classPromptConfidenceFallback = (
  * - `probe` applies to the EXTRACTION step ONLY, in BOTH modes. Simple mode adds
  *   it in `ExtractionService._build_wire_schema`; Advanced mode adds it to the
  *   transport model of the single-agent call in
- *   `ExtractionService._agentic_probe_model` (#772). Advanced does NOT add it to a
- *   section split into page-range shards, and the preview cannot know whether a
- *   section will be sharded (that depends on its page count), so the bullet says
- *   so rather than the flag being dropped. Claiming it on the confidence step
+ *   `ExtractionService._agentic_probe_model`, and to every shard's model in
+ *   `ExtractionService._agentic_shard_model` when a section is split into
+ *   page-range shards (#772). A shard counts only its own pages, so the section
+ *   reports the largest shard answer as a lower bound, and the preview cannot know
+ *   whether a section will be sharded (that depends on its size), so the bullet
+ *   says both. Claiming it on the confidence step
  *   (assessment wraps but never augments) would state something false. It applies
  *   to every class when detection is on, not just a flagged one, which is why it
  *   comes from the config rather than the class.
@@ -1460,7 +1485,65 @@ const modelCanBeForced = (modelId: unknown): boolean => {
   if (id.includes('openai.gpt-5')) return false;
   if (id.includes('claude-opus-5-5')) return false;
   if (id.includes('claude-sonnet-5-5')) return false;
+  // Sonnet 5.6 and Opus 5.6 reject forcing too (verified live on Converse, us.
+  // profiles, us-east-1, 2026-12-21; their model cards allow tool_choice auto and
+  // none only), and the same substring reasoning applies to them.
+  if (id.includes('claude-opus-5-6')) return false;
+  if (id.includes('claude-sonnet-5-6')) return false;
   return true;
+};
+
+// Whether Bedrock structured outputs reaches this model. Mirrors
+// STRUCTURED_OUTPUT_BASE_NAMES in idp_common/bedrock/client.py (the Claude models
+// whose Bedrock model card lists the capability); a test there reads this list
+// back and fails if the two differ. Matched as a prefix of the base name, like the
+// backend, so dated foundation ids resolve.
+export const STRUCTURED_OUTPUT_MODEL_STEMS = [
+  'claude-haiku-4-5',
+  'claude-haiku-5-5',
+  'claude-sonnet-4-5',
+  'claude-sonnet-4-6',
+  'claude-sonnet-5',
+  'claude-sonnet-5-5',
+  'claude-opus-4-5',
+  'claude-opus-4-6',
+  'claude-opus-4-7',
+  'claude-opus-4-8',
+  'claude-opus-5',
+  'claude-opus-5-5',
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
+];
+
+export const modelTakesStructuredOutput = (modelId: unknown): boolean => {
+  if (typeof modelId !== 'string' || !modelId) return false;
+  const id = modelId.toLowerCase();
+  const at = id.indexOf('anthropic.');
+  if (at < 0) return false;
+  const base = id.slice(at + 'anthropic.'.length);
+  return STRUCTURED_OUTPUT_MODEL_STEMS.some((stem) => base.startsWith(stem));
+};
+
+/**
+ * Whether structured outputs applies to this step's request: the Extraction step in
+ * Simple mode, `extraction.structured_output.enabled` on, and a class model that takes
+ * it. The request then carries the class schema as its output format, which the
+ * preview neither displays nor counts, so the stats row says so. The backend can
+ * still fall back for a schema beyond the limits, which the preview does not check.
+ */
+export const structuredOutputApplies = (
+  formValues: Record<string, unknown> | null | undefined,
+  selectedClass: Record<string, unknown> | null | undefined,
+  selectedStep: string,
+): boolean => {
+  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
+  const structuredOutput = (extraction.structured_output as Record<string, unknown>) || {};
+  return (
+    selectedStep === 'extraction' &&
+    extractionModeOf(formValues) === 'simple' &&
+    boolish(structuredOutput.enabled, false) &&
+    modelTakesStructuredOutput(extractionModelFor(formValues, selectedClass).model)
+  );
 };
 
 export const schemaDivergenceFor = (
@@ -1474,16 +1557,17 @@ export const schemaDivergenceFor = (
   const agentic = (extraction.agentic as Record<string, unknown>) || {};
   const mode = extractionModeOf(formValues);
   const isExtraction = selectedStep === 'extraction';
+  const classModel = extractionModelFor(formValues, selectedClass).model;
+  // Where structured outputs applies it replaces the forced tool, so no toolConfig
+  // is sent and there is no Tool Schema tab to show.
+  const structuredInstead = structuredOutputApplies(formValues, selectedClass, selectedStep);
   return {
     wrapped: Boolean(selectedClass?.[X_AWS_IDP_MULTI_INSTANCE]),
     probe: boolish(detection.enabled, false) && isExtraction,
     // The forced-tool gate is fed the model this class actually calls, so a class
     // whose own model rejects forcing gets no Tool Schema tab (and the reverse).
     forcedTool:
-      boolish(forcedTool.enabled, false) &&
-      mode === 'simple' &&
-      isExtraction &&
-      modelCanBeForced(extractionModelFor(formValues, selectedClass).model),
+      boolish(forcedTool.enabled, false) && !structuredInstead && mode === 'simple' && isExtraction && modelCanBeForced(classModel),
     restatesSchema: boolish(agentic.restate_schema_in_system_prompt, true) && mode === 'advanced' && isExtraction,
   };
 };
@@ -1714,34 +1798,34 @@ const promptPreviewStyles = `
     line-height: 1.6;
     white-space: pre-wrap;
     word-wrap: break-word;
-    background-color: #fafafa;
-    border: 1px solid #e0e0e0;
+    background-color: ${colorBackgroundCellShaded};
+    border: 1px solid ${colorBorderDividerDefault};
     border-radius: 8px;
     padding: 16px;
     min-height: 200px;
     height: 50vh;
     overflow-y: auto;
     overflow-x: auto;
-    color: #1a1a1a;
+    color: ${colorTextBodyDefault};
     resize: vertical;
   }
 
   .prompt-preview-content .runtime-placeholder {
-    background-color: #fff3cd;
-    border: 1px solid #ffc107;
+    background-color: ${colorBackgroundStatusWarning};
+    border: 1px solid ${colorBorderStatusWarning};
     border-radius: 4px;
     padding: 2px 6px;
     font-style: italic;
-    color: #856404;
+    color: ${colorTextStatusWarning};
     display: inline;
   }
 
   .prompt-preview-content .config-value {
-    background-color: #d4edda;
-    border: 1px solid #28a745;
+    background-color: ${colorBackgroundStatusSuccess};
+    border: 1px solid ${colorBorderStatusSuccess};
     border-radius: 4px;
     padding: 2px 6px;
-    color: #155724;
+    color: ${colorTextStatusSuccess};
   }
 
   .prompt-stats-row {
@@ -1756,7 +1840,7 @@ const promptPreviewStyles = `
     align-items: center;
     gap: 6px;
     font-size: 13px;
-    color: #545b64;
+    color: ${colorTextBodySecondary};
   }
 `;
 
@@ -1838,6 +1922,7 @@ const PromptStats = ({
   model,
   modelFromClass,
   builtInSystem,
+  outputSchema,
 }: {
   systemPrompt: string;
   taskPrompt: string;
@@ -1851,6 +1936,8 @@ const PromptStats = ({
    * is in neither the stats nor the total.
    */
   builtInSystem: boolean;
+  /** Structured outputs applies, so the request carries the class schema as its output format, uncounted here. */
+  outputSchema: boolean;
 }): React.JSX.Element => {
   const intl = useIntl();
   const systemTokens = estimateTokens(systemPrompt);
@@ -1859,6 +1946,7 @@ const PromptStats = ({
   const totalTokens = systemTokens + taskTokens + toolTokens;
   const tokens = (count: number): string => intl.formatMessage(messages.statTokens, { count });
   let covers = toolTokens > 0 ? messages.statsCoversTool : messages.statsCovers;
+  if (outputSchema) covers = messages.statsCoversStructuredOutput;
   if (builtInSystem) covers = systemTokens > 0 ? messages.statsCoversAdvancedRestated : messages.statsCoversAdvanced;
 
   return (
@@ -1892,7 +1980,7 @@ const PromptStats = ({
         <Badge color="green">{intl.formatMessage(messages.statTotal)}</Badge>
         <span>{tokens(totalTokens)}</span>
       </div>
-      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>
+      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: colorTextBodySecondary }}>
         {intl.formatMessage(covers)}
       </div>
     </div>
@@ -2082,6 +2170,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
   // Advanced extraction sends the agent's built-in system prompt, which the preview
   // does not display (see usesBuiltInSystemPrompt).
   const builtInSystem = usesBuiltInSystemPrompt(formValues, selectedStep);
+  const outputSchema = structuredOutputApplies(formValues, selectedClass, selectedStep);
 
   // The class's own extraction model, when it sets one (Extraction step only; see
   // extractionModelFor). stepConfig.model already holds the resolved model.
@@ -2369,7 +2458,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <FormattedMessage
                   {...messages.divergenceForcedTool}
                   values={{
-                    setting: 'Schema Enforcement',
+                    setting: FORCED_TOOL_SETTING,
                     pattern: TOOL_PROPERTY_NAME_PATTERN_TEXT,
                     count: renamedToolProperties.length,
                     strong,
@@ -2420,12 +2509,26 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
               {...messages.aboutBody}
               values={{
                 green: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusSuccess,
+                      border: `1px solid ${colorBorderStatusSuccess}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
                 yellow: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusWarning,
+                      border: `1px solid ${colorBorderStatusWarning}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
@@ -2443,6 +2546,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         model={stepConfig.model || ''}
         modelFromClass={modelFromClass}
         builtInSystem={builtInSystem}
+        outputSchema={outputSchema}
       />
 
       {/* Prompt display */}
@@ -2556,7 +2660,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     variant="icon"
                   />
                 </Box>
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawTaskPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>
@@ -2587,7 +2691,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     <FormattedMessage {...messages.rawSystemNotSent} />
                   </Box>
                 )}
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawSystemPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>

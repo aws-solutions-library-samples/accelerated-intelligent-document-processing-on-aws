@@ -37,7 +37,7 @@ User receives streaming response
 ```
 
 There is a second, non-streaming delivery path for environments where Lambda
-Function URLs are unavailable (notably AWS GovCloud, where `VITE_STREAM_URL` is
+Function URLs are unavailable (notably AWS GovCloud, where `streamUrl` in the UI's `runtime-config.json` is
 empty). In that case the UI calls the `sendAgentChatMessage` field on the API
 Gateway REST API, which routes through the dispatcher to `AgentChatResolver`;
 that Lambda stores the user message in `ChatMessagesTable` and async-invokes
@@ -174,7 +174,7 @@ check against `ChatSessionOwnersTable` below.
 #### ChatSessionOwnersTable (DynamoDB)
 Records which signed-in user each chat session id belongs to. Written and read by
 `idp_common.chat_session_owner` (vendored verbatim into the chat resolvers, which
-ship without the layer).
+do not include `idp_common` in their images).
 
 **Schema**:
 - **PK**: `sessionId`
@@ -349,7 +349,7 @@ true token-by-token path.
 
 ```
 POST <streamUrl>/chat/agent        (SigV4, IAM-authed)
-body: { prompt, sessionId, method, enableCodeIntelligence, enableExternalMcpAgents }
+body: { prompt, sessionId, method, enableCodeIntelligence, enableExternalMcpAgents, locale }
 
 → text/event-stream; one event per chunk, terminal event marks completion
 ```
@@ -391,7 +391,16 @@ The system includes several specialized agents:
 2. **Analytics Agent**: Queries and visualizes data from Athena
 3. **Error Analyzer Agent**: Diagnoses errors in CloudWatch logs
 4. **Sample Calculator Agent**: Performs calculations and data analysis
-5. **External MCP Agents**: Connects to external MCP servers
+5. **External MCP Agents**: Connects to external MCP servers. These are not
+   registered at import: the factory asks `external_mcp.registration` for the
+   agents of the stack the current call serves (`IDPAgentFactory(dynamic_agents=...)`),
+   which reads that stack's `<stack>/external-mcp-agents/credentials` secret once
+   per process, keyed by the secret's Region and name. A process serving several
+   stacks through `deployment_env.agent_scope` (the SDK's chat) gives each stack
+   only its own agents and server configurations; a Lambda, outside any scope,
+   reads the one its environment names. Look an agent up with
+   `agent_factory.agent_info(agent_id)` rather than the private registry, which
+   holds only the agents registered at import
 6. **Quick Start Agent** (`quick_start/`): Drafts a document-class schema from a
    description, saves it as a configuration profile and activates it; see
    [Quick Start](../../../../docs/quick-start.md)
@@ -414,7 +423,7 @@ opts in to its kind, and how a request opts in depends on the route:
 |---|---|---|
 | Agent Chat processors (`agent_chat_processor`, `chat_stream_processor`) | `enableCodeIntelligence`, `enableExternalMcpAgents` (literal `true`, off by default) | one turn; the session flag below carries it to later turns |
 | `submitAgentQuery` processor (`agent_processor`) | naming the agent in `agentIds` (`requested_agents`) | one job, which has no memory; a job naming one agent runs it directly with no gate |
-| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process |
+| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `client.chat` `enable_code_intelligence`, `enable_external_mcp_agents`; `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process; an opt-in orchestrator is built only for a newly generated session and never rebuilt, and any other request naming that session raises `ChatSessionRefusedError` (`ChatProcessor.open_session`) |
 
 The data agents (`DATA_AGENT_IDS`: Analytics, Error Analyzer) read the deployment's
 own data, and their results reach later turns through memory. The two never share a
@@ -450,9 +459,15 @@ The flag lives as long as the owner row, whose expiry is the retention period pl
 an hour after the last turn. Memory items carry `ExpiresAfter` set to the
 retention period (`DATA_RETENTION_DAYS`) after their last write
 (`DynamoDBMemoryHookProvider(expires_after_seconds=...)`), so memory expires
-before the flag that describes it. An item past its `ExpiresAfter` is not read,
-since DynamoDB deletes expired items some time later and per table. Items written
-before the expiry existed carry none and are still read.
+before the flag that describes it. The factory reads `DATA_RETENTION_DAYS` through
+`idp_common.deployment_env.getenv`: a chat Lambda has it in its environment, set
+from the stack's `DataRetentionInDays`, and the SDK's chat binds its stack's value
+in `agent_scope`, read from the host's contract (revision 7) or the stack's
+parameters, or the template's default of 365 days when neither answers, so two
+stacks chatting in one process each write their own expiry. An item past its
+`ExpiresAfter` is not read, since DynamoDB deletes expired items some time later
+and per table. Items written before the expiry existed carry none and are still
+read.
 
 ### What the analytics agent's tools read
 
@@ -479,7 +494,9 @@ data are bounded in code rather than by the prompt:
   read from the tracking table's `TypeDateIndex` once the newest execution of the
   index backfill state machine has succeeded, and cached per container for
   `STUDIO_RUNS_CACHE_TTL_SECONDS`; while the backfill runs or after it fails the
-  query is refused). The statement sent is the one
+  query is refused), and drops every row whose key's first folder has a run id's
+  shape (`TEST_RUN_ID_FOLDER_PATTERN`), which covers a run deleted since and so
+  no longer listed. The statement sent is the one
   sqlglot generates from the rewritten tree, parsed once more to check that every
   table reference carries its limit. `REPORTING_TABLES` names each table and its
   profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
@@ -487,6 +504,36 @@ data are bounded in code rather than by the prompt:
   limit the caller needs, and a statement the rewrite cannot read are refused, and
   nothing runs. An unrestricted caller's statement is sent as written. The result
   reports the agent's own query, not the rewritten one.
+- **`search_document_sections`** exists only on a stack with section search
+  (`SECTION_VECTOR_INDEX_ARN`, see `idp_common/section_vectors/README.md`), and is
+  added to the tool list and the system prompt (`SECTION_SEARCH_PROMPT`) only
+  there. It embeds the search text with the stack's pinned model and queries the
+  section vector index, filtered to that model's unexpired vectors. It applies the
+  caller's limits itself, in `analytics/tools/section_search_tool.py`: it refuses
+  with no recorded caller (`reporting_limits()`), filters the query on a
+  literal-only `allowedConfigVersions` scope (a pattern scope is applied to each
+  hit's profile instead), and passes every hit through `authorize_document` before
+  returning it, so the profile on the document's tracking row and the Test Studio
+  rule decide, and a hit whose document no longer exists is dropped for a scoped
+  caller. It returns document ids, section ids, classes, pages and similarities,
+  never page content.
+- **`get_database_overview` and `get_table_info` describe the active profile's
+  tables, whoever the caller is.** `analytics/schema_provider.py` reads the
+  configuration with `get_config(as_model=True)` and no version, which is the active
+  Configuration Profile, and lists its document classes, their
+  `document_sections_*` tables and the attribute names and descriptions behind each
+  column. That description is schema metadata, not document data: the rows a query
+  returns are still limited by `query_scope`. A scoped caller whose profiles are not
+  the active one therefore sees the active profile's classes described, and not
+  their own profiles' classes.
+  A class's table name comes from the reporting writer's own rule
+  (`idp_common.reporting.object_names.resolve_section_table_name`), applied to the
+  section tables `glue:GetTables` lists in `ATHENA_DATABASE` (read once a minute at
+  most, with short timeouts), so the prompt names the suffixed table of a class whose
+  default name another class holds, quotes a name that needs quotes, and marks a
+  table not created yet. Without the listing it names each class's default table.
+  A table created within the last minute can still be marked not created yet,
+  until the cached listing is read again.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -497,20 +544,84 @@ data are bounded in code rather than by the prompt:
   backslash in `SHOW`/`DESCRIBE` (run on Athena's Hive engine).
 
 - **`execute_python`** runs the agent's code only if `analytics/sandbox_code_checks.py`
-  accepts it: the code must parse, import only `IMPORTABLE_MODULES` (data, charting
-  and standard-library computation), avoid `DYNAMIC_NAMES`, attributes starting with
-  `_` and attributes named like a refused module (`MODULE_ATTRIBUTES`), carry no `://`
-  literal, and call `read_*`, `PATH_OPENERS` and `PATH_WRITERS` only directly, without
-  unpacked arguments, and with a literal file name in the working directory (a writer
-  may also target an empty `io.BytesIO()`/`StringIO()`). Refused code is returned to the agent
+  accepts it. What is accepted is listed: imports of `IMPORTABLE_MODULES` (data,
+  charting and standard-library computation) and of the dotted paths in
+  `IMPORTABLE_SUBMODULES`; attribute chains from an imported module only through
+  `MODULE_NAMESPACES`, `CLASS_NAMESPACES` and `OBJECT_NAMESPACES` (colormaps and
+  SciPy distributions; an
+  imported module may be used only to reach an attribute, never as a value, its
+  attributes cannot be assigned, and a name in `SUBMODULE_NAMES` reached through a
+  module or bound by `from ... import` may only be called); `READERS` among the `read_*` functions; and, for `agg`,
+  `aggregate`, `apply`, `transform` and `aggfunc=`, a callable or a name in
+  `AGGREGATION_NAMES`. Readers, `PATH_OPENERS` and `PATH_WRITERS` must be called
+  directly, without unpacked arguments, with a file name in the working directory
+  ending in one of `FILE_SUFFIXES`, written as a literal or a name bound only to such
+  literals (a reader may also read an `io.StringIO(...)`, and a writer may target an
+  empty `io.BytesIO()`/`StringIO()` or a `pd.ExcelWriter` on such a file name). On
+  receivers known only at run time the check refuses by name: attributes starting
+  with `_` other than `__name__`, `REFUSED_MODULE_NAMES` (every standard-library module outside the import
+  list, `io`, and third-party and package-internal names), `REFUSED_NAMES`,
+  `REFUSED_NAME_PREFIXES` and `REFUSED_NAME_PARTS`, and the built-ins in
+  `DYNAMIC_NAMES`. It also refuses `**` keyword unpacking, `REFUSED_KEYWORDS`,
+  `allow_pickle` other than `False`, string literals holding `://`, a
+  double-underscore name or a refused format field, `DataFrame.query` with anything
+  but a plain literal expression, matplotlib setting keys that are computed or in
+  `REFUSED_SETTINGS`, and pandas options other than full `display.`, `mode.` and
+  `future.` keys. An annotation must be a type written as names, attribute chains,
+  subscripts of those, `X | Y`, `None` or `...`, and the functions that evaluate
+  annotations (`get_type_hints`, `functools.singledispatch`) are refused, because an
+  annotation can hold text built at run time. Refused code is returned to the agent
   as `{"isError": true, "error": ...}`. The check reads text and syntax only, so it is
   not a boundary; it is checked after the optional description is prepended, so the
-  text checked is the text that runs.
+  text checked is the text that runs after the run-time guard below.
+
+  The session is stopped when the agent invocation that started it ends:
+  `create_analytics_agent` adds `StopSandboxSessionAfterInvocation`, a Strands hook on
+  `AfterInvocationEvent`, which Strands raises in a `finally` whether the invocation
+  succeeded or raised, so this holds on every route the agent runs through (the
+  agent processor, Agent Chat, the MCP search tool). A failed stop is logged and
+  does not fail the answer. `cleanup_code_interpreter()` still stops the last
+  registered session for a caller that wants to stop it itself.
+
+  Every `executeCode` call starts with the run-time guard in
+  `analytics/sandbox_runtime_guard.py` (`guarded_code`). In the session's Python
+  process it imports the data and charting libraries and then adds a
+  `sys.addaudithook` hook that raises `PermissionError` on starting or signalling a
+  process (including `_posixsubprocess.fork_exec`, which raises no audit event and is
+  replaced), creating a socket or resolving a name, any `ctypes` operation, importing
+  the modules in `REFUSED_IMPORTS`, walking the garbage collector's object lists,
+  replacing a function's code, reading or listing `/proc`, `/sys` and `/dev`, writing
+  outside the working and temporary directories or writing a file Python would import
+  (`CODE_SUFFIXES`), and changing directory. It installs the hook once per process,
+  and because it is part of every call it is in place again before any analytics
+  code runs if the session's process restarts; if the hook cannot be added, the call
+  fails before the code runs. It works whatever the code's text says, so it covers
+  what the text check cannot see, but it is a guard inside the process, not an
+  isolation boundary: the boundary is the Code Interpreter's own. Measured in a
+  `us-west-2` session: a pandas, matplotlib, seaborn and SciPy chart runs, and
+  `os.system`, `os.popen`, sockets (including to the instance metadata address and a
+  raw socket), name resolution and reads of `/proc` are refused.
+  `tests/unit/agents/analytics/test_sandbox_runtime_guard.py` runs every refused
+  case, each in its own namespace, in one interpreter started with the guard (as a
+  session that keeps its context runs successive calls), and the same cases in one
+  started without it, so each refusal is shown to be the guard's.
+  `test_sandbox_code_checks.py::test_no_route_from_an_importable_module_is_accepted`
+  walks the module attributes and submodules reachable from each importable module
+  and fails on any module the check accepts as a value and on any route it accepts to
+  a process, native, import, lookup, deserialisation or file function;
+  `test_every_submodule_of_an_importable_package_is_refused_as_a_value` requires
+  every submodule of the installed packages that the namespace lists do not name to
+  be refused as a value and unnavigable, and `TestEveryListEntryIsEnforced`
+  checks each list member on its own. The walk follows modules, not classes or
+  instances, and covers the library versions the tests install: the standard
+  library and the pandas, numpy, SciPy, matplotlib and seaborn versions the `[test]`
+  extra installs. A library version in the
+  sandbox that adds a route under a new name is covered only once that name is added.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
 refused statement corpus), `test_query_scope.py` (each query form run in SQLite
-against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py` and
-`test_sandbox_code_checks.py`. The repository gate
+against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py`,
+`test_sandbox_code_checks.py` and `test_sandbox_runtime_guard.py`. The repository gate
 `scripts/tests/test_tool_resource_arguments.py` requires a Strands tool parameter that
 names a resource (`query`, `*_uri`, `*_key`, `path`, ...) to be passed to a registered
 validator before any other use.
@@ -532,7 +643,8 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
   document's profile is in the caller's `allowedConfigVersions`
   (`document_scope.assert_document_in_scope`), and a Test Studio run's document is
   refused to a caller with no Test Studio group
-  (`document_scope.assert_not_hidden_test_run_document`).
+  (`document_scope.assert_not_hidden_test_run_document`), as is a key no document
+  is tracked under.
 - **`authorize_stack_wide_read(operation)`** applies the rule of
   `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
   Author or Annotator, and no configuration scope.
@@ -542,11 +654,12 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
 
 Two callers are recorded differently. The MCP `search` tool records the caller the
 gateway interceptor verified with `caller_scope(claims, config_scope=...)`, passing
-the scope the interceptor resolved and signed. The SDK's chat and `idp-cli chat` record
-`operator_scope()`: they run with the operator's own AWS credentials, which can read
-everything the tools read, so no per-user limit applies. Nothing that serves a
+the scope the interceptor resolved and signed. The SDK's chat records
+`operator_scope()` around each step of the orchestrator's stream, and `idp-cli chat`
+streams through the SDK: both run with the operator's own AWS credentials, which can
+read everything the tools read, so no per-user limit applies. Nothing that serves a
 signed-in user uses `operator_scope`, and `test_query_scope.py` fails if anything
-other than the SDK's chat and `idp-cli chat` does.
+other than the SDK's chat and the manual agent scripts does.
 
 Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
 caller recorded each refuses. The Error Analyzer's tools call them before any AWS
@@ -557,17 +670,48 @@ read:
 | `fetch_document_record`, `retrieve_document_context`, `analyze_workflow_execution`, `analyze_document_trace`, `search_cloudwatch_logs` with a `document_id` | `authorize_document` |
 | `fetch_recent_records`, `search_cloudwatch_logs` with no `document_id`, `search_performance_issues` | `authorize_stack_wide_read` |
 | `fetch_pipeline_configuration` | `authorize_profile` |
+| `analyze_system_performance` | none: any agent caller, and a turn with no recorded caller too |
+
+`analyze_system_performance` returns this stack's aggregate trace counts, error and
+throttle rates and the names of its functions and state machines, and no
+document's content, record or log lines, so it applies no caller check.
 
 Their AWS reads are this stack's own. A document's trace id comes from this stack's
 tracking row only; an `annotation.document_id` query matches every deployment in
 the account, so none is run. `analyze_system_performance` analyses the stack named
 by `AWS_STACK_NAME` and ignores a `stack_name` argument, refuses to run without it,
-and keeps only service-map nodes whose names start with that stack name
-(`_belongs_to_stack`), since CloudFormation names the stack's functions and state
-machines that way. A requested `hours_back`, `max_log_groups` or `max_log_events` is
+and keeps only service-map nodes whose name is the stack name or starts with the
+stack name followed by a hyphen (`_belongs_to_stack`), since CloudFormation names
+the stack's functions and state machines `<stack>-<LogicalId>-<suffix>`. A bare
+prefix match would also keep the nodes of `idpx` or `idp2` for a stack `idp`; the
+hyphen rule still keeps those of a stack named `idp-prod`, which no rule on the name
+alone can separate. When `search_cloudwatch_logs` finds no log lines by the
+document's Lambda request ids, `search_by_document_fallback`
+(`idp_common.monitoring.cloudwatch_logs_service`) searches for the document's full
+object key as one quoted phrase (`document_phrase_pattern`) and keeps only error
+lines that name the key itself rather than a longer key holding it
+(`_names_document`), which is how the pipeline's log lines name a document
+(`Document.id` is the input object key). A requested `hours_back`, `max_log_groups` or `max_log_events` is
 clamped to the advertised maximum (168, 50, 50), as the configured defaults are.
+`analyze_system_performance` clamps its `hours_back` to `[1, MAX_HOURS_BACK]` (24),
+reads at most `MAX_TRACE_SUMMARY_PAGES` pages of trace summaries and returns
+`traces_truncated: true` when X-Ray still has more, and reports the windows it used
+(`hours_analyzed`, and the service map's own, which `xray_analysis_hours` bounds).
 
-A new tool that reads documents, logs or traces calls one of these before it reads.
+Stack traces are shown to an Admin only, as `getStepFunctionExecution` shows them.
+Every tool in the first two rows of the table carries `@withholds_stack_traces`
+(from `caller_context`, placed below `@tool`), which passes the tool's result
+through `idp_common.stack_traces.withhold_stack_traces` unless
+`caller_sees_stack_traces()` is true: an Admin, or `operator_scope`. That removes
+Python and Node.js frames from text (raw or JSON-escaped, as in a JSON log line),
+the `stackTrace` member of a Lambda error payload or a Step Functions cause, and the
+`stack` of an X-Ray exception, and keeps each failure's error type and message.
+`tests/unit/agents/error_analyzer/test_stack_trace_redaction.py` runs each of those
+tools as a Viewer, an Author and an Admin.
+
+A new tool that reads documents, logs or traces calls one of these before it reads,
+and carries `@withholds_stack_traces` when it returns log, execution, record or
+trace text.
 Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records
 an Admin for the suites that test what a tool does with data it may read, and
 `test_caller_limits.py` sets each caller it tests.
@@ -575,6 +719,87 @@ an Admin for the suites that test what a tool does with data it may read, and
 The processors that run agents need `USERS_TABLE_NAME` and read access to
 `UsersTable` and its `EmailIndex` for the scope lookup (`AgentChatProcessorFunction`,
 `ChatStreamProcessorFunction`, `AgentProcessorFunction`).
+
+#### Recording the caller outside the host's processors
+
+Any other code that runs these tools, such as an extension's backend, records the
+caller itself, or every call is refused:
+
+```python
+from idp_common.agents.common.caller_context import caller_scope
+
+claims = event["requestContext"]["authorizer"]["jwt"]["claims"]  # HTTP API
+with caller_scope(claims):
+    result = agent(prompt)
+```
+
+The groups are read with `document_scope.caller_groups`, which accepts the HTTP API
+JWT authorizer's bracketed `"[Admin Reviewer]"` string as well as a list and the
+REST API's comma-joined string (the parser is `idp_common.cognito_groups`, shared
+with `api_adapter`). Background or scheduled work has no request claims and must
+resolve the claims of the user who owns the work, at least `email` or `sub` plus
+`cognito:groups`; empty claims leave the scope impossible to look up, so every call
+is refused.
+
+The function needs `kms:Decrypt` on the stack's customer managed key (host value
+`CustomerManagedEncryptionKeyArn`), which encrypts the tables below,
+`dynamodb:GetItem` on the users table and `dynamodb:Query` on its `EmailIndex`
+(`USERS_TABLE_NAME`), and `dynamodb:GetItem` and `dynamodb:Scan` on the
+configuration table (`CONFIGURATION_TABLE_NAME`): the scan is
+`ConfigurationManager.list_config_versions`, which resolving the active profile
+falls back to when the active-profile pointer is absent or cannot be read. For a caller without
+Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
+(`dynamodb:Query`, `TRACKING_TABLE_NAME`) and the newest execution of the index
+backfill state machine (`states:ListExecutions`,
+`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
+
+### The web UI's language reaches the agents that write what the user reads
+
+Every agent chat request carries `locale`, the language the web UI is in (`intl.locale`
+in `use-agent-chat.ts`), on both delivery paths: the streaming body of `/chat/agent`,
+and the `locale` argument of `sendAgentChatMessage`, which `agent_chat_resolver` passes
+to the processor when it is a string of at most 35 characters. So does every
+`submitAgentQuery` from the Document Analytics page and the Troubleshoot dialog:
+`agent_request_handler` passes `locale` on in the processor's invoke payload under the
+same bound, and `agent_processor` resolves it the same way and passes it to
+`process_agent_query` as `ui_locale`, which hands it to the single agent or the
+orchestrator it builds. `locale` is optional on `submitAgentQuery` and
+`process_agent_query(..., ui_locale=None)` defaults to English, so a caller that sends
+none, such as the SDK or an extension, gets the English prompts. The request is
+untrusted, so the processor reads it through
+`idp_common.ui_language.resolve_ui_locale`, which returns it only when it is exactly one
+of the translated UI languages (`fr-CA`, `ko`) and `None` otherwise, English included.
+The processor passes the result to the factory as `ui_locale`.
+
+`create_quick_start_agent` and `create_orchestrator_agent` add
+`language_instruction(ui_locale)` to their system prompts. For `None` that is an empty
+string, so an English turn's prompt is the same text as before. For a translated
+language it is a block that sets the reply language and maps each screen, menu item,
+setting and extension the prompts name in English to the label that user's screens
+show. The document chat (`chat_with_document_processor`) adds the same instruction
+without the labels to its profile's system prompt.
+
+`create_analytics_agent` and `create_error_analyzer_agent` take an optional `ui_locale`
+keyword (English by default) and add
+`tool_agent_language_instruction(ui_locale)`, again empty for English. It moves only the
+text the user reads to the language (a text answer, chart titles, axis labels and table
+column headings, the Error Analyzer's analysis and its headings) and keeps every tool
+argument, SQL and Python identifier included, and every result-format key and value as
+it would be in English, because those are what the tools and the UI's result parser
+read. The orchestrator passes a translated `ui_locale` on to the sub-agents it builds,
+so the text an Analytics or Error Analyzer sub-agent streams into the tool-activity
+block is in the user's language too; for English it passes nothing, so an English
+sub-agent is built with the same arguments as before. The Code Intelligence and External
+MCP creators ignore it: their queries go to services outside the deployment, whose
+search behaviour under a translated query was not measured.
+
+The labels come from `idp_common/ui_language/labels.json`, which
+`scripts/generate_agent_ui_labels.py` writes from the UI's message catalogs
+(`src/ui/src/i18n/<locale>.json`, by message id, English where a catalog has no
+translation, as the UI shows it) and from the `translations` of the extensions the
+release catalogs. `scripts/tests/test_agent_ui_labels.py` fails when the file is out
+of date, and when a label the generator lists is no longer named in either prompt, so
+a renamed screen has to be renamed in the prompt too.
 
 ### Quick Start runs outside the orchestrator
 
@@ -588,7 +813,7 @@ Analytics' `submitAgentQuery` and its processor refuse it, so the panel is its o
 entry point. Its tools (`quick_start/tools/bootstrap_tools.py`)
 write the Configuration table and, when the Test Set Generator extension is
 installed, enqueue generation on that extension's queue. Because it creates a
-configuration profile, which only an Admin may create, a `quick_start` turn is
+configuration profile and can activate it, a `quick_start` turn is
 Admin only: the `agent_chat_resolver` refuses it from any other group with a 403,
 and the processor's `_enforce_agent_chat_groups` refuses it again from the groups
 either chat route forwards (`_QUICK_START_ROLES`). On a stack deployed with
@@ -608,7 +833,14 @@ class in `default` applies to every document. The listing is read with
 reading as "nothing is managed". `request_document_generation` calls
 `refuse_protected_profile` itself before it enqueues a generation job, so a job
 aimed at a protected profile is refused in the chat rather than failing later in the
-processor, and `set_processing_options` calls it before it reads the profile. `create_config_version` returns a refusal as an
+processor, and `set_processing_options` calls it before it reads the profile.
+`request_document_generation` and `generate_from_existing_config` also hold the
+signed-in caller to the host's profile-write rule, with the scope
+`caller_context.profile_writer()` resolves: the profile written must be one the
+caller may write, and a profile a class is read from must be in their scope, or the
+tool returns `"refused": true`. Both put that decision on the job as `writer`
+(`config.profile_writer`), which the processor applies again to the profile it
+actually writes. `create_config_version` returns a refusal as an
 `error` rather than raising, and the processor fails the job without asking SQS to
 retry it. Generating a test set from a class that already exists
 (`generate_from_existing_config`, or the generator's own generate-from-configuration)
@@ -663,6 +895,71 @@ Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a
 change that renames one of them updates the prompt in the same change.
 
+### A result is found wherever it is in the reply
+
+The agents are told to reply with the result JSON alone (`responseType` `text`,
+`table` or `plotData`, as `common/config.py`'s `load_result_format_description`
+defines it), and sometimes write a sentence before it, put it in a code fence or
+add a remark after it. `common/response_utils.py`'s `find_agent_response_json`
+returns the last JSON object in the reply that `is_valid_agent_response` accepts
+(the type's fields are present: a string `content`, `headers` and `rows` lists, or
+a `data` object with `datasets`), ignoring the prose around it. It only parses,
+with the standard JSON decoder, and nothing in the reply is evaluated.
+
+Only a reply from an agent told to reply with the result format alone is searched:
+the agents in `RESULT_FORMAT_AGENT_IDS` (the Analytics agent). Any other agent
+answers in prose, and a result-format example it quotes, such as the Code
+Intelligence agent explaining how this repository formats a table, is part of its
+answer. The orchestrator's own reply on the Document Analytics page is not searched
+either, because it writes a text answer as prose, which can relay such an example.
+Its prompt tells it to pass a table or chart through as the raw JSON, which the
+default path parses, so a multi-agent selection shows a table or chart when the
+orchestrator does that. An orchestrator reply that puts a sentence before the JSON
+is still shown as text, as before; searching it for table and chart objects only
+would let a table example quoted in a prose answer replace that answer.
+`test_response_utils.py` derives `RESULT_FORMAT_AGENT_IDS` from the agents' code, so
+an agent that starts loading the format fails there until it is added. `parse_agent_response(response, find_result_anywhere=...)`, which the
+Document Analytics and Troubleshoot jobs use, returns the object found; with none,
+or without the flag, a reply that starts with `{` or a code fence is parsed as it is,
+and any other reply is a text response holding the whole reply. The orchestrator's
+sub-agent tool does the same for each sub-agent's result, so an Analytics table or
+chart in a prose-wrapped reply is still sent to Agent Chat as structured data, and a
+prose answer holding a code block is handed on whole.
+
+Agent Chat chooses the result object in the reply it receives with the same
+object-selection rule: `src/ui/src/utils/agent-response-json.ts` is a TypeScript
+copy of `find_agent_response_json` and `is_valid_agent_response`. It finds the `}`
+that closes each candidate with string values skipped, so a `{` or `}` inside a
+header, a cell or a chart label is part of that string, parses the candidate with
+`JSON.parse`, and takes the last valid result. The final reply is the
+orchestrator's and reaches the chat with no agent id, so the server applies the
+`RESULT_FORMAT_AGENT_IDS` gate for it: the orchestrator's sub-agent tool yields
+`RESULT_FORMAT_EVENT` when one of those agents returned a valid result object, and
+`agent_chat_processor` records that as `resultFormat` on the final streamed message
+and on the stored reply, which `getChatMessages` returns for the polling path and a
+reopened session. The chat searches a reply only when `resultFormat` is true, so a
+Code Intelligence answer quoting the format's example table stays text; a reply
+stored before the mark was recorded has no `resultFormat` and is searched, as it
+always was. A turn that calls the Analytics agent and another agent is searched
+whole. `structured_data_detected`, which makes the chat show a placeholder until a
+table or chart arrives, is yielded under the same gate, so a bare JSON table from
+another agent is handed on as its JSON but announced as nothing and shown as text. The two are measured against one fixture
+table, `src/ui/src/utils/__tests__/agent-response-json.fixtures.json`, which holds
+the recorded reply above: the vitest suite beside it checks the copy and
+`scripts/tests/test_agent_response_json_mirror.py` checks this module, so a change
+to the rule goes into both, with its cases added to the table. The parsers differ in
+two ways no result type depends on, and which the table cannot show because each
+side parses the expected values with its own parser: Python's decoder accepts `NaN`
+and `Infinity` and `JSON.parse` does not, and an integer beyond 2^53 decodes exactly
+in Python and is rounded by `JSON.parse`.
+
+The orchestrator's prompt describes each result type in the shape it is passed on
+in: a text answer's `content`, a table's `headers` and `rows`, and a chart's
+Chart.js `data` (with its `datasets`), `options` and `type`.
+`tests/unit/agents/orchestrator/test_orchestrator_result_shape_prompt.py` checks
+that, and that every example in `load_result_format_description` is a valid result
+and its schema block names only the fields those examples use.
+
 ### A system prompt names only tools its agent registers
 
 An agent's system prompt is the model's only guide to choosing among its tools,
@@ -713,6 +1010,25 @@ configuration as `10` so no deployment's event limit changes. See the
 `parameters.time_range_hours_default` is an unused alias kept so saved profiles that
 carry it still validate; see
 [Advanced parameters](../../../../docs/error-analyzer.md#advanced-parameters-config-file-only).
+
+### An agent's model is built where a hook-only profile can refuse it
+
+A hook-only profile (`model_routing.require_lambda_hook`) sends every model call to
+a LambdaHook, and a Strands agent calls a model only through the model object it is
+given. So build an agent's model with `common/strands_bedrock_model.py`'s
+`create_strands_bedrock_model`, which refuses while the active profile is hook-only,
+or on the hook with `common/lambda_hook_model.py`'s `LambdaHookModel`, as agentic
+extraction does. Never pass `BedrockModel(...)`, a model id string or no model to
+`strands.Agent`: the last two make Strands build a default `BedrockModel` of its
+own. An agent built for one known profile rather than the active one refuses with
+`config/hook_only.py`'s `refuse_direct_agent_model_for_hook_only_profile(config,
+model_id)` before building a Bedrock model.
+
+`scripts/tests/test_strands_agents_hook_only.py` finds every Strands `Agent` in the
+tree by scanning the source, traces each one's `model` to where it is built, and
+fails on one it cannot trace to a registered builder; each builder is then driven
+under a hook-only profile. See
+[Hook-only profiles](../../../../docs/lambda-hook-inference.md#hook-only-profiles).
 
 ## Usage Examples
 
@@ -772,7 +1088,7 @@ This tests:
 #### AgentChatResolver
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
 - `AGENT_CHAT_PROCESSOR_FUNCTION`: Processor function name
-- `DATA_RETENTION_DAYS`: TTL for messages (default: 30)
+- `DATA_RETENTION_DAYS`: TTL for messages, the stack's `DataRetentionInDays` (the template's default is 365)
 
 #### AgentChatProcessor
 - `CHAT_MESSAGES_TABLE`: DynamoDB table for messages
@@ -789,6 +1105,19 @@ This tests:
   helpers check the variable and no-op when it is empty, falling back to writing
   DynamoDB directly. If you grep and find it, that is why — do not set it to a
   URL, and do not expect streaming to depend on it.
+
+#### Reading a stack value from agent code
+
+Read a stack value (`TRACKING_TABLE_NAME`, `AWS_STACK_NAME`, `ATHENA_DATABASE`,
+`AWS_REGION` and the others in `idp_common.deployment_env.AGENT_VARIABLES` and
+`SCOPED_VARIABLES`) with `deployment_env.getenv`, not `os.environ`, and build a
+boto3 client or session with `region_name=deployment_env.bound_region()`. In a
+Lambda both read the environment exactly as before. The SDK's chat
+(`idp_sdk/_core/chat_processor.py`) serves several stacks from one process and
+binds each stack's values with `deployment_env.agent_scope` rather than setting
+them in the environment, so a reader of `os.environ` would get another stack's
+value, or none. A process-wide cache of something stack-specific must be keyed by
+the binding.
 
 ### CloudFormation Resources
 
@@ -955,13 +1284,15 @@ Look for:
 ### Streaming Not Working
 
 **Check the streaming Function URL**:
-- Verify the UI has `VITE_STREAM_URL` set to the `ChatStreamProcessorUrl` Function
-  URL. When it is empty the UI silently falls back to the non-streaming polling
+- Verify that `streamUrl` in the deployed `runtime-config.json` (the stack's
+  `WebUIRuntimeConfigUrl` output) is the `ChatStreamProcessorUrl` Function URL. When it is empty the UI silently falls back to the non-streaming polling
   path, which looks like "streaming is broken" but is working as designed.
-- Check that the authenticated Cognito role grants **`lambda:InvokeFunction`** on
-  `ChatStreamProcessorFunction`. A Function URL invocation requires
-  `lambda:InvokeFunction` — `lambda:InvokeFunctionUrl` alone returns a 403
-  `AccessDeniedException` at invoke time.
+- Check that the authenticated Cognito role grants both
+  **`lambda:InvokeFunctionUrl`** and **`lambda:InvokeFunction`** on
+  `ChatStreamProcessorFunction`, the pair the Lambda Developer Guide requires for
+  an `AWS_IAM` function URL caller. Without `lambda:InvokeFunction` the call
+  returns a 403 `AccessDeniedException` at invoke time, and the guide's note says
+  function URLs created from October 2025 require `lambda:InvokeFunctionUrl` too.
 - Confirm the browser request is SigV4-signed with Identity Pool credentials; the
   Function URL is `AuthType=AWS_IAM`, so an unsigned request is rejected at the
   function edge before any code runs.
@@ -993,7 +1324,7 @@ Look for:
   ownership checks against the caller's Cognito `sub`. The REST authorizer only
   authenticates; it does not evaluate any group policy.
 - **Encryption**: KMS encryption for DynamoDB tables
-- **TTL**: Messages expire after 30 days (configurable)
+- **TTL**: Messages expire on the stack's retention period (`DataRetentionInDays`, default 365 days)
 - **VPC**: Not required (uses AWS service APIs)
 
 ## Monitoring

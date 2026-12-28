@@ -7,7 +7,7 @@ This directory contains a configuration that shows review routing: one routing t
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (use_bda: false) — Amazon Textract for OCR, then Bedrock LLM for classification, extraction, confidence scoring and policy rule validation.
+**Default Mode**: Pipeline (use_aws_blueprints: false) — Amazon Textract for OCR, then Bedrock LLM for classification, extraction, confidence scoring and policy rule validation.
 
 ## Validation Level
 

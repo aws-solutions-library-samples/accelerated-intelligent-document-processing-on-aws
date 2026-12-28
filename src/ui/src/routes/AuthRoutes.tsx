@@ -22,6 +22,7 @@ import DocumentsQueryRoutes from './DocumentsQueryRoutes';
 import DocumentsAnalyticsRoutes from './DocumentsAnalyticsRoutes';
 import TestStudioRoutes from './TestStudioRoutes';
 import RequireRole from './RequireRole';
+import { AGENT_CHAT_ROLES, DOCUMENT_AGENTS_ROLES } from './page-roles';
 import AgentChatRoutes from './AgentChatRoutes';
 import QuickStartWidget from '../components/agent-chat/QuickStartWidget';
 import useQuickStartAvailable from '../hooks/use-quick-start-available';
@@ -221,10 +222,24 @@ const AuthRoutes = ({ redirectParam }: AuthRoutesProps): React.JSX.Element => {
   ) : (
     <Routes>
       <Route path={WELCOME_PATH} element={<WelcomePage />} />
-      <Route path={`${AGENT_CHAT_PATH}/*`} element={<AgentChatRoutes />} />
+      <Route
+        path={`${AGENT_CHAT_PATH}/*`}
+        element={
+          <RequireRole roles={AGENT_CHAT_ROLES}>
+            <AgentChatRoutes />
+          </RequireRole>
+        }
+      />
       <Route path={`${FEATURES_PATH_PREFIX}/*`} element={<FeaturesRoutes />} />
       <Route path={`${DOCUMENTS_KB_QUERY_PATH}/*`} element={<DocumentsQueryRoutes />} />
-      <Route path={`${DOCUMENTS_ANALYTICS_PATH}/*`} element={<DocumentsAnalyticsRoutes />} />
+      <Route
+        path={`${DOCUMENTS_ANALYTICS_PATH}/*`}
+        element={
+          <RequireRole roles={DOCUMENT_AGENTS_ROLES}>
+            <DocumentsAnalyticsRoutes />
+          </RequireRole>
+        }
+      />
       {/* Test Studio is not a Reviewer's: a Reviewer who also holds one of these roles keeps it. */}
       <Route
         path={`${TEST_STUDIO_PATH}/*`}

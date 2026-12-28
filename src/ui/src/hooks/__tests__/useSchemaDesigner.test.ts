@@ -207,6 +207,27 @@ describe('useSchemaDesigner unknown-extension preservation', () => {
     expect(cls!['x-aws-idp-policy-uploads']).toEqual(UPLOADS);
   });
 
+  it('a policy class carrying the legacy page-content key exports it under the current key', () => {
+    // Rule validation reads x-aws-idp-page-content-regex when the current key is
+    // absent (#2974); dropping it on save would leave the class unmatched.
+    const policyClass = {
+      $id: 'Medicare',
+      'x-aws-idp-policy-type': 'Medicare',
+      'x-aws-idp-page-content-regex': '(?i)medicare number',
+      type: 'object',
+      rule_properties: { rule_a: { type: 'string', description: 'Is A true?' } },
+    };
+    for (const initial of [[policyClass], policyClass]) {
+      const { result } = renderHook(() => useSchemaDesigner(initial, true));
+      act(() => {
+        result.current.updateClass(result.current.classes[0].id, { description: 'edited' });
+      });
+      const cls = result.current.exportSchema()!.find((c) => c.$id === 'Medicare');
+      expect(cls!['x-aws-idp-document-page-content-regex']).toBe('(?i)medicare number');
+      expect(cls!['x-aws-idp-page-content-regex']).toBeUndefined();
+    }
+  });
+
   it('a policy class loaded as a single schema object keeps its x-aws-idp-policy-group', () => {
     // The legacy single-object branch of the import has its own preserve list.
     const { result } = renderHook(() =>
@@ -227,6 +248,35 @@ describe('useSchemaDesigner unknown-extension preservation', () => {
     expect(cls).toBeDefined();
     expect(cls!['x-aws-idp-policy-group']).toBe('NCCI Policy Manual');
     expect(cls!['x-aws-idp-policy-uploads']).toEqual(UPLOADS);
+  });
+
+  it.each([
+    ['as an array of classes', (cls: Record<string, unknown>) => [cls]],
+    ['as a single schema object', (cls: Record<string, unknown>) => cls],
+  ])('a loaded class keeps its x-aws-idp-decision-model-description %s', (_label, wrap) => {
+    // The decision-model section labeler reads this key instead of the class
+    // description (#2040); each import path and the export has its own allow-list.
+    const visual = 'a typed formal letter with a salutation and a signature';
+    const letter = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: 'Letter',
+      'x-aws-idp-document-type': 'Letter',
+      'x-aws-idp-decision-model-description': visual,
+      type: 'object',
+      description: 'Formal correspondence between parties.',
+      properties: { sender: { type: 'string' } },
+    };
+    const { result } = renderHook(() => useSchemaDesigner(wrap(letter)));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateClass(classId, { description: 'A letter.' });
+    });
+
+    const exported = result.current.exportSchema();
+    const cls = exported!.find((c) => c.$id === 'Letter');
+    expect(cls).toBeDefined();
+    expect(cls!['x-aws-idp-decision-model-description']).toBe(visual);
+    expect(cls!.description).toBe('A letter.');
   });
 
   it('updateAttribute removes a key when the update value is undefined', () => {
@@ -610,5 +660,51 @@ describe('useSchemaDesigner composition branches', () => {
 
     expect(exported![0].properties!.rows).toEqual({ type: 'array', contains: { $ref: '#/$defs/Paid' } });
     expect(Object.keys(exported![0].$defs || {})).toContain('Paid');
+  });
+});
+
+describe('useSchemaDesigner keeps a rule marked as reviewed', () => {
+  it('x-aws-idp-specificity-reviewed survives load, an edit elsewhere, and export', () => {
+    const mark = { name: 'balance_dated', description: 'Is the statement dated 10/31/2024?' };
+    const policyClass = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: 'statement_checks',
+      'x-aws-idp-policy-type': 'statement_checks',
+      type: 'object',
+      rule_properties: {
+        balance_dated: { type: 'string', description: mark.description, 'x-aws-idp-specificity-reviewed': mark },
+        other_rule: { type: 'string', description: 'Is B true?' },
+      },
+    };
+    const { result } = renderHook(() => useSchemaDesigner([policyClass], true));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateAttribute(classId, 'other_rule', { description: 'Is B still true?' });
+    });
+
+    const exported = result.current.exportSchema();
+    const cls = exported!.find((c) => c.$id === 'statement_checks') as Record<string, unknown>;
+    const rules = cls.rule_properties as Record<string, Record<string, unknown>>;
+    expect(rules.balance_dated['x-aws-idp-specificity-reviewed']).toEqual(mark);
+    expect(rules.other_rule['x-aws-idp-specificity-reviewed']).toBeUndefined();
+  });
+
+  it('a mark set through updateAttribute is exported with the rule', () => {
+    const policyClass = {
+      $id: 'statement_checks',
+      'x-aws-idp-policy-type': 'statement_checks',
+      type: 'object',
+      rule_properties: { balance_dated: { type: 'string', description: 'Q?' } },
+    };
+    const { result } = renderHook(() => useSchemaDesigner([policyClass], true));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateAttribute(classId, 'balance_dated', {
+        'x-aws-idp-specificity-reviewed': { name: 'balance_dated', description: 'Q?' },
+      });
+    });
+    const exported = result.current.exportSchema();
+    const rules = (exported![0] as Record<string, unknown>).rule_properties as Record<string, Record<string, unknown>>;
+    expect(rules.balance_dated['x-aws-idp-specificity-reviewed']).toEqual({ name: 'balance_dated', description: 'Q?' });
   });
 });

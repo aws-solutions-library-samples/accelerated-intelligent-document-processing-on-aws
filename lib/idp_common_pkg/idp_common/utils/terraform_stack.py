@@ -271,6 +271,29 @@ def _before_parameter_build(params: dict[str, Any], context: dict[str, Any], **_
     context["idp_tf_params"] = dict(params)
 
 
+def _is_missing_object(exc: BaseException) -> bool:
+    """Whether ``exc`` is S3 saying the directory object is not there."""
+    response = getattr(exc, "response", None) or {}
+    code = str((response.get("Error") or {}).get("Code", ""))
+    return code in ("NoSuchKey", "404", "NotFound")
+
+
+def _stack_does_not_exist(operation: str, params: dict[str, Any]) -> Exception:
+    """The error CloudFormation returns for a stack it does not have."""
+    from botocore.exceptions import ClientError
+
+    stack = params.get("StackName", "")
+    return ClientError(
+        {
+            "Error": {
+                "Code": "ValidationError",
+                "Message": f"Stack with id {stack} does not exist",
+            }
+        },
+        operation,
+    )
+
+
 def _before_call(
     model: Any, context: dict[str, Any], factory: ClientFactory | None = None, **_
 ):
@@ -280,12 +303,21 @@ def _before_call(
     region = context.get("client_region") or "us-east-1"
     try:
         parsed = _serve(model.name, params, region, factory)
-    except Exception:  # noqa: BLE001 - never break a real CloudFormation call
-        # Inside a Terraform deployment a failure here sends the call to
-        # CloudFormation, which knows only the label stack and so answers with
-        # an almost empty, confidently wrong result; say so loudly.
-        log = logger.warning if os.environ.get(DIRECTORY_ENV) else logger.debug
-        log(
+    except Exception as exc:  # noqa: BLE001 - never break a real CloudFormation call
+        if os.environ.get(DIRECTORY_ENV):
+            # Inside a Terraform deployment the call is never sent on to
+            # CloudFormation: the deployment has no stacks there (with the label
+            # off, none at all), so CloudFormation could only refuse it or answer
+            # "does not exist", and where a service control policy denies
+            # cloudformation:* the call itself is the failure. A directory not
+            # written yet (a scheduled function running during the first apply,
+            # before the module writes its directory last) is answered as
+            # CloudFormation answers a stack that does not exist, which callers
+            # already handle; any other failure is raised as itself.
+            if _is_missing_object(exc):
+                raise _stack_does_not_exist(model.name, params) from exc
+            raise
+        logger.debug(
             "Terraform directory lookup failed; falling back to CloudFormation",
             exc_info=True,
         )

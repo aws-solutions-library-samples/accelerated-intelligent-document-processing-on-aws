@@ -1175,3 +1175,56 @@ def test_the_group_read_back_raises_rather_than_answering_no_groups(monkeypatch)
     monkeypatch.setattr(common, "aws", _boom)
     with pytest.raises(RuntimeError):
         common.cognito_groups_for_user(_cli_ctx(), "x@example.invalid")
+
+
+# ===========================================================================
+# a capability group is not a role
+# ===========================================================================
+def test_a_capability_group_is_not_in_the_role_vocabulary(deployment_groups):
+    """`PiiRevealer` exists in the template and is left out of ANY_GROUP.
+
+    It grants a permission on top of a role. Were it in the vocabulary, holding it
+    alone would satisfy every ANY_GROUP operation, including the document reads.
+    """
+    text = (_REPO / "template.yaml").read_text()
+    assert "GroupName: PiiRevealer" in text, "the capability group is gone"
+    assert "PiiRevealer" not in deployment_groups
+
+
+def test_the_capability_marker_is_what_excludes_a_group():
+    marked = (
+        "  A:\n    Type: AWS::Cognito::UserPoolGroup\n    Properties:\n"
+        "      GroupName: Reviewer\n"
+        "  B:\n    Type: AWS::Cognito::UserPoolGroup\n    Metadata:\n"
+        "      idp:group-kind: capability\n    Properties:\n      GroupName: Extra\n"
+    )
+    assert gen.cognito_group_names(marked) == {"Reviewer"}
+    assert gen.cognito_group_names(
+        marked.replace("idp:group-kind: capability", "x: y")
+    ) == {
+        "Reviewer",
+        "Extra",
+    }
+
+
+def test_no_operation_admits_a_capability_group_on_its_own(expectations):
+    manifest = gen.build_manifest(
+        {"operations": expectations},
+        gen.cognito_group_names((_REPO / "template.yaml").read_text()),
+    )
+    admitting = [
+        op
+        for op, groups in manifest["operations"].items()
+        if isinstance(groups, list) and "PiiRevealer" in groups
+    ]
+    assert admitting == []
+
+
+def test_the_capability_marker_counts_above_the_type_line():
+    """Metadata may precede Type in a resource; the marker still excludes the group."""
+    above_type = (
+        "  B:\n    Metadata:\n      idp:group-kind: capability\n"
+        "    Type: AWS::Cognito::UserPoolGroup\n    Properties:\n      GroupName: Extra\n"
+        "  C:\n    Type: AWS::Cognito::UserPoolGroup\n    Properties:\n      GroupName: Viewer\n"
+    )
+    assert gen.cognito_group_names(above_type) == {"Viewer"}

@@ -1,5 +1,6 @@
 ---
 title: "Monitoring and Logging"
+description: "Monitoring and logging capabilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -187,7 +188,7 @@ These alarms publish to `AlertsTopic`:
   counter item is the opposite of benign and reaches the same alarm.**
   `active_count > 0` is also false when the `workflow_counter` item or its
   `active_count` attribute does not exist, so the refusal looks identical. That
-  state should be unreachable: `InitializeConcurrencyTableCustomResource` writes
+  state should be unreachable: `InitializeConcurrencyTableCustomResourceG2` writes
   the item at `0` on stack create, and a compensating hand-back always follows a
   *successful* increment, whose own `active_count < MaxConcurrentWorkflows`
   condition would already have refused against a missing attribute. So if you
@@ -315,13 +316,13 @@ scratch.
 A [config prefix mapping](configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
 assigns a Configuration Profile to everything arriving under an S3 prefix. Because
 that decision happens at ingest and is then invisible in the document's own result,
-it is instrumented: five metrics in the stack's own namespace (`<StackName>`). Three of them have **more than one emitter** — the queue sender on upload ingest and the reprocess resolver on a re-run — publishing into the same namespace with the same dimension schema, so one alarm covers both paths; `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below. `PrefixMappingRejected` and `PrefixMappingConflict` are ingest-only, because a reprocess carries no upload metadata to conflict with.
+it is instrumented: five metrics in the stack's own namespace (`<StackName>`). All five have **more than one emitter** — the queue sender on upload ingest, and the reprocess resolver on a re-run that reads the mappings: one that names a profile, or one of a document with no recorded profile (a re-run that keeps the document's own profile reads no mapping and publishes none of them). Both publish into the same namespace with the same dimension schema, so one alarm covers both paths. `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below.
 
 | Metric | Published when | Dimensions |
 |---|---|---|
 | `PrefixMappingApplied` | A mapping **matched** the object's key | `Prefix` |
-| `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
-| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
+| `PrefixMappingConflict` | A mapping and the upload's own metadata, or the profile a re-run names, disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
+| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest, or refused a re-run that names another profile | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
 | `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
@@ -329,7 +330,10 @@ All five publish only on the event, so no data means it has not happened.
 
 [Attribute mappings](document-attributes.md) have two metrics of their own, each
 published by the queue sender on upload ingest and by the reprocess resolver on a
-re-run, with no dimensions:
+re-run that reads the attribute mappings, with no dimensions. A re-run reads them
+only for a document that has attributes and either names a profile or has no
+recorded profile; one that keeps the document's own profile reads none and publishes
+neither:
 
 | Metric | Published when | Alarmed |
 |---|---|---|
@@ -341,7 +345,9 @@ mapping overrode, or agreed with, is not counted, and neither is one that refuse
 document, so it counts documents whose profile an attribute mapping chose. The
 upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
 mappings to scope-check an upload. A document with no attributes never reads the
-attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+attribute mappings, so it publishes neither, and on a re-run `AttributeMappingApplied`
+is published only for a document with no recorded profile, because a named profile
+is the claim and attribute mappings do not decide against it. Both are graphed beside the prefix-mapping
 metrics on the dashboard.
 
 [Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
@@ -639,11 +645,12 @@ comes from `AWS::StackName` **inside the nested pattern template**, which is the
 nested stack's CloudFormation-generated name, not the root stack's — so list on the
 `/<StackName>-PATTERNSTACK` prefix rather than typing the path. A failure logs
 "Deterministic (non-retryable) assessment failure"; a skip logs what the section
-was missing. The six causes worth checking first:
+was missing. The causes worth checking first:
 
 | Symptom in the recorded issue | Likely cause | Fix |
 |---|---|---|
 | `ValidationException: Input is too long for requested model.` | The confidence model's input limit is smaller than the sections being assessed | Lower `extraction.confidence.list_batch_size`, or configure a confidence model with a larger context window |
+| `RequestImagePayloadTooLarge`, naming a byte budget | A confidence request's page images were over the size Amazon Bedrock accepts for one request, even after being re-encoded smaller. The limit is on bytes, not tokens | Lower `extraction.confidence.image.target_width` / `target_height`, or process smaller sections. A model with a larger context window does not help |
 | `AccessDeniedException` on `bedrock:InvokeModel` | The configured confidence model is not granted, or model access was revoked | Grant the model in Bedrock console → Model access, and check the Lambda role |
 | `ValidationException` naming the model id | The model id is not available in this region | Choose a model enabled in the deployment region |
 | No exception at all, and the code is `assessment_skipped_confidence_unavailable` | The section reached assessment with nothing to assess: no extraction result, no pages, or an empty `inference_result` | Look at the stage that produced the section — Extraction for a missing or empty result, Classification for a section with no pages — not at the confidence model |
@@ -751,6 +758,31 @@ own — an agent's context-manager exit waits for it, for two seconds, and repor
 it could not finish
 ([#1110](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1110)).
 
+### Reporting Data Not Saved
+
+The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for each
+document in one call: `metering`, `sections`, `evaluation_results`,
+`rule_validation_results` and `document_reviews`. A writer can decline a data set,
+because the file it would replace holds another document's rows, or fail to write it.
+The call still answers the workflow 200, because the workflow tracker records an
+execution's metering as reported only on a 200, so a failure there would leave
+metering that was written unrecorded and let a redelivery count it twice. A data set
+that was not saved is therefore reported on its own:
+
+- **`ReportingDataNotSaved`**, in the stack's own namespace (`<StackName>`), with a
+  `DataSet` dimension naming the data set, value `1` per data set not saved. No data
+  means every data set was saved.
+- An ERROR line in the function's log group, `Reporting data set '<data set>' was not
+  saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
+  declined, and the writer's own ERROR line just before it names the file it left in
+  place; a 500 is a write that failed, including a section that could not be read
+  or written while the document's other sections were saved.
+
+No alarm watches this metric. While it has data, the named data sets are missing from
+the reporting database for those documents: their rows do not appear in Athena, the
+Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+See [Reporting Database](reporting-database.md#object-and-table-names).
+
 ## Log Groups
 
 The solution creates centralized logging across all components:
@@ -776,6 +808,26 @@ recommended `WARN` or `ERROR` for production and why the default was changed fro
 `INFO` (AppSec finding #9). An **existing** stack keeps whatever value it was
 deployed with — CloudFormation preserves the previous parameter value on update —
 so this only affects new stacks and updates that re-specify the parameter.
+
+The Bedrock client's logger follows the same level. The prompt itself (the system
+prompt, the messages with the page's OCR text, and the tool configuration) is logged
+only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
+and token usage but not the document. When a model's output cannot be parsed, the
+error line no longer carries a preview of that output; the preview is logged at
+`DEBUG`. The same holds for the other places a model's output used to reach the logs
+above `DEBUG`: the LLM comparator's reason, class discovery's responses, the
+assessment and Z3 value-extraction errors, Z3's extracted values, the agents' message
+and tool content, and the BDA human-review item.
+
+Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
+the Bedrock client's level for that function. A function reads it only if its
+`index.py` names `BEDROCK_LOG_LEVEL`, so
+`git grep -l BEDROCK_LOG_LEVEL -- '*/index.py'` lists them; any other function, such
+as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only. No
+stack parameter sets the variable, so add it to the function's environment variables
+in the Lambda console. A value set there lasts only until the next stack update,
+which rewrites the function's environment from the template, so set it again after
+an update.
 
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
@@ -847,8 +899,33 @@ has. Nothing else in the stack uses that role.
 - **Deleting the managing deployment leaves the setting working.** Both the role
   and the setting are retained on stack deletion (`DeletionPolicy: Retain`), and
   so on switching a stack from `true` to `false`, so the setting keeps naming the
-  retained role and the remaining deployments keep logging. What breaks logging
-  for everyone in the Region is deleting that retained role afterwards.
+  retained role and the remaining deployments keep logging. On Terraform the
+  role's `AmazonAPIGatewayPushToCloudWatchLogs` attachment is retained with it,
+  as CloudFormation keeps a retained role's policies. What breaks logging for
+  everyone in the Region is deleting that retained role, or detaching its policy,
+  while the setting still names it.
+- **`idp-cli delete` and `idp-cli delete --terraform` decide what the retained
+  role becomes.** Once the deployment is gone they read the Region's setting and
+  act on this deployment's role only:
+
+  | The setting names | What the delete does |
+  |---|---|
+  | this deployment's role | Keeps the role and says so: it is the Region's logging role. Hand the setting to another role before deleting it (below) |
+  | another role that exists | Deletes this deployment's role, which nothing uses |
+  | no role | Deletes this deployment's role, which nothing uses |
+  | a role that no longer exists | Points the setting at this deployment's retained role, which repairs logging in the Region, and keeps it |
+  | something it cannot read | Keeps the role and says what to check |
+
+  A role someone has already deleted is not reported as retained. If the setting
+  still names it, the delete says that logging in the Region is not working and
+  how to point the setting at a working role; it does not change the setting.
+
+  No case clears the setting or moves it off a role that exists, so a delete
+  cannot stop logging for another deployment. The Seller Entitlement Service's
+  test teardown, `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh`,
+  makes the same decision for that stack's own retained role. A delete from the
+  CloudFormation console runs none of this: the role and the setting are retained, and the role
+  stays until you delete it once `aws apigateway get-account` names another.
 - **To hand ownership to another deployment**, update that deployment to
   `ManageApiGatewayAccountSettings=true` (it creates its own role and points the
   setting at it), then update or delete the old owner. Only after the setting
@@ -904,7 +981,7 @@ X-Ray write policy only to a role it *generates*:
 | Functions in the six extension templates | Traces recorded |
 |---|---|
 | Those with a SAM-generated execution role — the majority, and every one that serves requests | Yes — SAM attaches its X-Ray managed policy because `Tracing` is declared, so these emit segments and are billed |
-| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `DockerBuildRunFunction` and `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
+| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
 
 To see the split for the version you are running, rather than trusting a number
 written down here, `scripts/tests/test_xray_tracing.py`'s `_traced_without_a_grant`
@@ -934,16 +1011,16 @@ entry to be removed.
 The unified pattern stack creates one dashboard covering both processing modes, and
 the `DashboardMerger` Lambda combines it with the main stack's dashboard. Both
 branches are always deployed, so the widgets for both are always present — which of
-them carries data depends on the `use_bda` configuration flag the documents were
+them carries data depends on the `use_aws_blueprints` configuration flag the documents were
 processed under. A mode you are not using reads as flat rather than as missing.
 
-**BDA mode** (`use_bda: true`) widgets cover the BDA API — *BDA API Request
+**Blueprint mode** (`use_aws_blueprints: true`) widgets cover the BDA API — *BDA API Request
 Status*, *BDA API Request Retries*, *BDA Job Executions* — plus duration,
 long-running-invocation and error widgets for *InvokeBDAFunction* and
 *ProcessResults*. The branch's completion-handling function has no widget of its
 own; its failures surface on the state machine and in its log group.
 
-**Pipeline mode** (`use_bda: false`, the default) widgets cover OCR throttling and
+**Pipeline mode** (`use_aws_blueprints: false`, the default) widgets cover OCR throttling and
 errors, the Bedrock token, request-status, retry and latency series, and duration,
 long-running-invocation and error widgets per step for OCR, Classification,
 Extraction, Assessment and Summarization.
@@ -1017,6 +1094,8 @@ on.
 | `<stack>-malware-no-verdicts` | Documents held at the gate with **no** verdict applied for an hour: ingest has stopped. The only signal for GuardDuty not answering at all | `AlertsTopic` | Threshold is fixed at > 0 |
 | `<stack>-malware-unapplied-refusal` | A refusing verdict arrived for a document that had already left the gate, so it was processed unscanned. The refusal is applied anyway rather than dismissed as a repeat delivery | `AlertsTopic` | Threshold is fixed at ≥ 1 — one occurrence is one document through the pipeline with nothing having decided it was safe |
 | `<stack>-malware-job-finalize-failed` | A refused document belonged to a `/Jobs` batch and the gate could not mark it terminal, or could not hand the finished batch on to be zipped. The batch answers `IN_PROGRESS` indefinitely | `AlertsTopic` | Threshold is fixed at ≥ 1 — the gate swallows this error by design, so the metric is the only signal and one occurrence is one permanently stalled batch |
+| `DmnEngineFunctionErrorsAlarm` | Any invocation error of the workflows DMN engine function in 5 min: an unhandled exception, a timeout or out of memory, which fails the workflow step that called it. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
+| `DmnEngineFunctionThrottlesAlarm` | Any throttled invocation of the workflows DMN engine function in 5 min. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
 | `BedrockServiceOutageAlarm` | Combined Bedrock error count exceeds the circuit-breaker threshold | `CircuitBreakerTopic` | `CircuitBreakerFailureThreshold` and the `CircuitBreakerTrigger*` toggles |
 
 `AlertsTopic` carries the display name **Workflow Alerts**.
@@ -1207,6 +1286,21 @@ Processing Report for those. `ExecutionsTimedOut` is a separate metric, covered 
 > ([#746](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/746)).
 > If you upgrade a stack that has been failing silently, expect notifications to
 > start arriving immediately — that is the fix working, not a new problem.
+
+### Pipeline hook failures — every stack, hooks or not
+
+`WorkflowErrorsAlarm` also covers documents failed by the pipeline hooks
+dispatcher, and this applies to a stack with no hooks registered too. When a hook
+dispatch cannot complete, the workflow checks whether a hook at that point gates;
+if that check also cannot run (the dispatcher function throttled, broken by a
+deployment, or unable to read the configuration after its retries), the document
+fails rather than continuing as though no gate existed, `postprocessing` included,
+where the outputs are already written. Such executions fail with the error
+`HookFailClosed`, or end in the `PreprocessingHookFailed` state at the first hook
+point. To tell these apart from other failures, filter failed executions on that
+error or state name; a burst of them across many documents points at the
+dispatcher rather than at any document. See
+[Optional: pipeline hooks](./feature-platform-developer-guide.md#optional-pipeline-hooks).
 
 ### `SlowExecutionsAlarm` — check the threshold against your documents
 
@@ -1424,7 +1518,7 @@ against 6) to have any effect: if the BDA bound is the larger of the two, the
 execution-level bound fires first and the document simply ends `TIMED_OUT`, instead of
 the BDA step failing with a catchable `States.Timeout` that the pipeline can record.
 
-In BDA mode (`use_bda: true`) the `InvokeDataAutomationStep` step uses the Step
+In Blueprint mode (`use_aws_blueprints: true`) the `InvokeDataAutomationStep` step uses the Step
 Functions `.waitForTaskToken` integration: it blocks until something outside the
 state machine returns the token. The return path is
 BDA job → EventBridge (`BDAEventRule`) → `BDACompletionFunction` → task token
@@ -1455,6 +1549,18 @@ and see `States.Timeout` failures on documents that were progressing normally. A
 timeout is deliberately **not** retried — re-invoking would start a second BDA
 job, paying twice and risking double-processing, for a callback that may still be
 in flight.
+
+**What the failed step says.** When the bound trips, `InvokeDataAutomationStep`
+catches `States.Timeout` and runs `DescribeDataAutomationTimeoutStep`, which asks
+the job's service for its status and fails with `BlueprintJobTimedOut` naming the
+job and what the service reports: still running, or failed with the service's own
+error. That text is the step error in **Reports › Processing Flow** on the
+document, where an empty `States.Timeout` used to be. It matters because a job can
+outlast the bound by seconds: an Amazon Textract Insights job measured at 7,212
+seconds reported `InternalServerError` after the 7,200-second default had already
+failed the step, and a report arriving after the wait has ended is rejected. The
+describe step reads the job's state at that moment, so the reason is kept either
+way.
 
 > **Pipeline mode is unaffected.** Those steps are direct Lambda invocations with
 > their own function timeouts plus `Retry`/`Catch`, so they cannot hang: a failure

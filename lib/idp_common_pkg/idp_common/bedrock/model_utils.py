@@ -12,14 +12,203 @@ import logging
 import math
 import os
 import re
+import ssl
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
+import botocore.exceptions
 import yaml
+from urllib3.exceptions import SSLError as Urllib3SSLError
+from urllib3.util.ssl_match_hostname import CertificateError
+
+from idp_common import deployment_env
 
 logger = logging.getLogger(__name__)
+
+#: botocore's transport failures for a request that got no complete response: the
+#: two base classes botocore's own ``standard`` retry mode treats as transient
+#: (``botocore.retries.standard.TransientRetryableChecker``). ``ConnectionError``
+#: covers a connection that could not be opened or secured (``EndpointConnectionError``,
+#: ``ConnectTimeoutError``, ``SSLError``, ``ProxyConnectionError``); ``HTTPClientError``
+#: covers one that failed after the request was sent (``ConnectionClosedError``,
+#: ``ReadTimeoutError``, ``ResponseStreamingError``, and any other urllib3 failure
+#: botocore's ``httpsession.send`` rewraps).
+#:
+#: Every Bedrock client in this package pins botocore to one attempt so that its own
+#: ladder is the only retry layer (#1706), which makes each ladder responsible for
+#: everything botocore would have retried. They catch these BASES rather than a list
+#: of subclasses: a list missed ``SSLError`` (a TLS session that broke, such as an
+#: unexpected EOF, #2386) and before that ``ConnectionClosedError``.
+#: What they do not retry is what arrives under these bases and fails the same way on
+#: every attempt — a certificate that failed verification, which botocore reports
+#: with the same ``SSLError`` class as a TLS session that broke, a TLS negotiation the
+#: peer refused, a missing CA bundle, a request botocore could not build:
+#: :func:`is_deterministic_transport_failure` is that rule.
+#: ``tests/unit/bedrock/test_transport_retry_vocabulary.py`` pins this tuple to
+#: botocore's checker, so a botocore that widens its own set fails there.
+BOTOCORE_TRANSIENT_TRANSPORT_ERRORS: Tuple[type[Exception], ...] = (
+    botocore.exceptions.ConnectionError,
+    botocore.exceptions.HTTPClientError,
+)
+
+#: OpenSSL's reason name for a certificate that failed verification, as it appears
+#: in the text of every exception that carries one (``[SSL: CERTIFICATE_VERIFY_FAILED]
+#: certificate verify failed: ...``), including a hostname mismatch.
+_CERTIFICATE_VERIFY_FAILED = "certificate_verify_failed"
+
+_MAX_TRANSPORT_CHAIN = 16
+
+#: The TLS failures whose text is read for OpenSSL's reason name. Not botocore's own
+#: ``SSLError``: its message embeds the request URL, so a model id or endpoint that
+#: happened to contain the reason name would stop a transient failure being retried.
+#: The reason is read from the urllib3 or ``ssl`` exception botocore wraps.
+_SSL_ERROR_TYPES: Tuple[type[Exception], ...] = (
+    Urllib3SSLError,
+    ssl.SSLError,
+)
+
+
+def _transport_chain(error: BaseException):
+    """``error`` and what it wraps: botocore's ``error=`` kwarg, exception ``args``
+    (urllib3's ``SSLError`` holds the ``ssl`` exception there) and ``__cause__``.
+
+    Never ``__context__``, for the reason ``utils.transient_errors`` gives: it is set
+    on any exception raised while another is being handled, so a caller's handled
+    failure would decide this one's verdict. Cycle-safe and bounded."""
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending and len(seen) < _MAX_TRANSPORT_CHAIN:
+        node = pending.pop(0)
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        yield node
+        kwargs = getattr(node, "kwargs", None)
+        if isinstance(kwargs, dict) and isinstance(kwargs.get("error"), BaseException):
+            pending.append(kwargs["error"])
+        pending.extend(a for a in node.args if isinstance(a, BaseException))
+        if node.__cause__ is not None:
+            pending.append(node.__cause__)
+
+
+def is_certificate_verification_failure(error: BaseException) -> bool:
+    """Whether ``error`` is, or wraps, a TLS certificate that failed verification.
+
+    botocore raises the same ``SSLError`` for two different outcomes: a certificate
+    that did not verify (an untrusted issuer, an expired certificate, a hostname
+    mismatch, an intercepting proxy whose CA is not in the bundle), which fails the
+    same way on every attempt, and a TLS session that broke (an unexpected EOF, a
+    connection closed or reset mid-handshake), which is transient.
+    Only the first is excluded from :data:`BOTOCORE_TRANSIENT_TRANSPORT_ERRORS`'s
+    retries. Recognised by the ``ssl`` / urllib3 exception class urllib3 wraps, or
+    by OpenSSL's reason name in the text when the class did not survive."""
+    for node in _transport_chain(error):
+        if isinstance(node, (ssl.SSLCertVerificationError, CertificateError)):
+            return True
+        if (
+            isinstance(node, _SSL_ERROR_TYPES)
+            and _CERTIFICATE_VERIFY_FAILED in str(node).lower()
+        ):
+            return True
+    return False
+
+
+#: OpenSSL reasons, upper-cased, that report a TLS negotiation the peer refused or
+#: could not take part in: an ``https`` client talking to a plaintext port, no
+#: protocol version or cipher in common, a client certificate the server rejected.
+#: Each fails the same way on every attempt. Matched as substrings of the ``ssl``
+#: exception's ``reason`` (OpenSSL spells the alerts ``SSLV3_ALERT_*`` or
+#: ``TLSV1_ALERT_*``). A reason not named here keeps the transient verdict its
+#: botocore class gives it, the answer botocore's own retries give.
+_DETERMINISTIC_TLS_REASONS: tuple[str, ...] = (
+    "WRONG_VERSION_NUMBER",
+    "UNSUPPORTED_PROTOCOL",
+    "NO_PROTOCOLS_AVAILABLE",
+    "NO_SHARED_CIPHER",
+    "ALERT_PROTOCOL_VERSION",
+    "ALERT_HANDSHAKE_FAILURE",
+    "ALERT_UNKNOWN_CA",
+    "ALERT_ACCESS_DENIED",
+    "ALERT_BAD_CERTIFICATE",
+    "ALERT_CERTIFICATE_",
+)
+
+#: The standard library's errors for a path that names no readable file. Inside
+#: botocore's ``SSLError`` they mean the CA bundle (``verify=`` or
+#: ``AWS_CA_BUNDLE``) points at nothing, which is configuration, not the network.
+#: Read only there: elsewhere in a transport failure they cannot come from a file.
+#: ``PermissionError`` is left out, because ``EPERM`` is also what a socket call
+#: reports when a firewall or a full connection-tracking table refuses it.
+_MISSING_FILE_ERRORS: tuple[type[BaseException], ...] = (
+    FileNotFoundError,
+    IsADirectoryError,
+    NotADirectoryError,
+)
+
+
+def is_deterministic_transport_failure(error: BaseException) -> bool:
+    """Whether ``error`` is, or wraps, a transport failure that fails the same way on
+    every attempt.
+
+    botocore's two transient bases (``BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``) are what
+    its own retries treat as transient, and most of what arrives under them is. Some
+    is not, and is judged by what botocore wrapped. This is the one rule every
+    Bedrock retry ladder (converse, embedding, bedrock-mantle and the agentic
+    decorator) and ``utils.transient_errors`` apply before treating a transport
+    failure as transient:
+
+    * a certificate that failed verification
+      (:func:`is_certificate_verification_failure`);
+    * a TLS negotiation the peer refused (:data:`_DETERMINISTIC_TLS_REASONS`);
+    * a CA bundle path that names no file;
+    * an ``HTTPClientError`` wrapping a ``ValueError`` or ``TypeError``: botocore's
+      ``httpsession.send`` re-raises *any* exception from building or sending the
+      request as ``HTTPClientError``, including an invalid header value or a
+      malformed proxy URL. A network failure is an ``OSError``, never one of these.
+
+    The botocore exception is found anywhere on ``error``'s transport chain
+    (:func:`_transport_chain`), so a wrapper raised ``from`` it, as Strands raises
+    one after a tool use, is judged by it. It lives here rather than in
+    ``utils.transient_errors`` because ``utils`` imports ``bedrock.model_utils`` and
+    this module imports nothing from ``idp_common`` at import time.
+    """
+    if is_certificate_verification_failure(error):
+        return True
+    return any(
+        _wraps_deterministic_failure(node)
+        for node in _transport_chain(error)
+        if isinstance(node, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS)
+    )
+
+
+def _wraps_deterministic_failure(node: BaseException) -> bool:
+    """Whether botocore transport failure ``node`` wraps one of the deterministic
+    causes :func:`is_deterministic_transport_failure` lists (the certificate rule
+    aside)."""
+    for wrapped in _transport_chain(node):
+        if wrapped is node:
+            continue
+        if isinstance(node, botocore.exceptions.SSLError) and isinstance(
+            wrapped, _MISSING_FILE_ERRORS
+        ):
+            return True
+        if isinstance(wrapped, ssl.SSLError):
+            # ``reason`` is set when OpenSSL raised it; the text carries the same
+            # name as ``[SSL: <REASON>]`` and is all an exception built in Python has.
+            # Read from the ``ssl`` exception only, never botocore's, whose message
+            # embeds the request URL.
+            reason = f"{getattr(wrapped, 'reason', None) or ''} {wrapped}".upper()
+            if any(marker in reason for marker in _DETERMINISTIC_TLS_REASONS):
+                return True
+        if (
+            isinstance(node, botocore.exceptions.HTTPClientError)
+            and isinstance(wrapped, (ValueError, TypeError))
+            and not isinstance(wrapped, OSError)
+        ):
+            return True
+    return False
 
 
 def parse_model_id(model_id: str) -> Tuple[str, Optional[str]]:
@@ -286,15 +475,26 @@ def _load_model_limits() -> list[dict]:
 # cold start to pick up UI edits. A 60s TTL bounds staleness after an admin
 # saves in the UI while collapsing thousands of hot-path calls to ~1 read/min
 # per warm container (same TTL the configuration_resolver uses for user scopes).
-_LIMITS_CACHE: dict = {"data": None, "ts": 0.0}
+# Keyed by the table and Region the limits were read from: a process serving
+# several stacks (the SDK, a notebook, the MCP server) must not answer one stack's
+# lookup with another stack's limits for the rest of the TTL.
+_LIMITS_CACHE: dict = {"data": None, "ts": 0.0, "key": None}
 _LIMITS_CACHE_TTL_SECONDS = 60
 
 
 def _clear_model_limits_cache() -> None:
     """Reset both limit caches (for tests and tooling)."""
-    _LIMITS_CACHE["data"] = None
-    _LIMITS_CACHE["ts"] = 0.0
+    global _LIMITS_CACHE
+    _LIMITS_CACHE = {"data": None, "ts": 0.0, "key": None}
     _load_model_limits.cache_clear()
+
+
+def _limits_cache_key() -> tuple:
+    """The table and Region the effective limits are read from right now."""
+    return (
+        deployment_env.getenv("CONFIGURATION_TABLE_NAME") or "",
+        deployment_env.getenv("AWS_REGION") or "",
+    )
 
 
 def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
@@ -307,7 +507,7 @@ def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
     error. ConfigurationManager is imported lazily because config/merge_utils
     already imports this module (a top-level import would create a cycle).
     """
-    if not os.environ.get("CONFIGURATION_TABLE_NAME"):
+    if not deployment_env.getenv("CONFIGURATION_TABLE_NAME"):
         return None
     try:
         from idp_common.config.configuration_manager import (  # noqa: PLC0415
@@ -335,20 +535,49 @@ def _get_effective_model_limits() -> list[dict]:
     Configuration Table is reachable, else the config_library/ YAML on disk.
     Results are cached for _LIMITS_CACHE_TTL_SECONDS.
     """
+    global _LIMITS_CACHE
     now = time.time()
+    key = _limits_cache_key()
+    # One read of the dict and one rebinding of it, never a field at a time: two
+    # threads filling the cache for different stacks must not leave one stack's
+    # key beside the other stack's limits.
+    cache = _LIMITS_CACHE
     if (
-        _LIMITS_CACHE["data"] is not None
-        and (now - _LIMITS_CACHE["ts"]) < _LIMITS_CACHE_TTL_SECONDS
+        cache["data"] is not None
+        and cache.get("key") == key
+        and (now - cache["ts"]) < _LIMITS_CACHE_TTL_SECONDS
     ):
-        return _LIMITS_CACHE["data"]
+        return cache["data"]
 
     limits = _load_model_limits_from_dynamodb()
     if limits is None:
         limits = _load_model_limits()
 
-    _LIMITS_CACHE["data"] = limits
-    _LIMITS_CACHE["ts"] = now
+    _LIMITS_CACHE = {"data": limits, "ts": now, "key": key}
     return limits
+
+
+def _limit_pattern_matches(pattern: str, model_id_lower: str) -> Optional[bool]:
+    """Whether a model limit entry's pattern matches, or ``None`` when it does not
+    compile.
+
+    A malformed pattern must never fail a Bedrock call. ``ModelLimitEntry``
+    validates patterns at save time, but data written another way or a
+    hand-edited YAML file could still hold one, and ``re`` raises more than
+    ``re.error`` for some (``OverflowError`` for an oversized repetition count).
+    Imported here rather than at module level because ``idp_common.config``
+    imports this module.
+    """
+    from idp_common.config.stored_patterns import COMPILE_ERRORS
+
+    try:
+        return re.search(pattern, model_id_lower) is not None
+    except COMPILE_ERRORS:
+        logger.warning(
+            "Skipping model limit entry with invalid regex pattern",
+            extra={"pattern": pattern},
+        )
+        return None
 
 
 def get_model_max_output_tokens(model_id: str) -> int:
@@ -410,16 +639,8 @@ def get_model_max_output_tokens(model_id: str) -> int:
             )
             continue
 
-        try:
-            matched = re.search(pattern, model_id_lower)
-        except re.error:
-            # A malformed regex should never crash the Bedrock hot path.
-            # ModelLimitEntry validates patterns at save time, but data written
-            # through a bypass path or hand-edited YAML could still be invalid.
-            logger.warning(
-                "Skipping model limit entry with invalid regex pattern",
-                extra={"pattern": pattern},
-            )
+        matched = _limit_pattern_matches(pattern, model_id_lower)
+        if matched is None:
             continue
 
         if matched:
@@ -485,7 +706,7 @@ def get_model_max_input_tokens(model_id: str) -> int:
         max_input = limit_entry.get("max_input_tokens")
         if not pattern:
             continue
-        if re.search(pattern, model_id_lower):
+        if _limit_pattern_matches(pattern, model_id_lower):
             if max_input is None:
                 raise ValueError(
                     f"Model ID {model_id} matched pattern {pattern!r} but that "
@@ -542,6 +763,10 @@ _STANDARD_VISUAL_TOKEN_CAP = 1568
 # 4,772 real input tokens on us.anthropic.claude-sonnet-5-5 (us-east-1,
 # 2026-10-14), against 4,768 for Sonnet 5 on the same image — the same
 # high-resolution tier, so no new alternative is needed here.
+# Sonnet 5.6 and Opus 5.6 are covered by the same two alternatives, also checked
+# rather than relied on: the same 2550x3301 page costs 4,774 real input tokens on
+# both us.anthropic.claude-sonnet-5-6 and us.anthropic.claude-opus-5-6 (us-east-1,
+# 2026-12-21), against a 13-token text-only baseline - the high-resolution tier.
 # Deliberately a separate statement of the model set from
 # client._CLAUDE_4_7_BASE_NAMES, not a derivation of it: "rejects sampling
 # parameters" and "tokenizes images on the high-resolution tier" are different
@@ -552,18 +777,147 @@ _STANDARD_VISUAL_TOKEN_CAP = 1568
 _HIGH_RES_MODEL_PATTERN = re.compile(
     r"claude-(opus-4-[78]|opus-5|sonnet-5|haiku-5-5)", re.I
 )
-# Non-Claude families tokenize images differently (Nova budgets by payload size,
-# not patches), so they keep the deliberately generous legacy figure: this
-# estimate only drives a warning and a failure message, and over-stating is the
-# safe direction there.
+# Every other family has its own documented rule, and pricing one family's images
+# by another's rule is not a safe over-statement: the uncapped (w*h)/750 figure put
+# a Nova 2 Lite request of 7,750 real input tokens at 116,678, which is what the
+# "request too large" explanation then quoted (#3108). The rules below are each
+# provider's, checked against the usage Bedrock reported for the same images on
+# 2026-12-25 (us-west-2; real figures in the comments).
+#
+# Amazon Nova 2: a flat 230 tokens per image, whatever its resolution - "usage is
+# billed at a flat rate of 230 tokens per image", and the reported inputTokens
+# reflect it (https://docs.aws.amazon.com/nova/latest/nova2-userguide/
+# using-multimodal-models.html#image-token-estimation). Measured on
+# us.amazon.nova-2-lite-v1:0: 232 for a 900x450 image, a 1920x1080 image and a
+# 2550x3300 page alike.
+_NOVA_2_IMAGE_TOKENS = 232
+_NOVA_2_MODEL_PATTERN = re.compile(r"nova-2", re.I)
+# Amazon Nova 1 (Lite, Pro, Premier): the image is rescaled to the closest of a
+# fixed set of aspect ratios, and the guide gives approximate counts from ~800
+# (900x450) to ~2,600 (1.3Kx1.3K) (https://docs.aws.amazon.com/nova/latest/
+# userguide/modalities-image.html#modalities-image-tokens). The count is not a
+# function of pixel area (a 2550x3300 page costs 1,611 and an 896x1344 image of
+# the same aspect 1,842), so the estimate is the largest figure: 2,610, which is
+# what 1300x1300 and 2000x2000 cost on us.amazon.nova-lite-v1:0 and
+# us.amazon.nova-pro-v1:0; no other shape measured cost more (600x600 1,314,
+# 1000x3000 1,074, 1920x1080 2,114). It is an upper bound, so it is not used as
+# metering (see image_token_estimate_is_exact). Nova Premier is a Nova 1 model and
+# is assumed, not measured, to tokenize images the same way. Nova Micro is
+# text-only.
+_NOVA_1_MAX_IMAGE_TOKENS = 2610
+_NOVA_1_MODEL_PATTERN = re.compile(r"nova-(lite|pro|premier)-v1", re.I)
+# OpenAI GPT-5.x and GPT-6 Astra: 32x32-pixel patches times 1.2, after a
+# per-model resize for the detail level (https://developers.openai.com/api/docs/
+# guides/images-vision). This solution sends no `detail`, so `auto` applies:
+# for gpt-6-astra, gpt-5.6 and gpt-5.5 it is `original`, for the gpt-5.4 family
+# `high`. `original` keeps up to 65,535 px a side with no patch budget on
+# gpt-6-astra and gpt-5.6, and allows 6,000 px and 10,000 patches on gpt-5.5;
+# `high` allows 2,048 px and 2,500 patches. Measured on us.openai.gpt-6-astra
+# (inputTokens plus cacheWriteInputTokens, because Bedrock reports the implicitly
+# cached part of the prompt there): 9,984 for a 2550x3300 page, 2,496 for
+# 1275x1650, 1,574 for 1000x1294 and 522 for 900x450, each the formula exactly.
+_OPENAI_PATCH_PX = 32
+_OPENAI_PATCH_MULTIPLIER = 1.2
+# (pattern, max side, patch budget or None) for `detail: auto`; first match wins,
+# and an unlisted GPT model takes the last row, the largest of the rules.
+_OPENAI_AUTO_DETAIL_RULES: tuple[tuple[re.Pattern[str], int, Optional[int]], ...] = (
+    (re.compile(r"gpt-5\.4", re.I), 2048, 2500),
+    (re.compile(r"gpt-5\.5", re.I), 6000, 10000),
+    (re.compile(r"gpt-", re.I), 65535, None),
+)
+# The OpenAI models whose image rule is known: the provider documents each one's
+# `auto` detail level, and gpt-6-astra's was checked against reported usage. Any
+# other OpenAI id (``openai.o5``, a future ``openai.gpt-7``) still gets the last
+# rule's figure above, but nothing says that is what it reports, so its estimate is
+# not exact (see image_token_estimate_is_exact).
+_OPENAI_DOCUMENTED_MODEL_PATTERN = re.compile(r"gpt-(5\.[456]|6-astra)", re.I)
+# Any other model (xAI Grok, which documents no image token rule, or a model this
+# file does not know) keeps the legacy (w*h)/750 figure. It is the conservative
+# choice for a page-sized image: no documented rule above charges more per pixel
+# (OpenAI's uncapped patches come closest, at (w*h)/853).
 _LEGACY_IMAGE_PIXELS_PER_TOKEN = 750
 
 
 def visual_token_cap_for_model(model_id: Optional[str]) -> int:
-    """Maximum visual tokens one image can cost on ``model_id``."""
+    """Maximum visual tokens one image can cost on the Claude ``model_id``."""
     if model_id and _HIGH_RES_MODEL_PATTERN.search(model_id):
         return _HIGH_RES_VISUAL_TOKEN_CAP
     return _STANDARD_VISUAL_TOKEN_CAP
+
+
+# Amazon Nova Micro takes text only, so a request to it carries no image and its
+# images cost nothing to plan for (the same request with an image is refused).
+_TEXT_ONLY_MODEL_PATTERN = re.compile(r"nova-micro", re.I)
+
+
+def model_accepts_images(model_id: Optional[str]) -> bool:
+    """False for a model that takes text only (Amazon Nova Micro)."""
+    return not _TEXT_ONLY_MODEL_PATTERN.search(model_id or "")
+
+
+def image_token_rule(model_id: Optional[str]) -> str:
+    """The family rule ``estimate_image_tokens`` prices ``model_id``'s images by.
+
+    One of ``"anthropic"``, ``"nova-2"``, ``"nova-1"``, ``"openai"`` or
+    ``"unknown"`` (the legacy (w*h)/750 figure).
+    """
+    m = (model_id or "").lower()
+    if "claude" in m:
+        return "anthropic"
+    if _NOVA_2_MODEL_PATTERN.search(m):
+        return "nova-2"
+    if _NOVA_1_MODEL_PATTERN.search(m):
+        return "nova-1"
+    if "openai." in m or m.startswith("gpt-"):
+        return "openai"
+    return "unknown"
+
+
+def image_token_estimate_is_exact(model_id: Optional[str]) -> bool:
+    """Whether ``estimate_image_tokens`` tracks what the model reports, rather
+    than bounding it from above.
+
+    True for Claude, Nova 2, and the OpenAI models with a documented rule. The
+    Claude and Nova 2 estimates matched the reported usage within 5% (Claude's
+    tier cap over-states a downscaled image by up to that), and the OpenAI rule
+    matched it exactly on GPT-6 Astra; the GPT-5.4, GPT-5.5 and GPT-5.6 rules are
+    the provider's documented ones, applied but not checked against reported
+    usage. False for Nova 1 (its largest measured figure), for an OpenAI model no
+    documented rule names (it is priced by the largest rule, which is a guess
+    about that model, not its rule), and for an unknown model. A caller writing
+    an estimate into metering includes images only when True.
+    """
+    rule = image_token_rule(model_id)
+    if rule == "openai":
+        return bool(_OPENAI_DOCUMENTED_MODEL_PATTERN.search(model_id or ""))
+    return rule in ("anthropic", "nova-2")
+
+
+def _openai_image_tokens(width: int, height: int, model_id: str) -> int:
+    # An OpenAI model no row names (``openai.o5``, say) takes the last row's
+    # figures: the largest of the rules, so the conservative direction.
+    max_side, budget = next(
+        (
+            (side, b)
+            for pattern, side, b in _OPENAI_AUTO_DETAIL_RULES
+            if pattern.search(model_id)
+        ),
+        _OPENAI_AUTO_DETAIL_RULES[-1][1:],
+    )
+    w, h = float(width), float(height)
+    if max(w, h) > max_side:
+        scale = max_side / max(w, h)
+        w, h = math.floor(w * scale), math.floor(h * scale)
+    p = _OPENAI_PATCH_PX
+    if budget is not None and math.ceil(w / p) * math.ceil(h / p) > budget:
+        shrink = math.sqrt(p * p * budget / (w * h))
+        fit = min(
+            math.floor(w * shrink / p) / (w * shrink / p),
+            math.floor(h * shrink / p) / (h * shrink / p),
+        )
+        w, h = math.floor(w * shrink * fit), math.floor(h * shrink * fit)
+    patches = math.ceil(w / p) * math.ceil(h / p)
+    return math.ceil(patches * _OPENAI_PATCH_MULTIPLIER)
 
 
 def estimate_image_tokens(
@@ -571,13 +925,21 @@ def estimate_image_tokens(
 ) -> int:
     """Estimate the input tokens one ``width`` x ``height`` image costs.
 
-    For Claude, patch math capped at the model's resolution tier (see the
-    constants above). For other families, the legacy (w*h)/750 figure — no
-    published patch equivalent, and over-stating is harmless here.
+    Priced by the model family's documented rule (see the constants above):
+    Claude's 28px patches capped at its resolution tier, Nova 2's flat per-image
+    figure, Nova 1's largest documented figure, OpenAI's 32px patches after its
+    `auto` resize, and the legacy (w*h)/750 for any other model.
     """
     if width <= 0 or height <= 0:
         return 1
-    if not model_id or "claude" not in model_id.lower():
+    rule = image_token_rule(model_id)
+    if rule == "nova-2":
+        return _NOVA_2_IMAGE_TOKENS
+    if rule == "nova-1":
+        return _NOVA_1_MAX_IMAGE_TOKENS
+    if rule == "openai":
+        return max(1, _openai_image_tokens(width, height, str(model_id)))
+    if rule == "unknown":
         return max(1, int(width * height / _LEGACY_IMAGE_PIXELS_PER_TOKEN))
     patches = math.ceil(width / _VISUAL_TOKEN_PATCH_PX) * math.ceil(
         height / _VISUAL_TOKEN_PATCH_PX

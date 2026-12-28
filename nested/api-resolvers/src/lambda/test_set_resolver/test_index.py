@@ -18,7 +18,7 @@ from moto import mock_aws
 
 from idp_common import page_tokens, testset_scope
 from idp_common.api_arguments import encode_opaque_token
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS
 
 TEST_SET_BUCKET = "test-set-bucket"
 TRACKING_TABLE = "tracking-table"
@@ -242,7 +242,7 @@ def test_rbac_denies_non_admin_author(resolver, groups):
 
 
 # --------------------------------------------------------------------------
-# Test Studio queues: settings, listing, claim, skip and My Work › Tasks
+# Test Studio queues: settings, listing, claim, skip and Home › Tasks
 # --------------------------------------------------------------------------
 
 HITL_TABLE = "hitl-table"
@@ -287,7 +287,7 @@ def scoped_resolver(resolver, monkeypatch):
     monkeypatch.setattr(
         testset_scope,
         "get_allowed_test_sets",
-        lambda email, users_table=None: [entry["args"]["testSetId"]],
+        lambda email, users_table=None, **_: [entry["args"]["testSetId"]],
     )
     monkeypatch.setattr(
         config_scope, "resolve_allowed_config_versions", lambda *a, **k: None
@@ -410,11 +410,76 @@ def test_an_admin_updates_the_queue_settings(queues):
         "eligibleAnnotators": [ANNOTATOR],
         "checklist": ["Check totals", "Check dates"],
         # Never saved for this set, so the review queues' defaults.
-        "skipReasons": list(DEFAULT_SKIP_REASONS),
+        "releaseReasons": list(DEFAULT_RELEASE_REASONS),
     }
     meta = _metadata(tracking)
     assert meta["QueuePriority"] == 70
     assert meta["TimeLimitMinutes"] == 120
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lease", [1, 0, 480])
+def test_an_author_cannot_set_the_time_limit_through_update_test_set(queues, lease):
+    """The time limit is a queue setting, which updateTestSetQueue keeps for Admins."""
+    index, _, tracking = queues
+    before = _metadata(tracking)
+    with pytest.raises(
+        PermissionError, match="only an Admin can set claimLeaseMinutes"
+    ):
+        index.handler(
+            _event(
+                "updateTestSet",
+                {
+                    "input": {
+                        "id": TEST_SET_ID,
+                        "description": "changed",
+                        "claimLeaseMinutes": lease,
+                    }
+                },
+                groups=("Author",),
+            ),
+            None,
+        )
+    assert _metadata(tracking) == before
+
+
+@pytest.mark.unit
+def test_an_author_still_updates_a_test_sets_description(queues):
+    index, _, tracking = queues
+    result = index.handler(
+        _event(
+            "updateTestSet",
+            {"input": {"id": TEST_SET_ID, "description": "changed"}},
+            groups=("Author",),
+        ),
+        None,
+    )
+    assert result["description"] == "changed"
+    assert _metadata(tracking)["description"] == "changed"
+
+
+@pytest.mark.unit
+def test_an_admin_sets_the_time_limit_through_update_test_set(queues):
+    index, _, tracking = queues
+    result = index.handler(
+        _event(
+            "updateTestSet",
+            {"input": {"id": TEST_SET_ID, "claimLeaseMinutes": 90}},
+        ),
+        None,
+    )
+    assert result["claimLeaseMinutes"] == 90
+    assert _metadata(tracking)["TimeLimitMinutes"] == 90
+
+
+@pytest.mark.unit
+def test_every_admin_only_input_names_a_field_an_author_may_call(resolver):
+    """An entry for an Admin-only operation would be dead: the floor refuses it."""
+    index, _ = resolver
+    assert index.ADMIN_ONLY_INPUTS
+    for field, names in index.ADMIN_ONLY_INPUTS.items():
+        assert field not in index.ADMIN_ONLY_FIELDS
+        assert names
 
 
 @pytest.mark.unit
@@ -424,7 +489,7 @@ def test_an_admin_updates_the_queue_settings(queues):
         ({"priority": 101}, "priority must be 0-100"),
         ({"eligibleAnnotators": ["not-an-email"]}, "must contain email addresses"),
         ({"checklist": [f"item {i}" for i in range(21)]}, "at most 20 items"),
-        ({"skipReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
+        ({"releaseReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
         ({}, "Nothing to update"),
     ],
 )
@@ -626,17 +691,17 @@ def test_a_claim_is_refused_to_anyone_not_listed_on_the_queue(
         {"testSetId": TEST_SET_ID},
     ],
 )
-def test_claim_and_skip_refuse_malformed_identifiers(queues, args):
+def test_claim_and_release_refuse_malformed_identifiers(queues, args):
     index, _, _ = queues
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
     with pytest.raises(ValueError, match="^Invalid"):
         index.claim_test_set_document(args, event)
     with pytest.raises(ValueError, match="^Invalid"):
-        index.skip_test_set_document(args, event)
+        index.release_test_set_document(args, event)
 
 
 @pytest.mark.unit
-def test_skipping_hands_the_document_back_to_the_queue(queues):
+def test_releasing_hands_the_document_back_to_the_queue(queues):
     index, hitl, tracking = queues
     _put_doc_item(hitl, "a.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -644,17 +709,17 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "a.pdf"}, event
     )
 
-    result = index.skip_test_set_document(
+    result = index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "a.pdf",
             "reason": "Out of time",
-            "note": "  back tomorrow  ",
+            "reviewNote": "  back tomorrow  ",
         },
         event,
     )
 
-    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "skipped": True}
+    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "released": True}
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#a.pdf"})["Item"]
     assert "Assignee" not in item and "OwnerPK" not in item
     # The skip is recorded with the document: who, why, and the note.
@@ -670,7 +735,7 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("reason", [None, "", "Lunch"])
-def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
+def test_a_release_needs_a_reason_from_the_sets_list(queues, reason):
     """Refused before the assignment ends."""
     index, hitl, _ = queues
     _put_doc_item(hitl, "b.pdf")
@@ -679,7 +744,7 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
         {"testSetId": TEST_SET_ID, "objectKey": "b.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "b.pdf", "reason": reason}, event
         )
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#b.pdf"})["Item"]
@@ -687,10 +752,10 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
 
 
 @pytest.mark.unit
-def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
+def test_a_set_with_its_own_release_reasons_checks_against_them(queues):
     index, hitl, _ = queues
     index.update_test_set_queue(
-        {"input": {"testSetId": TEST_SET_ID, "skipReasons": ["Needs a tax expert"]}}
+        {"input": {"testSetId": TEST_SET_ID, "releaseReasons": ["Needs a tax expert"]}}
     )
     _put_doc_item(hitl, "c.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -698,11 +763,11 @@ def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "c.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "c.pdf", "reason": "Out of time"},
             event,
         )
-    index.skip_test_set_document(
+    index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "c.pdf",

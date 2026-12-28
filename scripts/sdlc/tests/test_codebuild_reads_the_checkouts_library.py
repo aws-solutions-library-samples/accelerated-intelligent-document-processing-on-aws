@@ -37,7 +37,8 @@ sys.argv = [sys.argv[2]]
 module = runpy.run_path(sys.argv[0], run_name="not_main")
 import idp_common, idp_common.stepfunctions_history as h
 print(json.dumps({"package": idp_common.__file__, "rule": h.__file__,
-                  "bound": module["failing_state"].__module__}))
+                  "bound": module["failing_state"].__module__,
+                  "child": module["failed_child"].__module__}))
 """
 
 
@@ -46,8 +47,11 @@ def _decoy(root: Path) -> Path:
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (package / "stepfunctions_history.py").write_text(
+        "TASK_LEVEL_FAILURE_EVENTS = frozenset()\n\n"
+        "def failed_child(*a, **k):\n    return None\n\n"
         "def failing_state(*a, **k):\n    return None\n\n"
-        "def failing_state_is_resolvable(*a, **k):\n    return False\n"
+        "def failing_state_is_resolvable(*a, **k):\n    return False\n\n"
+        "def to_chronological(events):\n    return events\n"
     )
     return root
 
@@ -84,3 +88,4 @@ def test_the_checkouts_idp_common_wins_over_an_installed_copy(tmp_path):
     assert Path(seen["package"]).parent == checkout
     assert Path(seen["rule"]).parent == checkout
     assert seen["bound"] == "idp_common.stepfunctions_history"
+    assert seen["child"] == "idp_common.stepfunctions_history"

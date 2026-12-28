@@ -119,7 +119,8 @@ class TestErrorAnalyzerAgent:
 
         create_error_analyzer_agent()
 
-        mock_session.assert_called_once_with()
+        # No deployment_env scope: no Region, so boto3 resolves its own.
+        mock_session.assert_called_once_with(region_name=None)
         assert mock_model.call_args.kwargs["boto_session"] is mock_session.return_value
         assert mock_agent_class.call_args.kwargs["model"] is mock_model.return_value
 

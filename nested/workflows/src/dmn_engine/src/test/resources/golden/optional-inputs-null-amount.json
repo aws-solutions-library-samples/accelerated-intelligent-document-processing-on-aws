@@ -1,0 +1,118 @@
+{
+  "description" : "Amount sent as null: the covered amount is null and no outcome rule matches it",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "optional-inputs.dmn" ],
+    "decisions" : [ "Outcome" ],
+    "context" : {
+      "Service date" : "2026-03-10",
+      "Received date" : null,
+      "Filing window" : 90,
+      "Start date" : "2026-01-01",
+      "End date" : "2026-12-31",
+      "Amount" : null,
+      "Allowance remaining" : null,
+      "Status" : "active"
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "optional-inputs",
+      "namespace" : "urn:idp:workflows:test:optional-inputs"
+    },
+    "decisions" : [ {
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "id" : "in_term",
+      "name" : "In term",
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "id" : "late",
+      "name" : "Late",
+      "status" : "SUCCEEDED",
+      "result" : false
+    }, {
+      "id" : "covered",
+      "name" : "Covered amount",
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "id" : "outcome",
+      "name" : "Outcome",
+      "status" : "SUCCEEDED",
+      "result" : null
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Received date" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "late",
+      "name" : "Late",
+      "inputs" : {
+        "Days to receipt" : null,
+        "Filing window" : 90
+      },
+      "status" : "SUCCEEDED",
+      "result" : false
+    }, {
+      "kind" : "decision",
+      "id" : "in_term",
+      "name" : "In term",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Start date" : "2026-01-01",
+        "End date" : "2026-12-31"
+      },
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "kind" : "decision",
+      "id" : "covered",
+      "name" : "Covered amount",
+      "inputs" : {
+        "In term" : true,
+        "Amount" : null,
+        "Allowance remaining" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "kind" : "decision_table",
+      "node" : "Outcome",
+      "table" : "Outcome",
+      "matchedRules" : [ ],
+      "selectedRules" : [ ],
+      "matchedRows" : [ ],
+      "selectedRows" : [ ]
+    }, {
+      "kind" : "decision",
+      "id" : "outcome",
+      "name" : "Outcome",
+      "inputs" : {
+        "Status" : "active",
+        "Late" : false,
+        "Covered amount" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : null
+    } ],
+    "messages" : [ {
+      "severity" : "WARN",
+      "text" : "DMN: No rule matched for decision table 'Outcome' and no default values were defined. Setting result to null. (DMN id: outcome, FEEL expression evaluation error) ",
+      "sourceId" : "outcome"
+    } ]
+  }
+}

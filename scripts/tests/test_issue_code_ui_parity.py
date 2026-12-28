@@ -106,6 +106,22 @@ DOCUMENT_LEVEL_CODE_SITES = {
         "could not be read at ingest; it appends the issue to "
         "document.processing_issues.",
     ),
+    ("lib/idp_common_pkg/idp_common/ocr/service.py", "'ocr_page_degenerate'"): (
+        1,
+        "OcrService._degenerate_page_issue, the warning that a Bedrock OCR page "
+        "stayed degenerate after its retry; process_document appends it to "
+        "document.processing_issues, because OCR runs before any section exists.",
+    ),
+    (
+        "lib/idp_common_pkg/idp_common/run_plan/mode.py",
+        "ISSUE_BDA_PROJECT_NOT_LINKED",
+    ): (
+        1,
+        "bda_fallback_issue, the warning that a profile selecting Blueprint mode has no "
+        "BDA project linked so the run took pipeline mode; the queue processor puts "
+        "it in the Document's processing_issues through record_mode_issue, never a "
+        "section's.",
+    ),
 }
 
 
@@ -443,14 +459,14 @@ def test_both_sides_are_derived_at_full_strength():
     do not lower one without naming the code that stopped being raised.
     """
     section_codes = _section_codes()
-    assert len(section_codes) >= 36, (
+    assert len(section_codes) >= 42, (
         f"derived only {len(section_codes)} section issue codes "
-        f"({sorted(section_codes)}); the tree raises at least 36 on sections, so the "
+        f"({sorted(section_codes)}); the tree raises at least 42 on sections, so the "
         "walk is missing some"
     )
-    assert len(_ui_entries()) >= 36, (
+    assert len(_ui_entries()) >= 42, (
         f"read only {len(_ui_entries())} issueCodeMessages entries from "
-        f"{UI_MODULE.relative_to(REPO_ROOT)}; the map has at least 36"
+        f"{UI_MODULE.relative_to(REPO_ROOT)}; the map has at least 42"
     )
 
 

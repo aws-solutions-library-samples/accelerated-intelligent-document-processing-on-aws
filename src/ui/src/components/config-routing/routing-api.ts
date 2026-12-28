@@ -1,12 +1,17 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// The two server operations the Routing tab uses besides saving the configuration:
-// testing a table against a processed document, and converting it to and from DMN XML.
+// The server operations the Routing tab uses besides saving the configuration: testing
+// a table against a processed document, converting it to and from DMN XML, and checking
+// one condition with the check Save runs.
 import { generateClient } from '../../api/client-shim';
-import { convertRoutingDmn as convertRoutingDmnQuery, testRoutingTable as testRoutingTableQuery } from '../../graphql/generated';
-import type { RoutingTestResult } from '../../graphql/generated/operation-types';
-import { readRouting, type RoutingConfig } from './routing-types';
+import {
+  convertRoutingDmn as convertRoutingDmnQuery,
+  testRoutingTable as testRoutingTableQuery,
+  validateRoutingCondition as validateRoutingConditionQuery,
+} from '../../graphql/generated';
+import type { RoutingConditionCheck, RoutingTestResult } from '../../graphql/generated/operation-types';
+import { readRouting, type RoutingCondition, type RoutingConfig } from './routing-types';
 
 const client = generateClient();
 
@@ -50,4 +55,28 @@ export const routingFromDmn = async (xml: string): Promise<RoutingConfig> => {
   const r = await client.graphql({ query: convertRoutingDmnQuery, variables: { direction: 'from_dmn', content: xml } });
   const routing = r.data.convertRoutingDmn.routing;
   return readRouting(typeof routing === 'string' ? JSON.parse(routing) : routing);
+};
+
+/**
+ * Whether Save would accept one routing condition, asked of the server's routing validator
+ * without saving. `classes` and `policyClasses` are the editor's unsaved lists, so the
+ * answer is the one Save gives for the profile being edited; `tableId` and `ruleId` word
+ * the message as Save words it. An invalid condition is an answer (`valid` false, with the
+ * message and, when known, the 1-based column in the test); a failed call throws.
+ */
+export const validateRoutingCondition = async (
+  condition: RoutingCondition,
+  { classes, policyClasses, tableId, ruleId }: { classes: unknown; policyClasses: unknown; tableId?: string; ruleId?: string },
+): Promise<RoutingConditionCheck> => {
+  const r = await client.graphql({
+    query: validateRoutingConditionQuery,
+    variables: {
+      condition: JSON.stringify(condition),
+      classes: classes == null ? undefined : JSON.stringify(classes),
+      policyClasses: policyClasses == null ? undefined : JSON.stringify(policyClasses),
+      tableId: tableId || undefined,
+      ruleId: ruleId || undefined,
+    },
+  });
+  return r.data.validateRoutingCondition;
 };

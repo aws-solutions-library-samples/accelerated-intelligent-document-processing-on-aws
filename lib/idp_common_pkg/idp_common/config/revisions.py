@@ -56,11 +56,13 @@ import os
 import re
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common import deployment_env
+from idp_common.aws_retry import S3_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
 logger = logging.getLogger(__name__)
@@ -221,7 +223,9 @@ class ConfigRevisionStore:
         # credentials resolve to.
         self.region = region
         self.bucket = (
-            bucket if bucket is not None else os.environ.get("CONFIGURATION_BUCKET", "")
+            bucket
+            if bucket is not None
+            else deployment_env.getenv("CONFIGURATION_BUCKET", "") or ""
         )
         if cap is None:
             cap = coerce_int(
@@ -243,7 +247,9 @@ class ConfigRevisionStore:
     @property
     def s3(self) -> Any:
         if self._s3 is None:
-            self._s3 = boto3.client("s3", region_name=self.region)
+            self._s3 = boto3.client(
+                "s3", region_name=self.region, config=S3_RETRY_CONFIG
+            )
         return self._s3
 
     @staticmethod
@@ -481,8 +487,22 @@ class ConfigRevisionStore:
         )
         return False
 
-    def update_entry(self, profile: str, revision: int, **changes: Any) -> bool:
-        """Apply metadata changes (label, notes, pinned) to one revision entry."""
+    def update_entry(
+        self,
+        profile: str,
+        revision: int,
+        *,
+        guard: Optional[Callable[[Dict[str, Any]], None]] = None,
+        **changes: Any,
+    ) -> bool:
+        """Apply metadata changes (label, notes, pinned) to one revision entry.
+
+        `guard`, when given, is called with the entry exactly as stored before the
+        changes are applied, inside the same IndexSeq-guarded read-modify-write, and
+        may raise to refuse the change. Deciding from that read rather than from an
+        earlier one means a concurrent write cannot change the entry between the
+        decision and the write.
+        """
         if not self.enabled:
             return False
         target = int(revision)
@@ -491,6 +511,8 @@ class ConfigRevisionStore:
             found = False
             for entry in entries:
                 if coerce_int(entry.get("revision")) == target:
+                    if guard is not None:
+                        guard(dict(entry))
                     entry.update(changes)
                     found = True
             return entries if found else None

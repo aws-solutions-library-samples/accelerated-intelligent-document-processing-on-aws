@@ -402,6 +402,10 @@ TIGHTENED_TO_ANY_GROUP = (
     # (listDocumentsDateHour and listDocumentsDateShard were here too, and are now
     # narrower still: see TEST_STUDIO_GROUP_OPS.)
     "listDocumentVersions",
+    # IDP-0015: a document's history (field values before and after an edit,
+    # review notes, who acted), declared ANY_GROUP with listDocumentVersions'
+    # document scope and Test Studio rule; never ANY.
+    "listDocumentHistory",
     "getStepFunctionExecution",
     "getDocumentCount",
     "getChatMessages",

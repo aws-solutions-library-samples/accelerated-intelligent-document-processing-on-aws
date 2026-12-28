@@ -19,7 +19,7 @@ from log_sanitizer import sanitize_event_for_logging
 # Set up logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
 
@@ -200,6 +200,10 @@ class _DocumentScope:
         # Author and Annotator) is refused the objects of a test-run document, so
         # for them the owning document is looked up even when they are unscoped.
         self._hides_test_runs = not document_scope.may_read_test_run_documents(event)
+        # A caller without a review role (Admin, Reviewer or Annotator) is refused a
+        # document's review data: its review status object and the reviewers' saved
+        # drafts. Only a key with a `review` segment needs the lookup for that.
+        self._hides_review = not document_scope.may_read_review_data(event)
 
     def _resolve(self):
         if not self._resolved:
@@ -251,7 +255,17 @@ class _DocumentScope:
         change what work a refused request does.
         """
         lists = []
+        review_keys = False
         for bucket, key in targets:
+            review_keys = review_keys or (
+                self._hides_review
+                and document_scope.has_review_segment(
+                    bucket,
+                    key,
+                    output_bucket=OUTPUT_BUCKET,
+                    baseline_bucket=EVALUATION_BASELINE_BUCKET,
+                )
+            )
             candidates = document_scope.document_key_candidates(
                 bucket,
                 key,
@@ -263,7 +277,7 @@ class _DocumentScope:
                 lists.append(candidates)
         if not lists:
             return
-        if self._resolve() is None and not self._hides_test_runs:
+        if self._resolve() is None and not self._hides_test_runs and not review_keys:
             # Unrestricted caller: no document is looked up at all, so there is
             # nothing to prime. Decided here as well as in `assert_allowed` so that
             # priming cannot become the thing that makes an unscoped request read the
@@ -302,6 +316,20 @@ class _DocumentScope:
             )
             if self._hides_test_runs:
                 document_scope.assert_not_test_run_document(
+                    bucket,
+                    key,
+                    self._document_resolver(),
+                    input_bucket=INPUT_BUCKET,
+                    output_bucket=OUTPUT_BUCKET,
+                    baseline_bucket=EVALUATION_BASELINE_BUCKET,
+                )
+            if self._hides_review and document_scope.has_review_segment(
+                bucket,
+                key,
+                output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
+            ):
+                document_scope.assert_not_review_artifact(
                     bucket,
                     key,
                     self._document_resolver(),
@@ -804,12 +832,13 @@ def handler(event, context):
         #
         # ⚠️ S3 answers a missing key with 403 AccessDenied rather than 404 when the
         # reader lacks s3:ListBucket on the bucket, so an absent object can land here
-        # and be reported as a fault. That is not hypothetical in this deployment:
-        # REPORTING_BUCKET is in the allow-list above but the function's Policies
-        # block grants it no S3ReadPolicy, and s3:GetObjectVersion is granted only on
-        # the output bucket — so every read there fails this way whether or not the
-        # object exists. The log line below is what distinguishes it; the message to
-        # the caller deliberately cannot, because guessing would be worse.
+        # and be reported as a fault. Every bucket the template allow-lists has an
+        # S3ReadPolicy, which includes s3:ListBucket, and `test_index.py` holds the
+        # two together, so with this role's own grants an absent object is a 404. A
+        # 403 for one is still possible where something else takes s3:ListBucket
+        # away, such as a bucket policy, so the log line below names both causes;
+        # the message to the caller deliberately cannot, because guessing would be
+        # worse.
         #
         # The raw S3 message is NOT returned. It distinguished NoSuchBucket from
         # AccessDenied from Forbidden, which made this a working existence oracle
@@ -819,8 +848,9 @@ def handler(event, context):
             "S3 refused or failed a read this deployment is expected to be able to "
             "do: %s - %s. Check this function's S3 read policy, the bucket policy "
             "and the KMS key grant. NOTE: S3 also reports a MISSING key as "
-            "AccessDenied/403 when s3:ListBucket is absent, so this may be an "
-            "absent object rather than a permissions fault.",
+            "AccessDenied/403 when s3:ListBucket is denied (by a bucket policy, for "
+            "example), so this may be an absent object rather than a permissions "
+            "fault.",
             error_code,
             error_message,
         )

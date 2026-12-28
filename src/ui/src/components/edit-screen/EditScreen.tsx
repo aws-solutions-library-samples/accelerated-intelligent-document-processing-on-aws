@@ -3,12 +3,12 @@
 //
 // The edit screen, the same for a direct edit of a document, a production queue item
 // and a Test Studio item: one action bar, the title "<document> (<status>)", the
-// object key under it, the notices, the task context (a queue item's Review Reason)
+// object key under it, the notices, the task context (a queue item's Review information panel)
 // and the Document Editor panel.
 //
 // The bar is one row, left to right: Edit | View (the source document, where it can be
 // shown); the Reports menu (History, Summary, Policy Rule Validation Summary, Processing
-// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Skip, Reject
+// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Release, Reject
 // (a review item), Cancel, Save and
 // Process Changes, the primary action, last (or Claim, for an Annotator viewing an
 // unassigned item, with the view switch, Reports and Refresh only). A button that does not apply is left out;
@@ -125,14 +125,14 @@ const barMessages = defineMessages<{
   },
   skip: {
     id: 'editScreen.bar.skip',
-    defaultMessage: 'Skip',
+    defaultMessage: 'Release',
     description:
-      "Button of the edit page's action bar that gives the item back to its queue, and the confirm button of the dialog that asks why.",
+      "Button of the edit page's action bar that gives the item back to its queue, unfinished (Release), and the confirm button of the dialog that asks why.",
   },
   skipHint: {
     id: 'editScreen.bar.skipHint',
     defaultMessage: 'Give this item back to its queue, unassigned and not finished.',
-    description: 'Hover text of Skip while it is available.',
+    description: 'Hover text of Release while it is available.',
   },
   reject: {
     id: 'editScreen.bar.reject',
@@ -167,7 +167,7 @@ const barMessages = defineMessages<{
   },
 });
 
-/** Skip's label, which the edit page's skip reason dialog also uses for its confirm button. */
+/** Release's label, which the edit page's release reason dialog also uses for its confirm button. */
 export const skipMessage = barMessages.skip;
 
 /**
@@ -210,12 +210,14 @@ export interface EditActionsProps {
   /** Offer Refresh: re-read the document (asking first when there are unsaved edits). */
   showRefresh?: boolean;
   refreshDisabledReason?: string;
-  /** Offer Skip: give the item back to its queue, unassigned and not finished. */
+  /** Offer Release: give the item back to its queue, unassigned and not finished. */
   showSkip?: boolean;
   skipDisabledReason?: string;
   /** Offer Reject: end the review with the document rejected, for a reason from the queue's list. */
   showReject?: boolean;
   rejectDisabledReason?: string;
+  /** Reject's hover text while it is available; omitted, the document's. */
+  rejectHint?: string;
   /** Offer Cancel: discard the unsaved edits and leave the screen. */
   showCancel?: boolean;
   cancelDisabledReason?: string;
@@ -254,6 +256,7 @@ const EditActions = ({
   skipDisabledReason,
   showReject = false,
   rejectDisabledReason,
+  rejectHint,
   showCancel = false,
   cancelDisabledReason,
   showSave = false,
@@ -390,7 +393,7 @@ const EditActions = ({
           text: intl.formatMessage(barMessages.reject),
           disabledReason: rejectReason,
           loading: busy === 'reject',
-          hint: { title: rejectReason ? undefined : intl.formatMessage(barMessages.rejectHint) },
+          hint: { title: rejectReason ? undefined : (rejectHint ?? intl.formatMessage(barMessages.rejectHint)) },
           onClick: () => onAction('reject'),
         },
         showCancel && {
@@ -447,14 +450,16 @@ interface EditScreenProps {
   title: string;
   /** Shown after the title in parentheses, as text: the item's or the document's status. */
   status?: string | null;
-  /** The full object key, shown under the title. */
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title (a case item's, which names no document). */
+  hideObjectKey?: boolean;
   /** After the status: the open test-set version's `vN → vM` badge, with its hover text. */
   badge?: { text: string; hover: string };
   actions: EditActionsProps;
   /** Alerts about the item's state (one EditorNotices). */
   notices?: React.ReactNode;
-  /** The task context: a queue item's Review Reason. */
+  /** The task context: a queue item's Review information panel. */
   context?: React.ReactNode;
   /** Beside the Document Editor panel, or in its place when there is none: a review item's Questionnaire panel. */
   aside?: React.ReactNode;
@@ -494,6 +499,7 @@ const EditScreen = ({
   title,
   status,
   objectKey,
+  hideObjectKey = false,
   badge,
   actions,
   notices,
@@ -519,7 +525,7 @@ const EditScreen = ({
           <DocumentPageHeader
             title={title}
             status={status}
-            objectKey={objectKey}
+            objectKey={hideObjectKey ? undefined : objectKey}
             badge={badge && <VersionBadge text={badge.text} hover={badge.hover} />}
             actions={
               <EditActions

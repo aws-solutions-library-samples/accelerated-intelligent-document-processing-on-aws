@@ -91,3 +91,36 @@ def test_a_retried_transaction_stores_the_same_item(monkeypatch):
 
     stored = client.table.get_item(Key={"PK": "doc#1", "SK": "none"})["Item"]
     assert stored == {"PK": "doc#1", "SK": "none", "Pages": Decimal(3)}
+
+
+@pytest.mark.unit
+@mock_aws
+def test_explicit_table_name_kept(monkeypatch):
+    """An item that names its own table is written there, in the same
+    transaction as the items that default to the client's table."""
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    _make_table()
+    other = "second-table"
+    boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName=other,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    client = DynamoDBClient(table_name=TABLE, region="us-east-1")
+    twin = {"Put": {"TableName": other, "Item": {"PK": "doc#1", "SK": "hist#1"}}}
+    payload = [*_payload(), twin]
+
+    client.transact_write_items(payload)
+
+    ddb = boto3.resource("dynamodb", region_name="us-east-1")
+    assert "Item" in ddb.Table(TABLE).get_item(Key={"PK": "doc#1", "SK": "none"})
+    assert "Item" in ddb.Table(other).get_item(Key={"PK": "doc#1", "SK": "hist#1"})
+    assert "Item" not in ddb.Table(TABLE).get_item(Key={"PK": "doc#1", "SK": "hist#1"})
+    assert payload[1] == twin

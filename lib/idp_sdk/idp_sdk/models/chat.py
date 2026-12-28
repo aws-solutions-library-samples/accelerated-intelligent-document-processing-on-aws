@@ -14,3 +14,11 @@ class ChatResponse:
     response: str
     session_id: str
     agent_names: List[str] = field(default_factory=list)
+
+
+@dataclass
+class ChatSession:
+    """A chat session started with ``client.chat.start_session``."""
+
+    session_id: str
+    agent_names: List[str] = field(default_factory=list)

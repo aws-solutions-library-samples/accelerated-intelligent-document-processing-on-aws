@@ -107,12 +107,21 @@ def test_saves_and_completes_when_uri_resolves(mod):
         mod, "trigger_reprocessing"
     ) as reproc_mock, patch.object(
         mod, "build_document_response", return_value={"ObjectStatus": "ok"}
+    ), patch.object(mod, "_read_section_result", return_value=({}, "none")), patch.object(
+        mod, "_history_store", return_value=None
     ):
         result = mod.complete_section_review(
             "doc/key.pdf", "sec-1", edited_data='{"x": 1}', username="rev"
         )
 
-    save_mock.assert_called_once_with("s3://bucket/sec1.json", '{"x": 1}')
+    # No inference_result changed, but the top-level key "x" did, so the data is
+    # written with an edit entry naming it.
+    save_mock.assert_called_once()
+    uri, written = save_mock.call_args.args
+    assert uri == "s3://bucket/sec1.json"
+    assert written["x"] == 1
+    (entry,) = written["_editHistory"]
+    assert entry["predictionEdits"]["otherChangedKeys"] == ["x"]
     service.update_document.assert_called_once()
     reproc_mock.assert_not_called()  # sec-2 still pending
     assert result == {"ObjectStatus": "ok"}

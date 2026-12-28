@@ -10,7 +10,7 @@ replaced in the meantime. The run itself is the reprocess service's.
 """
 
 import time
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -212,6 +212,14 @@ class TestWithdrawForASendBack:
                     "reason": "sent_back",
                     "start_step": "classification",
                     "note": "wrong class on page 2",
+                    # The review result just recorded (a result event).
+                    "review": {
+                        "review_result": "sent_back",
+                        "review_note": "wrong class on page 2",
+                        "reviewed_by": REVIEWER.email,
+                        "reviewed_at": ANY,
+                        "review_queue": "claims",
+                    },
                 },
             )
         ]

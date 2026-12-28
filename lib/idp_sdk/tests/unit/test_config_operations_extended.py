@@ -53,6 +53,7 @@ from unittest.mock import MagicMock, patch
 import boto3
 import pytest
 import yaml
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_sdk import IDPClient
@@ -107,19 +108,45 @@ STACK = "idp-cfg"
 
 @pytest.fixture
 def config_env(monkeypatch):
-    """Contain the environment variables the operations write.
+    """Start each test with none of the variables a stack's values could live in.
 
-    `_configure_config_env` sets `CONFIGURATION_TABLE_NAME`,
-    `CONFIGURATION_BUCKET` and (via `activate`/`sync_bda`) `STACK_NAME` with a
-    bare `os.environ[...] = ...`, which no fixture would otherwise undo. Setting
-    each one through `monkeypatch` first makes monkeypatch record the prior state
-    — including its absence — so teardown restores it. Without this, one test's
-    table name leaks into the next and a later test can pass by reading the
-    earlier test's table.
+    The operations bind the stack's table, bucket and Region per call
+    (`idp_common.deployment_env`) and write none of them to `os.environ`; the
+    tests that call `_configure_config_env` directly run it through `_bound`, so
+    nothing is left bound in the test's context either. Clearing the variables
+    here means a test cannot pass by reading a value another test or the shell
+    left behind.
     """
     for name in ("CONFIGURATION_TABLE_NAME", "CONFIGURATION_BUCKET", "STACK_NAME"):
-        monkeypatch.setenv(name, "set-by-fixture-so-teardown-restores-it")
-        monkeypatch.delenv(name)
+        monkeypatch.delenv(name, raising=False)
+
+
+def _bound(operation, stack: str = STACK):
+    """Run `_configure_config_env` in a copied context and return what it bound.
+
+    Returns `(table, values)`, where `values` is what `idp_common.deployment_env`
+    answers for each scoped variable inside that context. The copy is discarded,
+    so the test's own context is left as it was.
+    """
+    import contextvars
+
+    from idp_common import deployment_env
+
+    def run():
+        table = operation._configure_config_env(stack)
+        return table, {
+            name: deployment_env.getenv(name)
+            for name in deployment_env.SCOPED_VARIABLES
+        }
+
+    return contextvars.copy_context().run(run)
+
+
+def _physical_id(region: str, stack: str, logical_id: str) -> str:
+    """A stack resource's physical id, for tests with more than one stack."""
+    return boto3.client("cloudformation", region_name=region).describe_stack_resource(
+        StackName=stack, LogicalResourceId=logical_id
+    )["StackResourceDetail"]["PhysicalResourceId"]
 
 
 def _create_stack(region: str, template: dict = STACK_TEMPLATE, name: str = STACK):
@@ -341,6 +368,43 @@ class TestCreate:
 @pytest.mark.unit
 @pytest.mark.config
 class TestValidate:
+    @pytest.mark.parametrize(
+        "flag,expected",
+        [(True, "pattern-1"), (False, "pattern-2"), (None, "pattern-2")],
+    )
+    def test_the_defaults_follow_the_mode_the_file_states(
+        self, flag, expected, tmp_path
+    ):
+        """With no `pattern`, the file is validated against its own mode's defaults.
+
+        `config-validate` and `config-upload` used to check every file against the
+        Pipeline defaults, so a Blueprint-mode file was checked as a configuration
+        it would not run as (#2905). The defaults `validate_config` is handed are
+        what is asserted, because the merged result alone cannot tell the two
+        apart for every file.
+        """
+        body = {"classes": []}
+        if flag is not None:
+            body["use_aws_blueprints"] = flag
+        config = tmp_path / "c.yaml"
+        config.write_text(yaml.dump(body), encoding="utf-8")
+
+        from idp_common.config import merge_utils
+
+        seen = []
+        real = merge_utils.validate_config
+
+        def _spy(user_config, pattern="pattern-2", **kwargs):
+            seen.append(pattern)
+            return real(user_config, pattern=pattern, **kwargs)
+
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
+            result = IDPClient().config.validate(str(config))
+            explicit = IDPClient().config.validate(str(config), pattern="pattern-2")
+
+        assert result.document_loaded and explicit.document_loaded
+        assert seen == [expected, "pattern-2"], "an explicit pattern still wins"
+
     def test_broken_yaml_is_reported_as_a_syntax_error(self, tmp_path):
         """The message has to name YAML, or the user hunts for a schema problem."""
         bad = tmp_path / "broken.yaml"
@@ -771,7 +835,7 @@ class TestStackResourceResolution:
 
     @mock_aws
     def test_a_missing_configuration_bucket_is_a_warning_not_a_failure(
-        self, aws_credentials, config_env, caplog
+        self, aws_credentials, config_env, caplog, monkeypatch
     ):
         """History is optional; the table is not.
 
@@ -783,29 +847,37 @@ class TestStackResourceResolution:
         _create_stack(aws_credentials, STACK_TEMPLATE_NO_BUCKET)
         import os
 
+        # A bucket left in the environment by another stack must not be used.
+        monkeypatch.setenv("CONFIGURATION_BUCKET", "another-stacks-bucket")
         with caplog.at_level("WARNING"):
-            table = _client(aws_credentials).config._configure_config_env(STACK)
+            table, bound = _bound(_client(aws_credentials).config)
 
         assert table == _table(aws_credentials).name
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
-        assert "CONFIGURATION_BUCKET" not in os.environ
+        assert bound["CONFIGURATION_TABLE_NAME"] == table
+        assert bound["CONFIGURATION_BUCKET"] == ""
+        assert os.environ["CONFIGURATION_BUCKET"] == "another-stacks-bucket"
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
         assert "revision history is unavailable" in caplog.text
 
     @mock_aws
-    def test_both_the_table_and_the_bucket_are_exported(
+    def test_the_table_the_bucket_and_the_region_are_bound_not_exported(
         self, aws_credentials, config_env, monkeypatch
     ):
         _create_stack(aws_credentials)
         import os
 
-        # Unset, so the assertion below can only pass through the bridge.
+        # Unset, so the Region below can only come from the binding.
         monkeypatch.delenv("AWS_DEFAULT_REGION")
-        _client(aws_credentials).config._configure_config_env(STACK)
+        _, bound = _bound(_client(aws_credentials).config)
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == _table(aws_credentials).name
+        assert bound["CONFIGURATION_TABLE_NAME"] == _table(aws_credentials).name
         buckets = boto3.client("s3", region_name=aws_credentials).list_buckets()
-        assert os.environ["CONFIGURATION_BUCKET"] == buckets["Buckets"][0]["Name"]
-        assert os.environ["AWS_DEFAULT_REGION"] == aws_credentials
+        assert bound["CONFIGURATION_BUCKET"] == buckets["Buckets"][0]["Name"]
+        assert bound["AWS_DEFAULT_REGION"] == aws_credentials
+        assert bound["AWS_REGION"] == aws_credentials
+        for name in ("CONFIGURATION_TABLE_NAME", "CONFIGURATION_BUCKET"):
+            assert name not in os.environ
+        assert "AWS_DEFAULT_REGION" not in os.environ
 
     @mock_aws
     def test_a_stack_with_no_configuration_table_fails_the_env_setup(
@@ -829,9 +901,9 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
     `RegionalModelDefaults` fills an absent model key with the declared default
     translated for `idp_common.regional_models.stack_region()`, which reads
-    `AWS_REGION` before `AWS_DEFAULT_REGION`. The SDK's bridge used to set only the
-    second, so a shell whose `AWS_REGION` named another Region downloaded `us.`
-    profiles from an EU stack. A BDA-mode configuration carries no chat or
+    `AWS_REGION` before `AWS_DEFAULT_REGION`, and reads the Region the SDK binds
+    for the call before either. A shell whose `AWS_REGION` named another Region
+    once downloaded `us.` profiles from an EU stack. A BDA-mode configuration carries no chat or
     extraction model, so both are resolved from the declaration.
     """
 
@@ -852,7 +924,7 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
     def _round_trip(self, client: IDPClient, tmp_path) -> dict:
         _create_stack(EU_STACK_REGION)
-        path = _write_config(tmp_path / "bda.yaml", use_bda=True, classes=[])
+        path = _write_config(tmp_path / "bda.yaml", use_aws_blueprints=True, classes=[])
         result = client.config.upload(
             config_file=path, config_profile="bda", pattern="pattern-1"
         )
@@ -879,7 +951,7 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
         boto3 does not read `AWS_REGION`, so the stack is found in
         `AWS_DEFAULT_REGION`'s Region while `stack_region()` would answer
-        `AWS_REGION`'s, unless the bridge names the Region the lookup used.
+        `AWS_REGION`'s, unless the binding names the Region the lookup used.
         """
         monkeypatch.setenv("AWS_REGION", "us-east-1")
         monkeypatch.setenv("AWS_DEFAULT_REGION", EU_STACK_REGION)
@@ -889,39 +961,46 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         assert self._round_trip(client, tmp_path) == self._expected()
 
     @mock_aws
-    def test_with_no_region_given_the_bridge_names_the_lookups_region(
+    def test_with_no_region_given_the_binding_names_the_lookups_region(
         self, aws_credentials, config_env, monkeypatch
     ):
-        """The bridged Region is the resolved one, whichever Region that is.
+        """The bound Region is the resolved one, whichever Region that is.
 
         A stack outside the EU, so that an answer fixed to the Region the other
         tests use cannot pass.
         """
+        from idp_common.regional_models import stack_region
+
         monkeypatch.setenv("AWS_REGION", EU_STACK_REGION)
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
         _create_stack("us-west-2")
 
-        IDPClient(stack_name=STACK).config._configure_config_env(STACK)
+        _, bound = _bound(IDPClient(stack_name=STACK).config)
 
-        assert os.environ["AWS_REGION"] == "us-west-2"
+        assert bound["AWS_REGION"] == "us-west-2"
+        assert os.environ["AWS_REGION"] == EU_STACK_REGION
+        assert stack_region() == EU_STACK_REGION
 
     @mock_aws
     def test_with_only_aws_region_set_the_stack_is_found_there(
         self, aws_credentials, config_env, monkeypatch, tmp_path
     ):
-        """boto3 does not read `AWS_REGION`; the bridge hands it to the lookup.
+        """boto3 does not read `AWS_REGION`; the SDK hands it to the lookup.
 
         The stack exists only in the EU Region `AWS_REGION` names, so a lookup
         left to boto3 (which resolves no Region here) cannot find it.
         """
         monkeypatch.setenv("AWS_REGION", EU_STACK_REGION)
         monkeypatch.delenv("AWS_DEFAULT_REGION")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
 
         client = IDPClient(stack_name=STACK)
 
         assert self._round_trip(client, tmp_path) == self._expected()
-        assert os.environ["AWS_DEFAULT_REGION"] == EU_STACK_REGION
+        assert "AWS_DEFAULT_REGION" not in os.environ
 
     @mock_aws
     def test_with_no_region_given_and_the_region_from_the_profile(
@@ -954,7 +1033,10 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         """
         monkeypatch.setenv("AWS_REGION", "us-east-1")
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
         boto3.setup_default_session(region_name=EU_STACK_REGION)
 
         client = IDPClient(stack_name=STACK)
@@ -1059,9 +1141,9 @@ class TestUploadWritesRealItems:
         )
 
         def stored_classes():
-            config = ConfigurationManager(region=aws_credentials).get_configuration(
-                "Config", version="tuning"
-            )
+            config = ConfigurationManager(
+                table_name=_table(aws_credentials).name, region=aws_credentials
+            ).get_configuration("Config", version="tuning")
             return config.model_dump(mode="python")["classes"]
 
         before = stored_classes()
@@ -1103,6 +1185,104 @@ class TestUploadWritesRealItems:
 
         assert (first.version_created, second.version_created) == (True, False)
         assert (first.revision, second.revision) == (1, 2)
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(
+                lambda: ClientError(
+                    {"Error": {"Code": "ThrottlingException", "Message": "slow down"}},
+                    "GetItem",
+                ),
+                id="throttled",
+            ),
+            pytest.param(
+                lambda: ValueError("stored record does not load"), id="unloadable"
+            ),
+        ],
+    )
+    @mock_aws
+    def test_a_profile_that_cannot_be_read_is_not_rebuilt_from_the_default(
+        self, aws_credentials, config_env, tmp_path, failure
+    ):
+        """Only a read that finds nothing means "new" (#2930).
+
+        A new profile is built from the default profile with the file applied
+        over it, so treating a failed read as "new" replaced an existing
+        profile's classes with the default's and reported success. The read of
+        the target profile fails here; every other read goes through.
+        """
+        from idp_common.config.configuration_manager import ConfigurationManager
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        w2 = {
+            "$id": "W2",
+            "type": "object",
+            "x-aws-idp-document-type": "W2",
+            "properties": {"employer_name": {"type": "string"}},
+        }
+        created = operation.upload(
+            config_file=_write_config(tmp_path / "a.yaml", classes=[w2], notes="v1"),
+            config_profile="tuning",
+            validate=False,
+        )
+        assert created.success is True, created.error
+
+        real_get = ConfigurationManager.get_configuration
+
+        def flaky_get(self, config_type, version=None):
+            if version == "tuning":
+                raise failure()
+            return real_get(self, config_type, version=version)
+
+        with patch.object(ConfigurationManager, "get_configuration", flaky_get):
+            result = operation.upload(
+                config_file=_write_config(tmp_path / "b.yaml", notes="v2"),
+                config_profile="tuning",
+                validate=False,
+            )
+
+        assert result.success is False
+        assert result.version_created is False
+        assert "Could not read configuration profile 'tuning'" in (result.error or "")
+        assert "nothing was uploaded" in (result.error or "")
+        stored = ConfigurationManager(
+            table_name=_table(aws_credentials).name, region=aws_credentials
+        ).get_configuration("Config", version="tuning")
+        dumped = stored.model_dump(mode="python")
+        assert [c["$id"] for c in dumped["classes"]] == ["W2"]
+        assert dumped["notes"] == "v1"
+
+    @pytest.mark.parametrize(
+        ("profile", "remedy"),
+        [
+            ("default", "the default profile has to be repaired"),
+            ("tuning", "upload the file under a different profile name"),
+        ],
+    )
+    @mock_aws
+    def test_the_refusal_names_a_remedy_that_works_for_the_profile(
+        self, aws_credentials, config_env, tmp_path, profile, remedy
+    ):
+        """A new profile is built from `default`, so a new name is no way round an
+        unreadable `default` (#2930)."""
+        from idp_common.config.configuration_manager import ConfigurationManager
+
+        _create_stack(aws_credentials)
+
+        def failing_get(self, config_type, version=None):
+            raise RuntimeError("throttled")
+
+        with patch.object(ConfigurationManager, "get_configuration", failing_get):
+            result = _client(aws_credentials).config.upload(
+                config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+                config_profile=profile,
+                validate=False,
+            )
+
+        assert result.success is False
+        assert remedy in (result.error or "")
 
     @mock_aws
     def test_revision_notes_and_author_are_recorded_on_the_revision(
@@ -1248,17 +1428,16 @@ class TestUploadWritesRealItems:
         assert operation.download(config_profile="j").config["notes"] == "from json"
 
     @mock_aws
-    def test_an_unreadable_existence_check_is_treated_as_a_new_profile(
+    def test_an_unreadable_existence_check_refuses_and_a_retry_creates(
         self, aws_credentials, config_env, tmp_path, monkeypatch
     ):
-        """A throttled `get_configuration` must not lose the `saveAsVersion` flag.
+        """A throttled existence check writes nothing, for a new profile too (#2930).
 
-        `upload` probes for the profile to decide whether the save is creating a
-        version record. If that probe raises — throttling, a transient
-        `ClientError` — the safe answer is "assume new", because omitting
-        `saveAsVersion` on a genuinely new profile stores a configuration that no
-        version record points at. The item written below is what proves the flag
-        took effect.
+        `upload` probes for the profile to decide whether the save creates it.
+        Answering a failed probe with "new" rebuilt an existing profile from the
+        default profile, and answering it with "exists" would store a new
+        profile with no version record, so the only safe answer is to refuse.
+        The retry, once the read works, creates the profile as usual.
         """
         from idp_common.config.configuration_manager import ConfigurationManager
 
@@ -1267,12 +1446,7 @@ class TestUploadWritesRealItems:
         calls: list[int] = []
 
         def throttle_the_first_read(self, *args, **kwargs):
-            """Fail once, then behave — the shape of a real throttle.
-
-            Patching the method to raise permanently would break the save itself,
-            which reads the profile again, and the test would then be asserting
-            the outer error handler rather than the probe's fallback.
-            """
+            """Fail once, then behave: the shape of a real throttle."""
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("throttled")
@@ -1282,13 +1456,22 @@ class TestUploadWritesRealItems:
             ConfigurationManager, "get_configuration", throttle_the_first_read
         )
         config = _write_config(tmp_path / "c.yaml", classes=[], notes="n")
+        operation = _client(aws_credentials).config
 
-        result = _client(aws_credentials).config.upload(
+        refused = operation.upload(
             config_file=config, config_profile="tuning", validate=False
         )
 
-        assert result.success is True
-        assert result.version_created is True
+        assert refused.success is False
+        assert "throttled" in (refused.error or "")
+        assert _item(aws_credentials, "Config#tuning") is None
+
+        retried = operation.upload(
+            config_file=config, config_profile="tuning", validate=False
+        )
+
+        assert retried.success is True, retried.error
+        assert retried.version_created is True
         assert _item(aws_credentials, "Config#tuning") is not None
 
     @mock_aws
@@ -1544,9 +1727,12 @@ class TestDownload:
         full = operation.download(config_profile="p")
         minimal = operation.download(config_profile="p", format="minimal")
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"), full.config
-        )
+        # The diff, plus the mode flag, which the defaults also hold and which a
+        # minimal file always carries so it uploads back to the same mode (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full.config),
+            "use_aws_blueprints": False,
+        }
         assert minimal.config["notes"] == "only-this-changed"
         assert len(minimal.config) < len(full.config)
 
@@ -1556,12 +1742,11 @@ class TestDownload:
     ):
         """The auto-detected BDA branch of `download(format="minimal")`.
 
-        With no `pattern=`, this is the one call site that reaches
-        `load_system_defaults("pattern-1")` — it sniffs `use_bda` and asks for
-        the BDA pattern's defaults. (It sniffed
+        With no `pattern=`, the configuration's `use_aws_blueprints` selects the
+        BDA pattern's defaults, which `get_minimal_config` diffs against. (It sniffed
         `classification.classificationMethod == "bda"` until config format 0.8;
         that was a THIRD value the key never legitimately held, and it is
-        migrated away on read now, so `use_bda` — the flag the pipeline itself
+        migrated away on read now, so `use_aws_blueprints` — the flag the pipeline itself
         branches on — is what identifies a BDA config.) It raised
         `FileNotFoundError` for everyone while
         `pattern-1.yaml` inherited a module the v0.6 confidence/geometry split had
@@ -1582,18 +1767,24 @@ class TestDownload:
             config_file=_write_config(
                 tmp_path / "c.yaml",
                 classes=[],
-                use_bda=True,
+                use_aws_blueprints=True,
             ),
             config_profile="bda",
             validate=False,
         )
 
         minimal = operation.download(config_profile="bda", format="minimal")
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-1"),
-            operation.download(config_profile="bda").config,
-        )
+        # The diff, plus the keys that select which defaults it is a diff
+        # against: the mode flag and service, and `notes`, the one other value
+        # the two defaults sets hold differently (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-1"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
 
     @mock_aws
     def test_an_explicit_pattern_overrides_the_auto_detection(
@@ -1613,7 +1804,7 @@ class TestDownload:
             config_file=_write_config(
                 tmp_path / "c.yaml",
                 classes=[],
-                use_bda=True,
+                use_aws_blueprints=True,
             ),
             config_profile="bda",
             validate=False,
@@ -1622,11 +1813,249 @@ class TestDownload:
         minimal = operation.download(
             config_profile="bda", format="minimal", pattern="pattern-2"
         )
+        full = operation.download(config_profile="bda").config
 
-        assert minimal.config == get_diff_dict(
-            load_system_defaults("pattern-2"),
-            operation.download(config_profile="bda").config,
+        # Diffed against the defaults `pattern=` names, while the mode keys are
+        # still written from the configuration itself (#2905).
+        assert minimal.config == {
+            **get_diff_dict(load_system_defaults("pattern-2"), full),
+            "use_aws_blueprints": True,
+            "blueprint_service": full["blueprint_service"],
+            "notes": full["notes"],
+        }
+
+
+# --------------------------------------------------------------------------
+# download(format="minimal") -> upload() round trip
+# --------------------------------------------------------------------------
+
+# The processing modes and Blueprint-mode services a minimal download has to
+# carry through an upload. The legacy `use_bda` name is a source written before
+# the flag was renamed; migration stores it as `use_aws_blueprints`.
+MINIMAL_ROUND_TRIP_SOURCES = {
+    "pipeline": {"use_aws_blueprints": False},
+    "blueprint-bedrock-data-automation": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "bedrock-data-automation",
+    },
+    "blueprint-textract-insights": {
+        "use_aws_blueprints": True,
+        "blueprint_service": "textract-insights",
+    },
+    "blueprint-legacy-use-bda": {"use_bda": True},
+}
+
+
+class TestMinimalDownloadRoundTrip:
+    """A minimal download uploads back to the same configuration (#2905).
+
+    `download(format="minimal")` writes only what differs from the system defaults
+    of the profile's processing mode, and `upload()` merges a file over the
+    stack's default profile. A Blueprint-mode minimal file used to leave out
+    `use_aws_blueprints`, because Blueprint mode's defaults already set it to true,
+    so uploading the file produced a Pipeline-mode profile with no warning, while
+    `blueprint_service` survived for a profile on Textract Insights and made the
+    file look like Blueprint mode.
+
+    Each case runs the whole round trip against a stack whose default profile is
+    what a deployment seeds, the Pipeline-mode system defaults: create the source
+    profile, download it minimal to a file, upload that file as a new profile,
+    download both in full and compare the effective configurations. The
+    comparison is of what the copy will run with, not of the file, so a mode key
+    dropped or written under the wrong name anywhere on the way fails here.
+    """
+
+    @pytest.mark.parametrize("source_name", sorted(MINIMAL_ROUND_TRIP_SOURCES))
+    @mock_aws
+    def test_minimal_download_uploads_back_to_the_same_configuration(
+        self, source_name, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
         )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                notes="source profile",
+                summarization={"enabled": False},
+                **MINIMAL_ROUND_TRIP_SOURCES[source_name],
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        source = operation.download(config_profile="source").config
+
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        minimal = yaml.safe_load(minimal_file.read_text(encoding="utf-8"))
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+        copy = operation.download(config_profile="copy").config
+
+        assert copy["use_aws_blueprints"] == source["use_aws_blueprints"], (
+            "the copy runs in a different processing mode from its source"
+        )
+        assert copy["blueprint_service"] == source["blueprint_service"]
+        assert copy == source
+        # The file states its mode itself, under the current name.
+        assert minimal["use_aws_blueprints"] is source["use_aws_blueprints"]
+        assert "use_bda" not in minimal
+
+    @mock_aws
+    def test_a_pipeline_minimal_file_stays_pipeline_over_a_blueprint_default(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The mirror case: the stack's default profile is in Blueprint mode.
+
+        A Pipeline-mode minimal file is a diff against the Pipeline defaults,
+        which hold `use_aws_blueprints: false`, so without the flag in the file
+        the copy inherited Blueprint mode from the default profile it was merged
+        over. Only the mode is asserted: every other value equal to the Pipeline
+        defaults is taken from that default profile on upload, which is what a
+        minimal file means (a full download is the exact copy).
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-1")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml", notes="source", use_aws_blueprints=False
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+        operation.upload(
+            config_file=str(minimal_file), config_profile="copy", validate=False
+        )
+
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is False
+
+    @mock_aws
+    def test_an_upload_that_switches_a_profiles_mode_says_so(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """A Pipeline-mode minimal file over a Blueprint-mode profile switches it.
+
+        That is what the file states, so the upload is accepted, but the switch is
+        reported in the result's warnings. A file that leaves the flag out, or
+        states the profile's own mode, produces no such warning.
+        """
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "bp.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+
+        same = operation.upload(
+            config_file=_write_config(tmp_path / "same.yaml", use_aws_blueprints=True),
+            config_profile="bp",
+            validate=False,
+        )
+        silent = operation.upload(
+            config_file=_write_config(tmp_path / "none.yaml", notes="n"),
+            config_profile="bp",
+            validate=False,
+        )
+        switched = operation.upload(
+            config_file=_write_config(tmp_path / "pl.yaml", use_aws_blueprints=False),
+            config_profile="bp",
+            validate=False,
+        )
+
+        def _mode_warnings(result):
+            return [w for w in result.warnings if "switches profile" in w]
+
+        assert switched.success
+        assert _mode_warnings(switched) == [
+            "This upload switches profile 'bp' from Blueprint mode to Pipeline "
+            "mode: the file sets use_aws_blueprints: false. Remove the key from "
+            "the file to keep the profile's mode."
+        ]
+        assert _mode_warnings(same) == [] and _mode_warnings(silent) == []
+        assert operation.download(config_profile="bp").config["use_aws_blueprints"] is (
+            False
+        )
+
+    @mock_aws
+    def test_a_blueprint_minimal_file_uploads_with_validation_as_blueprint_mode(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        """The path a user takes: `config-upload` validates before it stores.
+
+        Validation is now done against the defaults the file's own mode selects,
+        so the Blueprint-mode file is checked as the configuration it will run
+        as, and the upload stores it in Blueprint mode.
+        """
+        from idp_common.config.merge_utils import load_system_defaults
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "default.yaml", **load_system_defaults("pattern-2")
+            ),
+            config_profile="default",
+            validate=False,
+        )
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / "source.yaml",
+                use_aws_blueprints=True,
+                blueprint_service="textract-insights",
+            ),
+            config_profile="source",
+            validate=False,
+        )
+        minimal_file = tmp_path / "minimal.yaml"
+        operation.download(
+            config_profile="source", format="minimal", output=str(minimal_file)
+        )
+
+        from idp_common.config import merge_utils
+
+        validated_with = []
+        real_validate = merge_utils.validate_config
+
+        def _spy(user_config, pattern="pattern-2", **kwargs):
+            validated_with.append(pattern)
+            return real_validate(user_config, pattern=pattern, **kwargs)
+
+        with patch.object(merge_utils, "validate_config", side_effect=_spy):
+            uploaded = operation.upload(
+                config_file=str(minimal_file), config_profile="copy", validate=True
+            )
+
+        assert uploaded.success, uploaded.error
+        assert validated_with == ["pattern-1"]
+        copy = operation.download(config_profile="copy").config
+        assert copy["use_aws_blueprints"] is True
+        assert copy["blueprint_service"] == "textract-insights"
 
 
 # --------------------------------------------------------------------------
@@ -1685,12 +2114,15 @@ class TestActivate:
         assert _item(aws_credentials, "Config#real").get("IsActive") is not True
 
     @mock_aws
-    def test_the_stack_name_is_exported_for_downstream_bda_lookups(
+    def test_activating_does_not_export_the_stack_name(
         self, aws_credentials, config_env, tmp_path
     ):
-        """`STACK_NAME` is how BDA project naming finds the deployment."""
-        import os
+        """The stack name is passed to the blueprint service, never exported.
 
+        `STACK_NAME` in `os.environ` outlives the call, so a long-lived process
+        serving several stacks carried one stack's name into code working for
+        another. `TestTheStackNameIsPassedNotExported` covers the blueprint paths.
+        """
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
@@ -1701,7 +2133,7 @@ class TestActivate:
 
         operation.activate(config_profile="p")
 
-        assert os.environ["STACK_NAME"] == STACK
+        assert "STACK_NAME" not in os.environ
 
     @mock_aws
     def test_a_manager_failure_is_returned_rather_than_raised(
@@ -1794,7 +2226,7 @@ class TestActivate:
 def _bda_service(
     sync_result, arn="arn:aws:bedrock:us-east-1:1:data-automation-project/p"
 ):
-    """A stand-in for `BdaBlueprintService`.
+    """A stand-in for `BlueprintService`.
 
     Patched rather than faked because the real one calls Bedrock Data Automation,
     which `moto` does not implement. What the tests assert is the state the
@@ -1817,16 +2249,16 @@ def _real_sync_entries(*class_ids: str) -> list[dict]:
     the tree writes, which kept a read that could never succeed looking correct.
 
     So the entries are read off the producer instead, by driving the real
-    `BdaBlueprintService.create_blueprints_from_custom_configuration` over its two
+    `BlueprintService.create_blueprints_from_custom_configuration` over its two
     AWS-touching collaborators doubled — `moto` implements no Bedrock Data
     Automation, which is why this is doubled rather than faked. `idp_to_bda` with
     an empty project is the shortest path through it that produces a `success`
     entry per class, and `max_workers` is pinned to 1 so the entries come back in
     the order the classes were given rather than in thread-completion order.
     """
-    from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+    from idp_common.blueprints.service import BlueprintService
 
-    module = "idp_common.bda.bda_blueprint_service"
+    module = "idp_common.blueprints.service"
     with (
         patch(f"{module}.BDABlueprintCreator"),
         patch(f"{module}.ConfigurationManager"),
@@ -1835,7 +2267,7 @@ def _real_sync_entries(*class_ids: str) -> list[dict]:
             {"CONFIGURATION_TABLE_NAME": "config-table", "STACK_NAME": "idp"},
         ),
     ):
-        service = BdaBlueprintService(
+        service = BlueprintService(
             dataAutomationProjectArn="arn:aws:bedrock:us-east-1:1:data-automation-project/p",
             region="us-east-1",
         )
@@ -1893,14 +2325,16 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ) as constructor:
             result = operation.activate(config_profile="bda")
@@ -1931,7 +2365,9 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -1943,7 +2379,7 @@ class TestActivateSyncsBdaBlueprints:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -1969,14 +2405,16 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "error", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -1996,7 +2434,9 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2006,7 +2446,7 @@ class TestActivateSyncsBdaBlueprints:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -2029,18 +2469,20 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         existing = "arn:aws:bedrock:us-east-1:1:data-automation-project/already-there"
-        ConfigurationManager(region=aws_credentials).set_bda_project_arn(
-            "bda", existing, "synced"
-        )
+        ConfigurationManager(
+            table_name=_table(aws_credentials).name, region=aws_credentials
+        ).set_bda_project_arn("bda", existing, "synced")
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ) as constructor:
             operation.activate(config_profile="bda")
@@ -2053,7 +2495,7 @@ class TestActivateSyncsBdaBlueprints:
     def test_a_non_bda_config_does_not_reach_the_blueprint_service(
         self, aws_credentials, config_env, tmp_path
     ):
-        """`use_bda: false` must not construct the service at all.
+        """`use_aws_blueprints: false` must not construct the service at all.
 
         Constructing it would make every activation on a pipeline-mode stack
         depend on Bedrock Data Automation being reachable and permitted.
@@ -2061,14 +2503,14 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=False),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=False
+            ),
             config_profile="plain",
             validate=False,
         )
 
-        with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService"
-        ) as constructor:
+        with patch("idp_common.blueprints.service.BlueprintService") as constructor:
             result = operation.activate(config_profile="plain")
 
         constructor.assert_not_called()
@@ -2136,6 +2578,76 @@ class TestDelete:
         assert _item(aws_credentials, "Config#live") is not None
 
     @mock_aws
+    def test_the_profiles_own_project_and_blueprints_are_deleted_with_it(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        """#3030: the web UI's delete, shared, not the bare profile delete.
+
+        The profile links a project this deployment created for it, so the project
+        and the blueprint this stack named go with the profile, through the same
+        `idp_common.blueprints.profile_delete` the configuration resolver runs.
+        """
+        from idp_common.blueprints import profile_delete
+
+        project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+        blueprint = "arn:aws:bedrock:us-east-1:123456789012:blueprint/b1"
+        calls: list = []
+
+        class _Creator:
+            def list_blueprints(self, project_arn, stage="LIVE"):
+                return {"blueprints": [{"blueprintArn": blueprint}]}
+
+            def list_all_blueprints_with_prefix(self, prefix, strict=False):
+                calls.append(("prefix", prefix))
+                return [{"blueprintArn": blueprint, "blueprintName": f"{STACK}-W2-1"}]
+
+            def delete_blueprint(self, arn, version=None):
+                calls.append(("delete_blueprint", arn))
+                return True
+
+        class _Service:
+            def __init__(self, arn, region, stack_name=None):
+                calls.append(("service", arn, region))
+                self.blueprint_creator = _Creator()
+                self.blueprint_name_prefix = stack_name
+
+            def delete_project(self, arn):
+                calls.append(("delete_project", arn))
+                return True
+
+        monkeypatch.setattr(profile_delete, "_service_for", _Service)
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="blueprints",
+            validate=False,
+        )
+        _table(aws_credentials).put_item(
+            Item={"Configuration": "BdaProject#blueprints", "ProjectArn": project}
+        )
+        _table(aws_credentials).update_item(
+            Key={"Configuration": "Config#blueprints"},
+            UpdateExpression="SET BdaProjectArn = :a",
+            ExpressionAttributeValues={":a": project},
+        )
+
+        result = operation.delete(config_profile="blueprints")
+
+        assert result.success is True, result.error
+        assert _item(aws_credentials, "Config#blueprints") is None
+        assert result.project_arn == project
+        assert result.project_deleted is True
+        assert result.blueprints_deleted == [blueprint]
+        assert ("delete_project", project) in calls
+        assert ("delete_blueprint", blueprint) in calls
+        assert ("prefix", f"{STACK}-") in calls
+        assert ("service", project, aws_credentials) in calls
+        assert result.message == (
+            f"Linked BDA project deleted: {project} Deleted 1 of its blueprints."
+        )
+
+    @mock_aws
     def test_a_resource_not_found_propagates(
         self, aws_credentials, config_env, monkeypatch
     ):
@@ -2153,6 +2665,215 @@ class TestDelete:
 
         with pytest.raises(IDPResourceNotFoundError, match="no such profile"):
             _client(aws_credentials).config.delete(config_profile="ghost")
+
+
+@pytest.mark.unit
+@pytest.mark.config
+class TestTheStackNameIsPassedNotExported:
+    """Two stacks in one process do not cross.
+
+    `activate`, `sync_bda` and `delete` used to set `STACK_NAME` in `os.environ`
+    for the blueprint service to read, and the variable stayed set after the call.
+    A process that is itself a stack's (a Lambda, with its own `STACK_NAME`) or
+    that serves several stacks then named the last stack the SDK touched in
+    everything that read it afterwards: project names, the blueprint-name prefix
+    the profile delete and the orphan cleanup use to decide which blueprints
+    this stack created. Each test starts with the host's own `STACK_NAME` set
+    to another stack and checks that the call used its own stack's name and left
+    the host's in place.
+    """
+
+    HOST = "host-stack"
+
+    @staticmethod
+    def _bda_profile(region, tmp_path, name=STACK):
+        _create_stack(region, name=name)
+        operation = IDPClient(stack_name=name, region=region).config
+        operation.upload(
+            config_file=_write_config(
+                tmp_path / f"{name}.yaml", classes=[], use_aws_blueprints=True
+            ),
+            config_profile="bda",
+            validate=False,
+        )
+        return operation
+
+    @mock_aws
+    def test_activate(self, aws_credentials, config_env, tmp_path, monkeypatch):
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        operation = self._bda_profile(aws_credentials, tmp_path)
+        service = _bda_service([{"status": "success", "class": "Invoice"}])
+
+        with patch(
+            "idp_common.blueprints.service.BlueprintService", return_value=service
+        ) as constructor:
+            operation.activate(config_profile="bda")
+
+        assert constructor.call_args.kwargs["stack_name"] == STACK
+        assert os.environ["STACK_NAME"] == self.HOST
+
+    @mock_aws
+    def test_sync_bda(self, aws_credentials, config_env, tmp_path, monkeypatch):
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        operation = self._bda_profile(aws_credentials, tmp_path)
+        service = _bda_service(_real_sync_entries("Invoice"))
+
+        with patch(
+            "idp_common.blueprints.service.BlueprintService", return_value=service
+        ) as constructor:
+            operation.sync_bda(config_profile="bda")
+
+        assert constructor.call_args.kwargs["stack_name"] == STACK
+        assert os.environ["STACK_NAME"] == self.HOST
+
+    @mock_aws
+    def test_delete_on_two_stacks(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        """One process deletes a profile on each of two stacks: each delete
+        recognises its own stack's blueprints, and the host's name survives."""
+        from idp_common.blueprints import profile_delete
+        from idp_common.blueprints.service import BlueprintService
+
+        monkeypatch.setenv("STACK_NAME", self.HOST)
+        prefixes: list = []
+
+        def _service(arn, region, stack_name=None):
+            # The real constructor, with the AWS clients it builds doubled, so
+            # what is asserted is the prefix BlueprintService itself derives.
+            module = "idp_common.blueprints.service"
+            with (
+                patch(f"{module}.BDABlueprintCreator"),
+                patch(f"{module}.ConfigurationManager"),
+            ):
+                service = BlueprintService(
+                    dataAutomationProjectArn=arn,
+                    region=region,
+                    stack_name=stack_name,
+                )
+            prefixes.append(service.blueprint_name_prefix)
+            service.blueprint_creator.list_blueprints.return_value = {"blueprints": []}
+            service.delete_project = lambda project_arn: True
+            return service
+
+        monkeypatch.setattr(profile_delete, "_service_for", _service)
+        project = "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p"
+        for name in ("stack-one", "stack-two"):
+            operation = self._bda_profile(aws_credentials, tmp_path, name=name)
+            table = boto3.resource("dynamodb", region_name=aws_credentials).Table(
+                _physical_id(aws_credentials, name, "ConfigurationTable")
+            )
+            table.put_item(
+                Item={"Configuration": "BdaProject#bda", "ProjectArn": project}
+            )
+            table.update_item(
+                Key={"Configuration": "Config#bda"},
+                UpdateExpression="SET BdaProjectArn = :a",
+                ExpressionAttributeValues={":a": project},
+            )
+
+            result = operation.delete(config_profile="bda")
+
+            assert result.success is True, result.error
+            assert result.project_deleted is True
+            assert prefixes[-1] == name
+            assert os.environ["STACK_NAME"] == self.HOST
+
+        # The host's own service, built after both calls, still names the host.
+        with (
+            patch("idp_common.blueprints.service.BDABlueprintCreator"),
+            patch("idp_common.blueprints.service.ConfigurationManager"),
+        ):
+            assert BlueprintService().blueprint_name_prefix == self.HOST
+
+
+@pytest.mark.unit
+@pytest.mark.config
+class TestDeleteRefusesAMappedProfile:
+    """`idp-cli config-delete` refuses what the web UI refuses.
+
+    A configuration prefix mapping or an attribute mapping that names the profile
+    would resolve to nothing once it is gone, so every document routed by it
+    would process under the default configuration. The refusal lives in
+    `idp_common.blueprints.profile_delete`, which both run, so the message is the
+    web UI's word for word.
+    """
+
+    @mock_aws
+    def test_a_prefix_mapping_refuses_the_delete(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="routed",
+            validate=False,
+        )
+        PrefixMappingStore(_table(aws_credentials)).put("acme/", "routed")
+
+        result = operation.delete(config_profile="routed")
+
+        assert result.success is False
+        assert result.error == (
+            "Cannot delete profile 'routed': it is assigned by 1 configuration "
+            "mapping(s) (acme/). Delete or repoint them first on the Prefix "
+            "Mappings page, which lists both kinds."
+        )
+        assert _item(aws_credentials, "Config#routed") is not None
+
+    @mock_aws
+    def test_an_attribute_mapping_refuses_the_delete(
+        self, aws_credentials, config_env, tmp_path
+    ):
+        from idp_common.config.attribute_mappings import AttributeMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="claims",
+            validate=False,
+        )
+        AttributeMappingStore(_table(aws_credentials)).put(
+            "document_type", "bordereau", "claims"
+        )
+
+        result = operation.delete(config_profile="claims")
+
+        assert result.success is False
+        assert result.error is not None
+        assert "attribute 'document_type'" in result.error
+        # Named by key only: the mapped value is document data.
+        assert "bordereau" not in result.error
+        assert _item(aws_credentials, "Config#claims") is not None
+
+    @mock_aws
+    def test_unreadable_mappings_refuse_the_delete(
+        self, aws_credentials, config_env, tmp_path, monkeypatch
+    ):
+        from idp_common.config.prefix_mappings import PrefixMappingStore
+
+        _create_stack(aws_credentials)
+        operation = _client(aws_credentials).config
+        operation.upload(
+            config_file=_write_config(tmp_path / "c.yaml", notes="n"),
+            config_profile="unsure",
+            validate=False,
+        )
+
+        def _unreadable(self, *, consistent=True):
+            raise RuntimeError("throttled")
+
+        monkeypatch.setattr(PrefixMappingStore, "list", _unreadable)
+
+        result = operation.delete(config_profile="unsure")
+
+        assert result.success is False
+        assert result.error is not None and "Could not confirm" in result.error
+        assert _item(aws_credentials, "Config#unsure") is not None
 
 
 # --------------------------------------------------------------------------
@@ -2227,14 +2948,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service(_real_sync_entries("Invoice", "W2"))
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2260,14 +2983,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(
@@ -2289,7 +3014,9 @@ class TestSyncBda:
         config = tmp_path / "c.yaml"
         for name in ("idle", "live"):
             operation.upload(
-                config_file=_write_config(config, classes=[], use_bda=True, notes=name),
+                config_file=_write_config(
+                    config, classes=[], use_aws_blueprints=True, notes=name
+                ),
                 config_profile=name,
                 validate=False,
             )
@@ -2300,7 +3027,7 @@ class TestSyncBda:
         # real service, abort, and leave no profile active at all — which is how
         # this test first failed, with sync_bda() then resolving `version=None`.
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             operation.activate(config_profile="live")
@@ -2320,7 +3047,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2332,7 +3061,7 @@ class TestSyncBda:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2353,14 +3082,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "error", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2386,7 +3117,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2395,7 +3128,7 @@ class TestSyncBda:
         service = _bda_service(renamed)
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2423,7 +3156,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2433,7 +3168,7 @@ class TestSyncBda:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(direction="idp_to_bda", config_profile="bda")

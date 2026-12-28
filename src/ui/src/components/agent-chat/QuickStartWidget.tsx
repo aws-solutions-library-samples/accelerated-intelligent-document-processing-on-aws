@@ -9,6 +9,13 @@ import AgentChatLayout from './AgentChatLayout';
 import { WELCOME_PATH } from '../../routes/constants';
 import { isQuickStartEnabled } from '../../utils/quick-start-flag';
 import { TourHotspot } from '../../contexts/tourHotspots';
+import {
+  colorBackgroundButtonPrimaryDefault,
+  colorBackgroundButtonPrimaryHover,
+  colorBackgroundContainerContent,
+  colorBorderDividerDefault,
+  colorTextButtonPrimaryDefault,
+} from '@cloudscape-design/design-tokens';
 import './QuickStartWidget.css';
 
 const messages = defineMessages<{
@@ -145,6 +152,43 @@ const pinToStyle = (pin: Pin): React.CSSProperties => {
   if (pin.corner[1] === 'l') style.left = pin.dx;
   else style.right = pin.dx;
   return style;
+};
+
+/**
+ * The Cloudscape colours `QuickStartWidget.css` uses, as custom properties of the widget's
+ * root. A stylesheet cannot import a design token, and Cloudscape's own custom properties
+ * carry a per-release hashed suffix, so the stylesheet reads these instead and they follow
+ * the Cloudscape theme, dark mode included.
+ */
+const THEME_PROPERTIES = {
+  '--quick-start-widget-launcher-background': colorBackgroundButtonPrimaryDefault,
+  '--quick-start-widget-launcher-background-hover': colorBackgroundButtonPrimaryHover,
+  '--quick-start-widget-launcher-text': colorTextButtonPrimaryDefault,
+  '--quick-start-widget-panel-background': colorBackgroundContainerContent,
+  '--quick-start-widget-divider': colorBorderDividerDefault,
+} as React.CSSProperties;
+
+/** The page width, in pixels, that must be left beside the open panel for it to reserve its room. */
+export const DOCK_MIN_PAGE_WIDTH = 800;
+
+/** The class the open, docked panel puts on `<body>`, and the CSS property holding its width. */
+export const DOCKED_BODY_CLASS = 'quick-start-widget-docked';
+export const DOCKED_RESERVE_PROPERTY = '--quick-start-widget-reserve';
+
+/**
+ * How much of the page's right side the panel reserves, in pixels, or 0.
+ *
+ * The open panel floats over the page, and at its default place and size it covered the
+ * Documents list's Status and Configuration columns. Pinned to a right corner on a window
+ * wide enough to keep a usable page beside it, it reserves its width plus its margin, so
+ * the page reflows beside it rather than under it. It reserves nothing while minimized,
+ * closed, pinned left (the side navigation is there) or on a narrow window, where it
+ * stays an overlay that can be moved, resized or minimized.
+ */
+export const dockedReserve = (view: View, pin: Pin, size: Size, viewportWidth: number): number => {
+  if (view !== 'open' || pin.corner[1] !== 'r') return 0;
+  const reserve = size.w + pin.dx + MARGIN;
+  return viewportWidth - reserve >= DOCK_MIN_PAGE_WIDTH ? reserve : 0;
 };
 
 const QuickStartWidget = (): React.JSX.Element | null => {
@@ -298,7 +342,35 @@ const QuickStartWidget = (): React.JSX.Element | null => {
     setMounted(false);
   }, []);
 
-  if (!isQuickStartEnabled() || location.pathname === WELCOME_PATH) {
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // While being dragged the panel keeps the room it had, so the page does not jump under the pointer.
+  const shown = isQuickStartEnabled() && location.pathname !== WELCOME_PATH;
+  const reserve = shown ? dockedReserve(view, pin, size, viewportWidth) : 0;
+  useEffect(() => {
+    const { body } = document;
+    if (reserve > 0) {
+      body.classList.add(DOCKED_BODY_CLASS);
+      body.style.setProperty(DOCKED_RESERVE_PROPERTY, `${reserve}px`);
+    } else {
+      body.classList.remove(DOCKED_BODY_CLASS);
+      body.style.removeProperty(DOCKED_RESERVE_PROPERTY);
+    }
+  }, [reserve]);
+  useEffect(
+    () => () => {
+      document.body.classList.remove(DOCKED_BODY_CLASS);
+      document.body.style.removeProperty(DOCKED_RESERVE_PROPERTY);
+    },
+    [],
+  );
+
+  if (!shown) {
     return null;
   }
 
@@ -319,7 +391,7 @@ const QuickStartWidget = (): React.JSX.Element | null => {
   const handleCorner = `${pin.corner[0] === 't' ? 'b' : 't'}${pin.corner[1] === 'l' ? 'r' : 'l'}`;
 
   return (
-    <div className="quick-start-widget">
+    <div className="quick-start-widget" style={THEME_PROPERTIES}>
       <div ref={launcherRef} className="quick-start-widget-launcher-wrap" style={launcherWrapStyle}>
         <TourHotspot hotspotId="quick-start-launcher" side="left">
           <button

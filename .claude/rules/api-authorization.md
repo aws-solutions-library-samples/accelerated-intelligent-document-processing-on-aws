@@ -19,6 +19,13 @@ and the Function URL routes that bypass the dispatcher.
   - Declare the operation's groups in `scripts/api_rbac_expectations.yaml`.
   - Regenerate and commit the manifest with
     `python3 scripts/sdlc/generate_api_rbac_manifest.py`.
+- Rename or remove an operation or argument in one change, everywhere it is named:
+  - `schema.graphql` and `scripts/api_rbac_expectations.yaml`
+  - the dispatcher's alias map and the resolver's group map
+  - the UI operation documents under `src/ui/src/graphql/operations/`
+  - `scripts/*_live_check.py` and their test fakes
+  - `MUTATION_CONTROLS` in `scripts/tests/test_ux_story_relay.py`
+  Then regenerate the validation spec and the manifest, and run `make codegen`.
 - Pick the weakest policy that is still correct: explicit groups, `ANY_GROUP`,
   `ANY` or `IAM_ONLY`. Write a reason that holds for that one operation, based
   on what its payload leads to as well as what it literally returns.
@@ -63,6 +70,9 @@ and the Function URL routes that bypass the dispatcher.
 
 ## Verify with
 - `make api-test-static`. Add `STRICT=1` to confirm a known gap is closed.
+- `python3 scripts/sdlc/generate_api_validation_spec.py --check`, then
+  `make codegen` and `cd src/ui && npm run typecheck`
+- `scripts/tests/test_ux_story_relay.py`
 - `make api-test STACK_NAME=<stack>` against a deployed stack that has processed
   a document
 - `lib/idp_common_pkg/tests/unit/test_http_api_dispatcher_authz.py`,

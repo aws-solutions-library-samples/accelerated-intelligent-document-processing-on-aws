@@ -9,6 +9,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.attribute_lookup import load_indexed_keys
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config_scope import (
     ScopeLookupError,
@@ -67,18 +68,23 @@ def _review_service():
 #     a scoped caller.
 #   * **Forward** — the profile the documents will be re-run *under*. An explicit
 #     `version` argument is matched against the scope, as sync_bda_idp_resolver and
-#     configuration_resolver do. When it is omitted, a scoped caller's reprocess is
-#     **pinned** to the document's own (already-verified) profile, because an
-#     unpinned document reaches queue_processor with no `config_version` and is
-#     resolved to the *globally active* profile — a value nothing scope-checks, which
-#     would move the caller's own document out of their scope and stamp the tracking
-#     row accordingly. See `ReprocessService._version_for_document`.
+#     configuration_resolver do. When it is omitted, every caller's reprocess is
+#     **pinned** to the document's own profile (for a scoped caller, the one the
+#     backward check has verified), because an unpinned document reaches
+#     queue_processor with no `config_version` and is resolved to the *globally
+#     active* profile — a value nothing scope-checks, which would move a scoped
+#     caller's own document out of their scope, and which could move anyone's
+#     document onto a profile whose preprocessing hook it never ran under (a
+#     PII-initiating profile in "Redact copy and stop" mode deletes the original).
+#     A document with no recorded profile is not pinned. See
+#     `ReprocessService._pins_for`.
 #
 # Both directions fail closed. A document whose `ConfigVersion` cannot be read — no
 # tracking row, an unstamped row, or a failed GetItem — is refused, because a document
 # with no profile name cannot be proven in scope. That is the same rule the list
 # resolvers apply, so a scoped caller cannot see such a document to reprocess it.
-# Admins and unscoped callers are unaffected in either direction.
+# Admins and unscoped callers pass both scope checks; the forward pin applies to them
+# too, for the preprocessing-hook reason above, not as a scope control.
 #
 # This resolver authorises the caller and hands the scope it resolved to
 # `idp_common.run_plan.reprocess.ReprocessService`, which does the reprocess and
@@ -96,9 +102,7 @@ def _get_caller_info(event):
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username") or claims.get("sub") or ""
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.
@@ -349,6 +353,41 @@ def _allowed_versions(event, field):
     return caller.scope
 
 
+def _revision_guard(event):
+    """The check on the revision a caller who is not an Admin names, or None.
+
+    Running a revision other than a profile's published one is decided as
+    restoring it is (``ConfigurationManager.revision_run_refusal``): an Author may
+    for a profile they may write, and only an Admin may for ``default`` or a
+    stack-managed profile. ``None`` for an Admin and for a trusted direct invoke;
+    a direct invoke for someone (``actingCaller``) is held to that caller's roles.
+    Called after ``_allowed_versions``, which has already validated the caller.
+    """
+    if not is_direct_invoke(event):
+        if _get_caller_info(event)["is_admin"]:
+            return None
+    else:
+        acting = event.get("actingCaller")
+        if acting is None or "Admin" in Caller.from_payload(acting).roles:
+            return None
+    manager = _configuration_manager()
+
+    def guard(profile, revision):
+        refusal = (
+            manager.revision_run_refusal(profile, revision)
+            if manager is not None
+            else "Unauthorized: the revision cannot be checked on this deployment"
+        )
+        if refusal:
+            logger.warning(
+                "Rejecting reprocessDocument: a revision of %r the caller may not run",
+                profile,
+            )
+            raise PermissionError(refusal)
+
+    return guard
+
+
 #: The longest ``requestedBy`` a direct invoke may name. It is recorded in the
 #: document's review history, and an IAM role session ARN fits well inside it.
 _REQUESTED_BY_MAX = 512
@@ -501,6 +540,9 @@ def handler(event, context):
         # raises, so the batch is refused whole, as `_enforce_document_scope` does
         # above. A document that cannot run again, or whose send fails, comes back
         # as its own result and does not stop the others.
+        # A named revision is checked against who may run it; with none named the
+        # documents run the published revision, which needs no check.
+        guard = _revision_guard(event) if revision is not None else None
         outcomes = _service().reprocess(
             object_keys,
             start=args.get("startStep") or BEGINNING,
@@ -509,6 +551,7 @@ def handler(event, context):
             revision=revision,
             allowed_versions=allowed_versions,
             origin=_origin(event, args),
+            **({"revision_guard": guard} if guard is not None else {}),
         )
 
         queued = sum(1 for outcome in outcomes if outcome.status == QUEUED)

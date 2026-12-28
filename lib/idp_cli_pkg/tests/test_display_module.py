@@ -540,6 +540,84 @@ def test_the_final_summary_of_one_document_prints_its_queue_and_what_placed_it(c
 
 
 @pytest.mark.unit
+def test_the_final_summary_prints_the_review_result_note_and_earlier_reviews(capsys):
+    """Reasons and notes are a reviewer's text: printed as text, not markup."""
+    doc = _doc(
+        review_status="complete",
+        review_result="accepted",
+        review_reason="verified",
+        review_reason_label="Verified [bold]ok[/bold]",
+        review_note="Called [x] the customer",
+        reviewed_by="second@example.com",
+        reviewed_at="2026-12-01T10:00:00Z",
+        review_results=[
+            {
+                "review_result": "rerouted",
+                "review_reason": "fraud_team",
+                "review_reason_label": "Reroute to Fraud team",
+                "review_target": "Fraud team",
+                "review_note": "Signature looks altered",
+                "reviewed_by": "first@example.com",
+                "reviewed_at": "2026-12-01T09:00:00Z",
+                "review_queue": "default",
+            }
+        ],
+    )
+
+    display.show_final_status_summary(
+        _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+    )
+
+    out = capsys.readouterr().out
+    assert "Review result: accepted" in out
+    assert "Review reason: Verified [bold]ok[/bold]" in out
+    assert "Review note: Called [x] the customer" in out
+    assert "Reviewed by: second@example.com at 2026-12-01T10:00:00Z" in out
+    assert "Earlier reviews: 1" in out
+    assert "rerouted" in out and "Reroute to Fraud team → Fraud team" in out
+    assert "Signature looks altered" in out
+    assert out.index("Review result") < out.index("FINAL STATUS")
+
+
+@pytest.mark.unit
+def test_the_json_of_one_document_carries_its_review_result():
+    import json
+
+    doc = _doc(
+        num_sections=1,
+        review_status="complete",
+        review_result="rerouted",
+        review_reason="fraud_team",
+        review_target="Fraud team",
+    )
+    payload = json.loads(
+        display.format_status_json(
+            _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+        )
+    )
+    assert (
+        payload["review_result"],
+        payload["review_reason"],
+        payload["review_target"],
+    ) == ("rerouted", "fraud_team", "Fraud team")
+    assert "review_note" not in payload
+
+
+@pytest.mark.unit
+def test_the_review_cell_names_the_latest_result():
+    assert (
+        display.review_cell(
+            {
+                "review_status": "complete",
+                "review_queue": "Fraud",
+                "review_result": "rerouted",
+            }
+        )
+        == "complete (Fraud) · rerouted"
+    )
+
+
+@pytest.mark.unit
 def test_the_final_summary_prints_no_routing_line_when_nothing_is_recorded(capsys):
     display.show_final_status_summary(
         _status_data(total=1, completed=[_doc()]), _stats(total=1, completed=1)
@@ -779,6 +857,85 @@ def test_monitoring_instructions_print_commands_that_can_be_pasted(
 
     assert "idp-cli status --stack-name my-stack --batch-id batch-9" in rendered
     assert "idp-cli status --stack-name my-stack --batch-id batch-9 --wait" in rendered
+    assert "--region" not in rendered
+
+
+@pytest.mark.unit
+def test_every_hint_names_the_region_the_command_was_given(pinned_display_console):
+    """Without it a pasted hint reads the stack in the default Region."""
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_instructions("my-stack", "batch-9", "us-west-2")
+        display.show_document_monitoring_instructions(
+            "my-stack", ["b/a.pdf"], "us-west-2"
+        )
+        display.show_test_result_instructions("my-stack", "run-1", "us-west-2")
+    rendered = capture.get()
+
+    stack = "--stack-name my-stack --region us-west-2"
+    assert f"idp-cli status {stack} --batch-id batch-9\n" in rendered
+    assert f"idp-cli status {stack} --batch-id batch-9 --wait" in rendered
+    assert f"idp-cli status {stack} --document-id b/a.pdf" in rendered
+    assert f"idp-cli test-result {stack} --test-run-id run-1 --wait" in rendered
+
+
+@pytest.mark.unit
+def test_the_test_result_hint_names_the_run_by_its_test_run_id(
+    pinned_display_console,
+):
+    """``test-result`` takes ``--test-run-id``; it has no ``--batch-id``."""
+    with pinned_display_console.capture() as capture:
+        display.show_test_result_instructions("my-stack", "fake-w2-20261225-010203")
+    rendered = capture.get()
+
+    assert (
+        "idp-cli test-result --stack-name my-stack "
+        "--test-run-id fake-w2-20261225-010203 --wait"
+    ) in rendered
+    assert "--batch-id" not in rendered
+    assert "--region" not in rendered
+
+
+@pytest.mark.unit
+def test_document_monitoring_instructions_name_each_document(pinned_display_console):
+    """Documents watched without a batch are checked with ``--document-id``:
+    ``--batch-id <document id>`` answers "Batch not found" (#3008)."""
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", ["b/a.pdf"])
+    rendered = capture.get()
+
+    assert "idp-cli status --stack-name my-stack --document-id b/a.pdf" in rendered
+    assert "--batch-id" not in rendered
+
+
+@pytest.mark.unit
+def test_a_long_document_hint_stays_on_one_line(pinned_display_console):
+    """A wrapped command pastes as two; document ids are routinely long."""
+    long_id = "a-batch-with-a-long-name/" + "x" * 250 + ".pdf"
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", [long_id])
+
+    assert f"--document-id {long_id}" in capture.get()
+
+
+@pytest.mark.unit
+def test_document_monitoring_instructions_are_bounded(pinned_display_console):
+    ids = [f"b/{n}.pdf" for n in range(display.MAX_DOCUMENT_HINTS + 3)]
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("my-stack", ids)
+    rendered = capture.get()
+
+    assert rendered.count("--document-id") == display.MAX_DOCUMENT_HINTS
+    assert "... and 3 more" in rendered
+
+
+@pytest.mark.unit
+def test_monitoring_header_names_documents_when_there_is_no_batch(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_header("2 documents", kind="Documents")
+
+    assert "Monitoring Documents: 2 documents" in capture.get()
 
 
 @pytest.mark.unit
@@ -1841,3 +1998,116 @@ def test_json_for_a_single_held_document_keeps_current_step():
 
     assert payload["current_step"] == "HITL_IN_PROGRESS"
     assert payload["exit_code"] == 2
+
+
+# --- user-supplied text is printed as written, never read as markup (#3014) ---------
+#
+# Rich reads `[red]`, `[bold]` and the like as style tags wherever markup is on, which
+# includes a plain string handed to a table cell. An id, a stack name, an error or a
+# queue name holding such a word lost it from the output, so the command a user
+# copied from a hint was not the one that would work.
+
+BRACKETED_BATCH = "run[red]1"
+BRACKETED_DOC = "run[red]1/a[bold].pdf"
+
+
+@pytest.mark.unit
+def test_monitoring_instructions_print_a_bracketed_batch_and_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_monitoring_instructions("st[blue]ack", BRACKETED_BATCH)
+    rendered = capture.get()
+
+    command = f"idp-cli status --stack-name st[blue]ack --batch-id {BRACKETED_BATCH}"
+    assert command in rendered
+    assert f"{command} --wait" in rendered
+
+
+@pytest.mark.unit
+def test_document_monitoring_instructions_print_a_bracketed_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_document_monitoring_instructions("st[blue]ack", [BRACKETED_DOC])
+
+    assert (
+        f"idp-cli status --stack-name st[blue]ack --document-id {BRACKETED_DOC}"
+        in capture.get()
+    )
+
+
+@pytest.mark.unit
+def test_test_result_instructions_print_a_bracketed_run_and_stack_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_test_result_instructions("st[blue]ack", BRACKETED_BATCH)
+
+    assert (
+        f"idp-cli test-result --stack-name st[blue]ack --test-run-id {BRACKETED_BATCH}"
+        in capture.get()
+    )
+
+
+@pytest.mark.unit
+def test_batch_submission_summary_prints_a_bracketed_batch_id_as_written(
+    pinned_display_console,
+):
+    with pinned_display_console.capture() as capture:
+        display.show_batch_submission_summary(
+            {"uploaded": 1, "queued": 1, "failed": 0, "batch_id": BRACKETED_BATCH}
+        )
+
+    assert f"Batch ID: {BRACKETED_BATCH}" in capture.get()
+
+
+@pytest.mark.unit
+def test_the_tables_print_bracketed_ids_errors_and_queues_as_written():
+    done = _doc(
+        document_id=BRACKETED_DOC, review_status="in_review", review_queue="q[green]1"
+    )
+    failed = _doc(document_id=BRACKETED_DOC, error="bad [italic] input")
+    status_data = _status_data(total=2, completed=[done], failed=[failed])
+
+    completions = _render(display.create_recent_completions_table(status_data))
+    failures = _render(display.create_failures_table(status_data))
+
+    assert BRACKETED_DOC in completions and "q[green]1" in completions
+    assert BRACKETED_DOC in failures and "bad [italic] input" in failures
+
+
+@pytest.mark.unit
+def test_the_final_summary_prints_bracketed_ids_and_errors_as_written(
+    pinned_display_console,
+):
+    failed = _doc(document_id=BRACKETED_DOC, error="bad [italic] input")
+    waiting = _doc(document_id="run[red]1/w.pdf")
+    status_data = _status_data(total=2, failed=[failed], awaiting_review=[waiting])
+
+    with pinned_display_console.capture() as capture:
+        display.show_final_summary(
+            status_data, _stats(total=2, failed=1, awaiting_review=1), 1.0
+        )
+    rendered = capture.get()
+
+    assert f"{BRACKETED_DOC}: bad [italic] input" in rendered
+    assert "run[red]1/w.pdf" in rendered
+
+
+@pytest.mark.unit
+def test_the_final_summary_of_one_document_prints_a_bracketed_queue_as_written(
+    pinned_display_console,
+):
+    doc = _doc(
+        review_status="in_review", review_queue="q[green]1", routed_by="rule '[b]'"
+    )
+
+    with pinned_display_console.capture() as capture:
+        display.show_final_status_summary(
+            _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+        )
+    rendered = capture.get()
+
+    assert "Review queue: q[green]1" in rendered
+    assert "Routed by: rule '[b]'" in rendered

@@ -6,20 +6,27 @@ DynamoDB tools for error analysis.
 """
 
 import logging
-import os
 from datetime import datetime, timedelta
 from typing import Any, Dict
 
 import boto3
 from strands import tool
 
-from ...common.caller_context import authorize_document, authorize_stack_wide_read
+from idp_common import deployment_env
+from idp_common.stored_pages import expand_stored_item
+
+from ...common.caller_context import (
+    authorize_document,
+    authorize_stack_wide_read,
+    withholds_stack_traces,
+)
 from ..config import create_error_response, create_response, decimal_to_float
 
 logger = logging.getLogger(__name__)
 
 
 @tool
+@withholds_stack_traces
 def fetch_document_record(object_key: str) -> Dict[str, Any]:
     """
     Retrieve complete document record with all metadata from tracking table.
@@ -81,7 +88,11 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
         authorize_document(object_key, item=dynamodb_response.get("Item"))
 
         if "Item" in dynamodb_response:
-            document_item = decimal_to_float(dynamodb_response["Item"])
+            # A long document's page list (#2439) and review history may be stored
+            # compressed: the agent gets them, not an opaque blob.
+            document_item = decimal_to_float(
+                expand_stored_item(dynamodb_response["Item"])
+            )
             response = create_response(
                 {
                     "tracking_available": True,
@@ -115,6 +126,7 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
 
 
 @tool
+@withholds_stack_traces
 def fetch_recent_records(
     date: str = "", hours_back: int = 24, limit: int = 100
 ) -> Dict[str, Any]:
@@ -202,11 +214,11 @@ def _get_tracking_table():
     Returns:
         Tuple of (table_resource, table_name) or (None, None) if not configured
     """
-    table_name = os.environ.get("TRACKING_TABLE_NAME", "")
+    table_name = deployment_env.getenv("TRACKING_TABLE_NAME", "")
     if not table_name:
         return None, None
 
-    dynamodb = boto3.resource("dynamodb")
+    dynamodb = boto3.resource("dynamodb", region_name=deployment_env.bound_region())
     table = dynamodb.Table(table_name)  # type: ignore[attr-defined]
     return table, table_name
 

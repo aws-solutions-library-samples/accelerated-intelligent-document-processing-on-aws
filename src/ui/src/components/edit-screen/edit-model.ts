@@ -40,7 +40,10 @@ export interface EditDocumentHeader {
   title: string;
   /** In parentheses after the title. */
   status: string | null;
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title: a case item's key names no document, and its title names the case. */
+  hideObjectKey?: boolean;
   /** What View shows in the editor's place; null = no Edit | View switch. */
   source: { objectKey: string; bucket?: string } | null;
   /** Summary in Reports; omitted = no Summary item. */
@@ -68,6 +71,7 @@ export type EditBar = Pick<
   | 'skipDisabledReason'
   | 'showReject'
   | 'rejectDisabledReason'
+  | 'rejectHint'
   | 'showClaim'
   | 'showRegroup'
   | 'regroupDisabledReason'
@@ -105,10 +109,15 @@ export interface EditEditor {
   buildFieldLink?: ((fieldPath: string) => string) | null;
   autosaveMs?: number;
   confirmSectionSwitch?: boolean;
-  recordEditHistory?: { editedBy: string; source: string };
   mergedConfig?: Record<string, unknown>;
   evaluation?: SectionEvaluation;
   defaultFilter?: 'none' | 'confidence-alerts';
+  /**
+   * Offer Add item, remove item and Add field from the class schema (SectionEditor's
+   * `structureEdits`). Set by the Test Studio item only: annotation builds ground truth,
+   * and a review corrects the values a run extracted.
+   */
+  structureEdits?: boolean;
   unsavedChangesMessage?: string;
   /** Mode-specific editor content (Test Studio: the pages-moved warning, the re-extract notice and pages field, the no-fields text, the page-image notices). */
   slots?: { headerExtras?: EditorSlot; classSlot?: EditorSlot; emptyFieldsSlot?: EditorSlot; pagesNotice?: React.ReactNode };
@@ -138,11 +147,12 @@ export interface EditBoard {
   };
 }
 
-export interface EditSkip {
+/** Release: give the item back to its queue unfinished, for a reason from its release list. */
+export interface EditRelease {
   header: string;
   reasons: string[];
   body: React.ReactNode;
-  run: (reason: string, note?: string) => Promise<EditExit>;
+  run: (reason: string, reviewNote?: string) => Promise<EditExit>;
 }
 
 /** Reject: end the review with the document rejected, for a reason from the queue's list. */
@@ -152,12 +162,29 @@ export interface EditReject {
   body: React.ReactNode;
   /** The label of the button that confirms the reason. */
   confirmLabel: string;
-  run: (reason: string, note?: string) => Promise<EditExit>;
+  run: (reason: string, reviewNote?: string) => Promise<EditExit>;
 }
 
 /** Send back: discard the review and process the document again. The server decides where the run starts. */
 export interface EditSendBack {
-  run: (note?: string) => Promise<EditExit>;
+  run: (reviewNote?: string) => Promise<EditExit>;
+}
+
+/** One entry of a queue's accepted or rerouted reason list; `target` is a reroute's target. */
+export interface ReviewReasonChoice {
+  key: string;
+  label: string;
+  target?: string | null;
+}
+
+/**
+ * How a review ends on Complete: accepted, or rerouted with a reroute reason (routing then
+ * decides where the document goes), with the reason's key and a review note.
+ */
+export interface ReviewEnding {
+  result: 'accepted' | 'rerouted';
+  reason?: string;
+  reviewNote?: string;
 }
 
 /**
@@ -171,7 +198,17 @@ export interface EditSendBack {
 export type EditProcessConfirm =
   | { kind: 'reprocess' }
   | { kind: 'version' }
-  | { kind: 'review-completion'; objectKey: string; cycleId: string };
+  | {
+      kind: 'review-completion';
+      objectKey: string;
+      cycleId: string;
+      /** A case item's ending runs nothing here: no plan is read (omitted: a document's item). */
+      subject?: 'document' | 'case';
+      /** The queue's accepted reasons; empty = none asked. */
+      acceptedReasons: readonly ReviewReasonChoice[];
+      /** The queue's reroute reasons; empty = no reroute offered. */
+      reroutedReasons: readonly ReviewReasonChoice[];
+    };
 
 export interface EditProcess {
   /**
@@ -181,7 +218,8 @@ export interface EditProcess {
   precheck?: () => string | null;
   /** Ask first; omitted = run at once. */
   confirm?: EditProcessConfirm;
-  run: () => Promise<EditExit | null>;
+  /** `ending`: how a review ends, from the review-completion dialog; other modes ignore it. */
+  run: (ending?: ReviewEnding) => Promise<EditExit | null>;
 }
 
 export interface EditFailures {
@@ -196,7 +234,7 @@ export interface EditReady {
   kind: 'ready';
   header: EditDocumentHeader;
   notices: readonly (EditorNotice | false | null | undefined)[];
-  /** Production: the item's Review Reason. */
+  /** Production: the item's Review information panel. */
   context?: React.ReactNode;
   /** Beside the editor (or the content): a production item's Questionnaire panel. */
   aside?: React.ReactNode;
@@ -206,8 +244,8 @@ export interface EditReady {
   /** null: nothing to edit here (Test Studio without TestSetBucket). */
   editor: EditEditor | null;
   board: EditBoard | null;
-  history: { reviewActivity: ReviewActivity; baseline?: Record<string, unknown> | null };
-  skip?: EditSkip;
+  history: EditHistory;
+  release?: EditRelease;
   /** Production: reject the document. Offered with the bar's Reject. */
   reject?: EditReject;
   /** Production: send the document back, from the review-completion dialog. */
@@ -224,6 +262,13 @@ export interface EditReady {
   cancelTo: string;
   failures: EditFailures;
 }
+
+/**
+ * What History shows: a document's History report, read from its history on the server
+ * (a direct edit, a production item); or, for the Test Studio label editor, which has no
+ * document history, the open section's field edits and the review activity given here.
+ */
+export type EditHistory = { objectKey: string } | { reviewActivity: ReviewActivity; baseline?: Record<string, unknown> | null };
 
 export interface EditLoading {
   kind: 'loading';

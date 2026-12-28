@@ -231,6 +231,34 @@ describe('lookupUnitPrice', () => {
     ).toBeNull();
   });
 
+  // Every key below is a property every plain object inherits. The pricing table
+  // arrives as parsed JSON and its entry and unit names are typed by users, so a
+  // lookup that indexes it without an own-property check reads `Object.prototype`
+  // where it should read "not listed".
+  const INHERITED = ['constructor', 'toString', 'hasOwnProperty', 'valueOf', '__proto__'];
+
+  it.each(INHERITED)('returns null, not NaN, for a unit named %s that the entry does not list', (unit) => {
+    expect(lookupUnitPrice(PRICING, 'textract/detect_document_text', unit, { nonChargeableUnits: DECLARED })).toBeNull();
+  });
+
+  it.each(INHERITED)('matches no entry for a pricing key named %s, whatever the count', (key) => {
+    // No entry matches, so the answer is null even at a count of 0: the zero-count
+    // rule applies only to an entry that matched.
+    expect(lookupUnitPrice(PRICING, key, 'pages', { count: 0 })).toBeNull();
+    expect(lookupUnitPrice(PRICING, `textract/${key}`, 'pages', { count: 0 })).toBeNull();
+  });
+
+  it('reads only declarations the backend actually sent, never inherited ones', () => {
+    const inherited = Object.create({ 'textract/detect_document_text': ['words'] }) as NonChargeableUnits;
+    expect(lookupUnitPrice(PRICING, 'textract/detect_document_text', 'words', { count: 3, nonChargeableUnits: inherited })).toBeNull();
+  });
+
+  it('still prices an entry or unit that is listed under one of those names', () => {
+    const named: PricingLookup = JSON.parse('{"constructor": {"__proto__": 0.5, "toString": 0.25}}') as PricingLookup;
+    expect(lookupUnitPrice(named, 'constructor', '__proto__')).toBe(0.5);
+    expect(lookupUnitPrice(named, 'lambda_hook/constructor', 'toString')).toBe(0.25);
+  });
+
   it('handles an empty pricing table without throwing', () => {
     expect(lookupUnitPrice({}, 'bedrock/eu.amazon.nova-2-lite-v1:0', 'inputTokens')).toBeNull();
   });

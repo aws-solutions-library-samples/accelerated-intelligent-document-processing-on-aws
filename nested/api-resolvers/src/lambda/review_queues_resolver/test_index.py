@@ -18,7 +18,8 @@ from _harness import event as _event
 from _harness import load as _load
 from _harness import stub_service as _stub_service
 
-from idp_common.api_adapter import ResourceNotFound
+from idp_common import document_scope
+from idp_common.api_adapter import ResourceAccessDenied, ResourceNotFound
 from idp_common.review_queues import (
     ReviewAccessDenied,
     ReviewConflict,
@@ -27,7 +28,7 @@ from idp_common.review_queues import (
 )
 from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.api_models import MyReviewQueues
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS, QueueDefinition
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS, QueueDefinition
 
 #: The operations a queue worker (Admin, Annotator or Reviewer) calls, and the Admin-only
 #: rest. Pinned here, so a change to either set is a deliberate edit to this list.
@@ -51,7 +52,7 @@ _WORKER_FIELDS = dict.fromkeys(
 _ADMIN_FIELDS = dict.fromkeys(
     [
         "renewReviewLease",
-        "removeReviewItem",
+        "skipReviewItem",
         "getReviewQueuesOverview",
         "forceReleaseReviewItem",
         "reassignReviewItem",
@@ -154,7 +155,7 @@ class TestGroupGate:
             "createReviewQueue",
             "deleteReviewQueue",
             "reassignReviewItem",
-            "removeReviewItem",
+            "skipReviewItem",
             "takeOverReviewItem",
         ],
     )
@@ -204,6 +205,143 @@ class TestGroupGate:
         module._SERVICE = None
         with pytest.raises(RuntimeError):
             module.handler(_event("getReviewQueuesOverview"), None)
+
+
+class _Tracking:
+    """A tracking table holding ``rows`` (keyed by PK); records each read."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.reads = []
+
+    def get_item(self, Key, **_kwargs):
+        self.reads.append(Key["PK"])
+        row = self.rows.get(Key["PK"])
+        return {"Item": row} if row is not None else {}
+
+
+#: A Test Studio run's document, by each of the three markers that recognise one.
+_RUN_DOCUMENTS = {
+    "test-set-id": ("a.pdf", {"doc#a.pdf": {"TestSetId": "ts-1"}}),
+    "submission-source": ("a.pdf", {"doc#a.pdf": {"SubmissionSource": "test-studio"}}),
+    "run-folder": ("run-7/a.pdf", {"testrun#run-7": {"PK": "testrun#run-7"}}),
+}
+
+
+def _reviewer(groups=("Reviewer",)):
+    return MagicMock(is_admin=False, groups=frozenset(groups))
+
+
+@pytest.mark.unit
+class TestTestStudioRunDocuments:
+    """An operation naming a Test Studio run's document is refused to a caller
+    without Test Studio, as the document reads refuse it, before the service runs."""
+
+    @pytest.mark.parametrize("marker", sorted(_RUN_DOCUMENTS))
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_reviewer_is_refused(self, module, field, marker):
+        key, rows = _RUN_DOCUMENTS[marker]
+        module._tracking_table = lambda: _Tracking(rows)
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(PermissionError, match="^Unauthorized: you are not"),
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+        assert module._SERVICE.mock_calls == []
+
+    @pytest.mark.parametrize("groups", [("Annotator",), ("Reviewer", "Annotator")])
+    def test_a_test_studio_role_is_answered_with_no_read(self, module, groups):
+        tracking = _Tracking(_RUN_DOCUMENTS["submission-source"][1])
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "a.pdf"})
+        with patch.object(module, "_caller_context", return_value=_reviewer(groups)):
+            module.handler(
+                _event("getReviewItem", {"objectKey": "a.pdf"}, groups=groups), None
+            )
+        module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_run_document_refusal_is_attributed_to_the_document(self, module, field):
+        key, rows = _RUN_DOCUMENTS["test-set-id"]
+        module._tracking_table = lambda: _Tracking(rows)
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"),
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["run-7/missing.pdf", "inbox/missing.pdf"],
+        ids=["under-a-run-folder", "elsewhere"],
+    )
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_key_naming_no_document_is_refused_as_a_withheld_one(
+        self, module, field, key
+    ):
+        """A Reviewer gets the same answer for a key that names no document whether
+        or not it sits under a test run's folder, so the answer does not say which
+        runs exist; the service is not reached."""
+        module._tracking_table = lambda: _Tracking(
+            {"testrun#run-7": {"PK": "testrun#run-7"}}
+        )
+        module._SERVICE.get_item_detail.side_effect = ReviewItemNotFound(
+            "NOT_FOUND", "no item"
+        )
+        module._SERVICE.claim.side_effect = ReviewItemNotFound("NOT_FOUND", "no item")
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(ResourceAccessDenied) as refused,
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+        assert str(refused.value) == document_scope.REFUSAL
+        assert module._SERVICE.mock_calls == []
+
+    def test_a_workflow_case_item_is_not_read_as_a_document(self, module):
+        """A case item's key names a case step, which has no tracking row; it is
+        the service's to decide, not refused as a key that names no document."""
+        tracking = _Tracking({})
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "x"})
+        key = "CASE#c-" + "0" * 32 + "#review"
+        with patch.object(module, "_caller_context", return_value=_reviewer()):
+            module.handler(
+                _event("getReviewItem", {"objectKey": key}, groups=("Reviewer",)), None
+            )
+        module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
+    @pytest.mark.parametrize("groups", [("Annotator",), ("Reviewer", "Annotator")])
+    def test_a_test_studio_role_is_answered_for_a_key_naming_no_document(
+        self, module, groups
+    ):
+        tracking = _Tracking({})
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.side_effect = ReviewItemNotFound(
+            "NOT_FOUND", "no item"
+        )
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer(groups)),
+            pytest.raises(ResourceNotFound),
+        ):
+            module.handler(
+                _event(
+                    "getReviewItem", {"objectKey": "inbox/missing.pdf"}, groups=groups
+                ),
+                None,
+            )
+        assert tracking.reads == []
+
+    def test_a_production_document_reaches_the_service(self, module):
+        module._tracking_table = lambda: _Tracking({"doc#inbox/a.pdf": {}})
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "x"})
+        with patch.object(module, "_caller_context", return_value=_reviewer()):
+            module.handler(_event("getReviewItem", {"objectKey": "inbox/a.pdf"}), None)
+        module._SERVICE.get_item_detail.assert_called_once()
 
 
 @pytest.mark.unit
@@ -357,7 +495,9 @@ class TestQueueDefinitions:
             "priority": 70,
             "checklist": [],
             "rejectReasons": ["Blurry"],
-            "skipReasons": list(DEFAULT_SKIP_REASONS),
+            "releaseReasons": list(DEFAULT_RELEASE_REASONS),
+            "acceptedReasons": [],
+            "reroutedReasons": [],
             "timeLimitMinutes": 15,
             "eligibleAnnotators": ["a@x.com"],
             "isDefaultQueue": False,
@@ -427,30 +567,56 @@ class TestQueueDefinitions:
         )
         assert result["enabled"] is True
 
-    def test_update_keeps_the_stored_skip_reasons_when_omitted(self, module):
-        """The queue dialog saves without the lists it does not show."""
+    def test_update_keeps_the_stored_reason_lists_when_omitted(self, module):
+        """A save that leaves a list out keeps it; it never resets to the defaults."""
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(
-            id="claims", skip_reasons=["Needs a specialist"]
+            id="claims",
+            release_reasons=["Needs a specialist"],
+            reject_reasons=["Blurry"],
+            rerouted_reasons=[{"key": "fraud", "label": "Fraud", "target": "Fraud"}],
         )
         result = module.handler(
             _event("updateReviewQueue", {"input": {"id": "claims"}}), None
         )
-        assert result["skipReasons"] == ["Needs a specialist"]
+        assert result["releaseReasons"] == ["Needs a specialist"]
+        assert result["rejectReasons"] == ["Blurry"]
+        assert result["reroutedReasons"] == [
+            {"key": "fraud", "label": "Fraud", "target": "Fraud"}
+        ]
 
-    def test_update_sets_the_skip_reasons_given(self, module):
+    def test_update_sets_the_release_reasons_given(self, module):
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(id="claims")
         result = module.handler(
             _event(
                 "updateReviewQueue",
-                {"input": {"id": "claims", "skipReasons": [" Busy ", "Busy", "Other"]}},
+                {
+                    "input": {
+                        "id": "claims",
+                        "releaseReasons": [" Busy ", "Busy", "Other"],
+                        "acceptedReasons": [{"key": "checked", "label": "Checked"}],
+                    }
+                },
             ),
             None,
         )
-        assert result["skipReasons"] == ["Busy", "Other"]
+        assert result["releaseReasons"] == ["Busy", "Other"]
+        assert result["acceptedReasons"] == [
+            {"key": "checked", "label": "Checked", "target": None}
+        ]
+
+    def test_skip_reasons_is_refused(self, module):
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(
+                _event(
+                    "updateReviewQueue",
+                    {"input": {"id": "claims", "skipReasons": ["Busy"]}},
+                ),
+                None,
+            )
 
     def test_skip_requires_a_reason(self, module):
         with pytest.raises(ValueError, match="BAD_ARGUMENT"):
@@ -463,7 +629,7 @@ class TestQueueDefinitions:
             )
         module._SERVICE.release.assert_not_called()
 
-    def test_skip_passes_its_reason_and_note_to_the_service(self, module):
+    def test_release_passes_its_reason_and_note_to_the_service(self, module):
         module._SERVICE.release.return_value = _model({"state": "OPEN"})
         module.handler(
             _event(
@@ -472,7 +638,7 @@ class TestQueueDefinitions:
                     "objectKey": "a.pdf",
                     "cycleId": "0" * 21,
                     "reason": "Out of time",
-                    "note": "back tomorrow",
+                    "reviewNote": "back tomorrow",
                 },
             ),
             None,
@@ -503,18 +669,94 @@ class TestQueueDefinitions:
         with pytest.raises(ValueError, match="QUEUE_FINALIZING"):
             module.handler(_event("deleteReviewQueue", {"id": "claims"}), None)
 
-    def test_remove_passes_the_note(self, module):
-        module._SERVICE.remove.return_value = _model({"objectKey": "a.pdf"})
+    def test_skip_review_is_skip_all_reviews_on_one_item(self, module):
+        module._SERVICE.skip_all_reviews.return_value = (
+            _model({"objectKey": "a.pdf"}),
+            True,
+        )
         result = module.handler(
             _event(
-                "removeReviewItem",
-                {"objectKey": "a.pdf", "cycleId": "0" * 21, "note": "dup"},
+                "skipReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reason": "Duplicate document",
+                    "reviewNote": "dup",
+                },
             ),
             None,
         )
         assert result == {"objectKey": "a.pdf"}
-        (_caller, key, cycle, note), _ = module._SERVICE.remove.call_args
-        assert (key, cycle, note) == ("a.pdf", "0" * 21, "dup")
+        (_caller, key, cycle), kwargs = module._SERVICE.skip_all_reviews.call_args
+        assert (key, cycle) == ("a.pdf", "0" * 21)
+        assert kwargs == {
+            "reason": "Duplicate document",
+            "review_note": "dup",
+            "source": "review_queue",
+        }
+
+    def test_complete_passes_the_result_reason_and_note(self, module):
+        module._SERVICE.complete.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "completeReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reviewResult": "rerouted",
+                    "reason": "fraud_team",
+                    "reviewNote": "forged",
+                },
+            ),
+            None,
+        )
+        _args, kwargs = module._SERVICE.complete.call_args
+        assert kwargs == {
+            "review_result": "rerouted",
+            "reason": "fraud_team",
+            "review_note": "forged",
+            "answers": None,
+            "drafts": None,
+            "channel": None,
+        }
+
+    def test_move_passes_the_note(self, module):
+        module._SERVICE.move.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "moveReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "targetQueue": "fraud",
+                    "reviewNote": "for the fraud team",
+                },
+            ),
+            None,
+        )
+        args = module._SERVICE.move.call_args.args
+        assert args[1:] == ("a.pdf", "0" * 21, "fraud", "for the fraud team")
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "releaseReviewItem",
+            "completeReviewItem",
+            "rejectReviewItem",
+            "skipReviewItem",
+            "moveReviewItem",
+        ],
+    )
+    def test_note_is_not_an_alias(self, module, field):
+        args = {
+            "objectKey": "a.pdf",
+            "cycleId": "0" * 21,
+            "reason": "Other (see note)",
+            "targetQueue": "fraud",
+            "note": "n",
+        }
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event(field, args), None)
 
     def test_take_over_routes_to_the_service_with_the_admin_caller(self, module):
         module._SERVICE.take_over.return_value = _model({"objectKey": "a.pdf"})
@@ -556,6 +798,48 @@ class TestQueueDefinitions:
         ) as emails:
             assert module.handler(_event("listAnnotators"), None) == ["a@x.com"]
         emails.assert_called_once_with("pool-1")
+
+    def test_list_annotators_for_items_asks_the_service_who_can_take_them(
+        self, module, monkeypatch
+    ):
+        # The Assign dialog: only the Annotators every selected item can go to, as
+        # the service judges an assignee (queue membership and scope).
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        candidates = [object()]
+        module._SERVICE.eligible_assignees.return_value = ["a@x.com"]
+        items = [
+            {"objectKey": "a.pdf", "cycleId": "0" * 21},
+            {"objectKey": "b.pdf", "cycleId": "1" * 21},
+        ]
+        with patch.object(
+            module, "annotator_candidates", return_value=candidates
+        ) as listed:
+            assert module.handler(_event("listAnnotators", {"items": items}), None) == [
+                "a@x.com"
+            ]
+        listed.assert_called_once_with("pool-1")
+        caller, refs, given = module._SERVICE.eligible_assignees.call_args.args
+        assert caller.is_admin
+        assert refs == [("a.pdf", "0" * 21), ("b.pdf", "1" * 21)]
+        assert given is candidates
+
+    @pytest.mark.parametrize(
+        "items",
+        [[], [{"objectKey": "a.pdf"}], [{"objectKey": "a.pdf", "cycleId": "x"}]],
+        ids=["empty", "no-cycle", "bad-cycle"],
+    )
+    def test_list_annotators_refuses_malformed_items(self, module, monkeypatch, items):
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event("listAnnotators", {"items": items}), None)
+
+    def test_list_annotators_refuses_more_items_than_one_dialog_asks_about(
+        self, module, monkeypatch
+    ):
+        monkeypatch.setenv("USER_POOL_ID", "pool-1")
+        items = [{"objectKey": f"{i}.pdf", "cycleId": "0" * 21} for i in range(101)]
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event("listAnnotators", {"items": items}), None)
 
 
 @pytest.mark.unit

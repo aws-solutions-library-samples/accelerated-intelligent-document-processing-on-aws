@@ -5,7 +5,9 @@
 Module for saving document data to reporting storage.
 """
 
+import copy
 import datetime
+import hashlib
 import io
 import json
 import logging
@@ -15,14 +17,34 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
+from botocore.exceptions import ClientError
 
 from idp_common.config.models import IDPConfig
 from idp_common.metrics import emit_document_cost_metrics
 from idp_common.models import Document
+from idp_common.reporting.object_names import (
+    OWNER_METADATA_KEY,
+    alternate_section_table_name,
+    encode_name_component,
+    legacy_document_name,
+    legacy_section_table_name,
+    legacy_section_type_prefix,
+    section_table_candidates,
+    section_table_location_path,
+    section_type_prefix,
+    table_belongs_to_class,
+)
 from idp_common.reporting.pricing import (
+    PricingMap,
     build_pricing_map,
     iter_metering_rows,
     unit_cost,
+)
+from idp_common.reporting.schema_columns import (
+    find_class_schema,
+    legacy_section_table_description,
+    section_column_comments,
+    section_table_description,
 )
 from idp_common.s3 import get_json_content
 from idp_common.utils import parse_s3_uri
@@ -30,10 +52,41 @@ from idp_common.utils import parse_s3_uri
 # Configure logging
 logger = logging.getLogger(__name__)
 
+# S3 user metadata naming the document whose rows an object holds, as a
+# SHA-256 hex digest of the document id (metadata values must be ASCII).
+_OWNER_METADATA_KEY = OWNER_METADATA_KEY
+# Returned by ``_stored_document_digest`` for a missing object, for one
+# holding rows of more than one document, and for one that exists but cannot
+# be read. None is a hex digest.
+_ABSENT = "absent"
+_MIXED = "mixed"
+_UNREADABLE = "unreadable"
+
+
+def _document_digest(document_id: str) -> str:
+    return hashlib.sha256(document_id.encode("utf-8")).hexdigest()
+
+
+def _refused_response(what: str, keys: List[str]) -> Dict[str, Any]:
+    """The result of a writer whose object holds another document's rows."""
+    return {
+        "statusCode": 409,
+        "body": f"{what.capitalize()} not saved: {', '.join(keys)} "
+        f"already hold another document's rows",
+    }
+
+
 # The members of a Glue ``Column`` in a ``TableInput``. An existing column read
 # back from ``GetTable`` is copied with these members only, so the update sends
 # exactly what the ``Column`` shape defines.
 _GLUE_COLUMN_KEYS = ("Name", "Type", "Comment", "Parameters")
+
+
+def _tagged(result: Any, data_type: str) -> Any:
+    """``result`` with the ``data_to_save`` entry it answers recorded in it."""
+    if isinstance(result, dict):
+        return {**result, "data_type": data_type}
+    return result
 
 
 class SaveReportingData:
@@ -91,8 +144,12 @@ class SaveReportingData:
             # Convert other types to string
             return str(value)
 
-    def _save_records_as_parquet(
-        self, records: List[Dict], s3_key: str, schema: pa.Schema
+    def _put_parquet(
+        self,
+        records: List[Dict],
+        s3_key: str,
+        schema: pa.Schema,
+        metadata: Optional[Dict[str, str]] = None,
     ) -> None:
         """
         Save a list of records as a Parquet file to S3 with explicit schema.
@@ -101,6 +158,7 @@ class SaveReportingData:
             records: List of dictionaries to save
             s3_key: S3 key path
             schema: PyArrow schema for the table
+            metadata: S3 user metadata to store on the object (optional)
         """
         if not records:
             logger.warning("No records to save")
@@ -122,10 +180,131 @@ class SaveReportingData:
             Key=s3_key,
             Body=buffer.getvalue(),
             ContentType="application/octet-stream",
+            **({"Metadata": metadata} if metadata else {}),
         )
         logger.info(
             f"Saved {len(records)} records as Parquet to s3://{self.reporting_bucket}/{s3_key}"
         )
+
+    def _stored_document_digest(self, s3_key: str) -> Optional[str]:
+        """Which document's rows the object at ``s3_key`` holds.
+
+        Returns ``_ABSENT`` when there is no object, the document id's
+        :func:`_document_digest` when the rows belong to one document, and
+        None when no document can be identified (a body that is not Parquet,
+        or Parquet without a usable ``document_id`` column). An object this module wrote records the digest
+        in its metadata; one written by an earlier release is read instead.
+        Rows of more than one document return ``_MIXED``, and an object S3
+        refuses to return (for example one encrypted with a key this function
+        cannot use) returns ``_UNREADABLE``. A ``HeadObject`` that fails other
+        than with a 404 returns None, so the write goes ahead (see below).
+        """
+        try:
+            head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
+        except ClientError as error:
+            code = str(error.response.get("Error", {}).get("Code", ""))
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return _ABSENT
+            if code in ("403", "AccessDenied", "Forbidden"):
+                # S3 answers 403 rather than 404 for a missing object when the
+                # caller may not list the bucket, as on a supplied bucket whose
+                # policy withholds ListBucket. Refusing here would refuse every
+                # write to such a bucket, so the write goes ahead, as before
+                # this check existed; the injective names still keep documents
+                # apart.
+                logger.warning(
+                    f"Could not check whether {s3_key} exists ({code}); writing it"
+                )
+                return None
+            # Any other failure has outlasted botocore's own retries. The names
+            # are injective, so the write goes ahead rather than losing the
+            # rows; the error is logged so the dashboard's error widget shows it.
+            logger.error(f"Could not check {s3_key} before writing it: {error}")
+            return None
+        metadata = head.get("Metadata") if isinstance(head, dict) else None
+        if isinstance(metadata, dict):
+            stored = metadata.get(_OWNER_METADATA_KEY)
+            if isinstance(stored, str) and stored:
+                return stored
+        try:
+            body = self.s3_client.get_object(Bucket=self.reporting_bucket, Key=s3_key)[
+                "Body"
+            ].read()
+        except ClientError as error:
+            # The object exists but cannot be read, so whose rows it holds is
+            # unknown: treat it as another document's rather than replace it.
+            logger.error(f"Could not read {s3_key} to check its document: {error}")
+            return _UNREADABLE
+        try:
+            ids = (
+                pq.read_table(io.BytesIO(body), columns=["document_id"])
+                .column("document_id")
+                .to_pylist()
+            )
+        except Exception as error:
+            # Not Parquet with a document_id column: no document's rows to keep.
+            logger.debug(f"Could not read document ids from {s3_key}: {error}")
+            return None
+        distinct = {value for value in ids if isinstance(value, str) and value}
+        if not distinct:
+            return None
+        if len(distinct) > 1:
+            return _MIXED
+        return _document_digest(distinct.pop())
+
+    def _save_records_as_parquet(
+        self,
+        records: List[Dict],
+        s3_key: str,
+        schema: pa.Schema,
+        *,
+        document_id: Optional[str] = None,
+        legacy_key: Optional[str] = None,
+    ) -> bool:
+        """Write one document's rows to ``s3_key``, never over another's.
+
+        Without ``document_id`` the rows are written as they are.
+
+        The names this module builds are injective over document ids, so the
+        object at ``s3_key`` can belong to another document only when an
+        earlier release wrote it under its older names. Such an object is left
+        in place and this write is refused (returns False).
+
+        ``legacy_key`` is the name an earlier release gave the same rows. When
+        it differs from ``s3_key`` and holds this document's rows only, it is
+        deleted, so a document processed again after an upgrade is not counted
+        twice. An object there holding anything else is left alone.
+        """
+        if document_id is None:
+            self._put_parquet(records, s3_key, schema)
+            return True
+        digest = _document_digest(document_id)
+        stored = self._stored_document_digest(s3_key)
+        if stored not in (_ABSENT, None, digest):
+            logger.error(
+                f"Not writing s3://{self.reporting_bucket}/{s3_key} for document "
+                f"{document_id}: the object there holds another document's rows"
+            )
+            return False
+        self._put_parquet(
+            records, s3_key, schema, metadata={_OWNER_METADATA_KEY: digest}
+        )
+        if legacy_key and legacy_key != s3_key:
+            try:
+                if self._stored_document_digest(legacy_key) == digest:
+                    self.s3_client.delete_object(
+                        Bucket=self.reporting_bucket, Key=legacy_key
+                    )
+                    logger.info(
+                        f"Removed s3://{self.reporting_bucket}/{legacy_key}, the "
+                        f"earlier name of {s3_key}"
+                    )
+            except Exception as error:
+                logger.warning(
+                    f"Could not check or remove the earlier object {legacy_key} "
+                    f"for document {document_id}: {error}"
+                )
+        return True
 
     def _parse_s3_uri(self, uri: str) -> tuple:
         """
@@ -249,24 +428,13 @@ class SaveReportingData:
         if not class_label:
             return None
 
-        from idp_common.config.schema_constants import (
-            ID_FIELD,
-            X_AWS_IDP_DOCUMENT_TYPE,
-        )
         from idp_common.schema.multi_instance import (
             is_multi_instance,
             unwrap_instances,
         )
 
-        flagged = False
-        for class_obj in self.config.classes or []:
-            if not isinstance(class_obj, dict):
-                continue
-            class_id = class_obj.get(ID_FIELD) or class_obj.get(X_AWS_IDP_DOCUMENT_TYPE)
-            if isinstance(class_id, str) and class_id.lower() == class_label.lower():
-                flagged = is_multi_instance(class_obj)
-                break
-        if not flagged:
+        class_obj = find_class_schema(self.config.classes, class_label)
+        if class_obj is None or not is_multi_instance(class_obj):
             return None
 
         records = unwrap_instances(extraction_data.get("inference_result"))
@@ -432,7 +600,9 @@ class SaveReportingData:
 
     @staticmethod
     def _merge_glue_columns(
-        existing_columns: List[Dict[str, Any]], new_columns: List[Dict[str, str]]
+        existing_columns: List[Dict[str, Any]],
+        new_columns: List[Dict[str, str]],
+        comments: Optional[Dict[str, str]] = None,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         """Merge a document's columns into a Glue table's existing columns.
 
@@ -450,9 +620,17 @@ class SaveReportingData:
         the type this code writes to the parquet files; an existing column
         that carries no type is left as it is.
 
+        ``comments`` fills the ``Comment`` of any column, existing or new, that
+        has none, keyed by lowercased column name. A column that already has a
+        comment keeps it. That is what stops two configuration versions whose
+        descriptions differ from rewriting the comment, and archiving a table
+        version, on alternate saves, and it keeps a comment written in the
+        catalog by hand.
+
         Args:
             existing_columns: ``StorageDescriptor.Columns`` from ``GetTable``.
             new_columns: Columns derived from the current document's schema.
+            comments: Column descriptions to fill in, by lowercased name.
 
         Returns:
             The merged column list and whether it differs from the existing one.
@@ -473,6 +651,11 @@ class SaveReportingData:
             current_type = current.get("Type")
             if current_type and current_type.lower() != col["Type"].lower():
                 current["Type"] = col["Type"]
+        if comments:
+            for col in merged:
+                comment = comments.get(col["Name"].lower())
+                if comment and not col.get("Comment"):
+                    col["Comment"] = comment
         # Decided on the result, not on the steps: two of the document's own
         # names that differ only in case can rewrite a type and then restore
         # it, which leaves the table as it was.
@@ -511,22 +694,26 @@ class SaveReportingData:
             )
             return False
 
-        # Escape section_type to make it table-name-safe and s3 prefix-safe
-        # Note: we escape '-' in tablename but not in s3 prefix, only to provide backward compatability for data already stored.
-        section_type_tablename = re.sub(r"[/\\:*?\"<>|-]", "_", section_type.lower())
-        section_type_prefix = re.sub(r"[/\\:*?\"<>|]", "_", section_type.lower())
-        table_name = f"document_sections_{section_type_tablename}"
+        # The prefix is injective over classes (ignoring case); the table name
+        # is not, so it is chosen by which class's prefix the table points at.
+        location_path = section_table_location_path(section_type)
 
         # Convert schema to Glue columns
         columns = self._convert_schema_to_glue_columns(schema)
 
+        # What the configuration says the class and its attributes mean, so
+        # catalog consumers see descriptions and not only column names.
+        class_schema = find_class_schema(self.config.classes, section_type)
+        comments = section_column_comments(class_schema)
+        description = section_table_description(section_type, class_schema)
+
         # Table input for create/update
         table_input = {
-            "Name": table_name,
-            "Description": f"Document sections table for type: {section_type}",
+            "Name": "",
+            "Description": description,
             "StorageDescriptor": {
                 "Columns": columns,
-                "Location": f"s3://{self.reporting_bucket}/document_sections/{section_type_prefix}/",
+                "Location": f"s3://{self.reporting_bucket}/{location_path}/",
                 "InputFormat": "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat",
                 "OutputFormat": "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat",
                 "Compressed": True,
@@ -545,15 +732,61 @@ class SaveReportingData:
                 "projection.date.range": "2024-01-01,2030-12-31",
                 "projection.date.interval": "1",
                 "projection.date.interval.unit": "DAYS",
-                "storage.location.template": f"s3://{self.reporting_bucket}/document_sections/{section_type_prefix}/date=${{date}}/",
+                "storage.location.template": f"s3://{self.reporting_bucket}/{location_path}/date=${{date}}/",
             },
         }
 
+        for table_name in section_table_candidates(section_type):
+            outcome = self._create_or_update_named_section_table(
+                table_name,
+                copy.deepcopy(table_input),
+                comments,
+                section_type,
+            )
+            if outcome is not None:
+                return outcome
+        logger.error(
+            f"No section table for class {section_type!r}: both "
+            f"{legacy_section_table_name(section_type)} and "
+            f"{alternate_section_table_name(section_type)} point at other "
+            f"classes' data, so neither is changed"
+        )
+        return False
+
+    def _create_or_update_named_section_table(
+        self,
+        table_name: str,
+        table_input: Dict[str, Any],
+        comments: Dict[str, str],
+        section_type: str,
+    ) -> Optional[bool]:
+        """Create or update ``table_name`` for one class's section data.
+
+        Returns None when the table exists and points at another class's
+        prefix: it is left as it is, and the caller tries the next name. A
+        table is never pointed at a different prefix, so one class's writes
+        cannot take another class's table over. Only the bucket may change,
+        which keeps a table working after the reporting bucket is replaced.
+        """
+        table_input["Name"] = table_name
+        columns = table_input["StorageDescriptor"]["Columns"]
+        description = table_input["Description"]
         try:
             # Try to get the existing table
             existing_table = self.glue_client.get_table(
                 DatabaseName=self.database_name, Name=table_name
             )
+            stored_location = (
+                existing_table.get("Table", {})
+                .get("StorageDescriptor", {})
+                .get("Location", "")
+            )
+            if not table_belongs_to_class(stored_location, section_type):
+                logger.warning(
+                    f"Glue table {table_name} holds another class's data "
+                    f"({stored_location}); class {section_type!r} uses its own table"
+                )
+                return None
 
             # Check if schema has changed significantly
             existing_columns = (
@@ -562,12 +795,31 @@ class SaveReportingData:
                 .get("Columns", [])
             )
             merged_columns, columns_changed = self._merge_glue_columns(
-                existing_columns, columns
+                existing_columns, columns, comments
             )
             table_input["StorageDescriptor"]["Columns"] = merged_columns
             table_input["Parameters"] = self._merge_glue_table_parameters(
                 existing_table, table_input["Parameters"]
             )
+
+            # The description is filled, never rewritten: only a table with no
+            # description or the old generic one takes the class's. A rewrite
+            # would alternate between configuration versions, as comments would.
+            existing_description = existing_table.get("Table", {}).get(
+                "Description", ""
+            )
+            # The legacy text named the classification as it arrived, and the
+            # table name is lowercased, so one table can hold another casing.
+            # Both sides compare ignoring case: a class with no description
+            # produces legacy text in whichever casing the document arrived in,
+            # and rewriting one casing with the other would churn table versions.
+            description_changed = (
+                existing_description == ""
+                or existing_description.lower()
+                == legacy_section_table_description(section_type).lower()
+            ) and description.lower() != existing_description.lower()
+            if not description_changed:
+                table_input["Description"] = existing_description
 
             # Check if location has changed
             existing_location = (
@@ -581,9 +833,11 @@ class SaveReportingData:
             location_changed = existing_location != new_location
 
             # If there are new columns or location has changed, update the table
-            if columns_changed or location_changed:
+            if columns_changed or location_changed or description_changed:
                 if columns_changed:
                     logger.info(f"Updating Glue table {table_name} with new columns")
+                if description_changed:
+                    logger.info(f"Updating Glue table {table_name} description")
                 if location_changed:
                     logger.info(
                         f"Updating Glue table {table_name} with new location: {existing_location} -> {new_location}"
@@ -613,7 +867,7 @@ class SaveReportingData:
                 # Glue stores names lowercased, so collapse the document's own
                 # names that differ only in case, as an update would.
                 table_input["StorageDescriptor"]["Columns"] = self._merge_glue_columns(
-                    [], columns
+                    [], columns, comments
                 )[0]
                 try:
                     self.glue_client.create_table(
@@ -662,7 +916,10 @@ class SaveReportingData:
                 :meth:`save_metering_data`.
 
         Returns:
-            List of results from each save operation
+            List of results from each save operation. Each is the writer's
+            ``{"statusCode": ..., "body": ...}`` with ``data_type`` added,
+            naming the entry of ``data_to_save`` it answers, so a caller can
+            report a writer that declined or failed.
         """
         results = []
         self._review = review
@@ -672,7 +929,7 @@ class SaveReportingData:
             logger.info("Processing evaluation results")
             result = self.save_evaluation_results(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "evaluation_results"))
 
         if "metering" in data_to_save:
             logger.info("Processing metering data")
@@ -680,32 +937,32 @@ class SaveReportingData:
                 document, execution_status=execution_status
             )
             if result:
-                results.append(result)
+                results.append(_tagged(result, "metering"))
 
         if "sections" in data_to_save:
             logger.info("Processing document sections")
             result = self.save_document_sections(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "sections"))
 
         if "rule_validation_results" in data_to_save:
             logger.info("Processing rule validation results")
             result = self.save_rule_validation_results(document)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "rule_validation_results"))
 
         if "document_reviews" in data_to_save and review is not None:
             logger.info("Processing document review status")
             result = self.save_document_reviews(document, review)
             if result:
-                results.append(result)
+                results.append(_tagged(result, "document_reviews"))
 
         # Add more data types here as needed
         # if 'document_metadata' in data_to_save:
         #     logger.info("Processing document metadata")
         #     result = self.save_document_metadata(document)
         #     if result:
-        #         results.append(result)
+        #         results.append(_tagged(result, "document_metadata"))
 
         return results
 
@@ -716,9 +973,11 @@ class SaveReportingData:
 
         Key ``document_reviews/date=<d>/<escaped_doc_id>.parquet`` is
         deterministic, so the finalize run's row overwrites the phase-1 row.
+        The name is injective over document ids (see ``object_names``).
         """
         document_id = document.id or document.input_key or "unknown"
-        escaped_doc_id = re.sub(r"[/\\]", "_", document_id)
+        escaped_doc_id = encode_name_component(document_id)
+        legacy_doc_name = legacy_document_name(document_id)
         moment = None
         if document.initial_event_time:
             try:
@@ -790,7 +1049,14 @@ class SaveReportingData:
             ]
         )
         s3_key = f"document_reviews/date={date_partition}/{escaped_doc_id}.parquet"
-        self._save_records_as_parquet([record], s3_key, schema)
+        legacy_key = f"document_reviews/date={date_partition}/{legacy_doc_name}.parquet"
+        if (
+            self._save_records_as_parquet(
+                [record], s3_key, schema, document_id=document_id, legacy_key=legacy_key
+            )
+            is False
+        ):
+            return _refused_response("document review row", [s3_key])
         return {
             "statusCode": 200,
             "body": f"Saved document review row to s3://{self.reporting_bucket}/{s3_key}",
@@ -919,9 +1185,9 @@ class SaveReportingData:
             evaluation_date = datetime.datetime.now()
             date_partition = evaluation_date.strftime("%Y-%m-%d")
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
-        escaped_doc_id = re.sub(r"[/\\]", "_", document_id)
+        escaped_doc_id = encode_name_component(document_id)
 
         # Create timestamp string for unique filenames (to avoid overwrites if same doc processed multiple times)
         timestamp_str = evaluation_date.strftime("%Y%m%d_%H%M%S_%f")[
@@ -996,7 +1262,14 @@ class SaveReportingData:
 
         # Save document metrics in Parquet format
         doc_key = f"evaluation_metrics/document_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-        self._save_records_as_parquet([document_record], doc_key, document_schema)
+        refused = []
+        if (
+            self._save_records_as_parquet(
+                [document_record], doc_key, document_schema, document_id=document_id
+            )
+            is False
+        ):
+            refused.append(doc_key)
 
         # 2. Section level metrics
         section_records = []
@@ -1085,16 +1358,37 @@ class SaveReportingData:
         # Save section metrics in Parquet format
         if section_records:
             section_key = f"evaluation_metrics/section_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-            self._save_records_as_parquet(section_records, section_key, section_schema)
+            if (
+                self._save_records_as_parquet(
+                    section_records,
+                    section_key,
+                    section_schema,
+                    document_id=document_id,
+                )
+                is False
+            ):
+                refused.append(section_key)
         else:
             logger.warning("No section records to save")
 
         # Save attribute metrics in Parquet format
         if attribute_records:
             attr_key = f"evaluation_metrics/attribute_metrics/date={date_partition}/{escaped_doc_id}_{timestamp_str}_results.parquet"
-            self._save_records_as_parquet(attribute_records, attr_key, attribute_schema)
+            if (
+                self._save_records_as_parquet(
+                    attribute_records,
+                    attr_key,
+                    attribute_schema,
+                    document_id=document_id,
+                )
+                is False
+            ):
+                refused.append(attr_key)
         else:
             logger.warning("No attribute records to save")
+
+        if refused:
+            return _refused_response("evaluation results", refused)
 
         logger.info(
             f"Completed saving evaluation results to s3://{self.reporting_bucket}"
@@ -1105,7 +1399,7 @@ class SaveReportingData:
             "body": "Successfully saved evaluation results to reporting bucket",
         }
 
-    def _get_pricing_from_config(self) -> Dict[str, Dict[str, float]]:
+    def _get_pricing_from_config(self) -> PricingMap:
         """
         Get pricing information from the configuration dictionary.
 
@@ -1114,7 +1408,8 @@ class SaveReportingData:
         once.
 
         Returns:
-            Dictionary mapping service/unit combinations to prices
+            Dictionary mapping service/unit combinations to prices; a price
+            that could not be read is ``None`` (unpriced).
         """
         if self._pricing_cache is not None:
             return self._pricing_cache
@@ -1276,9 +1571,9 @@ class SaveReportingData:
                 tzinfo=datetime.timezone.utc
             )
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
-        escaped_doc_id = re.sub(r"[/\\]", "_", document_id)
+        escaped_doc_id = encode_name_component(document_id)
 
         # Create timestamp string for unique filenames (to avoid overwrites if same doc processed multiple times)
         timestamp_str = timestamp.strftime("%Y%m%d_%H%M%S_%f")[
@@ -1416,17 +1711,31 @@ class SaveReportingData:
             # Keyed by execution when it is known, so the same execution's usage
             # written twice in one hour lands on one object, not two. Without an
             # execution, the write time keeps names unique as before.
+            # The name an earlier release gave the same execution's object is
+            # passed as ``legacy_key``, so a redelivery across an upgrade within
+            # the hour replaces it rather than adding a second copy.
+            hour_prefix = f"metering/date={date_partition}/hour={hour_partition}/"
             run_suffix = timestamp_str
+            legacy_key = None
             if document.workflow_execution_arn:
                 execution_name = document.workflow_execution_arn.rsplit(":", 1)[-1]
-                run_suffix = "exec_" + re.sub(r"[^A-Za-z0-9._-]", "_", execution_name)
-            metering_key = (
-                f"metering/date={date_partition}/hour={hour_partition}/"
-                f"{escaped_doc_id}_{run_suffix}_results.parquet"
-            )
-            self._save_records_as_parquet(
-                metering_records, metering_key, metering_schema
-            )
+                run_suffix = "exec_" + encode_name_component(execution_name)
+                legacy_key = (
+                    f"{hour_prefix}{legacy_document_name(document_id)}_exec_"
+                    f"{re.sub(r'[^A-Za-z0-9._-]', '_', execution_name)}_results.parquet"
+                )
+            metering_key = f"{hour_prefix}{escaped_doc_id}_{run_suffix}_results.parquet"
+            if (
+                self._save_records_as_parquet(
+                    metering_records,
+                    metering_key,
+                    metering_schema,
+                    document_id=document_id,
+                    legacy_key=legacy_key,
+                )
+                is False
+            ):
+                return _refused_response("metering data", [metering_key])
             logger.info(f"Saved {len(metering_records)} metering records")
         else:
             logger.warning("No metering records to save")
@@ -1498,12 +1807,14 @@ class SaveReportingData:
             timestamp = current_time
             date_partition = current_time.strftime("%Y-%m-%d")
 
-        # Escape document ID by replacing slashes with underscores
+        # Encode the document ID injectively (see object_names)
         document_id = document.id or document.input_key or "unknown"
-        escaped_doc_id = re.sub(r"[/\\]", "_", document_id)
+        escaped_doc_id = encode_name_component(document_id)
+        legacy_doc_name = legacy_document_name(document_id)
 
         sections_processed = 0
         sections_with_errors = 0
+        sections_refused = 0
         total_records_saved = 0
         section_types_processed = set()  # Track unique section types
 
@@ -1663,20 +1974,36 @@ class SaveReportingData:
                 section_type = (
                     section.classification if section.classification else "unknown"
                 )
-                # Escape section_type to make it filesystem-safe and lowercase for consistency
-                section_type_prefix = re.sub(
-                    r"[/\\:*?\"<>|]", "_", section_type.lower()
-                )
-
+                # Every part of the name is injective (see ``object_names``),
+                # so no other document's or class's rows share this object.
                 s3_key = (
                     f"document_sections/"
-                    f"{section_type_prefix}/"
+                    f"{section_type_prefix(section_type)}/"
                     f"date={date_partition}/"
-                    f"{escaped_doc_id}_section_{section.section_id}.parquet"
+                    f"{escaped_doc_id}_section_"
+                    f"{encode_name_component(str(section.section_id))}.parquet"
+                )
+                legacy_key = (
+                    f"document_sections/"
+                    f"{legacy_section_type_prefix(section_type)}/"
+                    f"date={date_partition}/"
+                    f"{legacy_doc_name}_section_{section.section_id}.parquet"
                 )
 
                 # Save the section data as Parquet
-                self._save_records_as_parquet(section_records, s3_key, schema)
+                if (
+                    self._save_records_as_parquet(
+                        section_records,
+                        s3_key,
+                        schema,
+                        document_id=document_id,
+                        legacy_key=legacy_key,
+                    )
+                    is False
+                ):
+                    sections_with_errors += 1
+                    sections_refused += 1
+                    continue
 
                 sections_processed += 1
                 total_records_saved += len(section_records)
@@ -1710,6 +2037,32 @@ class SaveReportingData:
             f"{sections_with_errors} sections had errors, "
             f"{total_records_saved} total records saved"
         )
+
+        # A refused section is counted in sections_with_errors as well; the
+        # others failed for another reason, and are named beside the refusals
+        # so a call with both reports both.
+        sections_failed = sections_with_errors - sections_refused
+        errors_note = (
+            f"; {sections_failed} not saved because of errors"
+            if sections_failed
+            else ""
+        )
+        if sections_refused:
+            return {
+                "statusCode": 409,
+                "body": f"Saved {sections_processed} document sections; "
+                f"{sections_refused} not saved because their objects hold "
+                f"another document's rows{errors_note}",
+            }
+
+        # A section that could not be read or written is a data set not saved,
+        # so the reporting Lambda reports it; the sections saved stay saved.
+        if sections_with_errors:
+            return {
+                "statusCode": 500,
+                "body": f"Saved {sections_processed} document sections; "
+                f"{sections_with_errors} not saved because of errors",
+            }
 
         if sections_processed == 0:
             return {
@@ -1943,12 +2296,13 @@ class SaveReportingData:
         # Round-12 review fix: dict.get() only returns the default when the
         # KEY is absent; if the JSON payload has ``"document_id": null``,
         # dict.get returns None even with a fallback. And document.id itself
-        # can be None. Coalesce explicitly so re.sub() below doesn't
+        # can be None. Coalesce explicitly so the name encoding below doesn't
         # TypeError on None and abort rule-validation saving for the doc.
         document_id = (
             rule_validation_data.get("document_id") or document.id or "unknown"
         )
-        escaped_doc_id = re.sub(r"[/\\]", "_", document_id)
+        escaped_doc_id = encode_name_component(document_id)
+        legacy_doc_name = legacy_document_name(document_id)
 
         # Prepare document summary
         overall_stats = rule_validation_data.get("overall_statistics", {})
@@ -1980,15 +2334,25 @@ class SaveReportingData:
 
         # Save document summary
         doc_summary_key = f"rule_validation_summary/date={date_partition}/{escaped_doc_id}_summary.parquet"
-        self._save_records_as_parquet(
-            [document_record], doc_summary_key, document_summary_schema
-        )
-        logger.info(
-            f"Saved document summary to s3://{self.reporting_bucket}/{doc_summary_key}"
-        )
-        self._create_or_update_rule_validation_glue_table(
-            "rule_validation_summary", document_summary_schema
-        )
+        refused = []
+        if (
+            self._save_records_as_parquet(
+                [document_record],
+                doc_summary_key,
+                document_summary_schema,
+                document_id=document_id,
+                legacy_key=f"rule_validation_summary/date={date_partition}/{legacy_doc_name}_summary.parquet",
+            )
+            is False
+        ):
+            refused.append(doc_summary_key)
+        else:
+            logger.info(
+                f"Saved document summary to s3://{self.reporting_bucket}/{doc_summary_key}"
+            )
+            self._create_or_update_rule_validation_glue_table(
+                "rule_validation_summary", document_summary_schema
+            )
 
         # Prepare rule details
         rule_records = []
@@ -2015,15 +2379,27 @@ class SaveReportingData:
 
         if rule_records:
             rule_details_key = f"rule_validation_details/date={date_partition}/{escaped_doc_id}_details.parquet"
-            self._save_records_as_parquet(
-                rule_records, rule_details_key, rule_details_schema
-            )
-            logger.info(
-                f"Saved {len(rule_records)} rule details to s3://{self.reporting_bucket}/{rule_details_key}"
-            )
-            self._create_or_update_rule_validation_glue_table(
-                "rule_validation_details", rule_details_schema
-            )
+            if (
+                self._save_records_as_parquet(
+                    rule_records,
+                    rule_details_key,
+                    rule_details_schema,
+                    document_id=document_id,
+                    legacy_key=f"rule_validation_details/date={date_partition}/{legacy_doc_name}_details.parquet",
+                )
+                is False
+            ):
+                refused.append(rule_details_key)
+            else:
+                logger.info(
+                    f"Saved {len(rule_records)} rule details to s3://{self.reporting_bucket}/{rule_details_key}"
+                )
+                self._create_or_update_rule_validation_glue_table(
+                    "rule_validation_details", rule_details_schema
+                )
+
+        if refused:
+            return _refused_response("rule validation results", refused)
 
         return {
             "statusCode": 200,

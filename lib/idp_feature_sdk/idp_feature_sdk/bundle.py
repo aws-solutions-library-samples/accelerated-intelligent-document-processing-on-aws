@@ -48,10 +48,11 @@ _REACT_BUNDLED_MARKERS = (
     "ReactCurrentDispatcher",  # React 18+ internals token
 )
 
-# Empirically-derived size threshold. A bundle that correctly externalises
-# React + Cloudscape + aws-amplify is usually 5–80 KiB. Anything > 500 KiB is
-# suspicious.
-_SUSPICIOUS_SIZE_BYTES = 500 * 1024
+# Size threshold. A bundle that correctly externalises React + Cloudscape +
+# aws-amplify is usually 5–80 KiB; one that ships its own editors, diagram
+# libraries and translations can reach several hundred. Anything over 1 MiB is
+# almost certainly bundling a shared library it should externalise.
+_SUSPICIOUS_SIZE_BYTES = 1024 * 1024
 
 
 def _hash(path: Path) -> str:

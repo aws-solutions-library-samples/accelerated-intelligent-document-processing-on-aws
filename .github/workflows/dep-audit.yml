@@ -1,0 +1,138 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# Dependency vulnerability audit (SCA): the GitHub twin of GitLab's `dep_audit`
+# job. It matches every pinned Python and Node dependency against OSV and fails on
+# HIGH/CRITICAL.
+#
+# WHEN IT RUNS, and why not on every pull request. The audit's verdict depends on
+# two things: the dependency files in the tree, and OSV's advisory database. The
+# second changes without any commit, so on every pull request a newly published
+# advisory turned unrelated pull requests red. It therefore runs:
+#
+#   - on a pull request that touches something that can change its verdict — the
+#     `paths:` list below, which must stay identical to the `changes:` list on
+#     GitLab's `dep_audit` job (scripts/tests/test_ci_gate_parity.py asserts it);
+#   - nightly on `develop`, so a new advisory against an unchanged tree is still
+#     reported within a day;
+#   - on demand (`workflow_dispatch`).
+#
+# The path list is derived from what the audit reads: generate-dep-manifest.sh
+# reads every tracked uv.lock, requirements*.txt and package-lock.json at any
+# depth and lib/*/pyproject.toml; dep_audit.py reads the allowlist. package.json,
+# every pyproject.toml and .npmrc are listed too although the audit reads them
+# only through their lockfiles, so a manifest edit always gets a run, and uv.toml,
+# which `uv pip compile` reads from the directory it runs in. The audit's own
+# scripts and this file complete it.
+#
+# GitHub evaluates a path filter against the first 300 changed files of a pull
+# request only, so a larger pull request whose dependency change falls outside
+# them does not run this; GitLab's push to develop and the nightly run still do.
+#
+# ⚠️ Path-filtered, so this context must NOT be a required status check: a pull
+# request touching none of these paths never reports it, and a required check
+# would then stay pending forever (the branch-protection checker reports it as
+# advisory, as it does build-docs.yml and generate-dep-manifest.yml).
+name: Dependency Audit
+
+on:
+  pull_request:
+    branches:
+      - "**"
+    paths:
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "package.json"
+      - "package-lock.json"
+      - ".npmrc"
+      - "**/requirements*.txt"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/.npmrc"
+      - "uv.toml"
+      - "**/uv.toml"
+      - "scripts/generate-dep-manifest.sh"
+      - "scripts/security/dep_audit.py"
+      - "scripts/security/dep_audit_allowlist.json"
+      - ".github/workflows/dep-audit.yml"
+  schedule:
+    # Runs on the default branch (develop). The GitLab nightly starts at 04:03
+    # UTC and also runs the audit; the dependency steward (dep-steward.yml) runs
+    # at 07:00 and acts on the same findings, so this lands between the two.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+# Least-privilege default for the GITHUB_TOKEN — see the note in
+# developer-tests.yml. The job also declares its own block.
+permissions:
+  contents: read
+
+# Superseded runs are cancelled, as in developer-tests.yml — see the note there.
+# Only pull_request runs: a scheduled or dispatched run is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dep_audit:
+    name: Dependency Audit (SCA)
+    runs-on: ubuntu-latest
+    # GitLab budgets 20m: manifest generation resolves a few loose pins with uv,
+    # then ~1800 packages are queried against OSV in batches.
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    # Deliberately NOT containerised, unlike the SRT job in security-checks.yml.
+    # This runs on the host runner because generate-dep-manifest.sh needs `jq` to
+    # read the committed package-lock.json files, and jq is preinstalled on
+    # GitHub's runners but absent from python:3.13-bookworm. (The GitLab job
+    # apt-installs jq for exactly this reason — see the note on its
+    # before_script.) Node/npm are not needed: the Node manifest is read from the
+    # lockfiles, not from an install.
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      # uv provides the Python runtime and the `packaging` library that
+      # scripts/generate-dep-manifest.sh runs its inline manifest script with.
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      - name: Verify jq is available
+        # Fail loudly rather than let the Node half of the manifest come out
+        # silently empty, which would make the audit look clean.
+        run: jq --version
+
+      # Regenerates the manifests then audits ~1800 pinned packages against OSV.
+      # Fails on HIGH/CRITICAL. Exit 2 means the audit could not run (OSV
+      # unreachable) and is NOT a pass — dep_audit.py distinguishes the two.
+      #
+      # --no-unmapped, on purpose. The unmapped-advisory report reads
+      # about 330 pages of GitHub's advisory API per run, and the Actions token's
+      # limit is 1,000 requests an hour shared by every job in this repository,
+      # so a few runs in an hour would starve the others. This job exposes no
+      # token today, so the pass would skip itself anyway; the flag keeps it
+      # skipped if a later change puts a token in the environment, since the
+      # script also reads GH_TOKEN and `gh auth token`. GitLab's dep_audit job
+      # runs the report with its own token. It never changes the exit code. On
+      # GitHub only the daily dependency steward (dep-steward.yml) runs it, once a
+      # day, with the Actions token: that run spends from the same hourly budget.
+      - name: Run dependency audit
+        run: python3 scripts/security/dep_audit.py --no-unmapped --json dep-audit-report.json
+
+      - name: Upload dependency audit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dep-audit-report
+          path: |
+            dep-audit-report.json
+            dist/manifests/python-packages.txt
+            dist/manifests/node-packages.txt
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,5 +1,6 @@
 ---
 title: "Enhanced Evaluation Reporting"
+description: "Advanced evaluation reports with field-level comparisons"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -8,7 +9,7 @@ SPDX-License-Identifier: MIT-0
 # Enhanced Evaluation Reporting
 
 This document describes the enhanced evaluation reporting features surfaced
-by the evaluation module (running on `stickler-eval==1.0.2`).
+by the evaluation module (running on `stickler-eval==1.1.0`).
 
 ## Overview
 

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 
@@ -34,8 +35,12 @@ from idp_common.config.routing_models import (
     queue_actions,
 )
 from idp_common.dynamodb.service import DocumentDynamoDBService
-from idp_common.review_queues import routing_step
-from idp_common.review_queues.models import PolicyFailure, ReviewItemRecord
+from idp_common.review_queues import routing_step, status_object
+from idp_common.review_queues.models import (
+    PolicyFailure,
+    ReviewItemRecord,
+    ReviewResultEntry,
+)
 from idp_common.review_queues.queue_defs import QueueDefinition
 from idp_common.review_queues.reasons import build_reasons
 from idp_common.review_queues.routing_step import (
@@ -44,10 +49,12 @@ from idp_common.review_queues.routing_step import (
     fallback_text,
     routing_table,
 )
+from idp_common.review_queues.statuses import ReviewStatus
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
 from idp_common.run_plan.restart import layout_of
 from idp_common.utils.transient_errors import TransientError
 
+from ._run_records import RunTable, use_tracking_table
 from ._table import REGION
 
 pytestmark = pytest.mark.unit
@@ -273,10 +280,38 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
         for size in sizes:
             yield from itertools.product(states, repeat=size)
 
+    @staticmethod
+    def _rows(table):
+        keys, start = set(), {}
+        while True:
+            page = table.scan(ProjectionExpression="PK, SK", **start)
+            keys.update((item["PK"], item["SK"]) for item in page["Items"])
+            if "LastEvaluatedKey" not in page:
+                return keys
+            start = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
+
+    def _delete_rows_since(self, table, kept):
+        """Delete every row written since ``kept`` was read.
+
+        moto copies every table it holds on each transactional write, so rows left
+        behind by earlier combinations made each placement slower than the one
+        before it. Each combination is an independent document, so it starts from
+        the queues alone instead.
+        """
+        for pk, sk in self._rows(table) - kept:
+            table.delete_item(Key={"PK": pk, "SK": sk})
+
     @pytest.mark.parametrize("mode", ["pipeline", "bda"])
     @pytest.mark.parametrize("route_missing", [True, False])
-    def test_builtin_table_equals_build_reasons(self, store, s3, mode, route_missing):
+    def test_builtin_table_equals_build_reasons(
+        self, store, s3, review_table, mode, route_missing
+    ):
+        """Every combination is compared on purpose: this is the proof that the
+        built-in routing table and ``build_reasons`` agree, so the case list is
+        not reduced to pairs."""
         config = _config(route_missing=route_missing)
+        table = boto3.resource("dynamodb", region_name=REGION).Table(review_table)
+        queues_only = self._rows(table)
         held = passed = 0
         for number, states in enumerate(self._cases(mode)):
             key = f"gen/{mode}-{route_missing}-{number}.pdf"
@@ -293,6 +328,7 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
             else:
                 assert store.get_item(key) is None
                 passed += 1
+            self._delete_rows_since(table, queues_only)
         # Both sides of the comparison were exercised.
         assert held and passed
 
@@ -312,6 +348,61 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
         item = store.get_item(key)
         assert item.processing_mode == mode
         assert item_view(item).dump()["processingMode"] == mode
+
+    def test_a_document_a_workflow_read_names_its_case(self, store, s3):
+        """A workflow's run_profile step submits a document with the case's id, the
+        step's id and the case's identifiers as attributes, so its item gets the
+        case's title, which the API returns. Another document's item has none."""
+        from idp_common.review_queues.service import item_view
+
+        read = "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/packet.pdf"
+        attributes = {
+            "case_id": "c-0193a5b2c4d5e6f70819f8e7d6c",
+            "step_id": "read",
+            "region": "west",
+            "order_number": "1042",
+        }
+        upload = "in/packet.pdf"
+        for key, more in ((read, attributes), (upload, {"order_number": "1042"})):
+            document = _document(
+                key, _section(key, s3, "1", alert=True), attributes=more
+            )
+            assert _decide(document, store, s3).decision == "hold"
+
+        title = "Order number 1042 · Region west"
+        assert store.get_item(read).case_title == title
+        assert item_view(store.get_item(read)).dump()["caseTitle"] == title
+        assert store.get_item(upload).case_title is None
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            # An ordinary upload carrying the attributes a workflow sets.
+            "in/packet.pdf",
+            # Under workflows/, but for another case or step than its attributes name.
+            "workflows/c-other/read/packet.pdf",
+            "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/adjust/packet.pdf",
+            # Not the key the run_profile step writes.
+            "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/sub/packet.pdf",
+            "x/workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/packet.pdf",
+        ],
+    )
+    def test_a_document_no_workflow_read_gets_no_case_title(self, store, s3, key):
+        """The case_id and step_id attributes alone make no case title: any upload
+        may carry them. Only a document a workflow's step submitted, under its
+        ``workflows/<caseId>/<stepId>/`` key, is titled with its case."""
+        attributes = {
+            "case_id": "c-0193a5b2c4d5e6f70819f8e7d6c",
+            "step_id": "read",
+            "order_number": "1042",
+        }
+        document = _document(
+            key, _section(key, s3, "1", alert=True), attributes=attributes
+        )
+
+        assert _decide(document, store, s3).decision == "hold"
+
+        assert store.get_item(key).case_title is None
 
     def test_a_held_document_records_its_sections_as_they_are_placed(self, store, s3):
         """Section id to a digest of its pages, excluded sections included: what
@@ -511,6 +602,45 @@ class TestWhenNothingIsRouted:
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item(key) is None
 
+    def test_a_document_under_a_runs_folder_with_no_marker_continues(
+        self, store, s3, monkeypatch
+    ):
+        """The run's folder alone makes it a run's document, as for every reader."""
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert (decision.decision, decision.reason) == ("continue", "test_studio")
+        assert store.get_item(key) is None
+
+    def test_a_runs_folder_is_not_read_when_review_routing_is_off(
+        self, store, s3, monkeypatch
+    ):
+        runs = use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)),
+            store,
+            s3,
+            _config(hitl=False),
+        )
+
+        assert decision.reason == "hitl_off"
+        assert runs.reads == []
+
+    def test_a_document_under_a_customer_folder_is_still_held(
+        self, store, s3, monkeypatch
+    ):
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "invoices/a.pdf"
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert decision.decision == "hold"
+
     def test_test_studio_bda_reloaded(self, store, s3):
         """A BDA run reloads the document from its tracking row. The row's Test
         Studio markers are restored, so the document is still not held."""
@@ -546,6 +676,42 @@ class TestWhenNothingIsRouted:
 
         assert (decision.decision, decision.reason) == ("continue", "test_studio")
         assert store.get_item("set/a.pdf") is None
+
+    @pytest.mark.parametrize("state", ["OPEN", "CLAIMED"])
+    def test_a_runs_document_withdraws_its_leftover_item(
+        self, store, s3, monkeypatch, state
+    ):
+        """An item placed before routing read the run's folder is withdrawn when
+        the document runs again, and nothing new is placed."""
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        more = {}
+        if state == "CLAIMED":
+            more = dict(
+                owner_key="rev@example.com",
+                owner_email="rev@example.com",
+                claimed_at_ms=1,
+                lease_expires_at_ms=int(NOW.timestamp() * 1000) + 3_600_000,
+            )
+        _seed(store, key, state=state, **more)
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert (decision.decision, decision.reason) == ("continue", "test_studio")
+        assert store.get_item(key).state == "WITHDRAWN"
+        assert store.get_item(key).withdrawn_reason == "test_run_document"
+
+    def test_a_runs_finalizing_item_is_left_to_finish(self, store, s3, monkeypatch):
+        use_tracking_table(monkeypatch, RunTable({"run-1"}))
+        key = "run-1/a.pdf"
+        _seed(store, key, state="FINALIZING")
+        decision = _decide(
+            _document(key, _section(key, s3, "1", alert=True)), store, s3
+        )
+
+        assert decision.reason == "test_studio"
+        assert store.get_item(key).state == "FINALIZING"
 
     def test_a_clean_document_supersedes_an_open_review_of_an_earlier_run(
         self, store, s3
@@ -1756,8 +1922,9 @@ class TestFinalizeRuns:
             )
         ]
         assert [event for event, _ in _events(store, key, item.cycle_id)] == ["routed"]
-        # The first cycle's status object goes; activation writes the new one.
-        assert s3.deleted == [(BUCKET, f"{key}/review/status.json")]
+        # The first cycle's status object stays until activation publishes the
+        # next sequence.
+        assert s3.deleted == []
 
     def test_a_placement_over_the_limit_continues(self, store, s3, metrics):
         key = "a.pdf"
@@ -2273,3 +2440,151 @@ class TestTheProductionQueueLookup:
         lookup("high-value"), lookup("high-value"), lookup("gone"), lookup("gone")
 
         assert reads == ["high-value", "gone"]
+
+
+def _result(result, *, reason=None, target=None, note=None, at="2026-11-16T09:00:00Z"):
+    return ReviewResultEntry(
+        review_result=result,
+        review_reason=reason,
+        review_reason_label=reason,
+        review_target=target,
+        review_note=note,
+        reviewed_by="ann@example.com",
+        reviewed_at=at,
+        review_queue="default",
+    )
+
+
+REROUTE = _result("rerouted", reason="fraud_team", target="Fraud team", note="forged")
+SENT_BACK_PLAN = {"v": 1, "kind": "sent_back", "startAt": "classification"}
+
+
+class TestReviewResults:
+    """Routing reads the review that just ended, and new cycles carry results."""
+
+    def _reroute_table(self):
+        table = RoutingTable(
+            rules=[
+                _rule(
+                    "to-fraud",
+                    "fraud",
+                    {"input": "review_result", "test": '"rerouted"'},
+                    {"input": "review_reason", "test": '"fraud_team"'},
+                    label="Reroute to Fraud",
+                )
+            ]
+            + builtin_rules()
+        )
+        return _config(table=table)
+
+    def test_rerouted_holds_in_target_queue_and_carries_results(self, store, s3):
+        store.queue_defs.put(QueueDefinition(id="fraud", name="Fraud"), create=True)
+        key = "a.pdf"
+        earlier = _result("moved", at="2026-11-16T08:00:00Z")
+        first = _finalizing(store, key, "complete", recorded_results=[earlier, REROUTE])
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        decision = _decide(
+            document, store, s3, self._reroute_table(), plan=FINALIZE_PLAN
+        )
+
+        assert (decision.decision, decision.queue, decision.rule_id) == (
+            "hold",
+            "fraud",
+            "to-fraud",
+        )
+        item = store.get_item(key)
+        assert item.cycle_id != first.cycle_id
+        assert item.recorded_results == [earlier, REROUTE]
+        assert item.routed_by.inputs["review_result"] == '"rerouted"'
+        rerouted = dict(_events(store, key, first.cycle_id))["rerouted"]
+        assert rerouted["result"] == "rerouted"
+
+    def test_rerouted_without_rule_finishes_and_publishes_target(self, store, s3):
+        key = "a.pdf"
+        _finalizing(store, key, "complete", recorded_results=[REROUTE])
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        decision = _decide(document, store, s3, plan=FINALIZE_PLAN)
+
+        # No rule holds it: it finishes like an accepted review.
+        assert decision.decision == "continue"
+        item = store.get_item(key)
+        assert item.state == "FINALIZING"
+        obj = status_object.build_status(
+            item,
+            ReviewStatus.COMPLETE,
+            sequence=2,
+            run_id="r",
+            machine_ref=None,
+            final_ref=None,
+            now=NOW,
+        )
+        assert (obj.review_result, obj.review_target) == ("rerouted", "Fraud team")
+
+    def test_reupload_resets_results(self, store, s3):
+        key = "a.pdf"
+        _seed(store, key, state="COMPLETE", recorded_results=[REROUTE])
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        decision = _decide(document, store, s3)
+
+        assert decision.decision == "hold"
+        assert store.get_item(key).recorded_results == []
+
+    def test_sent_back_run_carries(self, store, s3):
+        key = "a.pdf"
+        sent_back = _result("sent_back", note="wrong class")
+        _seed(
+            store,
+            key,
+            state="WITHDRAWN",
+            withdrawn_reason="sent_back",
+            recorded_results=[REROUTE, sent_back],
+        )
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        decision = _decide(document, store, s3, plan=SENT_BACK_PLAN)
+
+        assert decision.decision == "hold"
+        assert store.get_item(key).recorded_results == [REROUTE, sent_back]
+
+    def test_a_reprocess_after_a_send_back_resets(self, store, s3):
+        key = "a.pdf"
+        _seed(
+            store,
+            key,
+            state="WITHDRAWN",
+            withdrawn_reason="sent_back",
+            recorded_results=[REROUTE],
+        )
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        _decide(document, store, s3)
+
+        assert store.get_item(key).recorded_results == []
+
+    def test_rehold_keeps_status_object_and_sequence_increases(self, store, s3):
+        store.queue_defs.put(QueueDefinition(id="fraud", name="Fraud"), create=True)
+        key = "a.pdf"
+        _finalizing(
+            store, key, "complete", recorded_results=[REROUTE], status_sequence=5
+        )
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        _decide(document, store, s3, self._reroute_table(), plan=FINALIZE_PLAN)
+
+        item = store.get_item(key)
+        assert item.state == "HOLDING" and item.status_sequence == 5
+        assert s3.deleted == []
+
+    def test_review_inputs_none_when_not_finalizing(self, store, s3):
+        store.queue_defs.put(QueueDefinition(id="fraud", name="Fraud"), create=True)
+        key = "a.pdf"
+        _seed(store, key, state="COMPLETE", recorded_results=[REROUTE])
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        decision = _decide(document, store, s3, self._reroute_table())
+
+        # A later run of the document does not read an old review's result.
+        assert decision.rule_id != "to-fraud"

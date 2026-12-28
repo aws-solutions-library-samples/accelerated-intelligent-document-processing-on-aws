@@ -1,2 +1,3 @@
-# idp_common (api_adapter) provided by Lambda Layer 1 (base).
-# boto3 provided by the Lambda runtime.
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

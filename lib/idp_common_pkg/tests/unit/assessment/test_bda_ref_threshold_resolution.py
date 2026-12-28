@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Tests for BDA mode schema-aware confidence threshold application.
+"""Tests for Blueprint mode schema-aware confidence threshold application.
 
 The BDA processresults function uses ``enrich_assessment_with_thresholds`` from
 batching.py to apply schema-aware thresholds. These tests verify the integration

@@ -12,6 +12,7 @@ import posixpath
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -51,9 +52,9 @@ def _validate_key(key: str) -> None:
 def _caller_in_groups(event, allowed) -> bool:
     """Defense-in-depth RBAC check against the caller's Cognito groups, matching
     the sibling listSampleDocuments resolver in upload_resolver/index.py."""
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 

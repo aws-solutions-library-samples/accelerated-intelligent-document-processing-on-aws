@@ -15,7 +15,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   DETAIL_FETCH_CHUNK_SIZE,
@@ -73,10 +73,6 @@ const contextWith = (overrides: Record<string, unknown>) => {
   };
   return ctx.value;
 };
-
-beforeEach(() => {
-  vi.stubEnv('VITE_DEFAULT_MAX_LATENCY', '7');
-});
 
 describe('Populate tokens from Documents', () => {
   it('fetches the full record of completed documents and offers them', async () => {

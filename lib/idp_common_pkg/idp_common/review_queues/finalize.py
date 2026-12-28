@@ -296,13 +296,75 @@ class FinalizeSender(DocumentResubmitter):
         return message_id
 
 
-def apply_corrections(
-    document: Any, drafts: Sequence[DraftRecord], s3: Any, output_bucket: str
-) -> int:
-    """Copy each section's latest draft onto its result URI; return the count.
+#: ``_editHistory`` entries of a queue review's edits carry this ``source``.
+REVIEW_EDIT_SOURCE = "review-queue"
 
-    Idempotent (a copy of the same object twice gives the same result). Drafts for
-    sections the document doesn't have are skipped with a WARNING.
+
+def _reviewed_edit(
+    base: Any, draft: Any, item: Optional[ReviewItemRecord], section_id: str
+) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
+    """The result to write for one section, and the edit entry it records.
+
+    The draft is written with the base's server-built ``_editHistory`` (a draft's
+    own list is never kept). With ``item``, one entry for the review's changes is
+    appended, stamped with the review's ``cycleId``; when the base already ends
+    with that cycle's entry (a retried finalize wrote it), the entry is taken
+    from there instead of appended again. A draft that changes nothing records
+    no entry.
+    """
+    from idp_common.document_history.field_edits import (
+        build_edit_entry,
+        diff_fields,
+        edit_history_id,
+        stored_edit_history,
+        with_server_history,
+    )
+
+    if not isinstance(draft, dict):
+        raise ValueError(f"the draft of section {section_id} is not a JSON object")
+    if item is None:
+        return with_server_history(base, draft, None), None
+    history = stored_edit_history(base)
+    last = history[-1] if history else None
+    if isinstance(last, dict) and last.get("cycleId") == item.cycle_id:
+        return with_server_history(base, draft, None), last
+    diffs = diff_fields(base, draft)
+    if not diffs:
+        return with_server_history(base, draft, None), None
+    entry = build_edit_entry(
+        edited_by=item.disposed_by or "",
+        prediction=diffs,
+        history_id=edit_history_id(section_id, f"cycle:{item.cycle_id}"),
+        source=REVIEW_EDIT_SOURCE,
+        cycle_id=item.cycle_id,
+        timestamp=item.disposed_at or None,
+    )
+    return with_server_history(base, draft, entry), entry
+
+
+def apply_corrections(
+    document: Any,
+    drafts: Sequence[DraftRecord],
+    s3: Any,
+    output_bucket: str,
+    *,
+    item: Optional[ReviewItemRecord] = None,
+    history: Any = None,
+) -> int:
+    """Write each section's latest draft onto its result URI; return the count.
+
+    Read-modify-write: the draft and the current result (the base the reviewer
+    started from) are read, and the draft is written with the base's
+    ``_editHistory`` plus, with ``item``, one entry for the review's changes
+    (``_reviewed_edit``). Then each entry is recorded as one ``field_edited``
+    document history entry with the review's cycle, in ``history`` (a
+    ``DocumentHistoryStore``; by default the one ``history_store_from_env``
+    gives, and none records nothing). ``s3`` is ``idp_common.s3`` or an object
+    with its ``get_json_content`` and ``write_content``.
+
+    Idempotent: a retry finds the cycle's entry on the result and writes the same
+    object again, and the history entry's key is the same. Drafts for sections
+    the document doesn't have are skipped with a WARNING.
     """
     from idp_common.utils import parse_s3_uri
 
@@ -318,16 +380,31 @@ def apply_corrections(
                 "event=review_draft_section_missing section=%s", draft.section_id
             )
             continue
-        bucket, key = parse_s3_uri(uri)
-        jobs.append((draft.s3_key, bucket, key))
+        jobs.append((str(draft.section_id), draft.s3_key, uri))
     if not jobs:
         return 0
 
-    def copy(job: tuple[str, str, str]) -> None:
-        src_key, dst_bucket, dst_key = job
-        s3.copy_object(output_bucket, src_key, dst_bucket, dst_key)
+    def write(job: tuple[str, str, str]) -> Optional[dict[str, Any]]:
+        section_id, draft_key, uri = job
+        draft = s3.get_json_content(f"s3://{output_bucket}/{draft_key}")
+        base = s3.get_json_content(uri)
+        result, entry = _reviewed_edit(base, draft, item, section_id)
+        bucket, key = parse_s3_uri(uri)
+        s3.write_content(result, bucket, key, "application/json")
+        return entry
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(copy, jobs))
+        entries = list(pool.map(write, jobs))
     logger.info("event=review_corrections_applied sections=%d", len(jobs))
+
+    if history is None:
+        from idp_common.document_history import history_store_from_env
+
+        history = history_store_from_env()
+    if history is not None and item is not None:
+        from idp_common.document_history.field_edits import entry_to_history
+
+        for (section_id, _, _), entry in zip(jobs, entries):
+            if entry is not None:
+                history.record(entry_to_history(document.input_key, section_id, entry))
     return len(jobs)

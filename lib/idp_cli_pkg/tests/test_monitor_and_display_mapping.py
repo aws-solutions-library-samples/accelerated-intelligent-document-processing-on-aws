@@ -832,6 +832,183 @@ class TestMonitorProgress:
         assert asked == ["batch-1", "batch-1", "batch-1"]
         assert clock.slept == [7, 7]
 
+    def test_a_watched_document_is_read_as_a_document(self, monkeypatch):
+        """``status --document-id --wait``: every poll reads the document with
+        ``get_documents_status``; ``get_status`` would read its id as a batch id
+        and answer "Batch not found" (#2961)."""
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, batch_asked = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+        asked: list[list[str]] = []
+        replies = [
+            batch([doc("b-1/a.pdf", "RUNNING")]),
+            batch([doc("b-1/a.pdf", "COMPLETED")], all_complete=True),
+        ]
+
+        def get_documents_status(document_ids):
+            asked.append(list(document_ids))
+            return replies[min(len(asked) - 1, len(replies) - 1)]
+
+        client.batch.get_documents_status = get_documents_status  # type: ignore[method-assign]
+
+        code = cli_module._monitor_progress(
+            client=client,
+            batch_id=None,
+            refresh_interval=1,
+            document_id="b-1/a.pdf",
+        )
+
+        assert code == 0
+        assert asked == [["b-1/a.pdf"], ["b-1/a.pdf"]]
+        assert batch_asked == []
+
+    def test_documents_with_no_batch_are_read_as_documents(
+        self, monkeypatch, pinned_console
+    ):
+        """``reprocess --document-ids --monitor``: no batch, several documents.
+
+        Every poll reads the named documents with ``get_documents_status`` and none
+        reads a batch. The reprocess used to pass the literal batch id ``"rerun"``,
+        which ``get_status`` answered with "Batch not found" (#3008).
+        """
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, batch_asked = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+        asked: list[list[str]] = []
+        replies = [
+            batch([doc("a.pdf", "RUNNING"), doc("b.pdf", "QUEUED")]),
+            batch(
+                [doc("a.pdf", "COMPLETED"), doc("b.pdf", "COMPLETED")],
+                all_complete=True,
+            ),
+        ]
+
+        def get_documents_status(document_ids):
+            asked.append(list(document_ids))
+            return replies[min(len(asked) - 1, len(replies) - 1)]
+
+        client.batch.get_documents_status = get_documents_status  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            code = cli_module._monitor_progress(
+                client=client,
+                batch_id=None,
+                refresh_interval=1,
+                document_ids=["a.pdf", "b.pdf"],
+            )
+
+        assert code == 0
+        assert asked == [["a.pdf", "b.pdf"], ["a.pdf", "b.pdf"]]
+        assert batch_asked == []
+        assert "Monitoring Documents: 2 documents" in captured.get()
+
+    def test_a_batch_watched_by_its_documents_keeps_the_batch_hint(
+        self, monkeypatch, pinned_console
+    ):
+        """``reprocess --batch-id --monitor`` watches the documents it queued and
+        still names the batch, which ``status --batch-id`` can read."""
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, batch_asked = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+        asked: list[list[str]] = []
+
+        def get_documents_status(document_ids):
+            asked.append(list(document_ids))
+            raise RuntimeError("DynamoDB is unavailable")
+
+        client.batch.get_documents_status = get_documents_status  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            code = cli_module._monitor_progress(
+                client=client,
+                batch_id="batch-1",
+                refresh_interval=1,
+                document_ids=["batch-1/a.pdf"],
+            )
+        out = captured.get()
+
+        assert code == 2
+        assert asked == [["batch-1/a.pdf"]]
+        assert batch_asked == []
+        assert "idp-cli status --stack-name my-stack --batch-id batch-1" in out
+
+    def test_the_hint_after_an_error_names_the_commands_region(
+        self, monkeypatch, pinned_console
+    ):
+        """``process --region us-west-2 --monitor`` suggests a command that reads
+        the same stack, not the stack of that name in the default Region."""
+        monkeypatch.setattr(cli_module, "time", Clock())
+        client, _ = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+
+        def get_status(_batch_id):
+            raise RuntimeError("DynamoDB is unavailable")
+
+        client.batch.get_status = get_status  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            code = cli_module._monitor_progress(
+                client=client,
+                batch_id="batch-1",
+                refresh_interval=1,
+                region="us-west-2",
+            )
+        out = captured.get()
+
+        assert code == 2
+        assert (
+            "idp-cli status --stack-name my-stack --region us-west-2 "
+            "--batch-id batch-1 --wait"
+        ) in out
+
+    @pytest.mark.parametrize("stop", ["error", "interrupt"])
+    def test_the_hints_for_documents_name_documents(
+        self, monkeypatch, pinned_console, stop
+    ):
+        """With no batch, the command to check again is ``status --document-id``.
+
+        ``--batch-id <document id>`` answers "Batch not found", which is what the
+        hint printed for ``status --document-id --wait`` and for a document-id
+        reprocess (#3008).
+        """
+        clock = Clock()
+
+        def interrupt(_seconds):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(
+            cli_module,
+            "time",
+            SimpleNamespace(time=clock.time, sleep=interrupt)
+            if stop == "interrupt"
+            else clock,
+        )
+        client, _ = monitored_client([batch([doc("a.pdf", "RUNNING")])])
+
+        def get_documents_status(document_ids):
+            if stop == "error":
+                raise RuntimeError("DynamoDB is unavailable")
+            return batch([doc(d, "RUNNING") for d in document_ids])
+
+        client.batch.get_documents_status = get_documents_status  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            code = cli_module._monitor_progress(
+                client=client,
+                batch_id=None,
+                refresh_interval=1,
+                document_ids=["b-1/a.pdf", "b-1/b.pdf"],
+            )
+        out = captured.get()
+
+        assert code == 2
+        assert "idp-cli status --stack-name my-stack --document-id b-1/a.pdf" in out
+        assert "idp-cli status --stack-name my-stack --document-id b-1/b.pdf" in out
+        assert "--batch-id" not in out
+
+    def test_nothing_to_watch_is_refused(self):
+        client, _ = monitored_client([batch([])])
+        with pytest.raises(ValueError):
+            cli_module._monitor_progress(
+                client=client, batch_id=None, refresh_interval=1
+            )
+
     def test_it_renders_the_state_of_every_poll_it_made(self, monkeypatch):
         """The intervening frames, not just the last one.
 
@@ -847,13 +1024,14 @@ class TestMonitorProgress:
         rendered = []
         real = display_module.create_live_display
 
-        def recording(*, batch_id, status_data, stats, elapsed_time):
+        def recording(*, batch_id, status_data, stats, elapsed_time, kind="Batch"):
             rendered.append((stats["completed"], stats["running"], elapsed_time))
             return real(
                 batch_id=batch_id,
                 status_data=status_data,
                 stats=stats,
                 elapsed_time=elapsed_time,
+                kind=kind,
             )
 
         monkeypatch.setattr(display_module, "create_live_display", recording)
@@ -1052,7 +1230,7 @@ class TestMonitorProgress:
         rendered = []
         real = display_module.create_live_display
 
-        def recording(*, batch_id, status_data, stats, elapsed_time):
+        def recording(*, batch_id, status_data, stats, elapsed_time, kind="Batch"):
             rendered.append(
                 (
                     stats["completed"],
@@ -1067,6 +1245,7 @@ class TestMonitorProgress:
                 status_data=status_data,
                 stats=stats,
                 elapsed_time=elapsed_time,
+                kind=kind,
             )
 
         monkeypatch.setattr(display_module, "create_live_display", recording)
@@ -1183,11 +1362,10 @@ class TestMonitorProgress:
         `process --monitor` still exits 0 whatever this returns, deliberately: its
         work is the submission, and the batch's verdict is a separate query.
 
-        The instructions printed afterwards are wrong, and that is a separate defect:
-        `_sn = stack_name or batch_id` on this path, and `stack_name` is `None` for
-        every modern caller, so the suggested command reads `--stack-name batch-1`,
-        naming the batch where a stack belongs. Copy-pasting it fails against a stack
-        that does not exist.
+        The instructions printed afterwards name the client's stack, as the Ctrl+C
+        path's do. `stack_name` is `None` for every modern caller, and this path used
+        to fall back to the batch id, so the suggested command read
+        `--stack-name batch-1` (#2913).
         """
         clock = Clock()
         monkeypatch.setattr(cli_module, "time", clock)
@@ -1206,7 +1384,29 @@ class TestMonitorProgress:
 
         assert result == 2
         assert "Monitoring error: DynamoDB is unavailable" in out
-        assert "idp-cli status --stack-name batch-1 --batch-id batch-1" in out
+        assert "idp-cli status --stack-name my-stack --batch-id batch-1" in out
+        assert "--stack-name batch-1" not in out
+
+    def test_the_hint_shows_a_placeholder_when_no_stack_is_known(
+        self, monkeypatch, pinned_console
+    ):
+        """With no stack at all the hint must not read `--stack-name  --batch-id`."""
+        clock = Clock()
+        monkeypatch.setattr(cli_module, "time", clock)
+        client = IDPClient(region="us-east-1")
+
+        def explode(_batch_id):
+            raise RuntimeError("no stack")
+
+        client.batch.get_status = explode  # type: ignore[method-assign]
+
+        with pinned_console.capture() as captured:
+            cli_module._monitor_progress(
+                client=client, batch_id="batch-1", refresh_interval=5
+            )
+        out = captured.get()
+
+        assert "idp-cli status --stack-name <stack-name> --batch-id batch-1" in out
 
     def test_a_legacy_caller_passing_a_stack_name_builds_its_own_client(
         self, monkeypatch, pinned_console
@@ -1265,7 +1465,12 @@ class TestTheMonitorCallersThatDiscardTheCode:
             documents_queued=2,
             documents_failed=0,
             failed_documents=[],
-            results=[],
+            results=[
+                SimpleNamespace(
+                    document_id=f"batch-1/{name}", queued=True, start_step=None
+                )
+                for name in ("a.pdf", "b.pdf")
+            ],
         )
         with (
             patch("idp_sdk.IDPClient", return_value=client),
@@ -1294,6 +1499,32 @@ class TestTheMonitorCallersThatDiscardTheCode:
 
         monitor.assert_called_once()
         assert run.exit_code == 0, run.output
+
+    def test_reprocess_monitor_of_named_documents_watches_them(self):
+        """``--document-ids`` has no batch: the monitor is handed the queued
+        documents and no batch id, never the label ``"rerun"`` (#3008)."""
+        run, monitor = self._run(
+            [
+                "reprocess",
+                "--stack-name",
+                "my-stack",
+                "--document-ids",
+                "batch-1/a.pdf,batch-1/b.pdf",
+                "--step",
+                "extraction",
+                "--force",
+                "--monitor",
+            ],
+            monitor_code=0,
+        )
+
+        assert run.exit_code == 0, run.output
+        monitor.assert_called_once()
+        assert monitor.call_args.kwargs["batch_id"] is None
+        assert monitor.call_args.kwargs["document_ids"] == [
+            "batch-1/a.pdf",
+            "batch-1/b.pdf",
+        ]
 
     def test_reprocess_monitor_exits_zero_on_a_batch_that_failed(self):
         run, monitor = self._run(

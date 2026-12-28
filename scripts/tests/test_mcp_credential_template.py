@@ -23,7 +23,7 @@ RESOURCES = load_template("template.yaml")["Resources"]
 
 
 def test_the_cleanup_is_the_managers_and_shares_its_condition():
-    cleanup = RESOURCES["McpCredentialsCleanup"]
+    cleanup = RESOURCES["McpCredentialsCleanupG2"]
     manager = RESOURCES["McpCredentialManagerFunction"]
     assert cleanup["Type"] == "Custom::McpCredentialsCleanup"
     assert cleanup["Properties"]["ServiceToken"] == {
@@ -34,9 +34,9 @@ def test_the_cleanup_is_the_managers_and_shares_its_condition():
 
 
 def test_the_cleanup_runs_before_the_interceptor_is_detached():
-    depends = RESOURCES["McpCredentialsCleanup"].get("DependsOn")
+    depends = RESOURCES["McpCredentialsCleanupG2"].get("DependsOn")
     depends = [depends] if isinstance(depends, str) else list(depends or [])
-    assert "McpGatewayInterceptorAttachment" in depends
+    assert "McpGatewayInterceptorAttachmentG2" in depends
 
 
 def _statements(function):
@@ -53,15 +53,15 @@ def test_the_managers_gateway_grant_does_not_name_the_gateway_arn():
     ]
     assert grants, "the manager has no UpdateGateway grant"
     for st in grants:
-        assert "AgentCoreGateway.GatewayArn" not in str(st["Resource"])
+        assert "AgentCoreGatewayG2.GatewayArn" not in str(st["Resource"])
         assert ":gateway/*" in str(st["Resource"])
 
 
 def test_the_interceptor_is_updated_only_after_the_connector_row_exists():
     depends = RESOURCES["McpIdentityInterceptorFunction"].get("DependsOn")
     depends = [depends] if isinstance(depends, str) else list(depends or [])
-    assert "McpDefaultCredential" in depends
-    default = RESOURCES["McpDefaultCredential"]["Properties"]
+    assert "McpDefaultCredentialG2" in depends
+    default = RESOURCES["McpDefaultCredentialG2"]["Properties"]
     assert default["ClientId"] == {"Fn::Ref": "MCPConnectorClient"}
 
 
@@ -85,7 +85,7 @@ def test_no_output_prints_a_client_secret():
 
 
 def test_the_default_credential_is_told_the_isolation_mode():
-    props = RESOURCES["McpDefaultCredential"]["Properties"]
+    props = RESOURCES["McpDefaultCredentialG2"]["Properties"]
     assert props["TenantIsolationMode"] == {"Fn::Ref": "TenantIsolationMode"}
     assert props["TenantGrantSource"] == {"Fn::Ref": "TenantGrantSource"}
 
@@ -101,7 +101,7 @@ def test_the_manager_may_invoke_itself_and_nothing_else():
     fixed FunctionName (its own GetAtt would be circular), and never a wildcard."""
     manager = RESOURCES["McpCredentialManagerFunction"]["Properties"]
     assert manager["FunctionName"] == {
-        "Fn::Sub": "${AWS::StackName}-mcp-credential-manager"
+        "Fn::Sub": "${AWS::StackName}-mcp-credential-manager-img"
     }
     grants = [
         st
@@ -111,7 +111,7 @@ def test_the_manager_may_invoke_itself_and_nothing_else():
     assert [g["Resource"] for g in grants] == [
         {
             "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:"
-            "${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
+            "${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
         }
     ]
     assert all(g["Effect"] == "Allow" for g in grants)

@@ -194,6 +194,7 @@ class TestGetTestResult:
             wait=False,
             timeout=300,
             poll_interval=5,
+            include_config=True,
         )
 
     @patch("idp_sdk._core.test_studio_processor.TestStudioProcessor")
@@ -216,6 +217,7 @@ class TestGetTestResult:
             wait=True,
             timeout=600,
             poll_interval=10,
+            include_config=False,
         )
 
         assert result.test_run_id == "test-run-1"
@@ -224,6 +226,7 @@ class TestGetTestResult:
             wait=True,
             timeout=600,
             poll_interval=10,
+            include_config=False,
         )
 
     @patch("idp_sdk._core.test_studio_processor.TestStudioProcessor")

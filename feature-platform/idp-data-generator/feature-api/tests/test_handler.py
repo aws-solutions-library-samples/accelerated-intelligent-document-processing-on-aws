@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +31,10 @@ def mod(monkeypatch):
     sys.modules.pop("handler", None)
     m = importlib.import_module("handler")
     sys.path.remove(str(_HANDLER_DIR))
+    # A caller who is not an Admin has their configuration scope read from the host
+    # UsersTable; here they have no row, so they are unrestricted.
+    # test_profile_write_rule.py covers the lookup and the scoped cases.
+    monkeypatch.setattr(m, "_caller_allowed_versions", lambda claims: None)
     return m
 
 
@@ -72,13 +78,26 @@ def _make_host_table(mod):
 
 
 def _post(mod, path, body, *, groups="[Admin]"):
+    claims = {} if groups is None else {"cognito:groups": groups}
     event = {
         "rawPath": path,
         "requestContext": {
             "http": {"method": "POST"},
-            "authorizer": {"jwt": {"claims": {"cognito:groups": groups}}},
+            "authorizer": {"jwt": {"claims": claims}},
         },
         "body": json.dumps(body),
+    }
+    return mod.lambda_handler(event, None)
+
+
+def _get(mod, path, *, groups="[Admin]"):
+    claims = {} if groups is None else {"cognito:groups": groups}
+    event = {
+        "rawPath": path,
+        "requestContext": {
+            "http": {"method": "GET"},
+            "authorizer": {"jwt": {"claims": claims}},
+        },
     }
     return mod.lambda_handler(event, None)
 
@@ -301,7 +320,7 @@ class TestReapDeadJobs:
             }
         )
 
-        resp = mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        resp = _get(mod, "/jobs")
 
         assert resp["statusCode"] == 200
         stored = table.get_item(Key={"jobId": "j1"})["Item"]
@@ -316,7 +335,7 @@ class TestReapDeadJobs:
             Item={"jobId": "j1", "status": "IN_PROGRESS", "heartbeatAt": _iso(2)}
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -326,7 +345,7 @@ class TestReapDeadJobs:
         table = _make_tracking_table(mod)
         table.put_item(Item={"jobId": "j1", "status": "IN_PROGRESS"})
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -341,7 +360,7 @@ class TestReapDeadJobs:
             }
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "COMPLETED"
 
@@ -352,7 +371,7 @@ class TestReapDeadJobs:
             Item={"jobId": "j1", "status": "IN_PROGRESS", "heartbeatAt": "not-a-date"}
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -445,35 +464,280 @@ def _import_with(monkeypatch, **env):
         sys.modules.pop("handler", None)
 
 
-_HAIKU = "anthropic.claude-haiku-4-5-20251001-v1:0"
+_SONNET = "anthropic.claude-sonnet-4-6"
 
 
 @pytest.mark.parametrize(
     ("region", "expected"),
     [
-        ("us-east-1", f"us.{_HAIKU}"),
-        ("us-west-2", f"us.{_HAIKU}"),
-        ("eu-central-1", f"eu.{_HAIKU}"),
-        ("eu-west-1", f"eu.{_HAIKU}"),
-        # The deploy-time swap leaves Haiku 4.5 alone in Canada: its us. profile
+        ("us-east-1", f"us.{_SONNET}"),
+        ("us-west-2", f"us.{_SONNET}"),
+        ("eu-central-1", f"eu.{_SONNET}"),
+        ("eu-west-1", f"eu.{_SONNET}"),
+        # The deploy-time swap leaves Sonnet 4.6 alone in Canada: its us. profile
         # is callable there.
-        ("ca-central-1", f"us.{_HAIKU}"),
+        ("ca-central-1", f"us.{_SONNET}"),
     ],
 )
 def test_the_suggest_fallback_is_callable_from_the_region(
     monkeypatch, region, expected
 ):
-    """The template always sets SUGGEST_MODEL_ID; this is the path without it."""
+    """GeneratorModelId defaults to empty, so a deployed stack takes this path."""
     assert _import_with(monkeypatch, AWS_REGION=region)._SUGGEST_MODEL_ID == expected
 
 
 def test_the_suggest_fallback_reads_the_session_region(monkeypatch):
     mod = _import_with(monkeypatch, AWS_DEFAULT_REGION="eu-west-3")
-    assert mod._SUGGEST_MODEL_ID == f"eu.{_HAIKU}"
+    assert mod._SUGGEST_MODEL_ID == f"eu.{_SONNET}"
 
 
 def test_a_configured_suggest_model_is_used_as_given(monkeypatch):
     mod = _import_with(
-        monkeypatch, AWS_REGION="eu-west-1", SUGGEST_MODEL_ID=f"us.{_HAIKU}"
+        monkeypatch, AWS_REGION="eu-west-1", SUGGEST_MODEL_ID=f"us.{_SONNET}"
     )
-    assert mod._SUGGEST_MODEL_ID == f"us.{_HAIKU}"
+    assert mod._SUGGEST_MODEL_ID == f"us.{_SONNET}"
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_HOST_TEST_STUDIO = _REPO_ROOT / "lib/idp_common_pkg/idp_common/testrun_documents.py"
+
+
+class _Untouched:
+    """Stands in for a dependency a refused request must never reach."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        raise AssertionError("a refused request reached a handler")
+
+
+class TestRouteGroups:
+    """Each route admits the groups of the screens that call it, and refuses the rest
+    before reading the body or touching a table or the model."""
+
+    WRITE_ROUTES = [
+        ("POST", "/generate", "_handle_generate"),
+        ("POST", "/generate-from-config", "_handle_generate_from_config"),
+        ("POST", "/estimate-cost", "_handle_estimate_cost"),
+        ("POST", "/suggest-scenario", "_handle_suggest_scenario"),
+    ]
+    READ_ROUTES = [
+        ("GET", "/jobs", "_handle_list_active_jobs"),
+        ("GET", "/jobs/j1", "_handle_get_job"),
+    ]
+    #: The feature-details route, tested on its own below.
+    DETAILS_ROUTE = ("GET", "/config")
+    GUARDS = {
+        "_require_write_group": WRITE_ROUTES,
+        "_require_test_studio_group": READ_ROUTES + [DETAILS_ROUTE],
+    }
+
+    @staticmethod
+    def _dispatch_branches():
+        """Each route branch of ``lambda_handler``: its test, and its first statement."""
+        tree = ast.parse((_HANDLER_DIR / "handler.py").read_text(encoding="utf-8"))
+        handler = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "lambda_handler"
+        )
+        dispatch = next(node for node in handler.body if isinstance(node, ast.Try))
+        branches = [node for node in dispatch.body if isinstance(node, ast.If)]
+        assert branches, "lambda_handler no longer dispatches with if-branches"
+        assert isinstance(dispatch.body[-1], ast.Return), "no fall-through response"
+        return branches
+
+    @staticmethod
+    def _matches(test, method, path):
+        """Whether a branch's test admits ``method`` and ``path``, for the shapes the
+        dispatch uses; any other shape fails, so this reading is updated with it."""
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            return all(
+                TestRouteGroups._matches(value, method, path) for value in test.values
+            )
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            left, op, right = test.left, test.ops[0], test.comparators[0]
+            if (
+                isinstance(op, ast.Eq)
+                and isinstance(left, ast.Name)
+                and left.id == "method"
+                and isinstance(right, ast.Constant)
+            ):
+                return method == right.value
+            if (
+                isinstance(op, ast.In)
+                and isinstance(left, ast.Constant)
+                and isinstance(right, ast.Name)
+                and right.id == "path"
+            ):
+                return left.value in path
+        if (
+            isinstance(test, ast.Call)
+            and isinstance(test.func, ast.Attribute)
+            and isinstance(test.func.value, ast.Name)
+            and test.func.value.id == "path"
+            and test.func.attr == "endswith"
+            and len(test.args) == 1
+            and isinstance(test.args[0], ast.Constant)
+        ):
+            return path.endswith(test.args[0].value)
+        raise AssertionError(
+            f"a route test this reading does not know: {ast.unparse(test)}"
+        )
+
+    @staticmethod
+    def _guard_of(branch):
+        first = branch.body[0]
+        call = first.value if isinstance(first, ast.Expr) else None
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+            return call.func.id
+        return None
+
+    def test_every_route_checks_a_group_before_anything_else(self):
+        unguarded = [
+            ast.unparse(branch.test)
+            for branch in self._dispatch_branches()
+            if self._guard_of(branch) not in self.GUARDS
+        ]
+        assert not unguarded, (
+            "these routes in lambda_handler do not start with a group check: "
+            f"{unguarded}"
+        )
+
+    def test_every_route_is_tested_under_the_guard_it_has(self):
+        """Each branch is reached by a route these tests call, and with its guard."""
+        untested = []
+        for branch in self._dispatch_branches():
+            tested = {
+                guard
+                for guard, routes in self.GUARDS.items()
+                for method, path, *_ in routes
+                if self._matches(branch.test, method, path)
+            }
+            if tested != {self._guard_of(branch)}:
+                untested.append((ast.unparse(branch.test), tested))
+        assert not untested, (
+            "routes not tested, or tested under a different group check (add them "
+            f"to WRITE_ROUTES or READ_ROUTES): {untested}"
+        )
+
+    @staticmethod
+    def _call(mod, method, path, groups):
+        if method == "POST":
+            return _post(mod, path, {}, groups=groups)
+        return _get(mod, path, groups=groups)
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES + READ_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Viewer]", "[Reviewer]", "[]", None])
+    def test_a_group_no_screen_offers_this_to_is_refused(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, handler, untouched)
+        monkeypatch.setattr(mod, "_reap_dead_jobs", untouched)
+        resp = TestRouteGroups._call(mod, method, path, groups)
+        assert resp["statusCode"] == 403
+        assert untouched.calls == 0
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES)
+    def test_an_annotator_cannot_reach_the_generate_form(
+        self, mod, monkeypatch, method, path, handler
+    ):
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, handler, untouched)
+        resp = TestRouteGroups._call(mod, method, path, "[Annotator]")
+        assert resp["statusCode"] == 403
+        assert untouched.calls == 0
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Admin]", "[Author]"])
+    def test_a_writer_reaches_the_generate_form(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        monkeypatch.setattr(mod, handler, lambda *_: mod._resp(200, {"ok": True}))
+        assert TestRouteGroups._call(mod, method, path, groups)["statusCode"] == 200
+
+    @pytest.mark.parametrize("method,path,handler", READ_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Admin]", "[Author]", "[Annotator]"])
+    def test_test_studio_groups_read_generation_jobs(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        monkeypatch.setattr(mod, handler, lambda *_: mod._resp(200, {"ok": True}))
+        assert TestRouteGroups._call(mod, method, path, groups)["statusCode"] == 200
+
+    @pytest.mark.parametrize(
+        "groups,status", [("[Annotator]", 200), ("[Viewer]", 403), (None, 403)]
+    )
+    def test_the_feature_details_follow_the_test_studio_groups(
+        self, mod, groups, status
+    ):
+        assert _get(mod, "/config", groups=groups)["statusCode"] == status
+
+    @mock_aws
+    def test_a_refused_job_poll_reaps_nothing(self, mod, monkeypatch):
+        _make_tracking_table(mod)
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, "_reap_dead_jobs", untouched)
+        assert _get(mod, "/jobs", groups="[Viewer]")["statusCode"] == 403
+        assert untouched.calls == 0
+
+    def test_the_test_studio_groups_match_the_hosts(self, mod):
+        source = _HOST_TEST_STUDIO.read_text(encoding="utf-8")
+        found = re.search(r"^TEST_STUDIO_GROUPS = \(([^)]*)\)", source, re.M)
+        assert found, f"{_HOST_TEST_STUDIO} no longer defines TEST_STUDIO_GROUPS"
+        host = sorted(re.findall(r'"([^"]+)"', found.group(1)))
+        assert sorted(mod._TEST_STUDIO_GROUPS) == host
+
+
+# The forms the cognito:groups claim can arrive in, malformed ones included. The
+# handler must read each exactly as the host's parser does, or it admits a caller
+# the host refuses (a hand-written ``strip("[]")`` read ``"[Admin"`` as Admin).
+_CLAIM_FORMS = [
+    None,
+    [],
+    ["Admin"],
+    ["Admin", "Reviewer"],
+    "Admin",
+    "Admin,Reviewer",
+    "[]",
+    "[Admin]",
+    "[Admin Reviewer]",
+    '["Admin","Reviewer"]',
+    "[Admin",
+    "Admin]",
+    "[Admin][Reviewer]",
+    "[[Admin]]",
+    42,
+]
+
+
+def _host_group_parser():
+    """The host's ``idp_common/cognito_groups.py``, loaded by path from this checkout."""
+    import importlib.util
+
+    for parent in Path(__file__).resolve().parents:
+        canonical = (
+            parent / "lib" / "idp_common_pkg" / "idp_common" / "cognito_groups.py"
+        )
+        if canonical.is_file():
+            spec = importlib.util.spec_from_file_location(
+                "_host_cognito_groups", canonical
+            )
+            assert spec and spec.loader
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("lib/idp_common_pkg/idp_common/cognito_groups.py not found")
+
+
+@pytest.mark.parametrize("claim", _CLAIM_FORMS, ids=repr)
+def test_caller_groups_reads_every_claim_form_as_the_host_does(mod, claim):
+    handler_module = mod
+    event = {
+        "requestContext": {"authorizer": {"jwt": {"claims": {"cognito:groups": claim}}}}
+    }
+    assert handler_module._caller_groups(event) == (
+        _host_group_parser().groups_from_claim(claim)
+    )

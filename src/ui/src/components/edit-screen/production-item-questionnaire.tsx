@@ -96,7 +96,7 @@ const messages = defineMessages<{
   viewOnlyQueue: {
     id: 'editScreen.productionItem.viewOnlyQueue',
     defaultMessage:
-      "The extracted data can't be changed in this queue. If a value is wrong, skip the item or reject the document, and give the reason.",
+      "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     description: "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only.",
   },
   documentHeader: {
@@ -114,7 +114,7 @@ const messages = defineMessages<{
     id: 'editScreen.productionItem.answersNotSaved',
     defaultMessage: 'Your latest answers could not be saved',
     description:
-      "Why Skip failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back.",
+      "Why Release failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back.",
   },
   nothingShown: {
     id: 'editScreen.productionItem.nothingShown',
@@ -147,7 +147,7 @@ export interface ProductionQuestionnaireView {
    * flight, and throws when that found newer answers: the person has not seen them.
    */
   submission: () => Promise<Record<string, unknown> | undefined>;
-  /** Before Skip: the answers are saved, or it throws and the item is not given back. */
+  /** Before Release: the answers are saved, or it throws and the item is not given back. */
   keep: () => Promise<void>;
   /** A refusal of the answers, worded and marked on the panel; any other error as it is. */
   refusal: (err: unknown) => unknown;

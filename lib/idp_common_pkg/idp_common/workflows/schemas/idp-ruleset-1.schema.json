@@ -1,0 +1,273 @@
+{
+  "$defs": {
+    "AccumulatorDeclaration": {
+      "additionalProperties": false,
+      "description": "A running total a policy keeps per policy year, whose plan amount is a money term.",
+      "properties": {
+        "term": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Term",
+          "type": "string"
+        }
+      },
+      "required": [
+        "term"
+      ],
+      "title": "AccumulatorDeclaration",
+      "type": "object"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "Where in a source document a term, row or step comes from.",
+      "properties": {
+        "doc": {
+          "default": "policy",
+          "description": "Which source: policy, sop, \u2026",
+          "title": "Doc",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "quote": {
+          "default": "",
+          "description": "Verbatim text from the cited section.",
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "Term": {
+      "additionalProperties": false,
+      "description": "A parameter: a named, typed value the rules read, and where it comes from.\n\n``document`` (the default) holds a value from a source document and its ``cite``;\n``owner`` holds a value the rule set's owner set, with a ``note`` saying why;\n``lookup`` is read from a record when a case runs, with ``value`` as the default;\n``computed`` has no value, and a DMN decision of the term's name works it out.\nWhich members each source needs is checked by ``rule_set_issues``.",
+      "properties": {
+        "cite": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Citation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expression": {
+          "default": "",
+          "description": "A computed term's FEEL expression, shown to people.",
+          "title": "Expression",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "description": "The name people see.",
+          "title": "Label",
+          "type": "string"
+        },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TermLookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "note": {
+          "default": "",
+          "description": "Why an owner set this value.",
+          "title": "Note",
+          "type": "string"
+        },
+        "setAt": {
+          "default": "",
+          "description": "When, as ISO 8601 date and time.",
+          "title": "Setat",
+          "type": "string"
+        },
+        "setBy": {
+          "default": "",
+          "description": "Who set an owner-set value.",
+          "title": "Setby",
+          "type": "string"
+        },
+        "source": {
+          "default": "document",
+          "enum": [
+            "document",
+            "owner",
+            "lookup",
+            "computed"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "money",
+            "percent",
+            "number",
+            "integer",
+            "string",
+            "boolean",
+            "date",
+            "list"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Term",
+      "type": "object"
+    },
+    "TermLookup": {
+      "additionalProperties": false,
+      "description": "Where a ``lookup`` term's value is read when a case runs.",
+      "properties": {
+        "field": {
+          "description": "A dotted path into the record, such as declarations.deductible_annual.",
+          "title": "Field",
+          "type": "string"
+        },
+        "service": {
+          "description": "The record service: policy or record.",
+          "title": "Service",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "field"
+      ],
+      "title": "TermLookup",
+      "type": "object"
+    },
+    "UnmappedClause": {
+      "additionalProperties": false,
+      "properties": {
+        "classification": {
+          "enum": [
+            "author_decision",
+            "runtime_judgment",
+            "out_of_scope"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "question": {
+          "default": "",
+          "title": "Question",
+          "type": "string"
+        },
+        "quote": {
+          "default": "",
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "classification"
+      ],
+      "title": "UnmappedClause",
+      "type": "object"
+    }
+  },
+  "$id": "urn:idp:workflows:schema:idp-ruleset-1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One revision of a policy form's rules: terms, DMN models and unmapped clauses.",
+  "properties": {
+    "accumulators": {
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,63}$": {
+          "$ref": "#/$defs/AccumulatorDeclaration"
+        }
+      },
+      "title": "Accumulators",
+      "type": "object"
+    },
+    "declarationsOverride": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Declarationsoverride",
+      "type": "array"
+    },
+    "dmn": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Dmn",
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "policyForm": {
+      "minLength": 1,
+      "title": "Policyform",
+      "type": "string"
+    },
+    "schema": {
+      "const": "idp-ruleset/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "terms": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Term"
+      },
+      "title": "Terms",
+      "type": "object"
+    },
+    "unmapped": {
+      "items": {
+        "$ref": "#/$defs/UnmappedClause"
+      },
+      "title": "Unmapped",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "policyForm"
+  ],
+  "title": "RuleSet",
+  "type": "object"
+}

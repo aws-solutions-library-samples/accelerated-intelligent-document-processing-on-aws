@@ -25,6 +25,9 @@ class TestDocumentDynamoDBServiceStatusUpdates:
     def setup_method(self):
         """Set up test fixtures."""
         self.mock_client = Mock()
+        # No stored item unless a test says otherwise (the section writer reads
+        # the stored Sections for a section that carries alerts).
+        self.mock_client.get_item.return_value = None
         self.service = DocumentDynamoDBService(dynamodb_client=self.mock_client)
 
     def test_update_document_status_running(self):
@@ -209,6 +212,9 @@ class TestDocumentDynamoDBServiceSectionUpdates:
     def setup_method(self):
         """Set up test fixtures."""
         self.mock_client = Mock()
+        # No stored item unless a test says otherwise (the section writer reads
+        # the stored Sections for a section that carries alerts).
+        self.mock_client.get_item.return_value = None
         self.service = DocumentDynamoDBService(dynamodb_client=self.mock_client)
 
     def test_update_document_section_basic(self):

@@ -135,7 +135,9 @@ const detailFor = (over: Partial<ReviewItemDetail> = {}, item: Partial<ReviewIte
     sections: [],
     checklist: [],
     rejectReasons: ['Illegible'],
-    skipReasons: ['Out of time'],
+    releaseReasons: ['Out of time'],
+    acceptedReasons: [],
+    reroutedReasons: [],
     claimCap: 10,
     myClaimCount: 0,
     history: [],
@@ -252,7 +254,7 @@ describe('submitting', () => {
         .click(),
     );
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
-    expect(complete).toHaveBeenCalledWith({ approve_change: true });
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ result: 'accepted' }), { approve_change: true });
     await waitFor(() => expect(exit).toHaveBeenCalled());
   });
 
@@ -388,8 +390,8 @@ describe('what the item shows', () => {
     expect(document.body.querySelector('b')).toBeNull();
     expect(text).toContain('Earlier result (1)');
     // The note's event is named as the review history names it, and notes and answers are plain text.
-    expect(text).toContain('carl@example.com (Skipped): Needs a specialist');
-    expect(text).toContain('dee@example.com (Skipped): <b>bold</b> **not bold**');
+    expect(text).toContain('carl@example.com (Released): Needs a specialist');
+    expect(text).toContain('dee@example.com (Released): <b>bold</b> **not bold**');
     expect(text).toContain('<img src=x onerror="alert(1)">');
     expect(document.body.querySelector('img, strong')).toBeNull();
     expect(page().findAllRadioGroups()).toHaveLength(0);
@@ -446,10 +448,10 @@ describe('the end of a review', () => {
     expect(saveAnswers).not.toHaveBeenCalled();
   });
 
-  it('Skip saves the answers first, and gives the item back only once they are saved', async () => {
+  it('Release saves the answers first, and gives the item back only once they are saved', async () => {
     renderScreen();
     answerYes();
-    fireEvent.click(barButton('Skip')!.getElement());
+    fireEvent.click(barButton('Release')!.getElement());
     const modal = await waitFor(
       () =>
         page()
@@ -458,16 +460,16 @@ describe('the end of a review', () => {
     );
     act(() => modal.findContent().findSelect()!.openDropdown());
     act(() => modal.findContent().findSelect()!.selectOptionByValue('Out of time'));
-    act(() => dialogButton('Skip').click());
+    act(() => dialogButton('Release').click());
     await waitFor(() => expect(releaseItem).toHaveBeenCalledTimes(1));
     expect(order).toEqual(['saveReviewAnswers', 'releaseReviewItem']);
   });
 
-  it('Skip stops, saying so, when the answers could not be saved', async () => {
+  it('Release stops, saying so, when the answers could not be saved', async () => {
     saveAnswers.mockRejectedValueOnce(new Error('network down'));
     renderScreen();
     answerYes();
-    fireEvent.click(barButton('Skip')!.getElement());
+    fireEvent.click(barButton('Release')!.getElement());
     const modal = await waitFor(
       () =>
         page()
@@ -476,8 +478,8 @@ describe('the end of a review', () => {
     );
     act(() => modal.findContent().findSelect()!.openDropdown());
     act(() => modal.findContent().findSelect()!.selectOptionByValue('Out of time'));
-    act(() => dialogButton('Skip').click());
-    await waitFor(() => expect(setErrorMessage).toHaveBeenCalledWith('Failed to skip the item: Your latest answers could not be saved'));
+    act(() => dialogButton('Release').click());
+    await waitFor(() => expect(setErrorMessage).toHaveBeenCalledWith('Failed to release the item: Your latest answers could not be saved'));
     expect(releaseItem).not.toHaveBeenCalled();
   });
 

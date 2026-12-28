@@ -1,6 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  colorBackgroundContainerContent,
+  colorBackgroundDropdownItemHover,
+  colorBorderDividerDefault,
+  colorTextBodySecondary,
+} from '@cloudscape-design/design-tokens';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -15,6 +21,7 @@ import {
   Modal,
   Header,
   Link,
+  Alert,
 } from '@cloudscape-design/components';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
@@ -22,6 +29,7 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import { listAgentJobs, deleteAgentJob, listAvailableAgents } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import { useFormatters } from '../../i18n/format';
+import { selectionMayRefuse } from './agent-selection';
 
 interface AvailableAgent {
   agent_id: string;
@@ -83,6 +91,7 @@ const messages = defineMessages<{
   sampleQueries: NoMessageValues;
   selectAll: NoMessageValues;
   deselectAll: NoMessageValues;
+  optInAgentsHint: NoMessageValues;
   questionLabel: NoMessageValues;
   placeholder: NoMessageValues;
   placeholderNoAgent: NoMessageValues;
@@ -165,6 +174,13 @@ const messages = defineMessages<{
     id: 'agents.queryInput.deselectAll',
     defaultMessage: 'Deselect All Agents',
     description: 'Button under the list of agents on the agents page that clears the selection, shown when every agent is selected.',
+  },
+  optInAgentsHint: {
+    id: 'agents.queryInput.optInAgentsHint',
+    defaultMessage:
+      'Code Intelligence and External MCP agents stop answering in a query once Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.',
+    description:
+      'Note under the list of agents on the agents page, shown while the selection holds the Analytics or Error Analyzer agent together with another agent. Code Intelligence and External MCP are kinds of agent; Analytics and Error Analyzer are agent names, left in English as in the chat.',
   },
   questionLabel: {
     id: 'agents.queryInput.questionLabel',
@@ -580,7 +596,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
           <div style={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: '40px' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 'normal', marginBottom: '2px' }}>{displayText}</div>
-              <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+              <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                 {dateText} •{' '}
                 {job.status === 'COMPLETED' ? (
                   <FormattedMessage {...messages.completed} />
@@ -653,7 +669,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
               style={{
                 maxHeight: '200px',
                 overflowY: 'auto',
-                border: '1px solid #d5dbdb',
+                border: `1px solid ${colorBorderDividerDefault}`,
                 padding: '8px',
                 position: 'relative',
                 marginTop: '16px',
@@ -678,7 +694,7 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
                       key={agent.agent_id}
                       onMouseEnter={(e) => {
                         handleMouseEnter(agent.agent_id, e);
-                        e.currentTarget.style.backgroundColor = '#f8f9fa';
+                        e.currentTarget.style.backgroundColor = colorBackgroundDropdownItemHover;
                       }}
                       onMouseMove={handleMouseMove}
                       onMouseLeave={(e) => {
@@ -725,14 +741,21 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
                 </Button>
               </Box>
             )}
+            {selectionMayRefuse(selectedAgents) && (
+              <Box padding={{ top: 's' }}>
+                <Alert type="info">
+                  <FormattedMessage {...messages.optInAgentsHint} />
+                </Alert>
+              </Box>
+            )}
             {hoveredAgent && (
               <div
                 style={{
                   position: 'fixed',
                   top: mousePosition.y + 10,
                   left: mousePosition.x + 10,
-                  backgroundColor: 'white',
-                  border: '1px solid #d5dbdb',
+                  backgroundColor: colorBackgroundContainerContent,
+                  border: `1px solid ${colorBorderDividerDefault}`,
                   borderRadius: '4px',
                   padding: '16px',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.2)',

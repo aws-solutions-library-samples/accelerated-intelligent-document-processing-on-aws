@@ -36,7 +36,7 @@ import { describe, expect, it } from 'vitest';
 import { editScreenSharedMessages } from '../../edit-screen/edit-messages';
 
 const SOURCE = readFileSync(join(__dirname, '..', 'AnnotationWorkspace.tsx'), 'utf-8');
-// The per-document screen this page opens (its Test Studio model). Saving, completing and skipping happen
+// The per-document screen this page opens (its Test Studio model). Saving, completing and releasing happen
 // there, not in an in-page rail, so that is where the #1321 behaviour lives now.
 const SCREEN = readFileSync(join(__dirname, '..', '..', 'edit-screen', 'test-set-item-edit-model.tsx'), 'utf-8');
 
@@ -45,19 +45,19 @@ const SCREEN = readFileSync(join(__dirname, '..', '..', 'edit-screen', 'test-set
  * here. They pinned the in-page "Save & next in queue" rail, which this page no longer
  * has: it is a queue table, and each row opens the per-document edit screen
  * (edit-screen/TestSetItemEdit.tsx, whose model is test-set-item-edit-model.tsx), which returns to the queue (or Home › Tasks)
- * after Complete, Skip or the last section's save. There is no in-page advance, no
+ * after Complete, Release or the last section's save. There is no in-page advance, no
  * local next-document choice and no local retirement of a row left to test. The
  * intent of those tests — leave the saved document at once, and never claim a
  * part-reviewed packet as reviewed — is pinned below against the screen that owns it.
  */
 describe('leaving a document does not wait for the queue reload', () => {
-  // The model's Skip and Process Changes handlers.
-  const handleAction = SCREEN.slice(SCREEN.indexOf('      skip: {'), SCREEN.indexOf('      cancelTo:'));
+  // The model's Release and Process Changes handlers.
+  const handleAction = SCREEN.slice(SCREEN.indexOf('      release: {'), SCREEN.indexOf('      cancelTo:'));
   const processChanges = handleAction.slice(handleAction.indexOf('      process: {'));
 
   it('is positioned in the source where this test expects to find it', () => {
     // Guards the assertions below from silently passing on an empty slice.
-    expect(handleAction).toContain('await adapter.skip(reason, note)');
+    expect(handleAction).toContain('await adapter.release(reason, reviewNote)');
     expect(processChanges).toContain('await adapter.applyAndComplete()');
   });
 

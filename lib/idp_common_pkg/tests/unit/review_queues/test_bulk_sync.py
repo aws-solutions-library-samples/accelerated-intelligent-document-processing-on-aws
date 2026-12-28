@@ -56,6 +56,30 @@ def _counts(result):
 
 
 @pytest.mark.unit
+class TestRunDocumentsWithoutATestSetId:
+    """A Test Studio run's document is left alone however it is marked: by its
+    ``SubmissionSource``, or only by its key under a run that has a record."""
+
+    def _seed(self, env):
+        env.doc("src.pdf", HITLStatus="Review Pending", SubmissionSource="test-studio")
+        env.doc("run-7/f.pdf", HITLStatus="Review Pending")
+        env.table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        return ["src.pdf", "run-7/f.pdf"]
+
+    def test_the_dry_run_excludes_them(self, env):
+        keys = self._seed(env)
+        dry = env.service.submit(REV, _selected(keys, dry_run=True))
+        assert dry.eligible_count == 0
+
+    def test_the_run_excludes_them_and_writes_nothing(self, env):
+        keys = self._seed(env)
+        run = env.service.submit(ADMIN, _selected(keys))
+        assert _counts(run) == {BulkOutcome.TEST_STUDIO_EXCLUDED: 2}
+        assert env.status("src.pdf") == "Review Pending"
+        assert env.status("run-7/f.pdf") == "Review Pending"
+
+
+@pytest.mark.unit
 class TestDryRun:
     def test_dry_run_counts_equal_run_outcomes_and_write_nothing(self, env):
         keys = _mixed(env)

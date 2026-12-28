@@ -35,6 +35,7 @@ import { stepLabelMessages, stepName, stepStatusLabel } from './step-labels';
 import { useFormatters } from '../../i18n/format';
 
 import './StepFunctionFlowViewer.css';
+import { colorTextStatusError } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('StepFunctionFlowViewer');
@@ -192,9 +193,9 @@ const messages = defineMessages<{
   },
   beginningBda: {
     id: 'documents.processingFlow.beginningBda',
-    defaultMessage: 'Bedrock Data Automation',
+    defaultMessage: 'Blueprint processing',
     description:
-      'Name of the first processing step of a document processed in BDA mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. Bedrock Data Automation is the name of an AWS service.',
+      'Name of the first processing step of a document processed in Blueprint mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. The step runs on Amazon Bedrock Data Automation or Amazon Textract Insights, whichever the profile selects.',
   },
 });
 
@@ -711,7 +712,7 @@ const StepFunctionFlowViewer = ({
               <Alert type="error" header={intl.formatMessage(messages.executionFailed)}>
                 <SpaceBetween size="s">
                   <Box>
-                    <FaExclamationTriangle size={20} style={{ marginRight: '8px', color: '#d13212' }} />
+                    <FaExclamationTriangle size={20} style={{ marginRight: '8px', color: colorTextStatusError }} />
                     <strong>
                       <FormattedMessage {...messages.errorLabel} />
                     </strong>{' '}
@@ -815,7 +816,7 @@ const StepFunctionFlowViewer = ({
                     </div>
                     {step.error && (
                       <div className="timeline-step-error">
-                        <FaExclamationTriangle size={14} style={{ marginRight: '4px', color: '#d13212' }} />
+                        <FaExclamationTriangle size={14} style={{ marginRight: '4px', color: colorTextStatusError }} />
                         <strong>
                           <FormattedMessage {...messages.errorLabel} />
                         </strong>{' '}

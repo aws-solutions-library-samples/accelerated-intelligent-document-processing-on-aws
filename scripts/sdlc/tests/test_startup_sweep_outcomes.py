@@ -56,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import botocore.session
+import cloudformation_reachable
 import pytest
 from botocore.exceptions import ClientError
 
@@ -193,6 +194,17 @@ class _FakeAws:
         self._check("list_data_automation_projects")
         return {"projects": self.contents.get("projects", [])}
 
+    # Textract Insights has no paginators, so its sweep calls the list operations
+    # directly; their pages are under their own keys, apart from BDA's.
+    def list_projects(self, **kwargs):
+        self._check("list_projects")
+        return {"Projects": self.contents.get("tx_projects", [])}
+
+    def list_blueprints(self, **kwargs):
+        self._check("list_blueprints")
+        assert kwargs.get("ResourceOwner") == "ACCOUNT", kwargs
+        return {"Blueprints": self.contents.get("tx_blueprints", [])}
+
     def list_buckets(self):
         self._check("list_buckets")
         return {"Buckets": self.contents.get("buckets", [])}
@@ -229,18 +241,56 @@ class _FakeAws:
             )
         return {"Stacks": [{"StackName": StackName, "StackStatus": status}]}
 
+    def get_object(self, Bucket, Key):  # noqa: N803 - boto3 casing
+        """An S3 object's body, from `contents["objects"]` ({key: bytes})."""
+        self._check("get_object")
+        return {"Body": io.BytesIO(self.contents.get("objects", {})[Key])}
+
+    def describe_network_interfaces(self, NetworkInterfaceIds):  # noqa: N803
+        """EC2's answer by id, from `contents["enis"]` ({id: interface})."""
+        self._check("describe_network_interfaces")
+        found = [
+            self.contents.get("enis", {})[i]
+            for i in NetworkInterfaceIds
+            if i in self.contents.get("enis", {})
+        ]
+        if not found:
+            raise _client_error(
+                "InvalidNetworkInterfaceID.NotFound",
+                f"The networkInterface ID '{NetworkInterfaceIds[0]}' does not exist",
+                "DescribeNetworkInterfaces",
+            )
+        return {"NetworkInterfaces": found}
+
     # --- per-item actions -------------------------------------------------
     def _delete(self, api, name):
         if self.breaking == api:
             raise RuntimeError(f"{api} refused for {name}")
         self.deleted.append(name)
 
-    def delete_blueprint(self, blueprintArn, blueprintVersion=None):  # noqa: N803
+    def delete_blueprint(  # noqa: N803 - both services' casings
+        self,
+        blueprintArn=None,  # noqa: N803
+        blueprintVersion=None,  # noqa: N803
+        BlueprintArn=None,  # noqa: N803
+        BlueprintVersion=None,  # noqa: N803
+    ):
         if blueprintVersion is not None:
-            # The sweep's own version-delete attempt, swallowed by design.
+            # The BDA sweep's own version-delete attempt, swallowed by design.
             return None
-        self._delete("delete_blueprint", blueprintArn)
+        if BlueprintVersion is not None:
+            # Textract Insights: the one version a synced blueprint has, then
+            # the service's answer for a version that does not exist.
+            if BlueprintVersion == "1":
+                return None
+            raise _client_error(
+                "ResourceNotFoundException", BlueprintVersion, "DeleteBlueprint"
+            )
+        self._delete("delete_blueprint", blueprintArn or BlueprintArn)
         return None
+
+    def delete_project(self, ProjectArn):  # noqa: N803
+        self._delete("delete_project", ProjectArn)
 
     def delete_data_automation_project(self, projectArn):  # noqa: N803
         self._delete("delete_data_automation_project", projectArn)
@@ -257,6 +307,9 @@ class _FakeAws:
     def schedule_key_deletion(self, KeyId, PendingWindowInDays):  # noqa: N803
         assert PendingWindowInDays == 7, PendingWindowInDays
         self._delete("schedule_key_deletion", KeyId)
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        self._delete("delete_network_interface", NetworkInterfaceId)
 
 
 class _FakeS3Resource:
@@ -332,6 +385,20 @@ def _contents(cbd, sweep, with_target):
                 }
             ],
             "projects": [],
+            "list_stacks": [{"StackSummaries": []}],
+        }
+
+    if sweep == "cleanup_stale_textract_insights":
+        if not with_target:
+            return {"tx_projects": [], "tx_blueprints": []}
+        return {
+            "tx_projects": [],
+            "tx_blueprints": [
+                {
+                    "BlueprintName": f"{DEAD_RUN}-Payslip-1a2b3c4d",
+                    "BlueprintArn": f"arn:fake:blueprint/{DEAD_RUN}-Payslip",
+                }
+            ],
             "list_stacks": [{"StackSummaries": []}],
         }
 
@@ -454,6 +521,33 @@ def _contents(cbd, sweep, with_target):
         )
         return {"list_objects_v2": [{"Contents": objects}]}
 
+    if sweep == "cleanup_stale_lambda_enis":
+        key = f"{cbd.LAMBDA_ENI_RECORD_S3_PREFIX}/{DEAD_RUN}.json"
+        description = f"AWS Lambda VPC ENI-{DEAD_RUN}-ImageBootstrapFunction-fd0618dd"
+        if not with_target:
+            return {"list_objects_v2": [{"Contents": []}]}
+        return {
+            "list_objects_v2": [{"Contents": [{"Key": key, "LastModified": old}]}],
+            "objects": {
+                key: json.dumps(
+                    {
+                        "stack_name": DEAD_RUN,
+                        "region": "us-east-1",
+                        "recorded_at": old.isoformat(),
+                        "enis": [{"id": "eni-1", "description": description}],
+                    }
+                ).encode()
+            },
+            "enis": {
+                "eni-1": {
+                    "NetworkInterfaceId": "eni-1",
+                    "Status": "available",
+                    "InterfaceType": "interface",
+                    "Description": description,
+                }
+            },
+        }
+
     raise AssertionError(f"no account contents written for {sweep}")
 
 
@@ -486,6 +580,12 @@ _SWEEP_SPECS = {
         "per_item": "delete_blueprint",
         "quiet_line": "✅ No stale BDA resources found",
         "age_gate": None,  # gated on stack liveness, not on an age
+    },
+    "cleanup_stale_textract_insights": {
+        "enumerations": ("list_projects", "list_blueprints", "list_stacks"),
+        "per_item": "delete_blueprint",
+        "quiet_line": "✅ No stale Textract Insights resources found",
+        "age_gate": None,  # gated on stack liveness, as the BDA sweep is
     },
     "cleanup_stale_apigw_test_vpcs": {
         "enumerations": ("list_stacks",),
@@ -559,6 +659,14 @@ _SWEEP_SPECS = {
         # written in the last 30 days is inside it on every run.
         "age_gate": {"field": "LastModified", "young_line": None},
     },
+    "cleanup_stale_lambda_enis": {
+        "enumerations": ("list_objects_v2",),
+        "per_item": "delete_network_interface",
+        "quiet_line": "✅ No Lambda ENIs recorded by an earlier run",
+        # Nothing to age: a recorded interface is deleted once it is detached,
+        # whenever that is, and kept until then.
+        "age_gate": None,
+    },
 }
 
 
@@ -587,10 +695,10 @@ def _install(
     # The BDA sweep paces its deletes; nothing here is waiting on AWS.
     monkeypatch.setattr(cbd.time, "sleep", lambda *_a, **_k: None)
 
-    # Only the diagnostics sweep reads SOURCE_BUCKET as its target store. For the
-    # stack sweep an unset value keeps the retention-marker read out of the way,
-    # which is a separate handler and a separate claim.
-    if sweep == "cleanup_stale_ci_diagnostics":
+    # Only the diagnostics and Lambda ENI sweeps read SOURCE_BUCKET as their
+    # target store. For the stack sweep an unset value keeps the retention-marker
+    # read out of the way, which is a separate handler and a separate claim.
+    if sweep in ("cleanup_stale_ci_diagnostics", "cleanup_stale_lambda_enis"):
         monkeypatch.setenv("SOURCE_BUCKET", "a-bucket")
     else:
         monkeypatch.delenv("SOURCE_BUCKET", raising=False)
@@ -1501,7 +1609,7 @@ RUN_STACKS = {
 def _bda_resources_named_for(stack):
     """(blueprints, projects) a stack creates in BDA, named as the code names them.
 
-    A class's blueprint is `<stack>-<class>-<uuid8>` (`BdaBlueprintService` and
+    A class's blueprint is `<stack>-<class>-<uuid8>` (`BlueprintService` and
     `BlueprintOptimizer`), with the class id passed through `sanitize_class_name`,
     which keeps an underscore. A configuration version's project is
     `<stack>-<version>`, and its bootstrap blueprint `<project>-bootstrap-<uuid8>`.
@@ -1509,8 +1617,8 @@ def _bda_resources_named_for(stack):
     are real ones, one carrying hyphens of its own and one an underscore, and the
     version is the one Step 4 syncs.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
     from idp_common.config.class_names import sanitize_class_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     version_project = f"{stack}-test-bda"
     blueprints = [
@@ -1633,7 +1741,7 @@ def test_a_live_runs_ocr_project_stands_while_a_dead_runs_goes(cbd, monkeypatch)
     left over and delete it while that run's stack was up; the dead run's
     project beside it is still reaped.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     live = RUN_STACKS["primary-run"]
     ocr = {run: sanitize_ocr_project_name(run) for run in (live, DEAD_RUN)}
@@ -2102,6 +2210,11 @@ def _sweeps_that_never_read_the_set():
             "reaps only names whose leading idp-MMDD-HHMMSS has no surviving "
             "stack, and no name derived from a long-lived stack carries one"
         ),
+        "cleanup_stale_textract_insights": (
+            "deletes only Textract Insights projects and blueprints whose leading "
+            "idp-MMDD-HHMMSS has no surviving stack, which no name of a "
+            "long-lived stack carries"
+        ),
         "cleanup_stale_idp_roles": (
             "deletes only roles whose leading idp-MMDD-HHMMSS has no surviving "
             "stack, and no role of a long-lived stack, its bastion host's "
@@ -2120,6 +2233,11 @@ def _sweeps_that_never_read_the_set():
         "cleanup_stale_ci_diagnostics": (
             "expires evidence bundles in the source bucket after their 30-day "
             "window, which a build writes about a failed run and no stack owns"
+        ),
+        "cleanup_stale_lambda_enis": (
+            "deletes only the network interfaces a run's own teardown recorded "
+            "by id, after deleting that run's stack, and a long-lived stack is "
+            "never torn down by a run"
         ),
         "cleanup_stale_terraform_deployments": (
             "destroys only deployments whose state a Terraform run wrote under "
@@ -2258,6 +2376,12 @@ def _resources_of(sweep, owner):
         ]
     if sweep == "cleanup_stale_idp_kms_keys":
         return [_kms_key_of(owner)]
+    if sweep == "cleanup_stale_textract_insights":
+        return [
+            f"arn:fake:project/{owner}-test-textract-insights",
+            f"arn:fake:project/{owner}-ocr",
+            f"arn:fake:blueprint/{owner}-Payslip-1a2b3c4d",
+        ]
     if sweep == "cleanup_stale_bda_blueprints":
         return [
             f"arn:fake:project/{owner}-default",
@@ -2295,7 +2419,7 @@ def _as_listed(sweep, name):
     """
     if sweep == "cleanup_stale_idp_policies":
         return [f"arn:fake:policy/{name}"]
-    if sweep == "cleanup_stale_bda_blueprints":
+    if sweep in ("cleanup_stale_bda_blueprints", "cleanup_stale_textract_insights"):
         return [f"arn:fake:blueprint/{name}", f"arn:fake:project/{name}"]
     if sweep == "cleanup_stale_idp_kms_keys":
         return [_kms_key_of(name)]
@@ -2368,6 +2492,17 @@ def _listing_of(sweep, found):
         ],
         "projects": [
             {"projectName": arn.rsplit("/", 1)[-1], "projectArn": arn}
+            for arn in found
+            if ":project/" in arn
+        ],
+        # The same names in Textract Insights' shape, for that sweep.
+        "tx_blueprints": [
+            {"BlueprintName": arn.rsplit("/", 1)[-1], "BlueprintArn": arn}
+            for arn in found
+            if ":blueprint/" in arn
+        ],
+        "tx_projects": [
+            {"ProjectName": arn.rsplit("/", 1)[-1], "ProjectArn": arn}
             for arn in found
             if ":project/" in arn
         ],
@@ -2631,7 +2766,8 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
     """Where the names the premise below is computed over come from.
 
     Every bucket declaration in `template.yaml` is read, none of them carries a
-    `BucketName`, and no nested stack it deploys declares a bucket, so
+    `BucketName`, and no nested stack it deploys declares a bucket a
+    CloudFormation deployment can create, so
     CloudFormation names each bucket the stack has after the stack itself.
     """
     declared = re.findall(BUCKET_DECLARATION, IDP_TEMPLATE.read_text(encoding="utf-8"))
@@ -2657,7 +2793,7 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
     declaring = [
         str(path.relative_to(IDP_TEMPLATE.parent))
         for path in nested
-        if re.search(BUCKET_DECLARATION, path.read_text(encoding="utf-8"))
+        if _buckets_a_cloudformation_deployment_can_create(path)
     ]
     assert declaring == [], (
         f"{declaring} declare a bucket, which CloudFormation names after a stack "
@@ -2665,6 +2801,51 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
         f"name where it would run past S3's limit, so nothing here says whether "
         f"the bucket sweep's match reaches it"
     )
+
+
+def _buckets_a_cloudformation_deployment_can_create(nested_template):
+    """The buckets of a nested template a CloudFormation deployment can create.
+
+    A bucket whose condition rests on a parameter `template.yaml` never passes,
+    compared with a value other than its default, exists only where something
+    other than CloudFormation sets that parameter (see `cloudformation_reachable`).
+    The feature platform's extension state bucket is the one today: only the
+    Terraform module sets `HostDeploymentTool`, and every
+    SWEEP_EXEMPT_STACK_NAMES member is a stack CloudFormation deploys.
+    """
+    document = cloudformation_reachable.load(nested_template)
+    unreachable = cloudformation_reachable.unreachable_resources(
+        nested_template, document
+    )
+    return [
+        logical_id
+        for logical_id, resource in (document.get("Resources") or {}).items()
+        if isinstance(resource, dict)
+        and resource.get("Type") == "AWS::S3::Bucket"
+        and logical_id not in unreachable
+    ]
+
+
+def test_a_bucket_only_a_terraform_host_creates_is_read_as_such():
+    """The premise the nested-template check above rests on, shown to hold and fail."""
+    feature_platform = (
+        IDP_TEMPLATE.parent / "feature-platform/main-stack-extensions/template.yaml"
+    )
+    text = feature_platform.read_text(encoding="utf-8")
+    assert re.search(BUCKET_DECLARATION, text), (
+        "the feature platform declares no bucket"
+    )
+    assert _buckets_a_cloudformation_deployment_can_create(feature_platform) == []
+    conditions = {
+        "IsTerraformHost": {"!Equals": [{"!Ref": "HostDeploymentTool"}, "terraform"]},
+        "Both": {
+            "Fn::And": [{"Condition": "IsTerraformHost"}, {"!Equals": ["a", "a"]}]
+        },
+    }
+    is_false = cloudformation_reachable.condition_is_false
+    assert is_false(conditions, "Both", {"HostDeploymentTool": "cloudformation"})
+    assert not is_false(conditions, "Both", {})
+    assert not is_false(conditions, "Both", {"HostDeploymentTool": "terraform"})
 
 
 def _members_the_bucket_match_misses(cbd):
@@ -2767,7 +2948,7 @@ def test_the_ocr_project_named_here_is_the_one_the_stack_creates():
     that name to change, the BDA cases in this section would go on listing a
     name the stack no longer creates.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     assert sanitize_ocr_project_name(LONG_LIVED_STACK) == (
         f"{LONG_LIVED_STACK}{OCR_PROJECT_SUFFIX}"
@@ -3602,7 +3783,10 @@ MIN_RETRY_ATTEMPTS = 5
 #: the run tears its own stack down, and the evidence the retention exists to
 #: preserve is gone. There is no call edge from a sweep to find it by — the
 #: sweeps read what this writes — so the root is stated.
-RETENTION_WRITE_ROOTS = ("retain_failed_stack",)
+#: `record_lambda_enis_for_later` is the same shape for cleanup_stale_lambda_enis:
+#: a throttled `put_object` there turns an interface Lambda is still releasing
+#: into a teardown finding.
+RETENTION_WRITE_ROOTS = ("retain_failed_stack", "record_lambda_enis_for_later")
 
 
 def _top_level_functions(tree):
@@ -3715,6 +3899,7 @@ CLIENT_SITES_FLOOR = frozenset(
         ("_live_idp_run_prefixes_in", "client", "cloudformation"),
         ("cleanup_stale_apigw_test_vpcs", "client", "cloudformation"),
         ("cleanup_stale_bda_blueprints", "client", "bedrock-data-automation"),
+        ("cleanup_stale_textract_insights", "client", "textract"),
         ("cleanup_stale_ci_diagnostics", "client", "s3"),
         ("cleanup_stale_idp_buckets", "client", "s3"),
         ("cleanup_stale_idp_buckets", "resource", "s3"),
@@ -3723,6 +3908,9 @@ CLIENT_SITES_FLOOR = frozenset(
         ("cleanup_stale_idp_stacks", "client", "cloudformation"),
         ("delete_apigw_test_vpc", "client", "cloudformation"),
         ("retain_failed_stack", "client", "s3"),
+        ("cleanup_stale_lambda_enis", "client", "s3"),
+        ("_sweep_recorded_lambda_enis", "client", "ec2"),
+        ("record_lambda_enis_for_later", "client", "s3"),
     }
 )
 

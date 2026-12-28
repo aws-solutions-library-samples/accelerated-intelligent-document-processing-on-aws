@@ -42,13 +42,12 @@
  * `availableLocales` with a loader like any translation, which is all `locales.ts` needs to
  * enable it and the switcher needs to offer it. An unflagged build emits nothing of it.
  *
- * How a build is flagged, and why there are two ways. The deployed UI is built by CodeBuild
- * (`template.yaml`, `UICodeBuildProject`) from a source zip of `src/ui` that `publish.py`
- * creates, excluding `node_modules`, `build` and every `.env*` file. The environment of that
- * build is template-authored and `vite.config.js` reads none of it, so an environment
- * variable cannot reach a deployed build without a template change. The marker file
- * `src/ui/.pseudo-locale` (empty, gitignored) can: it is not an `.env*` name, so it travels in
- * the zip, and it changes the zip's content hash, so the stack rebuilds its UI. For a local
+ * How a build is flagged, and why there are two ways. The deployed UI is built once per
+ * release by the publisher's bundle stage (`lib/idp_sdk/idp_sdk/_core/webui_bundle.py`), in
+ * `src/ui`, with `IDP_UI_PSEUDO_LOCALE` removed from its environment, so the variable cannot
+ * flag a published build. The marker file `src/ui/.pseudo-locale` (empty, gitignored) can:
+ * the publisher announces it, and it changes the source checksum the bundle is cached
+ * under, so the flagged publish builds a new bundle and the stack deploys it. For a local
  * build `IDP_UI_PSEUDO_LOCALE=1` does the same without touching the tree. Production builds
  * have neither.
  *
@@ -119,6 +118,24 @@ export const listCatalogLocales = (dir) => {
     .sort();
 };
 
+/** Characters a locale name or this plugin's module id can contain. */
+const MODULE_TEXT = /^[A-Za-z0-9:/_-]+$/;
+
+/**
+ * A double-quoted JavaScript string for a locale name or catalog module id, which the
+ * generated module embeds. Names come from `CATALOG_FILE` matches, so they never hold a
+ * quote, a backslash or a line terminator; anything else is refused rather than escaped.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+const quoted = (value) => {
+  if (!MODULE_TEXT.test(value)) {
+    throw new Error(`[i18n] refusing to embed ${JSON.stringify(value)} in a generated module`);
+  }
+  return `"${value}"`;
+};
+
 /**
  * The source of `virtual:i18n-catalogs` for the given locales.
  *
@@ -128,10 +145,14 @@ export const listCatalogLocales = (dir) => {
 const catalogsModule = (locales) => {
   const loaders = locales
     .filter((locale) => locale !== SOURCE_LOCALE)
-    .map((locale) => `  ${JSON.stringify(locale)}: () => import(${JSON.stringify(`${CATALOG_MODULE_PREFIX}${locale}`)}),`);
-  return [`export const availableLocales = ${JSON.stringify(locales)};`, 'export const loaders = Object.freeze({', ...loaders, '});', ''].join(
-    '\n',
-  );
+    .map((locale) => `  ${quoted(locale)}: () => import(${quoted(`${CATALOG_MODULE_PREFIX}${locale}`)}),`);
+  return [
+    `export const availableLocales = [${locales.map(quoted).join(',')}];`,
+    'export const loaders = Object.freeze({',
+    ...loaders,
+    '});',
+    '',
+  ].join('\n');
 };
 
 /**

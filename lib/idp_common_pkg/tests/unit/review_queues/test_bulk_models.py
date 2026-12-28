@@ -81,9 +81,13 @@ class TestBulkSkipRequest:
         with pytest.raises(ValidationError):
             _profile(**kw)
 
-    def test_note_is_trimmed_and_blank_is_none(self):
-        assert _profile(note="  hi  ").note == "hi"
-        assert _profile(note="   ").note is None
+    def test_review_note_is_trimmed_and_blank_is_none(self):
+        assert _profile(review_note="  hi  ").review_note == "hi"
+        assert _profile(review_note="   ").review_note is None
+
+    def test_note_is_not_an_alias(self):
+        with pytest.raises(ValidationError):
+            _profile(note="hi")
 
     def test_client_request_id_shape(self):
         with pytest.raises(ValidationError):
@@ -130,12 +134,13 @@ class TestOutcomes:
 
 @pytest.mark.unit
 class TestJobIds:
-    def test_deterministic_with_a_client_request_id(self):
-        a = keys.new_bulk_job_id("me@x", "req-1")
-        assert a == keys.new_bulk_job_id("me@x", "req-1")
-        assert a != keys.new_bulk_job_id("you@x", "req-1")
-        assert keys.BULK_JOB_ID_RE.match(a)
+    def test_the_request_key_is_per_requester_and_request_id(self):
+        a = keys.bulk_request_key("me@x", "req-1")
+        assert a == keys.bulk_request_key("me@x", "req-1")
+        assert a != keys.bulk_request_key("you@x", "req-1")
+        assert a != keys.bulk_request_key("me@x", "req-2")
+        assert not keys.BULK_JOB_ID_RE.match(a["PK"].removeprefix("BRJOB#"))
 
-    def test_random_without(self):
-        assert keys.new_bulk_job_id("me") != keys.new_bulk_job_id("me")
-        assert keys.BULK_JOB_ID_RE.match(keys.new_bulk_job_id("me"))
+    def test_job_ids_are_random(self):
+        assert keys.new_bulk_job_id() != keys.new_bulk_job_id()
+        assert keys.BULK_JOB_ID_RE.match(keys.new_bulk_job_id())

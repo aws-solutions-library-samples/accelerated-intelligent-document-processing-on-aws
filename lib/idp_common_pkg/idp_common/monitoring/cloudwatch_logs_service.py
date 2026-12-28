@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
 from idp_common.monitoring.settings_cache import SettingsCache
 
 logger = logging.getLogger(__name__)
@@ -54,10 +55,31 @@ FILTER_LOG_EVENTS_MAX_LIMIT = 10000
 # ---------------------------------------------------------------------------
 _settings_cache: Optional[SettingsCache] = None
 
+#: One cache per settings parameter and Region a ``deployment_env`` scope binds.
+#: A process that serves several stacks (the SDK's chat) must not answer one
+#: stack's log groups from the settings another stack's call cached.
+_scoped_settings_caches: Dict[tuple, SettingsCache] = {}
+
 
 def _get_settings_cache(ttl_seconds: int = 300) -> SettingsCache:
-    """Return the module-level :class:`SettingsCache`, creating it on first access."""
+    """Return the :class:`SettingsCache` for this call's deployment.
+
+    Outside a ``deployment_env`` scope (a Lambda, which serves one stack) that is
+    the module-level cache, created on first access. Inside one it is the cache
+    of the bound settings parameter and Region.
+    """
     global _settings_cache
+    if deployment_env.current() is not None:
+        key = (
+            deployment_env.getenv("SETTINGS_PARAMETER_NAME", ""),
+            deployment_env.bound_region(),
+        )
+        cache = _scoped_settings_caches.get(key)
+        if cache is None:
+            cache = _scoped_settings_caches.setdefault(
+                key, SettingsCache(ttl_seconds=ttl_seconds)
+            )
+        return cache
     if _settings_cache is None:
         _settings_cache = SettingsCache(ttl_seconds=ttl_seconds)
     return _settings_cache
@@ -79,6 +101,7 @@ def reset_settings_cache(
     """
     global _settings_cache
     _settings_cache = SettingsCache(ttl_seconds=ttl_seconds, ssm_client=ssm_client)
+    _scoped_settings_caches.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +279,7 @@ def search_log_group(
         ``filter_pattern``.
     """
     try:
-        client = boto3.client("logs")
+        client = boto3.client("logs", region_name=deployment_env.bound_region())
 
         # Resolve time window
         if start_time is not None and end_time is not None:
@@ -489,6 +512,69 @@ def search_by_request_ids(
     }
 
 
+def document_phrase_pattern(document_id: str) -> str:
+    """A CloudWatch filter pattern matching ``document_id`` as one exact phrase.
+
+    Unquoted, a pattern is a set of separate terms, each matched anywhere in
+    the event, so a key such as ``runs/my report.pdf`` would match a line
+    holding ``my`` and ``report.pdf`` in any order and position. Quoted, it
+    matches the phrase, though still inside a longer key, so callers check each
+    message with :func:`_names_document`, which is what the result rests on. A
+    backslash or a double quote inside the key is escaped so it cannot end the
+    phrase early.
+    """
+    escaped = document_id.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+# Characters an object key is made of in practice: a key next to one of these is
+# part of a longer key (``runs/report.pdf`` holds ``report.pdf``), not the key.
+_KEY_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./"
+)
+
+
+def _names_document(message: str, document_id: str) -> bool:
+    """Whether ``message`` names ``document_id`` itself, not a longer key holding it.
+
+    An occurrence counts when the character before it is not a key character, or
+    is the ``/`` that ends an ``s3://<bucket>/`` prefix, and the character after
+    it is not a key character, or is a ``.`` that ends the sentence. So for the
+    key ``report.pdf``, ``failed report.pdf.`` and ``s3://bucket/report.pdf``
+    name it, and ``runs/report.pdf`` and ``report.pdf.bak`` do not.
+    """
+    if not document_id:
+        return False
+    start = message.find(document_id)
+    while start != -1:
+        end = start + len(document_id)
+        before = message[:start]
+        if before and before[-1] in _KEY_CHARACTERS:
+            bucket_prefix = before[:-1].rpartition("s3://")
+            before_ok = (
+                before[-1] == "/"
+                and bool(bucket_prefix[1])
+                and bool(bucket_prefix[2])
+                and not any(
+                    c not in _KEY_CHARACTERS or c == "/" for c in bucket_prefix[2]
+                )
+            )
+        else:
+            before_ok = True
+        following = message[end : end + 1]
+        if not following or following not in _KEY_CHARACTERS:
+            after_ok = True
+        else:
+            after_next = message[end + 1 : end + 2]
+            after_ok = following == "." and (
+                not after_next or after_next not in _KEY_CHARACTERS
+            )
+        if before_ok and after_ok:
+            return True
+        start = message.find(document_id, start + 1)
+    return False
+
+
 def search_by_document_fallback(
     document_id: str,
     groups_to_search: List[Dict[str, Any]],
@@ -497,14 +583,23 @@ def search_by_document_fallback(
     log_message_max_length: int = 400,
 ) -> Dict[str, Any]:
     """
-    Fallback log search using the document filename as the filter pattern.
+    Fallback log search for one document's own error lines.
 
     Used when no Lambda request IDs are available from X-Ray.  Searches
-    each provided log group for events containing the document identifier
-    and retains only those that look like genuine errors.
+    each provided log group for events containing the document's full object
+    key, as a quoted phrase, and retains only those that name that key
+    (:func:`_names_document`, so a longer key holding it does not count) and
+    look like genuine errors.
+
+    The whole key is the anchor because it is what names the document in the
+    pipeline's log lines (``Document.id`` is the input object key). Matching on
+    the file name alone would also return other documents' error lines: those
+    of ``other/report.pdf`` for ``runs/report.pdf``, or of any document whose
+    log lines share a word with the name.
 
     Args:
-        document_id:            Document filename or S3 key.
+        document_id:            The document's object key, as the caller
+                                was authorized for.
         groups_to_search:       Log groups to scan (caller controls the slice).
         time_window:            Dict with ``start_time`` / ``end_time``.
         max_log_events:         Per-group event cap.
@@ -517,13 +612,19 @@ def search_by_document_fallback(
     total_events = 0
     search_method_used = "none"
 
-    filename = document_id.split("/")[-1]
-    doc_identifier = filename.replace(".pdf", "").replace(".", "-")
+    if not document_id:
+        return {
+            "all_results": all_results,
+            "total_events": total_events,
+            "search_method_used": search_method_used,
+        }
+
+    filter_pattern = document_phrase_pattern(document_id)
 
     for log_group in groups_to_search:
         search_result = search_log_group(
             log_group_name=log_group["name"],
-            filter_pattern=doc_identifier,
+            filter_pattern=filter_pattern,
             max_events=max_log_events,
             start_time=time_window.get("start_time"),
             end_time=time_window.get("end_time"),
@@ -534,7 +635,8 @@ def search_by_document_fallback(
             error_events = [
                 e
                 for e in search_result.get("events", [])
-                if any(
+                if _names_document(e.get("message", ""), document_id)
+                and any(
                     term in e.get("message", "").upper()
                     for term in ["ERROR", "EXCEPTION", "FAILED", "TIMEOUT"]
                 )

@@ -79,6 +79,8 @@ from moto import mock_aws  # noqa: E402
 import idp_common.evaluation.curve_store as curve_store  # noqa: E402
 import idp_common.review_queues.testset_labels  # noqa: E402,F401 — the label writer the resolver calls
 import idp_common.testset_scope as testset_scope  # noqa: E402
+from idp_common import document_scope  # noqa: E402
+from idp_common.api_adapter import ResourceAccessDenied  # noqa: E402
 
 MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -140,6 +142,12 @@ class FakeDocumentService:
 
     def update_document(self, document):
         self.updated.append(document)
+
+
+def _content(result):
+    """A stored section result without the edit history the server adds to it
+    (IDP-0015; asserted in test_index_history.py)."""
+    return {k: v for k, v in result.items() if k != "_editHistory"}
 
 
 @pytest.fixture
@@ -748,19 +756,78 @@ def test_a_reviewer_is_refused_a_test_set_document_on_every_operation(
     mod, table, field_name, arguments, caplog
 ):
     """Test-set documents are worked by Annotators. A Reviewer-only caller is
-    refused on every route before the operation runs, with a `PermissionError`
-    (403) and a WARNING "Forbidden" line."""
+    refused on every route before the operation runs, with the refusal an
+    out-of-scope document gets, attributed to the document (`ResourceAccessDenied`,
+    403), and a WARNING "Denied" line."""
     put_doc(table, TestSetId="ts-1", HITLReviewOwner="")
     with (
         patch.object(mod, _REVIEW_WORKERS[field_name]) as worker,
         caplog.at_level("WARNING"),
     ):
-        with pytest.raises(
-            PermissionError, match="^Unauthorized: test-set documents are worked by"
-        ):
+        with pytest.raises(ResourceAccessDenied) as refused:
+            mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
+    assert str(refused.value) == document_scope.REFUSAL
+    worker.assert_not_called()
+    assert "Denied a document operation" in caplog.text
+
+
+#: A Test Studio run's document carrying no ``TestSetId``: marked by its
+#: ``SubmissionSource``, or by nothing but its key under a run that has a record.
+_RUN_DOCUMENT_WITHOUT_TEST_SET_ID = ["submission-source", "run-folder"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("marker", _RUN_DOCUMENT_WITHOUT_TEST_SET_ID)
+@pytest.mark.parametrize(
+    "field_name,arguments", _REVIEW_OPERATIONS, ids=[f for f, _ in _REVIEW_OPERATIONS]
+)
+def test_a_reviewer_is_refused_a_run_document_without_a_test_set_id(
+    mod, table, field_name, arguments, marker
+):
+    """Every review operation recognises a run's document as the document reads do,
+    by any of its three markers, not by ``TestSetId`` alone."""
+    if marker == "submission-source":
+        put_doc(table, SubmissionSource="test-studio", HITLReviewOwner="")
+    else:
+        put_doc(table, HITLReviewOwner="")
+        table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+    with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
+        with pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"):
             mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
     worker.assert_not_called()
-    assert "Forbidden: reviewer" in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("under_a_run", [True, False], ids=["run-folder", "elsewhere"])
+@pytest.mark.parametrize(
+    "field_name,arguments", _REVIEW_OPERATIONS, ids=[f for f, _ in _REVIEW_OPERATIONS]
+)
+def test_a_reviewer_gets_one_answer_for_a_key_naming_no_document(
+    mod, table, field_name, arguments, under_a_run
+):
+    """A key no document is tracked under is refused to a Reviewer as a withheld
+    document is, whether or not it sits under a test run's folder, so the answer
+    does not say which runs exist. `OBJECT_KEY` is under `run-7/`; the run's record
+    exists only in the run-folder case."""
+    if under_a_run:
+        table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+    with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
+        with pytest.raises(ResourceAccessDenied) as refused:
+            mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
+    assert str(refused.value) == document_scope.REFUSAL
+    worker.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_reviewer_is_refused_a_queued_run_document_before_the_queue_guard(mod, table):
+    """The refusal comes before the queue guard, whose own message would say that
+    the withheld document exists."""
+    put_doc(table, TestSetId="ts-1", HITLStatus="in_review")
+    with pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"):
+        mod.handler(
+            event("claimReview", ["Reviewer"], arguments={"objectKey": OBJECT_KEY}),
+            None,
+        )
 
 
 @pytest.mark.unit
@@ -1041,7 +1108,7 @@ def test_saving_edits_on_a_single_section_document_keeps_the_review_in_progress(
     )
     service, reprocess, result = run_save(mod, ["Reviewer"])
 
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     stored = read_doc(table)
     assert stored["HITLStatus"] == "InProgress"
     assert stored["HITLSectionsPending"] == ["sec-1"]
@@ -1080,7 +1147,7 @@ def test_a_reviewer_who_does_not_own_the_review_may_not_save(mod, table, owner):
 def test_an_admin_may_save_edits_on_a_review_owned_by_someone_else(mod, table):
     put_doc(table, HITLStatus="InProgress", HITLReviewOwner="someone-else")
     run_save(mod, ["Admin"], email="admin@example.com")
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     assert read_doc(table)["HITLReviewOwner"] == "someone-else"
 
 
@@ -1112,7 +1179,7 @@ def test_an_admin_may_not_save_edits_once_the_review_is_finished(mod, table, sta
 def test_the_owner_may_save_edits_while_the_review_is_open(mod, table, status):
     put_doc(table, HITLStatus=status, HITLReviewOwner="rev")
     run_save(mod, ["Reviewer"])
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
 
 
 @pytest.mark.unit
@@ -1200,7 +1267,7 @@ def test_edited_data_is_written_to_the_section_output_uri_unchanged(mod, table):
         [FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/sections/sec-1/result.json")]
     )
     run_complete(mod, document, section_id="sec-1", edited_data=json.dumps(edited))
-    assert s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json") == edited
+    assert _content(s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json")) == edited
 
 
 @pytest.mark.unit
@@ -2207,12 +2274,13 @@ def test_the_handler_routes_each_field_name_to_its_operation(mod, field_name, ta
 
 
 @pytest.mark.unit
-def test_release_is_told_whether_the_caller_is_an_admin(mod):
+def test_release_is_told_whether_the_caller_is_an_admin(mod, table):
     """`is_admin` is derived from the group claim, not from a client argument.
 
     A caller able to assert its own admin status could release any reviewer's
     document.
     """
+    put_doc(table)
     with patch.object(mod, "release_review", return_value={}) as release:
         mod.handler(
             event("releaseReview", ["Admin"], arguments={"objectKey": OBJECT_KEY}), None
@@ -2296,7 +2364,7 @@ def put_baseline(mod, section_id, label_source):
 
 @pytest.mark.unit
 def test_the_last_reviewed_section_ends_the_annotators_task(mod, table, hitl_table):
-    """Every section reviewed: the item is marked reviewed and leaves My Work › Tasks.
+    """Every section reviewed: the item is marked reviewed and leaves Home › Tasks.
 
     The set's metadata is recounted too, so Queue Management stops listing the
     document as assigned.
@@ -2567,3 +2635,32 @@ def test_a_legacy_review_run_starts_a_new_list_of_review_results(mod, queue):
 
     assert document.review_results == []
     assert service.removed == [["ReviewResults"]]
+
+
+@pytest.mark.unit
+def test_a_json_string_payload_is_written_as_the_object_it_holds(mod):
+    mod.save_edited_data_to_s3(
+        f"s3://{OUTPUT_BUCKET}/str.json", json.dumps({"inference_result": {"a": 1}})
+    )
+    assert s3_json(mod, OUTPUT_BUCKET, "str.json") == {"inference_result": {"a": 1}}
+
+
+@pytest.mark.unit
+def test_a_write_that_fails_raises_to_the_caller(mod):
+    """The section save reads the stored result first, so its own failure tests
+    stop before the write; the write's failure is asserted here directly."""
+    with pytest.raises(Exception):  # noqa: B017 - botocore ClientError subclass
+        mod.save_edited_data_to_s3("s3://no-such-bucket-anywhere/result.json", {"a": 1})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("edited_data", ["[1, 2]", ["a"], '"text"'])
+def test_edits_that_are_not_a_json_object_are_refused(mod, table, edited_data):
+    put_doc(table, HITLPendingReview="true")
+    document = FakeDocument([FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/1.json")])
+    service = FakeDocumentService(document)
+    with patch.object(mod, "create_document_service", return_value=service):
+        with pytest.raises(ValueError, match="editedData must be a JSON object"):
+            mod.complete_section_review(OBJECT_KEY, "sec-1", edited_data=edited_data)
+    assert "HITLCompleted" not in read_doc(table)
+    assert service.updated == []

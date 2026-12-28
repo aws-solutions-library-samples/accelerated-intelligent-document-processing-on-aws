@@ -73,8 +73,9 @@ CALL_SITES = {
         "the dry run the upload panel shows the user before they upload"
     ),
     "lib/idp_common_pkg/idp_common/run_plan/reprocess.py": (
-        "re-resolves on a re-run, for the reprocess resolver and every other caller "
-        "of the reprocess service"
+        "re-resolves on a re-run that names a profile or is of a document with no "
+        "recorded profile, for the reprocess resolver and every other caller of the "
+        "reprocess service"
     ),
     "src/lambda/agentcore_mcp_handler/tools/batch_run.py": (
         "the MCP process tool's check, for a caller with a configuration scope, of "

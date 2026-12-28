@@ -298,6 +298,17 @@ class TestChatConfig:
         assert ChatConfig.model_validate({"max_tokens": ""}).max_tokens is None
         assert cfg.system_prompt  # non-empty
 
+    def test_chat_default_matches_the_shipped_document_only_prompt(self):
+        from idp_common.config.merge_utils import load_system_defaults
+
+        prompt = ChatConfig().system_prompt
+        assert load_system_defaults()["chat"]["system_prompt"] == prompt
+        assert "attached document text" in prompt
+        assert "prior chat history" not in prompt
+
+        custom_prompt = "Use only the attached transcript."
+        assert ChatConfig(system_prompt=custom_prompt).system_prompt == custom_prompt
+
     def test_chat_config_string_numeric_parsing(self):
         """ChatConfig tolerates stringified numbers (how DynamoDB stores them)."""
         cfg = ChatConfig.model_validate(

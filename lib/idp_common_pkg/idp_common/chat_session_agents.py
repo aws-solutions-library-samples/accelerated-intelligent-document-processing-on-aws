@@ -208,9 +208,11 @@ class SessionAgentGate:
             session that was not yet flagged. It persists the flag; if it
             raises, :meth:`note_data_result` raises too and the result is not
             handed on. ``None`` records nothing: a chat turn with no signed-in
-            user, which has no memory to carry the result forward, or a route
-            with no conversation memory at all (a ``submitAgentQuery`` job, the
-            SDK/CLI chat, whose gate lives as long as its orchestrator).
+            user, which has no memory to carry the result forward; a route with
+            no conversation memory at all (a ``submitAgentQuery`` job); or the
+            SDK/CLI chat, which does keep conversation memory, read back by
+            session id, but no per-session flag, so its gate lives only as long
+            as its orchestrator (see ``idp_sdk._core.chat_processor``).
     """
 
     def __init__(

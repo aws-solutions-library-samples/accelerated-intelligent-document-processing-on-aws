@@ -54,6 +54,11 @@ from idp_common.config.tenants import (
 )
 from idp_common.docs_service import create_document_service
 from idp_common.document_attributes import ISSUE_ATTRIBUTES_DROPPED, is_sidecar_key
+from idp_common.document_history import (
+    DocumentHistoryEntry,
+    carry_before_row_replaced,
+    history_store_from_env,
+)
 from idp_common.document_versions import delete_current_output_objects
 from idp_common.job_completion import finalize_job_file, parse_job_document_id
 from idp_common.job_service import create_job_service
@@ -75,7 +80,7 @@ patch_all()
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -119,6 +124,16 @@ ALLOW_UNSCANNABLE_CEILING = os.environ.get(
 
 ALERTS_TOPIC_ARN = os.environ.get("ALERTS_TOPIC_ARN", "")
 INPUT_BUCKET = os.environ.get("INPUT_BUCKET", "")
+#: The workflow intake root (``workflow-intake/`` when workflows are enabled, empty
+#: otherwise). An object under it is not a document of its own: a workflow trigger
+#: starts a case for it, and the case's ``run_profile`` step submits a copy under
+#: ``workflows/``, which is the one processed. Processing it here as well would run it
+#: twice (``idp_common.workflows.triggers``).
+WORKFLOW_INTAKE_PREFIX = os.environ.get("WORKFLOW_INTAKE_PREFIX", "")
+#: The workflow records root (``workflow-records/`` when workflows are enabled, empty
+#: otherwise). An object under it is a JSON record that a workflow lookup step reads,
+#: not a document, so it is not processed.
+WORKFLOW_RECORDS_PREFIX = os.environ.get("WORKFLOW_RECORDS_PREFIX", "")
 CONFIG_TABLE = os.environ.get("CONFIG_TABLE", "")
 
 S3_OBJECT_CREATED_DETAIL_TYPE = "Object Created"
@@ -321,6 +336,22 @@ def _is_validation_object(object_key: str) -> bool:
     """
     return object_key == MALWARE_VALIDATION_OBJECT_KEY or object_key.endswith(
         "/" + MALWARE_VALIDATION_OBJECT_KEY
+    )
+
+
+def _is_workflow_intake(object_key: str) -> bool:
+    """True for an object a workflow trigger takes: under the intake root, compared as
+    the literal key, which is what the trigger's EventBridge rule matches."""
+    return bool(WORKFLOW_INTAKE_PREFIX) and object_key.startswith(
+        WORKFLOW_INTAKE_PREFIX
+    )
+
+
+def _is_workflow_record(object_key: str) -> bool:
+    """True for a record a workflow lookup step reads: under the records root, compared
+    as the literal key."""
+    return bool(WORKFLOW_RECORDS_PREFIX) and object_key.startswith(
+        WORKFLOW_RECORDS_PREFIX
     )
 
 
@@ -905,6 +936,53 @@ def _purge_stale_outputs(output_bucket, object_key, input_bucket=None):
         _put_metric(METRIC_STALE_OUTPUT_PURGE_FAILED)
 
 
+# The document history (the tracking table), built on first use: None when neither
+# DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def _event_ms(event):
+    """The upload event's time in epoch ms (stable across redeliveries), or None."""
+    try:
+        at = datetime.fromisoformat(str(event.get("time")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(at.timestamp() * 1000)
+
+
+def _record_upload(event, object_key, reupload):
+    """Record ``uploaded`` (or ``reuploaded`` over an existing row), keyed on the
+    object's version (or the event's sequencer) and stamped with the event's
+    time, so a redelivered event records once. Best-effort."""
+    store = _history_store()
+    if store is None:
+        return
+    detail_object = (event.get("detail") or {}).get("object") or {}
+    source_id = object_version_of(detail_object) or detail_object.get("sequencer")
+    if not source_id:
+        logger.info("event=document_history_skipped reason=no_object_version")
+        return
+    details = {}
+    if detail_object.get("size") is not None:
+        details["size"] = detail_object.get("size")
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "reuploaded" if reupload else "uploaded",
+            source="doc",
+            source_id=str(source_id),
+            details=details,
+            now_ms=_event_ms(event),
+        )
+    )
+
+
 def _expiry_timestamp():
     return int((datetime.now(timezone.utc) + timedelta(days=retentionDays)).timestamp())
 
@@ -962,6 +1040,16 @@ def handle_object_created(event):
             "skipped": "document_attributes_sidecar",
         }
 
+    # Workflow intake: a trigger starts a case for it, and the case submits it.
+    if _is_workflow_intake(object_key):
+        logger.info("Skipping an object under the workflow intake root")
+        return {"statusCode": 200, "detail": detail, "skipped": "workflow_intake"}
+
+    # A workflow record: a lookup step reads it as JSON, so it is not a document.
+    if _is_workflow_record(object_key):
+        logger.info("Skipping an object under the workflow records root")
+        return {"statusCode": 200, "detail": detail, "skipped": "workflow_record"}
+
     # Get output bucket from environment for the document
     output_bucket = os.environ.get("OUTPUT_BUCKET", "")
     if output_bucket == "":
@@ -999,6 +1087,11 @@ def handle_object_created(event):
     resolved = assignment
     assignment = enforce_tenant_boundary(document, object_key, assignment)
 
+    # The row is about to be replaced (and, below, earlier outputs purged): the
+    # history the previous upload kept only on the row and in its section results
+    # is copied into the document history first.
+    reupload = carry_before_row_replaced(s3, _history_store(), object_key)
+
     if assignment is not None and assignment.rejected:
         # Record the refusal so it is visible in the UI, and stop. Deliberately NOT
         # a silent drop: an operator cannot act on a document that never appeared,
@@ -1013,6 +1106,7 @@ def handle_object_created(event):
             indexed_attribute_keys=_indexed_attribute_keys(),
             on_lookup_sync_failure=_lookup_sync_failed,
         )
+        _record_upload(event, object_key, reupload)
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
             "statusCode": 200,
@@ -1061,6 +1155,7 @@ def handle_object_created(event):
         on_lookup_sync_failure=_lookup_sync_failed,
     )
     logger.info(f"Document created with key: {created_key}")
+    _record_upload(event, object_key, reupload)
 
     if MALWARE_SCANNING_ENABLED:
         # Deliberately NOT sent to SQS. The GuardDuty verdict event is what
@@ -1132,6 +1227,22 @@ def handle_scan_result(event, *, _rewrite_retries_left: int = 1):
         # parsed as JSON by the intake of the document that names it.
         logger.info("Scan result for a document-attributes sidecar; ignoring")
         return {"statusCode": 200, "skipped": "document_attributes_sidecar"}
+
+    if _is_workflow_intake(object_key):
+        # Not a document here (the upload path skipped it), so no row exists for the
+        # verdict; the case's copy under workflows/ gets its own scan and verdict.
+        logger.info(
+            "Scan result for an object under the workflow intake root; ignoring"
+        )
+        return {"statusCode": 200, "skipped": "workflow_intake"}
+
+    if _is_workflow_record(object_key):
+        # Not a document (the upload path skipped it), so no row exists for the
+        # verdict.
+        logger.info(
+            "Scan result for an object under the workflow records root; ignoring"
+        )
+        return {"statusCode": 200, "skipped": "workflow_record"}
 
     if not MALWARE_SCANNING_ENABLED:
         # Reachable if a stack was switched to DISABLED while a verdict was in

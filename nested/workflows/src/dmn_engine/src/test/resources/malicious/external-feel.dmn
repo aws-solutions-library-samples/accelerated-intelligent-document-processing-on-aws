@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m3" name="m3" namespace="urn:test:m3">
+  <decision id="d" name="d"><variable id="d_v" name="d"/>
+    <literalExpression id="e"><text>{ f: function(x) external { java: { class: "java.lang.System", method signature: "exit(int)" } }, r: f(1) }.r</text></literalExpression>
+  </decision>
+</definitions>

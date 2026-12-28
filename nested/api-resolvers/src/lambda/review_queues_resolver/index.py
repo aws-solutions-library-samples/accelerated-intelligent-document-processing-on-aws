@@ -25,6 +25,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     ConfigurationValidationError,
@@ -38,13 +39,14 @@ from idp_common.review_queues import (
     ReviewValidationError,
     routing_step,
 )
-from idp_common.review_queues.annotators import annotator_emails
+from idp_common.review_queues.annotators import annotator_candidates, annotator_emails
 from idp_common.review_queues.api_models import (
     ClaimNextArgs,
     CompleteArgs,
     CreateQueueArgs,
     ItemCycleArgs,
     ItemKeyArgs,
+    ListAnnotatorsArgs,
     ListMyWorkArgs,
     ListQueueItemsArgs,
     ListQueuesArgs,
@@ -55,16 +57,17 @@ from idp_common.review_queues.api_models import (
     ReassignArgs,
     RejectArgs,
     ReleaseArgs,
-    RemoveArgs,
     SaveAnswersArgs,
     SaveDraftArgs,
     SendBackArgs,
+    SkipReviewArgs,
     TestRoutingArgs,
     UpdateQueueArgs,
     clamp_limit,
     summarize_validation_error,
 )
 from idp_common.review_queues.caller_scope import review_identity_from_claims
+from idp_common.review_queues.keys import is_case_key
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -109,7 +112,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "rejectReviewItem": _WORKERS,
     # Home › Queues: an Annotator lists the queues that list them, a Reviewer every
     # Production queue; either opens their items, claims one (assigning it to
-    # themselves) and releases it (Skip). The service limits each to the queues the
+    # themselves) and releases it (Release). The service limits each to the queues the
     # caller works (`QueueDirectory.is_member`).
     "getMyReviewQueues": _WORKERS,
     "listReviewQueueItems": _WORKERS,
@@ -123,7 +126,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     # and for an Admin while the item is open or assigned: the service checks it.
     "getReviewCompletionPlan": _WORKERS,
     "renewReviewLease": _ADMIN,
-    "removeReviewItem": _ADMIN,
+    "skipReviewItem": _ADMIN,
     "getReviewQueuesOverview": _ADMIN,
     "forceReleaseReviewItem": _ADMIN,
     "reassignReviewItem": _ADMIN,
@@ -164,8 +167,7 @@ _DIRECT_INVOKE_KEY = "iam:direct-invoke"
 
 def _groups(event: dict) -> list:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_context(event: dict) -> CallerContext:
@@ -197,6 +199,39 @@ def _system_caller() -> CallerContext:
         groups=_ADMIN,
         is_admin=True,
         allowed_versions=None,
+    )
+
+
+def _tracking_table() -> Any:
+    """The tracking table, for :func:`_refuse_withheld_document`'s reads."""
+    return _DYNAMODB.Table(os.environ["TRACKING_TABLE"])
+
+
+def _refuse_withheld_document(caller: CallerContext, object_key: Any) -> None:
+    """Refuse a caller without Test Studio an operation on a document they are not
+    shown, before the item is looked up.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (a Reviewer) is
+    refused a Test Studio run's document and a key no document is tracked under,
+    with one message, so the answer does not say whether a key names a document or
+    a run's folder. Review queues are meant for production documents (routing and
+    Send to review leave out any run's document, by the same module's rule). A
+    caller holding Admin, Author or Annotator is answered with no read. The listing
+    operations, and Claim next, name no document; the service leaves a run's items
+    out of them item by item (``ReviewQueueService._test_run_item_filter``). A
+    workflow case's item (``keys.is_case_key``) names no document and is not read.
+    """
+    if not isinstance(object_key, str) or not object_key:
+        return
+    if is_case_key(object_key):
+        # A workflow case's item names a case step, not a document, so no tracking
+        # row exists for it; the service decides who may work it.
+        return
+    from idp_common import document_scope
+
+    document_scope.refuse_withheld_document(
+        caller.groups, object_key, tracking_table=_tracking_table
     )
 
 
@@ -258,7 +293,7 @@ def _renew(c, args):
 
 def _release(c, args):
     a = ReleaseArgs.model_validate(args)
-    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.note))
+    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.review_note))
 
 
 def _save_draft(c, args):
@@ -273,7 +308,9 @@ def _save_draft(c, args):
 def _save_answers(c, args):
     a = SaveAnswersArgs.model_validate(args)
     return _dump(
-        _SERVICE.save_answers(c, a.object_key, a.cycle_id, a.answers, a.base_revision)
+        _SERVICE.save_answers(
+            c, a.object_key, a.cycle_id, a.answers, a.base_revision, a.drafts
+        )
     )
 
 
@@ -285,8 +322,11 @@ def _complete(c, args):
             a.object_key,
             a.cycle_id,
             a.checklist,
-            a.note,
+            review_result=a.review_result,
+            reason=a.reason,
+            review_note=a.review_note,
             answers=a.answers,
+            drafts=a.drafts,
             channel=a.channel,
         )
     )
@@ -323,16 +363,26 @@ def _reject(c, args):
             a.object_key,
             a.cycle_id,
             a.reason,
-            a.note,
+            a.review_note,
             answers=a.answers,
+            drafts=a.drafts,
             channel=a.channel,
         )
     )
 
 
-def _remove(c, args):
-    a = RemoveArgs.model_validate(args)
-    return _dump(_SERVICE.remove(c, a.object_key, a.cycle_id, a.note))
+def _skip_review(c, args):
+    """An Admin's Skip review: Skip All Reviews on one queue item."""
+    a = SkipReviewArgs.model_validate(args)
+    view, _sent = _SERVICE.skip_all_reviews(
+        c,
+        a.object_key,
+        a.cycle_id,
+        reason=a.reason,
+        review_note=a.review_note,
+        source="review_queue",
+    )
+    return _dump(view)
 
 
 def _overview(c, args):
@@ -357,7 +407,9 @@ def _take_over(c, args):
 
 def _move(c, args):
     a = MoveArgs.model_validate(args)
-    return _dump(_SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue))
+    return _dump(
+        _SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue, a.review_note)
+    )
 
 
 # ------------------------------------------------- system-wide queue definitions
@@ -371,7 +423,9 @@ def _queue_view(d: QueueDefinition) -> dict:
         "priority": d.priority,
         "checklist": list(d.checklist),
         "rejectReasons": list(d.reject_reasons),
-        "skipReasons": list(d.skip_reasons),
+        "releaseReasons": list(d.release_reasons),
+        "acceptedReasons": [r.model_dump() for r in d.accepted_reasons],
+        "reroutedReasons": [r.model_dump() for r in d.rerouted_reasons],
         "timeLimitMinutes": d.time_limit_minutes,
         "eligibleAnnotators": list(d.eligible_annotators),
         "isDefaultQueue": d.id == DEFAULT_QUEUE_ID,
@@ -387,12 +441,24 @@ def _queue_view(d: QueueDefinition) -> dict:
 
 def _list_annotators(c, args):
     """The members of the Cognito Annotator group: who HITL work can be assigned to.
-    Reviewers are never assigned work; they claim it."""
-    NoArgs.model_validate(args)
+    Reviewers are never assigned work; they claim it.
+
+    With ``items`` (the Assign dialog's selection), only the Annotators every one of
+    them can be assigned to: listed on the item's queue, with a configuration scope
+    that admits the item's profile. ``reassignReviewItem`` decides the same way, and
+    still refuses anyone else with ``ASSIGNEE_NOT_ELIGIBLE``.
+    """
+    a = ListAnnotatorsArgs.model_validate(args)
     pool = os.environ.get("USER_POOL_ID", "")
     if not pool:
         raise ValueError("BAD_CONFIGURATION: USER_POOL_ID is not set")
-    return annotator_emails(pool)
+    if a.items is None:
+        return annotator_emails(pool)
+    return _SERVICE.eligible_assignees(
+        c,
+        [(i.object_key, i.cycle_id) for i in a.items],
+        annotator_candidates(pool),
+    )
 
 
 def _list_queues(c, args):
@@ -436,7 +502,7 @@ def _send_back(c, args):
     authorised the reviewer, who need not be allowed to reprocess documents.
 
     The call names no step. The reprocess service starts a sent-back run at
-    classification (the beginning in BDA mode).
+    classification (the beginning in Blueprint mode).
     """
     a = SendBackArgs.model_validate(args)
     item = _SERVICE.authorize_send_back(c, a.object_key, a.cycle_id)
@@ -448,7 +514,9 @@ def _send_back(c, args):
                 "kind": "sent_back",
                 "actor": c.email,
                 "cycleId": item.cycle_id,
-                "note": a.note or "",
+                # The reprocess payload's key keeps its name (the run's origin
+                # note); the API argument is reviewNote.
+                "note": a.review_note or "",
             },
         },
     }
@@ -552,7 +620,7 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "completeReviewItem": _complete,
     "getReviewCompletionPlan": _completion_plan,
     "rejectReviewItem": _reject,
-    "removeReviewItem": _remove,
+    "skipReviewItem": _skip_review,
     "getReviewQueuesOverview": _overview,
     "forceReleaseReviewItem": _force_release,
     "reassignReviewItem": _reassign,
@@ -593,6 +661,7 @@ def handler(event, context):
     if _SERVICE is None:
         raise RuntimeError("Review queues are not configured")
     caller = _system_caller() if direct else _caller_context(event)
+    _refuse_withheld_document(caller, args.get("objectKey"))
     try:
         return fn(caller, args)
     except ValidationError as e:

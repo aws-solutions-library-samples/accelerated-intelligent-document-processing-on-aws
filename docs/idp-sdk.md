@@ -1,5 +1,6 @@
 ---
 title: "IDP SDK Documentation"
+description: "Python SDK for programmatic access"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -95,8 +96,11 @@ client.stack.get_bucket_info()
 
 # Batch operations (multiple documents)
 client.batch.process(...)
+client.batch.process_test_set(...)
+client.batch.detect_test_sets(...)
 client.batch.reprocess(...)
 client.batch.get_status(...)
+client.batch.get_documents_status(...)
 client.batch.get_document_ids(...)
 client.batch.get_results(...)
 client.batch.get_confidence(...)
@@ -112,6 +116,7 @@ client.batch.stop_workflows()
 client.document.process(...)
 client.document.get_status(...)
 client.document.get_metadata(...)
+client.document.get_history(...)
 client.document.list(...)
 client.document.download_results(...)
 client.document.download_source(...)
@@ -172,6 +177,15 @@ client.manifest.validate(...)
 # Terraform-only operations (genai-idp-terraform migration)
 client.terraform.migrate_from_genai_idp_terraform.plan(...)
 
+# In-place upgrade pre-flight and recovery
+client.upgrade.check(...)
+client.upgrade.shimmed_functions(...)
+client.upgrade.restore_shims(...)
+client.upgrade.host_values(...)
+client.upgrade.host_values_from_terraform_plan(...)
+client.upgrade.reapply_extensions(...)
+client.upgrade.stale_extensions(...)
+
 # Fit check (sample documents against the stack)
 client.fit_check.run(...)
 
@@ -193,15 +207,19 @@ client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
 client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
+client.publish.push_images(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
+client.chat.start_session(...)
+client.chat.stream_message(...)
 
 # Testing operations
 client.testing.load_test(...)
 client.testing.get_test_result(...)
 client.testing.compare_test_runs(...)
 client.testing.abort_test_run(...)
+client.testing.delete_deleted_runs_reporting_rows(...)
 ```
 
 ## Client Initialization
@@ -238,6 +256,15 @@ back to a hard-coded Region; one that needs a Region and finds none says so.
 `idp_sdk.resolve_region(region)` returns that answer (explicit Region, then
 boto3's, then `AWS_REGION`, else `None`).
 
+`idp_sdk.api_resolver_function(cfn, stack_name, logical_id)` returns the physical
+name of a function in the stack's API-resolver nested stack (`APIRESOLVERSTACK`),
+such as `TestRunnerFunction`, or `None` when the stack has no such resource. It reads
+the stack's own resources with two `DescribeStackResource` calls, so it costs the same
+in an account of any size, and `batch.process(test_set=...)` and `idp-cli process
+--test-set` find the test runner this way rather than by listing every function in
+the account. `idp_sdk.ADAPTIVE_RETRIES` is the botocore `Config` (adaptive mode, ten
+attempts) those commands give their CloudFormation and Lambda clients.
+
 ### Terraform deployments
 
 `stack_name` also accepts the name of a [Terraform deployment](./terraform.md)
@@ -250,6 +277,14 @@ with no change to your code. The hook applies only inside a process that importe
 Deploying and deleting a Terraform deployment through the SDK's CloudFormation path
 is refused; use `idp-cli deploy --terraform` and `idp-cli delete --terraform`, or
 Terraform itself.
+
+### Adopting awscc resources in your own root configuration
+
+`client.terraform.adopt_awscc(terraform_dir, module, module_address="module.idp", terraform_bin="terraform", *, apply=False)` prepares a root configuration you wrote yourself for its first plan against a module that no longer creates resources through `hashicorp/awscc`; `deploy_terraform` does the same on its own before its plan, and its plan guard then refuses a plan that skips one of the imports or deletes or replaces an adopted resource. It reads the state with `terraform state pull`, writes `idp-adopt-awscc.tf` (one `import` block per adopted resource, the import ids filled from the old resources' state) into `terraform_dir`, and with `apply=True` removes the old addresses from state. `module` is the new module's directory, zip or `idp-terraform.json`, whose `adoptions` list says what each old address becomes. It returns a `TerraformMigrationStepResult` whose `details` hold `imports`, `removed` and `leftoversDestroyed` (the `awscc` resources the new module no longer has, which the plan destroys through `awscc`). It is what `idp-cli terraform adopt-awscc` calls; see [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
+
+### Rewriting recorded dependencies in your own root configuration
+
+`client.terraform.rewrite_dependencies(terraform_dir, terraform_bin="terraform", *, apply=False, awscc_adopted=False)` clears the `Error: Cycle` an upgrade's plan can report for a root configuration you wrote yourself, as `deploy_terraform` does on its own when its plan reports it: it reads the configuration (following each module where `terraform init` installed it) and the state, and removes the dependencies the state recorded between resources the configuration still declares and resources it no longer declares. With `apply` it writes the state it pulled to a backup file under `~/.idp-cli/terraform-backups/`, outside `terraform_dir` and readable by its owner only (delete it once the upgrade has applied), and pushes the rewritten state; without, it counts them. It returns a `TerraformMigrationStepResult` with phase `rewrite-dependencies`, `details["removedDependencies"]` and the backup's absolute path in `backup_path`. It is `ok=False`, and changes nothing, when `terraform_dir` declares no resources, when the configuration calls a module `terraform init` has not installed, and when the state still holds `awscc` resources the module adopts, because `adopt_awscc` with `apply=True` has to run first; when the installed module carries no `idp-terraform.json` saying what it adopts, any `awscc` resource the configuration does not declare is refused unless `awscc_adopted=True`. Call it after the plan reports the cycle, then plan again. See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 
 ### Terraform migration
 
@@ -285,8 +320,9 @@ migration.check_destroy("destroy-plan.json")
 
 | Method | Returns | Notes |
 |---|---|---|
+| `remove_mcp(old_terraform_dir, terraform_bin="terraform", *, apply=False)` | `TerraformMigrationStepResult` | Before `plan`, for an old deployment with upstream's MCP integration: plans, checks and (with `apply`) applies a targeted destroy of it in the old directory, then checks the gateway and resource server are gone. `details["outsideMcp"]` lists what the destroy deletes outside the MCP module. See [MCP](./terraform-migration.md#mcp). |
 | `plan(old_state_path, admin_email, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` | `TerraformMigrationPlanResult` | Writes the root configuration, runs `terraform init`, writes `adopt.tf` and the migration plan. Raises `IDPConfigurationError` on an old stateful resource with no verdict. |
-| `check_retention(terraform_dir=None, accept_expiry=())` | `TerraformMigrationStepResult` | Reads only. `notes` says what was not checked. |
+| `check_retention(terraform_dir=None, accept_expiry=())` | `TerraformMigrationStepResult` | Reads only. A rule scoped to a key prefix is checked against the objects under it; each bucket row's `prefixRules` lists those. `notes` says what was not checked. |
 | `freeze(terraform_dir=None, *, apply=False, wait=False, timeout_seconds=1800, poll_seconds=30, ignore_documents=())` | `TerraformMigrationStepResult` | `details` separates documents in flight from documents awaiting review. |
 | `fix_config(terraform_dir=None, *, apply=False, restore=None, restore_after_apply=False)` | `TerraformMigrationStepResult` | `backup_path` names the backup. A `restore` is refused once the first apply has recorded a revision history for a backed-up profile, unless `restore_after_apply=True`, which discards that history; `restore_config` is the usual remedy. |
 | `adopt_user_pool(terraform_dir=None, terraform_bin="terraform", *, apply=False)` | `TerraformMigrationStepResult` | |
@@ -342,11 +378,13 @@ Get processing status for a single document.
 - `document_id` (str, required): Document identifier (S3 key format: batch-id/filename)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete` or `rejected`), the queue (`queue`, `queue_name`), the reviewer, and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
+**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete`, `rejected` or `not_reviewed`), the queue (`queue`, `queue_name`), the reviewer, the latest [review result](review-queues.md#review-results) (`review_result`, a `ReviewResult`; `review_reason`, `review_reason_label`, `review_target` and `reviewed_at`), and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
 
 - `reason` (str or `None`): the routing rule's [reason](review-routing.md#the-reason) with the document's values filled in, or the generated reason when the routing rule has none. It can hold extracted values, so treat it as document content.
 - `policy_failures` (list of `ReviewPolicyFailure`): the first policy rules the document failed, whichever routing rule placed it. Each has `rule_id` (`<policy type>.<rule key>`), `policy`, `name`, `reason` (the explanation policy rule validation gave) and `pages`.
 - `policy_failure_count` (int): how many policy rules the document failed in all; `policy_failures` may list fewer. See [Failed policy rules](review-routing.md#failed-policy-rules).
+
+`document.get_status` also reads the document's review status object (`review/status.json`) with your credentials, and fills `review_note`, `review_queue` and `review_results` (a list of `ReviewResultEntry`, the earlier results, oldest first) from it. Those appear on single-document status only: `batch.get_status` and other listings carry the result, the reason and the target without the note. A review note is free text and may hold personal data. When the object can't be read, the fields from the tracking record are kept.
 
 ```python
 status = client.document.get_status(document_id="batch-123/invoice.pdf")
@@ -360,6 +398,12 @@ if status.review and status.review.reason:
     print(f"Reason: {status.review.reason}")
     for failure in status.review.policy_failures:
         print(f"  {failure.rule_id}: {failure.reason} (pages {failure.pages})")
+
+# How its reviews ended
+if status.review and status.review.review_result:
+    print(status.review.review_result.value, status.review.review_target, status.review.review_note)
+    for earlier in status.review.review_results:
+        print(f"  {earlier.reviewed_at} {earlier.review_result} {earlier.review_note}")
 ```
 
 ### document.download_results()
@@ -450,9 +494,11 @@ else:
 `rerun()` is a deprecated alias of `reprocess()`.
 
 **Permissions.** The caller's AWS credentials need `lambda:InvokeFunction` on the
-stack's reprocess resolver function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
-(an output of the nested API resolver stack). A stack deployed from a release that
+stack's reprocess resolver function, and what the SDK finds the function with: on a
+host that publishes `ContractRevision` `3` or later, `ssm:GetParameters` on
+`/idp/<stack>/*` alone; otherwise `cloudformation:DescribeStackResources` and
+`cloudformation:DescribeStacks` on the stack (the function is an output of the nested
+API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
 
 **Who asked.** The SDK reads the ARN of the AWS principal it runs as
@@ -561,6 +607,65 @@ invoice_number = metadata.fields.get("invoice_number")
 total_amount = metadata.fields.get("total_amount")
 ```
 
+### document.get_history()
+
+Read one page of a document's [History](human-review.md#review-history), newest
+first: the same entries, event codes and English labels as **Reports › History** in
+the web UI. That is every upload, processing run, review event and review result
+(with its review note) and saved field edit the server recorded, then the history the
+document recorded before durable history existed, marked `legacy`.
+
+It reads the stack's tables and buckets with **your AWS credentials**, so it is not
+limited by a Cognito user's configuration-profile scope, as the web UI's read is.
+Entries can hold review notes and field values; treat the output as you treat the
+document's results.
+
+**Parameters:**
+- `document_id` (str, required): Document identifier (its S3 input key)
+- `kind` (str, optional): `all` (default), `field_edits`, `review` (every review
+  event, queue and outside the queues) or `review_results` (the events that ended a
+  review)
+- `limit` (int, optional): Entries read per page, 1 to 200 (default 50)
+- `next_token` (str, optional): The previous page's `next_token`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `DocumentHistoryResult` with `document_id`, `entries` (a list of
+`DocumentHistoryItem`) and `next_token` (`None` when there is nothing more). A page
+can hold fewer entries than `limit`, and even none, while `next_token` says there
+are more, because `limit` bounds the entries read before `kind` is applied; keep
+reading until `next_token` is `None`.
+
+Each `DocumentHistoryItem` carries `id` (stable), `at` (ISO-8601 UTC), `event` (the
+code, for example `completed` or `field_edited`), `label` (its English label, as the
+UI shows it), `actor`, `source` (`queue`, `doc`, `edit`, `run` or `legacy`),
+`cycle_id`, `run_id`, `legacy` and `details`. For an event that ended a review,
+`details["review"]` holds the review result (`review_result`, `review_reason`,
+`review_reason_label`, `review_target`, `review_note`, `reviewed_by`,
+`reviewed_at`, `review_queue`). For `field_edited`, `details` holds `section_id`,
+`changes` (each `{"field", "from", "to"}`), `change_count` and `baseline` (whether
+the evaluation baseline was edited too).
+
+On a stack with no review queues table (`StackResources.hitl_table` is empty, as on
+a headless stack) the queues' pre-upgrade history is not read; everything else is.
+
+**Raises:** `IDPValidationError` for an unknown `kind`, a `limit` that is not a
+number or a `next_token` that is not one this method returned;
+`IDPResourceNotFoundError` when the stack has no tracking table;
+`IDPProcessingError` when the read fails.
+
+```python
+page = client.document.get_history(document_id="batch-123/invoice.pdf", kind="review_results")
+while True:
+    for entry in page.entries:
+        review = entry.details.get("review", {})
+        print(entry.at, entry.label, entry.actor, review.get("review_reason_label"), review.get("review_note"))
+    if not page.next_token:
+        break
+    page = client.document.get_history(
+        document_id="batch-123/invoice.pdf", kind="review_results", next_token=page.next_token
+    )
+```
+
 ---
 
 ## Batch Operations
@@ -581,10 +686,12 @@ Process multiple documents through the IDP pipeline.
 - `batch_prefix` (str, optional): Batch ID prefix (default: "sdk-batch"). When `batch_id` is omitted the ID is generated as `<prefix>-<YYYYMMDD-HHMMSS>-<8 hex characters>` (UTC time, then a random suffix), so two batches with the same prefix started in the same second do not share an ID or an S3 prefix. `idp_sdk.generate_timestamped_id(prefix)` produces the same shape.
 - `file_pattern` (str, optional): File pattern for filtering (default: "*.pdf")
 - `recursive` (bool, optional): Recursively process subdirectories (default: True)
-- `number_of_files` (int, optional): Limit number of files to process
+- `number_of_files` (int, optional): Limit number of files to process. With `test_set` it must be at least 1: a limit of `0` is sent to the test runner, which refuses it, so the call raises `IDPProcessingError` (it used to be left out of the request, so the whole test set ran)
 - `config_path` (str, optional): Path to custom configuration file
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to use for processing
+- `config_revision` (int, optional): Revision of that profile to pin. Omit it to process under the profile's current configuration
 - `context` (str, optional): Context for test set processing
+- `test_set_version` (int, optional, keyword-only): Published version of `test_set` to score the run against, the same pin as **Test set version** on the Test Studio run form ([Run pinning](./test-studio.md#run-pinning)). Omit it to score the set's current labels, including corrections still in progress. Only with `test_set`; a value that is not a positive integer raises `IDPConfigurationError` before anything starts, and the stack refuses a version the set has not published. A published version with no stored labels is scored against the current labels while the run records the version; the SDK logs a warning before the run starts
 - `attributes` (dict, optional, keyword-only): [Document attributes](./document-attributes.md) for every document in the batch; a manifest row's own `attributes` override them per key. Refused with `test_set`
 - `stack_name` (str, optional): Stack name override
 
@@ -613,17 +720,114 @@ result = client.batch.process(
 
 print(f"Batch ID: {result.batch_id}")
 print(f"Documents queued: {result.queued}")
+
+# A test set run scored against published version 3 of its labels,
+# under revision 7 of a profile
+run = client.batch.process(
+    test_set="invoices",
+    config_profile="tuning",
+    config_revision=7,
+    test_set_version=3,
+    context="baseline",
+)
 ```
+
+### batch.process_test_set()
+
+Start a test run of a stored test set. This is the run `process(test_set=...)`
+starts, and the one `idp-cli process --test-set` starts; it raises the SDK's own
+errors rather than wrapping them in `Batch processing failed: ...`, and reports what
+it is doing through `progress`.
+
+**Parameters:**
+- `test_set` (str, required): The test set's id, its folder in the test set bucket
+- `context` (str, optional, keyword-only): A description stored with the run
+- `number_of_files` (int, optional, keyword-only): Process only this many of the
+  test set's files. `0` is sent to the test runner as given, which refuses it, so the
+  call raises `IDPProcessingError`
+- `config_profile` (alias: `config_version`) (str, optional, keyword-only):
+  Configuration profile to run under
+- `config_revision` (int, optional, keyword-only): Revision of that profile to pin
+- `test_set_version` (int, optional, keyword-only): Published version of the test set
+  to score the run against, as on `process` above. A value that is not a positive
+  integer raises `IDPConfigurationError` before anything is invoked. A version with no
+  stored labels is scored against the current labels while the run records the
+  version; it is reported as the `no_stored_labels` event, and logged as a warning,
+  before the run starts
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`, called
+  as the run starts. `idp_sdk.TEST_SET_PROGRESS_EVENTS` lists every event with the
+  keys of its `details`
+
+**Returns:** `BatchProcessResult` whose `batch_id` is the test run id. Its
+`document_ids` are `<test run id>/<file>` for every file under the test set's
+`input/` folder, however many there are, cut to the runner's `filesCount` when
+`number_of_files` was given.
+
+The stack's test-set resolver is invoked first, so a test set folder uploaded since
+the last listing is registered. It is optional: a resolver that is missing, cannot be
+looked up, or fails is reported through `progress` (and logged as a warning) and the
+run still starts. The test runner is required. A stack without one, or without a test set bucket,
+raises `IDPResourceNotFoundError` before any run starts; a runner that answers an error, or a status other than
+200, raises `IDPProcessingError`. Once the run has started, a test set listing that
+fails is reported as `document_ids_failed` and the run is still returned, with no
+document ids; `get_status` reads its documents from the run's record.
+
+```python
+from idp_sdk import TEST_SET_PROGRESS_EVENTS
+
+def show(event, details):
+    print(event, details)
+
+run = client.batch.process_test_set(
+    "fcc-example-test", number_of_files=10, config_profile="v2", progress=show
+)
+status = client.batch.get_status(run.batch_id)
+```
+
+### batch.detect_test_sets()
+
+Have the stack register test set folders uploaded since its last listing, the step
+`process_test_set` runs first. It invokes the stack's test-set resolver and raises
+nothing: a resolver that is missing or fails is reported through `progress` and
+logged as a warning. `idp-cli generate-manifest --test-set` calls it after
+uploading a test set.
+
+**Parameters:**
+- `test_set` (str, optional): The test set this is for, named in the
+  `resolver_started` event; the resolver registers every new folder
+- `stack_name` (str, optional, keyword-only): Stack name override
+- `progress` (callable, optional, keyword-only): `progress(event, details)`; the
+  `resolver_*` events of `idp_sdk.TEST_SET_PROGRESS_EVENTS`
 
 ### batch.get_status()
 
 Get processing status for all documents in a batch.
 
 **Parameters:**
-- `batch_id` (str, required): Batch identifier
+- `batch_id` (str, required): Batch identifier, or the id of a test run (the
+  `testRunId` that `process --test-set` and Test Studio start)
 - `stack_name` (str, optional): Stack name override
 
 **Returns:** `BatchStatus` with `batch_id`, `documents` (list of DocumentStatus), `total`, `completed`, `failed`, `in_progress`, `queued`, `awaiting_review`, `success_rate`, and `all_complete`
+
+**A test run is read from its record in the tracking table.** It has no batch
+metadata, so its documents are the files the run's file copier lists,
+`<test run id>/<file>`. Until the copier has listed them the status has no
+documents and `all_complete` is false. Until the run's own status is a terminal
+one (`COMPLETE`, `PARTIAL_COMPLETE`, `ABORTED` or `FAILED`, the set
+`idp_common.testrun_status.RUN_STATUS_TERMINAL` holds), a document with no tracking
+row is reported under `queued` however long the copying takes; once the run has
+ended it settles as described below. A run that ended before any file was listed
+raises `IDPProcessingError` with the run's status and error. Reading the run's
+record needs `dynamodb:GetItem` on the stack's tracking table; when that read
+fails for any reason other than a missing table, `IDPProcessingError` is raised
+rather than "Batch not found". The record is read whenever the batch's metadata
+object in the output bucket is absent, which S3 reports as `NoSuchKey`, or as
+`AccessDenied` to a caller that may read the bucket's objects but not list them. `batch.get_document_ids`, `get_results`,
+`get_confidence` and `download_sources` read a test run the same way.
+`download_results` does not need the record: it lists the output bucket under the
+run id directly.
 
 ⚠️ **`all_complete` is the only correct thing to poll on.** It is
 `completed + failed + awaiting_review == total` — true once no document is
@@ -670,6 +874,32 @@ print(f"Success Rate: {status.success_rate:.1%}")
 
 for doc in status.documents:
     print(f"  {doc.document_id}: {doc.status.value}")
+```
+
+### batch.get_documents_status()
+
+Get processing status for named documents, in the shape `batch.get_status()`
+returns. Use it when you hold document ids rather than a batch id:
+`batch.get_status()` reads its argument as a batch id and raises
+`IDPResourceNotFoundError` ("Batch not found") for a document id. This is what
+`idp-cli status --document-id` calls.
+
+**Parameters:**
+- `document_ids` (list of str, required): Document ids, each the document's key in
+  the input bucket (`<batch id>/<file>` for a document `batch.process()` submitted)
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `BatchStatus` whose `batch_id` is the document id (the ids joined with
+commas when there are several) and whose `documents` are the named ones. Every
+rule under `batch.get_status()` about `all_complete`, `awaiting_review` and
+`doc.bucket` applies. When a document's id names a batch that lists it, that
+batch's submission time is read, so a document with no tracking record yet is
+reported under `queued` during the first 60 seconds, as in its batch; otherwise
+it settles at once. Raises `IDPConfigurationError` when no id is given.
+
+```python
+status = client.batch.get_documents_status(["batch-123/invoice.pdf"])
+print(status.documents[0].status.value)
 ```
 
 ### batch.get_document_ids()
@@ -806,7 +1036,7 @@ Download the exact output bytes of one document version. Each output object is f
 - `output_dir` (str, required): Local directory to save results
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`
+**Returns:** `BatchDownloadResult` with `files_downloaded`, `documents_downloaded` and `output_dir`. Raises `ValueError` ("No manifest found for version ...") when the run has no manifest, which S3 reports as `NoSuchKey`, or as `AccessDenied` to a caller that may read the bucket's objects but not list them; any other S3 error is raised as it is.
 
 ```python
 versions = client.batch.list_versions(document_id="invoices/inv-001.pdf")
@@ -1450,6 +1680,7 @@ Deploy or update an IDP CloudFormation stack.
 - `wait` (bool, optional): Wait for operation to complete (default: True)
 - `no_rollback` (bool, optional): Disable rollback on failure (default: False)
 - `role_arn` (str, optional): CloudFormation service role ARN
+- `ecr_repository` (str, optional): An ECR repository you own, in the stack's Region, holding the release's images; sets `ExternalImageRepositoryUri` (see `idp-cli deploy --ecr-repository`). `stack.validate_ecr_repository(uri)` applies the same check on its own and raises `ValueError` naming the problem; an empty string switches back to the stack's own repository
 
 **Returns:** `StackDeploymentResult` with `success`, `operation`, `status`, `stack_name`, `stack_id`, `outputs`, and `error`
 
@@ -1468,6 +1699,45 @@ if result.success:
     print(f"Outputs: {result.outputs}")
 ```
 
+### upgrade.check()
+
+The pre-flight for an in-place upgrade: what the update will do to the previous release's functions, and every reason it would be refused. `client.stack.deploy` does not call it; `idp-cli deploy` does before it updates an existing stack.
+
+**Parameters:**
+- `stack_name` (str, optional): the deployed stack (uses the client default if not provided)
+- `template_path` (str, optional) or `template_url` (str, optional): the template the update will deploy, a local file or an S3 or HTTPS URL. Without one only the stack-side checks run
+
+**Returns:** an `UpgradePlan` (`idp_sdk._core.upgrade`) with `ok` (False when the update would be refused), `is_upgrade` (the update replaces previous-release zip functions), `refusals`, `notes`, `to_shim` (the previous-release functions `UpgradeNeutraliser` will shim), `shimmed` (functions that carry the shim now), `importers`, `deployed_version`, `target_version`, and `lines()`, the printable report.
+
+```python
+plan = client.upgrade.check(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok:
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url)
+```
+
+`upgrade.shimmed_functions(stack_name)` lists the functions of the stack's tree that carry the upgrade shim now, and `upgrade.restore_shims(stack_name)` removes it from each (the handler encoded in the shimmed one, and the layer list without the shim layer; the code is never touched), refusing while the stack is being updated. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
+
+### upgrade.host_values() and upgrade.reapply_extensions()
+
+The host-value pre-flight and re-apply that `idp-cli deploy` runs around an update of a host with extensions (see [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value)).
+
+- `upgrade.host_values(stack_name, template_path=None, template_url=None, parameters=None, rehearse=True)` creates a change set of the update (`IncludeNestedStacks`, the given `parameters` and every other one at its previous value), reads which host values it changes, deletes it, and names each installed extension that reads one. With `rehearse` each affected extension's re-apply is rehearsed with a change set of its own. Returns a `HostValuePlan` (`idp_sdk._core.host_value_drift`): `prediction.changes` (name to `ValueChange`: `certainty` `will change`, `may change` or `removed`, `new_value` where known), `prediction.complete`, `affected` (each with the names it reads and the `problem` that stops its re-apply, if any), `refusals`, `ok(allow_stale=False)`, `stale_lines()` (what an override leaves stale), `before` (the values published now) and `lines()`.
+- `upgrade.host_values_from_terraform_plan(plan_json, stack_name)` does the same from `terraform show -json` of a saved plan.
+- `upgrade.reapply_extensions(stack_name, plan=None, extension_ids=None, host_value_source=None, stale=False)` updates extension stacks with the template each runs now and every parameter's previous value, and waits: with `plan`, each one reading a value that differs between `plan.before` and now; with `extension_ids`, those (`host_value_source="ssm"` also switches them to Parameter Store); with `stale`, each one `stale_extensions` reports. Returns one `ReapplyResult` per extension (`outcome` `updated`, `unchanged`, `failed`, `refused`, or `skipped` for an extension the pre-flight found it cannot apply again and the update left stale; `ok` is True for `skipped`, so read `outcome` to know which stay stale).
+- `upgrade.stale_extensions(stack_name)` returns `(extension, stale names, unknown names)` for each extension whose stack was last updated while a value it reads held something other than what the host publishes now, from each parameter's history.
+
+```python
+plan = client.upgrade.host_values(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok():
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url, wait=True)
+    for result in client.upgrade.reapply_extensions(stack_name="my-idp", plan=plan):
+        print(result.text())
+```
+
+`client.stack.deploy_terraform(..., allow_stale_extensions=False)` runs the Terraform form itself and reports in the result's `host_value_lines` and `extension_reapply`.
+
 ### stack.delete()
 
 Delete an IDP CloudFormation stack.
@@ -1478,7 +1748,43 @@ Delete an IDP CloudFormation stack.
 - `force_delete_all` (bool, optional): Force delete all retained resources after deletion (default: False)
 - `wait` (bool, optional): Wait for deletion to complete (default: True)
 
-**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, and `cleanup_result`
+**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`. `warnings` holds what every cleanup run of the delete has to tell the user, each once: with `force_delete_all` the cleanup runs a second time, and what only that run reports is there too
+
+Before the delete, any running Glue crawler in the stack or its nested stacks is
+stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
+running crawler; this needs `glue:GetCrawler` and `glue:StopCrawler`, and a crawler
+that cannot be stopped is logged and the delete is attempted anyway. A crawler whose
+first state read is throttled or hits a service error is read again within the
+same ten minutes. Then each
+EventBridge Scheduler schedule of the deployment that starts a knowledge base ingestion
+job is disabled and every running ingestion job on its data sources is stopped and
+waited for (up to 15 minutes, listed again on every poll), because Bedrock cannot
+delete a data source while a job runs; this needs `scheduler:GetSchedule`,
+`iam:PassRole` on each schedule's role,
+`scheduler:UpdateSchedule`, `bedrock:ListIngestionJobs` and `bedrock:StopIngestionJob`,
+and what cannot be done is logged and the delete is attempted anyway
+(`idp_sdk._core.kb_ingestion`). `delete_terraform` does both from the state (the
+crawlers it names, and its schedules and data sources), before it empties any bucket.
+
+With `wait`, once the stack is `DELETE_COMPLETE` the Amazon Textract Insights and
+Bedrock Data Automation projects its configuration table records as created by the
+stack's blueprint syncs are deleted, and then the blueprints they pinned that are
+named for the stack and that no other project still pins, versions first. Nothing
+is matched by the `<stack>-` name prefix alone, which another stack's name can
+share. Nothing is deleted when the stack
+delete fails or is not waited for. The permissions are listed under
+[`delete`](./idp-cli.md#delete) in the CLI reference.
+
+With `wait`, and `DeployInVPC=true` on the stack, the network interfaces Lambda left
+behind for the stack's functions are deleted too, last, after the `force_delete_all`
+cleanup: the functions the stack and its nested stacks hold, and from their events
+those an earlier update replaced or removed, are read before the delete, and once the
+stack is `DELETE_COMPLETE` the interfaces whose description names one of them exactly
+are deleted as each becomes `available`, waiting up to 25 minutes while one is still
+attached; after a failed delete, one pass is made without waiting
+(`idp_sdk._core.lambda_enis`). An interface still attached at the end, or one that
+would not delete, is listed in `warnings`. See
+[Network interfaces after a delete](./deployment-private-network.md#network-interfaces-after-a-delete).
 
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
 
@@ -1496,11 +1802,12 @@ print(f"Status: {result.status}")
 
 Deploy or destroy the accelerator with Terraform or OpenTofu, from a module published by `publish.build(terraform=True)`. These are what `idp-cli deploy --terraform` and `idp-cli delete --terraform` call; see [Terraform deployments](./idp-cli.md#terraform-deployments-1) for the behaviour.
 
-- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger.
-- `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, which the module merges into each `awscc` resource, and to the `aws` provider's `default_tags`. It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags: the `aws` resources lose them, but an `awscc` resource whose template sets no tags is then given `null`, which the provider may treat as keeping the tags it has, so do not rely on `{}` to remove them there. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
-- `terraform_state` (`deploy_terraform`) is `"local"` (the default; the state is `terraform.tfstate` in `terraform_dir`, as before the option existed) or `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`. Neither is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory that already holds a local state (moving it is not supported yet), for `"local"` on a directory whose `backend.tf` the SDK wrote, and for `"s3"` on a directory with a `backend.tf` the SDK did not write. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
-- `assume_role_arn` (both) is an IAM role the `aws` and `awscc` providers assume: `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
-- `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
+- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state=None, cfn_stack_label=None, module_version=None, allow_stale_extensions=False, plan_only=False)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs, and `notes` naming anything the deploy did besides plan and apply: a state moved into S3, a dependency rewrite a cycle needed, inline policies created again, an `idp-awscc-leftovers.tf` kept after the apply and why it was kept). With `plan_only=True` it plans, runs every check, writes the plan as text to `idp-cli-plan.txt` in `terraform_dir` and returns without applying: `operation="PLAN"`, `planned_operation` (`CREATE` or `UPDATE`), `plan_summary` (counts by `create`, `update`, `delete`, `replace`, `import`, `forget`) and `plan_file` (left in place until you delete it); the state is put back as it was, no state bucket or lock table is created (an S3 backend that does not exist yet raises `IDPConfigurationError` before anything is written), and a refused plan raises as it would on a deploy. With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger. A plan refused with `Error: Cycle` on an update gets the dependency rewrites `idp_sdk._core.terraform_deploy.plan_through_cycles` makes (the second one clears every recorded dependency of the resources the module declares) and is planned again. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan only creates `aws_iam_role_policy` resources, applies it and plans again; otherwise it logs a `WARNING` on the `idp_sdk._core.terraform_deploy` logger naming each policy and saying to deploy again, and a follow-up plan that fails is logged as a warning rather than raised. An update whose previous module version cannot be read from the directory's `.terraform/` or `.idp-module/` logs a warning that the check did not run. `init` runs with `-upgrade` only when the sha256 of the module zip differs from the one the directory was last initialised with.
+- `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, and to the `aws` provider's `default_tags`, which tags every resource the module creates (a module from before it stopped using `awscc` also merges the variable into its `awscc` resources). It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags, which removes them from the `aws` resources; on an `awscc` resource of such an older module whose template sets no tags it gives `null`, which the provider may treat as keeping the tags it has. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
+- `terraform_state` (`deploy_terraform`) is `"s3"`, `"local"` or `None`. `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`; on a directory holding a local `terraform.tfstate` it first moves that state into the bucket (`terraform init -migrate-state -force-copy`, checked against `terraform state list`), moving the local files to `~/.idp-cli/terraform-backups/`. `"local"`: the state is `terraform.tfstate` in `terraform_dir`. `None` (the default) is `"s3"` for a new directory and for one whose `backend.tf` the SDK wrote, and keeps the backend of any other directory (`idp_sdk._core.terraform_deploy.default_terraform_state`). Neither the bucket nor the table is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory with a local state when the bucket already holds a state for the name, when it has no `main.tf`, or when `terraform init` recorded a backend configured outside `backend.tf`, for `"local"` on a directory whose `backend.tf` the SDK wrote, for `"s3"` on a directory with a `backend.tf` the SDK did not write, and for a first deploy (no state found) of a name whose label stack exists. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
+- `cfn_stack_label` (`deploy_terraform`) set to `False` creates no CloudFormation label stack (the module's `enable_cfn_stack_label = false`), so the deployment makes no CloudFormation call; `True` creates it, and `None` (the default) keeps the choice the directory's `main.tf` records, creating the label for a new directory. Without the label, the SDK addresses the deployment by stack name through its Parameter Store contract only: `stack.get_resources()` and the calls built on it work, and so, on a host of contract revision 3, do the configuration, Test Studio, chat, attributes and tenancy calls (see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)). When the label is already off (the directory's `main.tf` records it off and `cfn_stack_label` is not `True`) or a new directory is deployed with `False`, `deploy_terraform` itself makes no CloudFormation call: it does not check for a CloudFormation stack of the same name, keeps parameters from the directory's `idp-cli-parameters.json` rather than from a label, and returns no outputs. Turning off an existing label reads it once more before the apply, for the parameters it records.
+- `assume_role_arn` (both) is an IAM role the providers in `main.tf` assume (`aws`, and `awscc` for a module that still uses it): `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
+- `delete_terraform(stack_name=None, *, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None)` returns a `StackDeletionResult` whose `retained_resources` lists the resources left in place, categorized as `dynamodb_tables`, `log_groups`, `s3_buckets` and `other`; an entry whose identifier is not a readable name (the API Gateway account setting, the KMS key) carries a `display_name`. A retained role keeps its policies. The deployment's API Gateway logging role is kept while the Region's account setting names it (its entry's `display_name` says so, and `warnings` explains), and deleted, so it leaves the list, once the setting names another role or none. The API Gateway account setting's entry then names the role the setting names after the delete, not the one the state recorded; see [The API Gateway logging role](./idp-cli.md#the-api-gateway-logging-role). Its `service_log_groups` lists the log groups Lambda, CodeBuild and Glue created for the destroyed resources, which the destroy leaves: each with `physical_id` (the group name), `created_for` (the state addresses) and `shared`, and, for Glue's shared group, the `log_streams` that are the deployment's.
 
 Both raise `IDPConfigurationError` when the binary is missing or the inputs are invalid, and `IDPStackError` when a Terraform command fails.
 
@@ -1516,6 +1823,29 @@ resources = client.stack.get_resources()
 print(f"Input Bucket: {resources.input_bucket}")
 print(f"Output Bucket: {resources.output_bucket}")
 print(f"Queue URL: {resources.document_queue_url}")
+```
+
+The values come from the deployment's Parameter Store contract
+(`/idp/<stack name>/*`, read with `ssm:GetParameters`) when the deployment
+publishes contract version 1 revision 2 or later, which a deployment of 0.7.1 or
+later with the Feature Platform does, and from the stack's CloudFormation outputs
+and resources otherwise. One call uses one source, never a mix of the two. So a
+Terraform deployment without its label stack can be addressed, and a caller needs
+no `cloudformation:` permission for it. See
+[How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
+
+
+### stack.section_vector_index()
+
+The stack's section vector index ARN, or `None` when the stack was deployed without
+`SectionVectorSearch` ([Section Search](./section-search.md)). The deletes call it
+to remove a document's vectors with the document. `get_resources()` carries it as
+`section_vector_index` for a stack resolved through CloudFormation; the Parameter
+Store contract does not publish it, so for a stack resolved that way this reads the
+stack's outputs, and a deployment with no CloudFormation stack answers `None`.
+
+```python
+arn = client.stack.section_vector_index()
 ```
 
 ### stack.exists()
@@ -1580,8 +1910,11 @@ Monitor a CloudFormation stack operation until it reaches a terminal state. Bloc
 - `stack_name` (str, optional): Stack name override
 - `operation` (str, optional): Operation type being monitored: `"CREATE"`, `"UPDATE"`, or `"DELETE"` (default: `"UPDATE"`)
 - `poll_interval_seconds` (int, optional): Seconds between CloudFormation API polls (default: 10)
+- `clean_up_after_delete` (bool, optional): After a `"DELETE"` completes, clean up after the stack as a waited `stack.delete()` does (default: `True`); `False` only observes
 
-**Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, and `error`
+**Returns:** `StackMonitorResult` with `success`, `operation`, `status`, `stack_name`, `outputs`, `error` and `warnings`
+
+A `"DELETE"` that completes is followed, unless `clean_up_after_delete=False`, by the cleanup a waited `stack.delete()` runs for the stack the call saw being deleted: the stack's own log groups and resource policies that CloudFormation does not track, its permissions-boundary policy, its CloudFront response headers policy, the two retained Knowledge Base roles (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)), and the retained API Gateway logging role (see [The API Gateway logging role](./idp-cli.md#the-api-gateway-logging-role)). It reads the deleted stack's resource list to find what it owned. What that cleanup has to tell the user, such as why it kept the logging role, is in `warnings`, as in a waited `stack.delete()`'s result. `idp-cli delete` on a delete already in progress uses this, and prints those warnings.
 
 ```python
 result = client.stack.monitor(operation="UPDATE")
@@ -1641,12 +1974,12 @@ for cause in analysis.root_causes:
 
 ### stack.cleanup_orphaned()
 
-Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, and more.
+Remove residual AWS resources left behind from deleted IDP stacks. Identifies orphaned CloudFront distributions, CloudWatch log groups, AppSync APIs (leftovers from stacks created before AppSync was removed — current stacks create none), IAM policies, S3 buckets, DynamoDB tables, the Lambda network interfaces a stack with `DeployInVPC=true` left in its VPC (`lambda_network_interfaces`), and more. A resource type's result may carry a `warnings` list, for what could not be resolved, which does not set `has_errors`. A stack counts as an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", never because of its name, and a live stack of any solution protects the resources named after it; see [`remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources). When a Region's stack listing fails part-way, nothing whose ownership depends on that Region is removed: each such resource is reported in its type's `errors`, and the Region itself in the `errors` of a `stack_discovery` key, so `has_errors` is set even when no deleted stack was found. Global resources (CloudFront, IAM policies, S3 buckets) are removed only when every enabled Region was listed in full, or when `regions` limits the scan; then the enabled Regions it left out are named in `stack_discovery`'s `warnings` as not checked. The `AWSLogDeliveryWrite20150319` logs resource policy loses only the entries attributed to deleted IDP stacks.
 
 **Parameters:**
 - `dry_run` (bool, optional): Preview changes without making them (default: False)
 - `auto_approve` (bool, optional): Auto-approve all deletions (default: False)
-- `regions` (list[str], optional): AWS regions to check (default: the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`)
+- `regions` (list[str], optional): AWS regions to check for stacks (default: every Region enabled for the account, from `ec2:DescribeRegions`; if that call fails, the `IDP_REGIONS` list in `lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py`, and no global resource is removed)
 - `profile` (str, optional): AWS profile name (default: None)
 
 **Returns:** `OrphanedResourceCleanupResult` with `results` (dict), `has_errors`, and `has_disabled`
@@ -1678,11 +2011,13 @@ for bucket in buckets:
 
 Operations for building and publishing IDP CloudFormation artifacts to S3. This namespace consolidates what was historically done by the standalone `publish.py` and `scripts/generate_govcloud_template.py` scripts.
 
+A publish uses its Region for every AWS client it builds and passes it to the tools it runs (`sam`, `aws`) as `AWS_DEFAULT_REGION` in a copy of the environment, so it does not set `AWS_DEFAULT_REGION` in your process. The package mirror settings, `BUILDKIT_IMAGE` and the `PYTHON` interpreter the makefile builds use reach the tools the same way, in that copy, so a publish leaves your process environment as it found it and one process can run several publishes, or publish and do other work, without one publish's settings reaching anything else.
+
 Accessed via `client.publish.*`.
 
 ### publish.build()
 
-Build and publish IDP CloudFormation artifacts (SAM templates, Lambda functions, Lambda layers, UI, container images) to S3. Optionally also generates a **headless** (no-UI) template variant.
+Build and publish IDP CloudFormation artifacts (every Lambda function's container image, SAM templates with the image digests stamped in, the UI) to S3. Optionally also generates a **headless** (no-UI) template variant.
 
 This is the programmatic equivalent of `idp-cli publish` — see [Headless Deployment](./headless-deployment.md) and [IDP CLI — publish](./idp-cli.md#publish) for end-to-end examples.
 
@@ -1697,8 +2032,13 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `clean_build` (bool, optional): If `True`, delete all checksum files to force a full rebuild. Default: `False`.
 - `no_validate` (bool, optional): If `True`, skip CloudFormation template validation. Default: `False`.
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
-- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint. Default: `True`.
+- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. Every image the publish builds is pushed there (the copy [`publish.push_images()`](#publishpush_images) makes) right after the build and before any template is uploaded, and only `images.json` and the image manifests are uploaded to the artifacts bucket instead of the whole image layout, so a stack from this publish must be deployed with `ecr_repository` set to the same repository (see `stack.deploy`). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is passed to every tool the publish runs, the container image build included, in that tool's environment. Default: `None` (the variable, else the tool's own default).
+- `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
+- `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
+- `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -1711,10 +2051,13 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `version` (str, optional): Version string from the project's `VERSION` file
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
-- `error` (str, optional): Error message if the build failed
+- `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
+- `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
 
 **Raises:**
-- `IDPConfigurationError`: If the source directory is invalid or region cannot be determined
+- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region, or has nothing to push
 - `IDPStackError`: If the build pipeline fails
 
 ```python
@@ -1851,6 +2194,38 @@ client.publish.print_deployment_urls(
 )
 ```
 
+### publish.push_images()
+
+Push every image of a local OCI image layout to an ECR repository. `build(ecr_repository=...)` makes the same copy from inside the publish; this method repeats it on its own, for instance after a failed push. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
+
+The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
+
+**Parameters:**
+- `ecr_repository` (str, required): `<account>.dkr.ecr.<region>.amazonaws.com/<name>`, in `region`. A URI with a tag or digest is refused.
+- `layout_dir` (str, optional): The layout directory, holding `oci-layout`, `blobs/sha256/` and `images.json`. Default: the publisher's store, `<source_dir>/.aws-sam/images/oci`.
+- `source_dir` (str, optional): The project root, used only to find the default layout. Default: `"."`.
+- `region` (str, optional): AWS region. Falls back to the client's region.
+- `workers` (int, optional): Concurrent blob uploads. Default: 16, the point past which a measured copy got no faster.
+
+`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`). `mediaType` (which must agree with the manifest's own) and `stacks` (a list of strings) are checked when present, any other field is ignored, and the blob list is always read from the manifest itself.
+
+**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push), `untagged` (digests still without their content tag, which an untagged-expiry lifecycle rule could remove; normally empty) and `seconds`.
+
+**Raises:**
+- `IDPConfigurationError`: The URI is invalid or in another Region, or the repository does not exist
+- `IDPValidationError`: The layout is missing or malformed, or a digest does not match its bytes
+- `IDPProcessingError`: An AWS call failed. The message names the call and the repository, and says when the cause is a KMS key (disabled, or a key policy that does not let ECR use it) or a missing permission
+
+The caller needs `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`, `ecr:ListImages` and `ecr:DescribeImages` on the repository, and no KMS permission.
+
+```python
+result = client.publish.push_images(
+    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+    layout_dir=".aws-sam/images/oci",
+)
+print(result.verified, result.images["api-handler"])
+```
+
 ### Deploying a Headless Stack Programmatically
 
 To build a headless template and deploy it in one flow, combine `publish.build(headless=True)` with `stack.deploy(template_path=...)`:
@@ -1877,7 +2252,7 @@ deploy_result = client.stack.deploy(
 print("Deployed:", deploy_result.stack_name, deploy_result.status)
 ```
 
-For GovCloud, use `region="us-gov-west-1"` with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
+For GovCloud, use the supported region, `region="us-gov-west-1"`, with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
 
 ---
 
@@ -1886,15 +2261,25 @@ For GovCloud, use `region="us-gov-west-1"` with either `govcloud=True` (full Web
 Operations for managing IDP configurations.
 
 The operations that read a stack (`download`, `upload`, `list`, `activate`,
-`delete` and the others that take a stack name) set environment variables in
-your process and leave them set: `CONFIGURATION_TABLE_NAME` and
-`CONFIGURATION_BUCKET` name the stack's configuration table and bucket, and
-`AWS_REGION` and `AWS_DEFAULT_REGION` both name the Region the stack was found
-in. The Region is set because a model setting a configuration leaves out
-resolves to that Region's inference profile (see
-[EU Region Model Support](eu-region-model-support.md)), and that lookup reads
-`AWS_REGION` first. If your process works with stacks in more than one Region,
-each operation sets the variables again for its own stack.
+`delete` and the others that take a stack name) look up the stack's
+configuration table and bucket and the Region the stack was found in, and use
+them for that call only. They do not set environment variables in your process,
+so one process can run configuration operations for several stacks or Regions,
+including from several threads at once, with each call using its own stack's
+values. The variables `CONFIGURATION_TABLE_NAME`, `CONFIGURATION_BUCKET`,
+`AWS_REGION` and `AWS_DEFAULT_REGION` that your process already has are left as
+they were, and an operation does not read them in place of its own stack's
+values. A model setting a configuration leaves out resolves to the inference
+profile of the stack's Region (see
+[EU Region Model Support](eu-region-model-support.md)), not to the Region your
+shell names.
+
+The values are bound per call with `idp_common.deployment_env`, a context
+variable rather than an environment variable, which is also how to point
+`idp_common` code you call directly at one stack for a block:
+`with deployment_env.deployment_scope(configuration_table=..., configuration_bucket=..., region=...):`.
+A thread you start inside that block does not inherit it, because Python starts a
+thread with an empty context.
 
 ### config.create()
 
@@ -1902,7 +2287,7 @@ Generate an IDP configuration template.
 
 **Parameters:**
 - `features` (str, optional): Feature set to include — `"min"`, `"core"`, `"all"`, or one or more section names, comma-separated or as a list (default: `"min"`). A single section name is read the same way as a list, and blank segments are dropped. `"min"` switches summarization and evaluation off and leaves confidence scoring (`extraction.confidence`) on. No template carries a `classes` section: the system defaults have no document classes, and an empty list uploaded over a profile would replace its classes with none. `"all"` is every section except `hitl`, `chat`, `rule_validation` and `routing`. Uploaded, the template is merged over the stack's preset or the profile's current configuration, so every setting it writes is reset to its default there (`summarization` and `evaluation` switch back on where a preset turned them off; prompts left out keep their own values); those are left out so the reset does not also switch human review, the chat companion or rule validation on or off, or replace a profile's review routing rules with the built-in table. Name them to include them
-- `pattern` (str, optional): Pattern to use — `"pattern-1"` or `"pattern-2"` (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to use — `"pattern-1"` or `"pattern-2"` (default: `"pattern-2"`). A `"pattern-1"` (Blueprint mode) template also writes `use_aws_blueprints: true`, so it uploads and deploys as Blueprint mode; a `"pattern-2"` template leaves the flag out, so uploaded over a Blueprint-mode profile it keeps that profile's mode
 - `output` (str, optional): Output file path
 - `include_prompts` (bool, optional): Include prompt templates (default: False). When False, the long `system_prompt`, `task_prompt` and `user_prompt` values are left out of the template, so they take whatever value the configuration is merged over
 - `include_comments` (bool, optional): Include explanatory comments (default: True)
@@ -1929,9 +2314,10 @@ Validate a configuration file against system defaults.
 
 **Parameters:**
 - `config_file` (str, required): Path to the configuration file
-- `pattern` (str, optional): Pattern to validate against (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to validate against, `"pattern-1"` (Blueprint mode) or `"pattern-2"` (Pipeline mode). Defaults to the one the file's own `use_aws_blueprints` selects, so a Blueprint-mode file is checked against the Blueprint-mode defaults
 - `show_merged` (bool, optional): Include merged configuration in result (default: False)
 - `strict` (bool, optional): Report deprecated/unknown fields as errors (default: False)
+- `region` (str, optional): The Region of the stack the file is for. When given, a model ID the file names whose cross-Region inference-profile prefix that Region cannot call (an `eu.` profile for `us-east-1`) is an error. It is not taken from the client or the environment, because validation names no stack. `config.upload()` passes the Region it finds the stack in
 
 **Returns:** `ConfigValidationResult` with `valid`, `validation_available`, `document_loaded`, `class_count`, `errors`, `warnings`, `deprecated_fields`, `unknown_fields`, and optional `merged_config`
 
@@ -1998,10 +2384,10 @@ Upload configuration to a deployed stack.
 
 **Parameters:**
 - `config_file` (str, required): Path to the YAML or JSON configuration file
-- `config_profile` (alias: `config_version`) (str, required): Configuration profile to upload to (e.g., `"default"`, `"lending"`, `"production"`). If the profile doesn't exist, it will be created automatically.
+- `config_profile` (alias: `config_version`) (str, required): Configuration profile to upload to (e.g., `"default"`, `"lending"`, `"production"`). If the profile doesn't exist, it will be created automatically, from the `default` profile with the file applied over it. Only a read of the profile that succeeds and finds nothing counts as "doesn't exist": if the read fails (throttling, a network error, a stored profile that does not load), the upload is refused with `success=False` and an `error` saying so, and nothing is written, because building the profile anew would replace an existing profile's settings with the default profile's. Retry the upload; if the stored profile itself does not load, upload under a different profile name, which creates it from the `default` profile with the file applied over it, not from the profile that would not load. That does not help when the unreadable profile is `default` itself, which has to be repaired, because every new profile is built from it.
 - `stack_name` (str, optional): Stack name override
 - `validate` (bool, optional): Validate configuration before uploading (default: `True`)
-- `pattern` (str, optional): Pattern to validate against (default: `"pattern-2"`)
+- `pattern` (str, optional): Pattern to validate against; defaults to the one the file's own `use_aws_blueprints` selects, as for `config.validate()`
 - `description` (str, optional): Description for the configuration profile (overwritten by every save)
 - `created_by` (str, optional): Recorded as the revision's author and shown as **By** in the revision history. The Web UI derives this from the caller's Cognito identity; an SDK caller has none, so it defaults to `system` — set it to something that identifies your automation if you want its saves attributable.
 - `revision_notes` (str, optional): What this upload changed, recorded on the revision and shown as **Notes** in the revision history. Distinct from `description`, which belongs to the profile and is overwritten by every save.
@@ -2109,6 +2495,12 @@ print(result.yaml_content)
 earlier = client.config.download(config_profile="lending", config_revision=7)
 ```
 
+`format="minimal"` returns only what differs from the system defaults of the profile's
+processing mode, and always includes `use_aws_blueprints` (and, in Blueprint mode,
+`blueprint_service`) so the file uploads back to the same mode, and `notes`, which the
+two modes' defaults hold differently. Every other value equal to the defaults takes the value of the configuration it is uploaded over; use
+`format="full"` for an exact copy.
+
 ### config.list()
 
 List all configuration profiles in a deployed stack.
@@ -2188,7 +2580,7 @@ deployment.
 
 ### config.activate()
 
-Activate a configuration profile. If the configuration uses BDA (`use_bda=True`), a BDA blueprint sync is performed before activation.
+Activate a configuration profile. If the configuration uses Blueprint mode (`use_aws_blueprints: true`), a blueprint sync to the profile's blueprint service is performed before activation.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to activate
@@ -2230,6 +2622,10 @@ activates the profile.
   `quality_threshold`, `augment`, `model_id`: as the `bootstrap` command's options
 - `generate_test_set` (bool): `False` skips the synthetic test set (default `True`)
 - `status_callback` (callable, optional): Receives `(percent, message)`
+- `model_lambda_hook_arn` (str, optional): As the command's `--model-lambda-hook-arn`:
+  every model call goes to this `GENAIIDP-` Lambda function, `model_id` is implied as
+  `LambdaHook` (another value raises `ValueError`), and the synthetic test set is
+  skipped
 
 **Returns:** `ConfigBootstrapResult` with `success`, `config_profile`, `class_schema`,
 `resolution_tier`, `catalog_match`, `test_set_id`, `docs_generated` and `error` (a
@@ -2243,13 +2639,30 @@ result = client.config.bootstrap(
 
 ### config.delete()
 
-Delete a configuration profile, together with its revision history.
+Delete a configuration profile, together with its revision history and the Blueprint
+mode project it owns. The project handling is the Web UI's delete's: a Bedrock Data Automation or Textract
+Insights project the profile links is deleted when this deployment created it for that
+profile and no other profile links it, and then the blueprints this stack created for it
+that no other project uses. Like the Web UI, it refuses a profile that a configuration
+prefix mapping or attribute mapping names, or whose mappings cannot be read, with the Web
+UI's message in `error` and nothing deleted. Unlike the Web UI, it does not refuse a
+stack-managed profile.
+
+`config.delete()`, `config.activate()` and `config.sync_bda()` hand the stack name to the
+blueprint service, which uses it to name projects and to recognise the blueprints this
+stack created, rather than setting `STACK_NAME` in the process environment, so a process
+that has its own `STACK_NAME` (a Lambda function in another stack) keeps it. The
+stack's configuration table, bucket and Region are not set in the process
+environment either (see [Configuration Operations](#configuration-operations)).
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to delete
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigDeleteResult` with `success`, `deleted_version`, and `error`
+**Returns:** `ConfigDeleteResult` with `success`, `deleted_version` and `error`, and for
+the linked project `message` (what happened to it, as the Web UI words it, or `None` when
+the profile links none), `project_arn`, `project_deleted`, `blueprints_deleted` and
+`blueprints_kept` (blueprint ARNs)
 
 ```python
 result = client.config.delete("old-profile")
@@ -2272,13 +2685,18 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 - `config_profile` (alias: `config_version`) (str, optional): Configuration profile to sync (default: active profile)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, and `error`
+**Returns:** `ConfigSyncBdaResult` with `success`, `direction`, `mode`, `classes_synced`, `classes_failed`, `processed_classes`, `orphaned_blueprint_arns`, `refused`, and `error`
+
+`refused` is `True` when the call was refused before it read or wrote anything: the
+named configuration profile does not exist, or none was named and none is active. Nothing
+changed then. A failure after the sync started has `refused` `False`, because by then it
+may already have deleted blueprints.
 
 `processed_classes` names every document class the sync processed — the ones that
 succeeded and the ones that failed alike, so its length is `classes_synced +
 classes_failed` — in the order the sync reported them. It is the only part of the result
 that says *which* classes reached BDA rather than how many, and it is what
-`idp-cli config-sync-bda` prints under "Classes synced".
+`idp-cli config-sync-blueprints` prints under "Classes synced".
 
 ⚠️ **A successful entry names a class; a failed one may name something else.** Three
 values can appear that are not a class id you configured, each of them rare and
@@ -2289,7 +2707,7 @@ per-entry:
   a class under that id.
 - A BDA **blueprint name**, such as `idp-Invoice-a1b2c3d4`, on an entry that failed while
   syncing BDA → IDP — at that point the blueprint is the only handle the sync has on the
-  work. `idp-cli config-sync-bda` never shows one, because it prints the names only for a
+  work. `idp-cli config-sync-blueprints` never shows one, because it prints the names only for a
   sync that succeeded, but an SDK caller reading a partial result will see them.
 - `unknown`, where neither a class id nor a blueprint name was available.
 
@@ -2311,20 +2729,32 @@ deletes run before the last steps of a sync. `config.activate()` reports the sam
 as `bda_orphaned_blueprint_arns`.
 
 ⚠️ The remedy is **`config.sync_bda(direction="cleanup_orphaned")`** — the same call as a
-sync, with a direction that is not one. It deletes every blueprint carrying the stack's
-name prefix that the named profile's classes do not account for, **account-wide**, which
-is what makes it the only thing that can reach a blueprint no project-scoped read can
-see. Because the scope is the account and the survivors are decided by the profile you
-name, naming the wrong profile deletes live blueprints. It reports
+sync, with a direction that is not one. It deletes the blueprints this stack owns that
+the named profile's classes do not account for: those the profile's project associates,
+when the stack's configuration table records that project, and those a replace-mode sync
+recorded there after removing them from the project and failing to delete them, which is
+what makes it the only thing that can reach a blueprint no project-scoped read can see.
+A blueprint is deleted only when it is also named `<stack>-`, is not AWS-managed and no
+other project in the account associates it in either stage; a matching name alone is not
+ownership, because `<stack>-` also starts every blueprint of a stack whose name extends
+this one. When any of that cannot be read, nothing is deleted and `success` is False, and
+so it is when the profile's project is not one the stack created: its blueprints are not
+examined.
+Because the survivors are otherwise decided by the profile you name, naming the wrong
+profile can still delete blueprints you wanted. It reports
 `cleanup_deleted_count` and `cleanup_failed_count` rather than the class counts: it
 processes no classes. It returns `success=False` without deleting anything unless the
 profile **exists** — a name that is not a profile is refused, and so is having none at
 all (you passed none and none is active) — because either yields an empty set of classes
-to keep, which is indistinguishable from "keep nothing" and would delete every prefixed
-blueprint in the account. A profile that exists with no classes *is* honoured, and does
-delete them all. The `syncBdaIdp` API operation with
-`direction: "cleanup_orphaned"` is the same operation through the resolver, and
-`idp-cli config-sync-bda --direction cleanup-orphaned` is the same operation on the
+to keep, which is indistinguishable from "keep nothing" and would delete every blueprint
+the stack owns. A profile that exists with no classes *is* honoured, and does delete them
+all. The three sync directions refuse the same inputs, with `success=False` and nothing
+created or written: before 0.7.1 they created a blueprint project for the name, and
+`bda_to_idp` in `replace` mode wrote a profile record under it. The `syncBdaIdp` API
+operation refuses them too, in every direction and for an Admin as well, with the same
+message for a named profile, and with `direction: "cleanup_orphaned"` it is the same cleanup through the
+resolver, and
+`idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 
 Do **not** reach for [`stack.cleanup_orphaned()`](#stackcleanup_orphaned): despite the
@@ -2656,8 +3086,9 @@ Administration of the production [review queues](review-queues.md) and reading
 their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
-that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+that function, and, to find it, `ssm:GetParameters` on `/idp/<stack>/*` on a host
+that publishes `ContractRevision` `3` or later, or `cloudformation:DescribeStackResources`
+and `cloudformation:DescribeStacks` otherwise. Working a queue (claiming, answering a
 questionnaire, completing and rejecting reviews) is done in the web UI or through
 the REST API; the SDK has no operation for it, and the resolver refuses those
 operations from a direct invoke.
@@ -2666,7 +3097,7 @@ operations from a direct invoke.
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled`, `skip_reasons`, `questionnaire`, `extracted_data` and `document_pages`, which keep their stored values. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A reason list left out keeps its stored value, as do `enabled`, `questionnaire`, `extracted_data` and `document_pages`; other fields reset to their defaults. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
 | `review_queues.get_result(object_key, cycle_id)` | `dict` or `None` | What a reviewer submitted for one review of a document; `None` when that review saved no result. |
 | `review_queues.list_document_results(object_key)` | `list[dict]` | Every result of the document's current processing, oldest first; empty when there are none. |
@@ -2725,6 +3156,23 @@ for result in client.review_queues.list_document_results("claims/acme-0042.pdf")
     print(result["outcome"], result["answers"])
 ```
 
+A definition carries a reason list for each review result: `reject_reasons` and
+`release_reasons` (lists of strings, 1 to 20) and `accepted_reasons` and
+`rerouted_reasons` (lists of `ReviewReasonEntry`: `key`, `label`, and for a reroute
+reason a `target`; empty by default). An explicit empty list clears the accepted or
+rerouted reasons. See [Creating a queue](review-queues.md#creating-a-queue).
+
+```python
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "rerouted_reasons": [
+            {"key": "fraud_team", "label": "Reroute to Fraud team", "target": "Fraud team"}
+        ],
+    }
+)
+```
+
 A queue receives documents once a routing rule of a configuration profile names it;
 see [Review Routing](review-routing.md).
 
@@ -2759,25 +3207,92 @@ for finding in report.findings:
 
 ## Chat Operations
 
+The [Agent Companion Chat](./agent-companion-chat.md) from Python, with the operator's own AWS credentials. `idp-cli chat` is built on `start_session` and `stream_message`.
+
+A session always includes the Analytics and Error Analyzer agents and never the Quick Start agent. The Code Intelligence Agent and the External MCP agents are included only in a session started with `enable_code_intelligence=True` or `enable_external_mcp_agents=True`. Both send their question to a service outside the deployment, so they are off unless you ask for them.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
+The agents' tools reach the stack you chat with, in its Region, without the chat setting anything in your process environment. Each chat client looks up its stack's tables, lookup function, settings parameter, reporting database and Region once, and binds them with `idp_common.deployment_env` around each piece of agent work (building a session and each step of a turn's stream), so one process can chat with several stacks or Regions, in turn or from several threads at once, and each turn reads its own stack's values. A stack that has no reporting database or other value is given none, rather than whatever your environment or another stack names. The conversation memory a chat writes expires on the stack's own retention period, the `DataRetentionInDays` parameter the web UI's chat uses. It is read from the deployment's Parameter Store contract when the deployment publishes `ContractRevision` `7` or later, otherwise from the stack's parameters (`cloudformation:DescribeStacks`). When neither answers, the chat logs a warning saying why and uses the template's default of 365 days, so the memory still expires. The External MCP agents are read the same way, per stack: a session includes the agents named in the External MCP Agents secret of the stack it chats with, and only those, each with that stack's server configuration. A stack's secret is read once per process, the first time a chat with that stack lists its agents, so a secret created or changed later is seen by a new process.
+
+### Sessions with the Code Intelligence Agent or External MCP agents
+
+An opt-in agent must never see the results of Analytics or Error Analyzer turns that ran before it was added to a conversation (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The web UI keeps a record of that per session for each signed-in user. The SDK runs with no signed-in user and keeps no such record, so it enforces the rule by refusing any request it cannot prove safe.
+
+What the opt-ins allow:
+
+- **A new session with the opt-in agents.** Call `start_session`, or call `send_message` or `stream_message` without a `session_id`. The session ID is generated, so the session starts with no memory.
+- **Continuing that session in the same process, through the same client, with the same opt-ins.** Every turn reaches the same orchestrator, and the session is never rebuilt from memory. Switching to another session and back is allowed.
+- **Within that session, the same rule as the web UI.** Once the Analytics or Error Analyzer agent has returned a result, the opt-in agents answer that they are not available for the rest of the session. Start a new session to use them again.
+
+What they do not allow, each raising `ChatSessionRefusedError` before anything is sent to any agent:
+
+- **Continuing a session this client did not start, with either opt-in.** That covers a session started by another process, by an earlier run of your program, by `idp-cli chat`, by the web UI, or by another `IDPClient` in the same process. The SDK cannot tell whether such a session's earlier turns hold Analytics or Error Analyzer results.
+- **Continuing a session with opt-ins other than the ones it was started with.** That covers adding an opt-in, removing one and switching between them. A session keeps the agents it was started with.
+
+A request with neither opt-in still continues any session by its ID, including one started elsewhere, as before. An opt-in session can never be resumed after the process that started it exits.
+
 ### chat.send_message()
 
-Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — the operation behind `idp-cli chat`.
+Send one message and return the whole reply.
 
 **Parameters:**
 - `prompt` (str, required): Natural-language message
-- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
+- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response. When omitted, the message continues this client's current session if that session was started with the same opt-ins, and starts a new session otherwise
 - `stack_name` (str, optional): Stack name override
+- `enable_code_intelligence` (bool, keyword-only, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, keyword-only, default `False`): Include the External MCP agents configured for the stack
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with).
 
-The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
-
-The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+**Raises:** `ChatSessionRefusedError` when the request may not continue `session_id` (see above); `IDPProcessingError` if the request fails.
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")
 follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)
 print(follow_up.response)
+
+# A session with the External MCP agents, continued with the same opt-in
+first = client.chat.send_message(
+    "What does the ticketing tool know about this error?",
+    enable_external_mcp_agents=True,
+)
+more = client.chat.send_message(
+    "And the one before it?",
+    session_id=first.session_id,
+    enable_external_mcp_agents=True,
+)
+```
+
+### chat.start_session()
+
+Start a new session and make it the client's current one, building its agents before any message is sent.
+
+**Parameters (all keyword-only):**
+- `enable_code_intelligence` (bool, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, default `False`): Include the External MCP agents
+- `session_prefix` (str, default `"sdk"`): The session ID is generated as `<session_prefix>-<12 hex characters>`; `idp-cli chat` uses `cli`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `ChatSession` with `session_id` and `agent_names`. Raises `IDPProcessingError` if the agents cannot be built.
+
+### chat.stream_message()
+
+Send one message and stream the orchestrator's events as they arrive. It chooses the session and refuses exactly as `send_message` does, and takes the same parameters. It returns an async iterator: an event with `"data"` carries reply text (which can include the agents' `<thinking>` blocks), one with `"current_tool_use"` names the agent being called, and `"result"` ends the turn. A refusal is raised when you call it, before iteration begins. An error raised while iterating comes from the orchestrator and is not wrapped. Start the session with `start_session` first if you need its ID.
+
+```python
+import asyncio
+
+session = client.chat.start_session(enable_code_intelligence=True)
+
+async def ask(prompt):
+    async for event in client.chat.stream_message(
+        prompt, session_id=session.session_id, enable_code_intelligence=True
+    ):
+        if "data" in event:
+            print(event["data"], end="")
+
+asyncio.run(ask("How is the extraction prompt assembled?"))
 ```
 
 ## Manifest Operations
@@ -2857,6 +3372,10 @@ Get Test Studio evaluation results for a specific test run.
 - `wait` (bool, optional): Wait for test run to complete if still in progress (default: False)
 - `timeout` (int, optional): Maximum wait time in seconds (default: 300)
 - `poll_interval` (int, optional): Polling interval in seconds (default: 5)
+- `include_config` (bool, optional): Include the configuration the run captured,
+  as `raw_data["config"]` (default: True). Pass `False` when you do not need it: on a
+  profile with one class per document it is most of the response, and the response's
+  size limit is what bounds how much per-field detail it can carry.
 
 **Returns:** `TestRunResult` with evaluation metrics
 
@@ -2945,6 +3464,24 @@ Abort one or more Test Studio runs: stops their running document workflows and s
 ```python
 result = client.testing.abort_test_run(["Fake-W2-Tax-Forms-20260410-173735"])
 print(result["message"])
+```
+
+### testing.delete_deleted_runs_reporting_rows()
+
+Delete the reporting rows that Test Studio runs deleted by an earlier release left in the reporting database. Deleting a run now deletes its rows; this removes those of runs that no longer exist, and no other run's or document's. The operation behind `idp-cli clean-test-run-reporting`. Runs with your own AWS credentials.
+
+**Parameters:**
+- `stack_name` (str, optional): Stack name override
+- `since` (`datetime.date`, optional): Only list reporting partitions on or after this date
+- `until` (`datetime.date`, optional): Only list reporting partitions on or before this date
+- `dry_run` (bool, default `True`): Report what would be deleted without deleting
+
+**Returns:** `dict` with `deletedCount`, `unverifiedCount` (objects whose name matched a deleted run but whose rows could not be read, which are left), `listedCount`, the `deleted` and `unverified` object keys, `runs` (the folders treated as deleted runs: named like a run, with no run record), `readerMissing` (true when pyarrow is not installed, so no object's rows could be read), `dryRun` and `reportingBucket`. Raises `IDPProcessingError` if the cleanup fails.
+
+```python
+report = client.testing.delete_deleted_runs_reporting_rows()
+print(report["deletedCount"], "objects would be deleted")
+client.testing.delete_deleted_runs_reporting_rows(dry_run=False)
 ```
 
 ---
@@ -3062,6 +3599,7 @@ from idp_sdk import (
     IDPResourceNotFoundError,
     IDPValidationError,
     IDPTimeoutError,
+    ChatSessionRefusedError,
 )
 ```
 

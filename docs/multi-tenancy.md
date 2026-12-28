@@ -1,5 +1,6 @@
 ---
 title: "Multi-Tenant Isolation"
+description: "Tenant declarations, strict isolation mode, and hardening a shared deployment in your own AWS environment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -90,6 +91,7 @@ behaviour.
 | Document chat | Streams through the chat Function URL | The web UI is not given the Function URL and uses the REST path. Both paths scope the turn from the caller's verified identity: the Function URL verifies the Cognito ID token the browser presents and refuses a request without one |
 | Agent Chat, agent queries and Knowledge Base queries, which read across documents | Available to their usual groups | **Admin only** |
 | MCP tools | Available to the caller's role, within their configuration scope | Scoped like the UI: a signed-in user sees only their tenant's documents; `search` is **Admin only**; the stack-created client-credentials client is created **disabled** until an Admin gives it one tenant's profiles |
+| [Workflows and cases](workflows-api.md#who-the-caller-is) | Authorized by Cognito group or registered service role only, with no tenant or configuration-version scope | **Unchanged**: Strict mode does not partition workflows or cases. On a shared stack, enable workflows only if every holder of a workflow group may see every case |
 
 The ingest rule is a single comparison: **the tenant that owns the object key must
 be the tenant that owns the profile the document resolves to.** It does not depend
@@ -437,7 +439,17 @@ inside the stack. That has these consequences:
   without a check is a cross-tenant read until it is added. `idp-cli tenancy verify`
   and `make verify-tenant-isolation` exercise the boundary on a live stack, and the
   same harness runs on a throwaway Strict stack on the CI's weekly variant-probe
-  schedule (`make stacktest-tenancy` runs that probe by hand).
+  schedule (`make stacktest-tenancy` runs that probe by hand). The group-permission
+  test `make api-test` runs on a stack under `Strict`, `IdpClaim` or `Api` too: it
+  gives its role users a configuration scope matching every profile for the run (a
+  user-table row each, removed afterwards), so each cell reaches the control it
+  tests. The cells that still cannot be exercised there are declared per operation
+  (`strict_refusal:` in `scripts/api_rbac_expectations.yaml`): operations that are
+  Admin-only under tenant isolation, and cells that name an object the stack has no
+  record of, which a scoped caller is refused. A refusal of one of those is reported
+  as `skipped: Strict isolation` (or `skipped: TenantGrantSource=<value>`) with the
+  reason, never as a pass. Run it against a stack in `Off` with `Manual` grants to
+  evaluate those cells as well.
 - **Test sets have no tenant.** An Annotator's test-set scope (`allowedTestSets`) is
   not checked against tenant declarations, because a test set records no tenant. In a
   shared stack, keep test sets built from one tenant's documents assigned only to that
@@ -473,7 +485,7 @@ cannot verify. Check, in order:
 - **A service credential.** It must be active and unexpired, its role must admit
   the tool, and it sees only its own configuration profiles. Under `Strict`, an
   Admin credential is refused and an unscoped one sees nothing.
-- **The function's `idp_common` layer.** Without it the handler cannot verify the
+- **The `idp_common` package in the function's image.** Without it the handler cannot verify the
   caller and refuses every tool, saying the caller could not be verified.
 
 ## Hardening in your own environment

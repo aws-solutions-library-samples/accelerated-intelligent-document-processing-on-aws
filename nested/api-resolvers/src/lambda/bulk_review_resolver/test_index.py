@@ -115,6 +115,30 @@ class TestBulkSkip:
             {"objectKey": "a", "outcome": "SKIPPED", "kind": "none", "detail": None}
         ]
 
+    def test_review_note_reaches_the_request(self, mod):
+        mod._SERVICES.bulk.submit.return_value = BulkSkipResult(
+            dry_run=True, run_mode="SYNC", sync_limit=50
+        )
+        mod.handler(
+            _event(
+                "bulkSkipAllReviews",
+                {"input": {**SELECTED["input"], "reviewNote": "dup batch"}},
+            ),
+            None,
+        )
+        _caller, request = mod._SERVICES.bulk.submit.call_args.args
+        assert request.review_note == "dup batch"
+
+    def test_note_is_not_an_alias(self, mod):
+        with pytest.raises(ValueError, match="unknown input field note"):
+            mod.handler(
+                _event(
+                    "bulkSkipAllReviews", {"input": {**SELECTED["input"], "note": "x"}}
+                ),
+                None,
+            )
+        mod._SERVICES.bulk.submit.assert_not_called()
+
     def test_an_out_of_scope_profile_is_refused_before_the_service(self, mod):
         with patch.object(
             _caller_scope, "resolve_allowed_config_versions", return_value=["x"]

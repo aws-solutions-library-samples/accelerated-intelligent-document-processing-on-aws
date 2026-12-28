@@ -96,6 +96,8 @@ PENDING_CONTROL_FINDINGS = (
     "role:ShardRuntimeFunction:delete:OutputBucket/*",
     "role:MultiDocDiscoveryAnalyzeFunction:write:DiscoveryBucket/*",
     "role:MultiDocDiscoveryAnalyzeFunction:delete:DiscoveryBucket/*",
+    "role:AgentProcessorFunction:write:ConfigurationBucket/config_revisions/*",
+    "role:AgentProcessorFunction:delete:ConfigurationBucket/config_revisions/*",
 )
 
 #: Constructions that put a model, a sandbox or a remote tool server in reach, by the

@@ -183,3 +183,26 @@ def test_an_open_legacy_review_is_marked_pending(table, status):
 def test_a_recorded_completion_is_not_marked_pending(table):
     _legacy_row(table, HITLStatus="PendingReview", HITLCompleted=True)
     assert "HITLPendingReview" not in _backfill(table)
+
+
+@pytest.mark.unit
+def test_non_document_records_untouched(table):
+    """Only the document row of a ``doc#`` partition is a document. The run,
+    attribute-lookup and history items beside it gain neither ``ItemType`` nor
+    ``ConfidenceAlertCount`` (either would put them on the document-list GSI),
+    while the row itself is still backfilled (IDP-0015)."""
+    beside = ("run#r1", "attr#account_id#x", "hist#0000000001000#doc#s0")
+    table.put_item(Item={**DOC_KEY, "ObjectKey": OBJECT_KEY, "HITLTriggered": True})
+    for sk in beside:
+        table.put_item(Item={"PK": DOC_KEY["PK"], "SK": sk, "Event": "uploaded"})
+    worker = _load_worker()
+    stats = worker.lambda_handler(
+        {"tableName": TABLE, "segment": 0, "totalSegments": 1}, _Context()
+    )
+    assert stats["complete"] is True and stats["processed"] == 4
+    for sk in beside:
+        item = table.get_item(Key={"PK": DOC_KEY["PK"], "SK": sk})["Item"]
+        assert "ItemType" not in item and "ConfidenceAlertCount" not in item
+        assert "HITLPendingReview" not in item
+    row = table.get_item(Key=DOC_KEY)["Item"]
+    assert row["ItemType"] == "document" and row["ConfidenceAlertCount"] == 0

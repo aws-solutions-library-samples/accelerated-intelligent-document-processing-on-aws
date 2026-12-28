@@ -8,6 +8,11 @@ record under an optimistic ``Version`` condition and derives the sparse GSI keys
 from its state (:func:`index_attributes`), so a state and its index placement
 can't disagree. Drafts, history, counters and the registry are separate items in
 the same table (see :mod:`.keys`).
+
+With ``document_history_table`` set, a document's queue history item has a twin:
+the document history entry (``idp_common.document_history``) in the tracking table,
+written in the same transaction, and the queue item is marked ``Mirrored`` so the
+history read does not show it twice. A case item's history has no twin.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from idp_common.dynamodb.client import (
 )
 
 from . import keys
+from .exceptions import ReviewValidationError
 from .models import DraftRecord, HistoryEntry, QueueRef, ReviewItemRecord, to_dynamo
 from .queue_defs import QueueDefStore
 from .statuses import TERMINAL_ITEM_STATES, QueueItemState
@@ -34,15 +40,6 @@ logger = logging.getLogger(__name__)
 #: History entries kept per cycle; further entries are dropped (HistoryTruncated).
 MAX_HISTORY_PER_CYCLE = 200
 
-_INDEX_ATTRIBUTES = (
-    "QueuePK",
-    "QueueSK",
-    "OpenPK",
-    "OwnerPK",
-    "OwnerSK",
-    "SweepPK",
-    "SweepSK",
-)
 _NAMES = {"#st": "State", "#v": "Version"}
 
 
@@ -53,6 +50,8 @@ def index_attributes(record: ReviewItemRecord) -> dict[str, str]:
     if state in (QueueItemState.OPEN.value, QueueItemState.CLAIMED.value):
         out["QueuePK"] = record.ref.partition
         out["QueueSK"] = keys.queue_sk(record.enqueued_at_ms, record.doc_key)
+        if record.profile:
+            out["QueueProfilePK"] = keys.queue_profile_pk(record.queue, record.profile)
     if state == QueueItemState.OPEN.value:
         out["OpenPK"] = record.ref.partition
     if state == QueueItemState.CLAIMED.value and record.owner_key:
@@ -84,6 +83,15 @@ def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
 
 
+def _refuse_case_key(record: ReviewItemRecord) -> None:
+    """Refuse a document's item under a case key, which is a case item's partition."""
+    if record.subject == "case":
+        logger.warning("Rejecting a review placement: CASE_KEY")
+        raise ReviewValidationError(
+            "CASE_KEY", "a document whose key has a case item's shape can't be reviewed"
+        )
+
+
 def _after_condition(
     sort_name: str, start_key: Optional[dict[str, Any]], after: Optional[str]
 ) -> tuple[str, Optional[dict[str, Any]]]:
@@ -104,8 +112,12 @@ class ReviewStore:
         region: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
         client_factory: Optional[Callable[[], DynamoDBClient]] = None,
+        document_history_table: Optional[str] = None,
     ):
         self.table_name = table_name
+        #: The tracking table that gets each history item's document twin, or
+        #: ``None`` for no twin.
+        self.document_history_table = document_history_table or None
         self._client_factory = client_factory or (
             lambda: DynamoDBClient(table_name=table_name, region=region)
         )
@@ -113,6 +125,9 @@ class ReviewStore:
         self._lock = threading.Lock()
         self._local = threading.local()
         self._queue_defs: Optional[QueueDefStore] = None
+        #: ``(queue, profile)`` pairs whose ``QPROF#`` row this store has written.
+        #: The rows are never deleted, so a pair written once needs no further write.
+        self._known_queue_profiles: set[tuple[str, str]] = set()
 
     @property
     def queue_defs(self) -> QueueDefStore:
@@ -155,14 +170,16 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         supersede: Optional[ReviewItemRecord] = None,
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Write a HOLDING item for a phase-1 execution (D14).
 
         Without ``supersede``: create, or overwrite an item of the same
         execution (retry) or a terminal one. With ``supersede``: replace the old
-        live cycle in one transaction, releasing its owner's claim slot.
+        live cycle in one transaction, releasing its owner's claim slot, with
+        ``history`` (``history_txn_items``) last.
         """
+        _refuse_case_key(record)
         item = item_to_dynamo(record)
         if supersede is None:
             values: dict[str, Any] = {":arn": record.phase1_execution_arn or ""}
@@ -196,8 +213,7 @@ class ReviewStore:
                     supersede.owner_key, -1, now_iso=record.enqueued_at
                 )
             )
-        if history:
-            txn.append(history)
+        txn.extend(history)
         self.client.transact_write_items(txn)
 
     def put_manual_holding(
@@ -205,7 +221,7 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         replaces: Optional[ReviewItemRecord],
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Create a Send to review item (HOLDING, no phase-1 run).
 
@@ -213,6 +229,39 @@ class ReviewStore:
         (complete, rejected or withdrawn) at the ``Version`` read. Raises
         ``DynamoDBTransactionCanceledError`` when that no longer holds.
         """
+        _refuse_case_key(record)
+        self._put_new_cycle(record, replaces=replaces, history=history)
+
+    def put_case_item(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]] = (),
+        content_json: Optional[str] = None,
+    ) -> None:
+        """Create a case item, under the condition :meth:`put_manual_holding` has,
+        with its cycle's content parts (``parts.content_json``) when it has any."""
+        if record.subject != "case":
+            raise ValueError("put_case_item writes case items only")
+        content = []
+        if content_json:
+            item: dict[str, Any] = {
+                **keys.content_key(record.doc_key, record.cycle_id),
+                "ContentJson": content_json,
+            }
+            if record.expires_after:
+                item["ExpiresAfter"] = record.expires_after
+            content.append({"Put": {"Item": item}})
+        self._put_new_cycle(record, replaces=replaces, history=[*content, *history])
+
+    def _put_new_cycle(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]],
+    ) -> None:
         terminal = (
             QueueItemState.COMPLETE.value,
             QueueItemState.REJECTED.value,
@@ -232,10 +281,8 @@ class ReviewStore:
                     ":t2": terminal[2],
                 }
             )
-        items = [{"Put": put}]
-        if history is not None:
-            items.append(history)
-        self.client.transact_write_items(items)
+        self._ensure_queue_profile(record)
+        self.client.transact_write_items([{"Put": put}, *history])
 
     def delete_item_if_cycle(self, doc_key: str, cycle_id: str) -> None:
         """Delete the document's item only while it is still ``cycle_id``'s."""
@@ -288,6 +335,7 @@ class ReviewStore:
         ``reason_code(0)`` for the item's condition and ``reason_code(1..)`` for
         ``extra_txn``.
         """
+        self._ensure_queue_profile(record)
         txn = [
             self.replace_txn_item(
                 record,
@@ -299,6 +347,234 @@ class ReviewStore:
             *extra_txn,
         ]
         (client or self.client).transact_write_items(txn)
+
+    # ------------------------------------------------- queue profiles (QPROF#)
+
+    def _ensure_queue_profile(self, record: ReviewItemRecord) -> None:
+        """Write the ``QPROF#`` row of the item's queue and profile before the item,
+        unless this store has written it already.
+
+        Before, and never after, so an item in ``QueueProfileIndex`` is never in a
+        partition the scoped read does not know to read: a write that then fails
+        leaves a row naming a profile with no item, which costs one empty read. A
+        failure here raises, so the item is not written either.
+        """
+        if "QueueProfilePK" not in index_attributes(record):
+            return
+        pair = (record.queue, str(record.profile))
+        if pair not in self._known_queue_profiles:
+            self.put_queue_profile(*pair)
+
+    def put_queue_profile(self, queue: str, profile: str) -> None:
+        """Record that ``profile`` has items in ``queue`` (idempotent)."""
+        self.client.update_item(
+            keys.queue_profile_key(queue, profile),
+            "SET Profile = :p, QueueId = :q",
+            expression_attribute_values={":p": profile, ":q": queue},
+            return_values="NONE",
+        )
+        with self._lock:
+            self._known_queue_profiles.add((queue, profile))
+
+    def queue_profiles(
+        self, queue: str, *, client: Optional[DynamoDBClient] = None
+    ) -> list[str]:
+        """Every profile that has had an item in ``queue``, sorted."""
+        names: set[str] = set()
+        for page in (client or self.client).query_pages(
+            "PK = :pk",
+            expression_attribute_values={":pk": keys.queue_profiles_pk(queue)},
+            consistent_read=True,
+        ):
+            for row in page.get("Items", []):
+                if row.get("Profile"):
+                    names.add(str(row["Profile"]))
+        return sorted(names)
+
+    def query_queue_profile(
+        self,
+        queue: str,
+        profile: str,
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str] = None,
+        client: Optional[DynamoDBClient] = None,
+    ) -> tuple[list[ReviewItemRecord], bool]:
+        """Up to ``limit`` items of one profile in a queue, oldest first, strictly
+        after the ``QueueSK`` ``after``; and whether the profile has more.
+
+        OPEN only filters CLAIMED items out, following pages until ``limit`` items
+        are found or the profile's items end: a queue's claimed items of one profile
+        are bounded by its reviewers' claims, so the filter reads few extra items.
+        """
+        names = {"#pk": "QueueProfilePK"}
+        values: dict[str, Any] = {":h": keys.queue_profile_pk(queue, profile)}
+        condition = "#pk = :h"
+        if after is not None:
+            names["#sk"] = "QueueSK"
+            condition += " AND #sk > :after"
+            values[":after"] = after
+        filter_expression = None
+        if open_only:
+            names["#st"] = "State"
+            values[":open"] = QueueItemState.OPEN.value
+            filter_expression = "#st = :open"
+        found: list[ReviewItemRecord] = []
+        start: Optional[dict[str, Any]] = None
+        while True:
+            response = (client or self.client).query(
+                condition,
+                names,
+                values,
+                limit - len(found) if filter_expression is None else max(limit, 25),
+                start,
+                index_name=keys.QUEUE_PROFILE_INDEX,
+                scan_index_forward=True,
+                filter_expression=filter_expression,
+            )
+            for raw in response.get("Items", []):
+                if len(found) >= limit:
+                    return found, True
+                found.append(ReviewItemRecord.from_item(raw))
+            start = response.get("LastEvaluatedKey")
+            if not start:
+                return found, False
+            if len(found) >= limit:
+                return found, True
+
+    def count_queue_profile(
+        self,
+        queue: str,
+        profile: str,
+        *,
+        open_only: bool,
+        client: Optional[DynamoDBClient] = None,
+    ) -> int:
+        """How many of a queue's items of one profile are OPEN (or OPEN and CLAIMED)."""
+        names = {"#pk": "QueueProfilePK"}
+        values: dict[str, Any] = {":h": keys.queue_profile_pk(queue, profile)}
+        filter_expression = None
+        if open_only:
+            names["#st"] = "State"
+            values[":open"] = QueueItemState.OPEN.value
+            filter_expression = "#st = :open"
+        return (client or self.client).query_count(
+            "#pk = :h",
+            expression_attribute_names=names,
+            expression_attribute_values=values,
+            index_name=keys.QUEUE_PROFILE_INDEX,
+            filter_expression=filter_expression,
+        )
+
+    def profile_index_state(self) -> dict[str, Any]:
+        """Where the backfill pass stopped: the ``QPINDEX`` / ``BACKFILL`` row (empty
+        before the first pass and between passes)."""
+        return (
+            self.client.get_item(
+                keys.profile_index_backfill_key(), consistent_read=True
+            )
+            or {}
+        )
+
+    def profile_index_queryable(self) -> bool:
+        """Whether ``QueueProfileIndex`` answers a query yet.
+
+        DynamoDB refuses every read of a GSI it is still building over the table's
+        existing items, with a ``ValidationException``, and an update can complete
+        while it builds. ``False`` then; any other failure raises.
+        """
+        try:
+            self.client.query(
+                "#pk = :h",
+                {"#pk": "QueueProfilePK"},
+                {":h": "QP#~probe"},
+                1,
+                index_name=keys.QUEUE_PROFILE_INDEX,
+            )
+            return True
+        except DynamoDBError as exc:
+            if exc.error_code == "ValidationException":
+                return False
+            raise
+
+    def queue_profile_index_ready(
+        self, queue: str, *, client: Optional[DynamoDBClient] = None
+    ) -> bool:
+        """Whether every item of ``queue`` carries its ``QueueProfilePK`` and the
+        index can be read: the queue's ``QPINDEX`` row has ``ReadyAt``."""
+        row = (client or self.client).get_item(
+            keys.profile_index_queue_key(queue), consistent_read=True
+        )
+        return bool(row and row.get("ReadyAt"))
+
+    def profile_index_ready_queues(self) -> set[str]:
+        """The queues whose ``QPINDEX`` row has ``ReadyAt``."""
+        ready: set[str] = set()
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :q)",
+            expression_attribute_values={":pk": keys.PROFILE_INDEX_PK, ":q": "Q#"},
+            consistent_read=True,
+        ):
+            for row in page.get("Items", []):
+                if row.get("ReadyAt"):
+                    ready.add(str(row["SK"])[2:])
+        return ready
+
+    def unmark_queue_profile_index_ready(self, queue: str) -> None:
+        self.client.delete_item(keys.profile_index_queue_key(queue))
+
+    def mark_queue_profile_index_ready(self, queue: str, *, now_iso: str) -> None:
+        self.client.put_item(
+            {**keys.profile_index_queue_key(queue), "ReadyAt": now_iso}
+        )
+
+    def put_profile_index_state(self, state: Mapping[str, Any]) -> None:
+        self.client.put_item({**keys.profile_index_backfill_key(), **dict(state)})
+
+    def backfill_queue_profile_page(
+        self, queue: str, *, start_key: Optional[dict[str, Any]], limit: int
+    ) -> tuple[int, Optional[dict[str, Any]]]:
+        """Give one page of a queue's items their ``QueueProfilePK``.
+
+        Returns how many items needed it and the key to resume from. Each write is
+        conditional on the item's ``Version`` being the one read: every change to an
+        item writes it whole with a new version and derives the attribute itself, so
+        an item changed meanwhile already has the key its new state calls for.
+        """
+        response = self.client.query(
+            "QueuePK = :h",
+            None,
+            {":h": keys.queue_partition(queue)},
+            limit,
+            start_key,
+            index_name=keys.QUEUE_INDEX,
+            scan_index_forward=True,
+        )
+        updated = 0
+        for raw in response.get("Items", []):
+            record = ReviewItemRecord.from_item(raw)
+            wanted = index_attributes(record).get("QueueProfilePK")
+            if wanted is None or raw.get("QueueProfilePK") == wanted:
+                continue
+            if (record.queue, str(record.profile)) not in self._known_queue_profiles:
+                # Before the item, so an indexed item's profile is always listed.
+                self.put_queue_profile(record.queue, str(record.profile))
+            try:
+                self.client.update_item(
+                    keys.item_key(record.doc_key),
+                    "SET QueueProfilePK = :qp",
+                    expression_attribute_names={"#v": "Version"},
+                    expression_attribute_values={":qp": wanted, ":v": record.version},
+                    condition_expression="#v = :v",
+                    return_values="NONE",
+                )
+                updated += 1
+            except DynamoDBError as exc:
+                if not is_condition_failure(exc):
+                    raise
+        lek = response.get("LastEvaluatedKey")
+        return updated, lek
 
     def transition(
         self,
@@ -692,7 +968,8 @@ class ReviewStore:
     def get_answers(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The answers saved as a draft for the cycle's item, or ``None``.
 
-        A dict with ``answers`` (the answers, by key), ``revision``,
+        A dict with ``answers`` (the answers, by key), ``drafts`` (the edited text
+        of its editable draft parts, by name), ``revision``,
         ``questionnaire_version``, ``updated_by``, ``updated_at`` and
         ``logged_for_claim_ms``.
         """
@@ -703,6 +980,7 @@ class ReviewStore:
             return None
         return {
             "answers": json.loads(raw.get("AnswersJson") or "{}"),
+            "drafts": json.loads(raw.get("DraftsJson") or "{}"),
             "revision": int(raw.get("Revision") or 0),
             "questionnaire_version": int(raw.get("QuestionnaireVersion") or 0),
             "updated_by": raw.get("UpdatedBy"),
@@ -727,6 +1005,7 @@ class ReviewStore:
         updated_at: str,
         logged_for_claim_ms: Optional[int],
         expires_after: Optional[int],
+        drafts_json: Optional[str] = None,
     ) -> dict[str, Any]:
         """A transact ``Put`` of the answers draft, conditional on its revision."""
         item: dict[str, Any] = {
@@ -737,6 +1016,8 @@ class ReviewStore:
             "UpdatedBy": updated_by,
             "UpdatedAt": updated_at,
         }
+        if drafts_json:
+            item["DraftsJson"] = drafts_json
         if logged_for_claim_ms is not None:
             item["LoggedForClaimMs"] = logged_for_claim_ms
         if expires_after:
@@ -798,6 +1079,13 @@ class ReviewStore:
             "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
         }
 
+    def get_content(self, doc_key: str, cycle_id: str) -> list[dict[str, Any]]:
+        """The content parts of a cycle's item; ``[]`` for none."""
+        raw = self.client.get_item(
+            keys.content_key(doc_key, cycle_id), consistent_read=True
+        )
+        return json.loads(raw["ContentJson"]) if raw else []
+
     def get_result(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The result of a cycle's item, in its published shape, or ``None``."""
         raw = self.client.get_item(
@@ -809,7 +1097,7 @@ class ReviewStore:
 
     # ---------------------------------------------------------------- history
 
-    def history_txn_item(
+    def history_txn_items(
         self,
         doc_key: str,
         cycle_id: str,
@@ -820,7 +1108,14 @@ class ReviewStore:
         *,
         now_ms: int,
         now_iso: str,
-    ) -> dict[str, Any]:
+    ) -> list[dict[str, Any]]:
+        """The transact items of one history entry: the queue's own item, then
+        its document history twin when the store has a tracking table and the
+        item is a document's.
+
+        Callers put these items after every item whose cancellation reason they
+        read by index, so the twin never shifts those indices.
+        """
         item: dict[str, Any] = {
             "PK": keys.doc_pk(doc_key),
             "SK": keys.history_sk(cycle_id, now_ms),
@@ -832,7 +1127,16 @@ class ReviewStore:
             item["Actor"] = actor
         if expires_after:
             item["ExpiresAfter"] = expires_after
-        return {"Put": {"Item": to_dynamo(item)}}
+        if not self.document_history_table or keys.is_case_key(doc_key):
+            return [{"Put": {"Item": to_dynamo(item)}}]
+        from idp_common.document_history.keys import queue_twin_put
+
+        item["Mirrored"] = True
+        h_item = to_dynamo(item)
+        return [
+            {"Put": {"Item": h_item}},
+            queue_twin_put(self.document_history_table, h_item),
+        ]
 
     def put_history(
         self,
@@ -848,18 +1152,16 @@ class ReviewStore:
     ) -> None:
         """Append one history entry outside an item write (best-effort callers)."""
         self.client.transact_write_items(
-            [
-                self.history_txn_item(
-                    doc_key,
-                    cycle_id,
-                    event,
-                    actor,
-                    details,
-                    expires_after,
-                    now_ms=now_ms,
-                    now_iso=now_iso,
-                )
-            ]
+            self.history_txn_items(
+                doc_key,
+                cycle_id,
+                event,
+                actor,
+                details,
+                expires_after,
+                now_ms=now_ms,
+                now_iso=now_iso,
+            )
         )
 
     def list_history(
@@ -877,7 +1179,14 @@ class ReviewStore:
     # ------------------------------------------------------------------ purge
 
     def purge_document(self, doc_key: str, *, now_iso: str) -> int:
-        """Delete every item of the document; release a CLAIMED owner's slot first."""
+        """Delete every item of the document; release a CLAIMED owner's slot first.
+
+        A case key deletes nothing: it is a case item's partition, and no document
+        has items there.
+        """
+        if keys.is_case_key(doc_key):
+            logger.info("event=review_purge_skipped reason=case_key")
+            return 0
         record = self.get_item(doc_key)
         if record and record.state == QueueItemState.CLAIMED.value and record.owner_key:
             self.decrement_counter(record.owner_key, now_iso=now_iso)
@@ -895,14 +1204,27 @@ class ReviewStore:
         return len(delete_keys)
 
 
+#: The environment variable naming the tracking table that gets the document
+#: history twin of each queue history item (opt-in: unset, no twin is written).
+DOCUMENT_HISTORY_TABLE_ENV = "DOCUMENT_HISTORY_TABLE"
+
+
 def create_review_store(
     table_name: Optional[str] = None, region: Optional[str] = None
 ) -> Optional[ReviewStore]:
-    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set."""
+    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set.
+
+    With ``DOCUMENT_HISTORY_TABLE`` set, each history item gets its document
+    history twin in that table.
+    """
     name = (
         table_name if table_name is not None else os.environ.get("HITL_TABLE_NAME", "")
     )
     if not name:
         logger.debug("HITL_TABLE_NAME is not set; review queues are unavailable")
         return None
-    return ReviewStore(name, region=region)
+    return ReviewStore(
+        name,
+        region=region,
+        document_history_table=os.environ.get(DOCUMENT_HISTORY_TABLE_ENV) or None,
+    )

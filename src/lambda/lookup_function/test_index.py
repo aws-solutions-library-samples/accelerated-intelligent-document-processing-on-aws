@@ -301,3 +301,47 @@ class TestReviewInfo:
 
     def test_a_document_that_was_never_routed_has_no_review_block(self):
         assert index.review_info({"PK": "doc#batch/a.pdf", "SK": "none"}) is None
+
+    def test_it_reports_the_latest_review_result_without_a_note(self):
+        review = index.review_info(
+            self._item(
+                HITLStatus="complete",
+                ReviewDisposedAt="2026-12-01T00:00:00Z",
+                ReviewResult="rerouted",
+                ReviewReason="fraud_team",
+                ReviewReasonLabel="Reroute to Fraud team",
+                ReviewTarget="Fraud team",
+            )
+        )
+        assert review is not None
+        assert {
+            k: review[k]
+            for k in (
+                "reviewResult",
+                "reviewReason",
+                "reviewReasonLabel",
+                "reviewTarget",
+                "reviewedAt",
+            )
+        } == {
+            "reviewResult": "rerouted",
+            "reviewReason": "fraud_team",
+            "reviewReasonLabel": "Reroute to Fraud team",
+            "reviewTarget": "Fraud team",
+            "reviewedAt": "2026-12-01T00:00:00Z",
+        }
+        assert "disposedAt" not in review
+        assert "rejectReason" not in review
+        assert not any("note" in key.lower() for key in review)
+
+    def test_a_row_rejected_before_review_results_reads_its_reject_reason(self):
+        review = index.review_info(
+            self._item(HITLStatus="rejected", ReviewRejectReason="Duplicate document")
+        )
+        assert review["reviewResult"] == "rejected"
+        assert review["reviewReason"] == "Duplicate document"
+
+    def test_an_in_review_row_has_no_result(self):
+        review = index.review_info(self._item())
+        assert review["reviewResult"] is None
+        assert review["reviewTarget"] is None

@@ -11,6 +11,20 @@ contracts/generation-job.schema.json specifies.
 
 Routes
 ------
+Every route requires a group before it reads its body: /generate,
+/generate-from-config, /estimate-cost and /suggest-scenario admit Admin and Author;
+/jobs, /jobs/{jobId} and /config admit Admin, Author and Annotator, the groups that
+can open Test Studio. Any other caller gets 403.
+
+/generate and /generate-from-config also apply the host's profile-write rule to a
+caller who is not an Admin, with the caller's configuration scope resolved from the
+host UsersTable as the host resolves it (``_caller_writer``): a profile the job
+writes a class into must be one the caller may write, and a profile it reads a class
+from must be in the caller's scope, or the request gets 403. A prompt-only job names
+its profile only once the schema is authored, so every job carries the decision as
+``writer`` and the bootstrap processor applies the same rule to the profile it
+writes (``idp_common.config.profile_writer``).
+
 POST /generate
     Body (one of):
       - { prompt: str, className?: str, scenario?: str, docCount?: int,
@@ -54,6 +68,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
@@ -61,6 +76,17 @@ from typing import Any, Dict, Optional, Tuple
 import boto3
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
+
+from idp_common.cognito_groups import groups_from_claim
+from idp_common.config import profile_writer
+from idp_common.config_scope import (
+    STRICT_UNSCOPED_DENY,
+    ScopeLookupError,
+    caller_email_from_claims,
+    caller_sub_from_claims,
+    find_scope_row,
+    normalize_scope,
+)
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -70,17 +96,22 @@ _TRACKING_TABLE = os.environ.get("BOOTSTRAP_TRACKING_TABLE", "")
 _HOST_TRACKING_TABLE = os.environ.get("HOST_TRACKING_TABLE", "")
 _CONFIG_TABLE = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 _FEATURE_VERSION = os.environ.get("FEATURE_VERSION", "")
-#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Haiku
-#: 4.5. ``template.yaml`` always sets it from the ``GeneratorModelId`` parameter, so
-#: in a deployed stack this runs only when that parameter is left empty; the
-#: parameter's own default is a ``us.`` model and is not translated here. A ``us.``
-#: profile cannot be invoked from an EU Region, so the Region family's own profile
-#: is used there. This function cannot import ``idp_common``, so the row is
-#: a copy of ``idp_common.regional_models``' for the same id, held equal to it by
-#: ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada keeps the
-#: ``us.`` profile, which is callable there.
-_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+_USERS_TABLE = os.environ.get("USERS_TABLE_NAME", "")
+# The host's TenantIsolationMode and TenantGrantSource, read at run time from the
+# SSM parameters the host publishes rather than from variables set at deploy time,
+# because the host's values could then never change once this stack imported them.
+TENANT_ISOLATION_MODE_PARAMETER = os.environ.get("TENANT_ISOLATION_MODE_PARAMETER", "")
+TENANT_GRANT_SOURCE_PARAMETER = os.environ.get("TENANT_GRANT_SOURCE_PARAMETER", "")
+#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Sonnet
+#: 4.6, the model the generator itself falls back to. ``template.yaml`` sets it from
+#: the ``GeneratorModelId`` parameter, whose default is empty, so a deployed stack
+#: reaches this unless an operator names a model. A ``us.`` profile cannot be
+#: invoked from an EU Region, so the Region family's own profile is used there.
+#: The row is a copy of ``idp_common.regional_models``' for the same id, held equal
+#: to it by ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada
+#: keeps the ``us.`` profile, which is callable there.
+_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-sonnet-4-6"}
 
 
 def _regional_suggest_model_id() -> str:
@@ -96,6 +127,7 @@ _SUGGEST_MODEL_ID = os.environ.get("SUGGEST_MODEL_ID") or _regional_suggest_mode
 _sqs = boto3.client("sqs")
 _dynamodb = boto3.resource("dynamodb")
 _bedrock = boto3.client("bedrock-runtime")
+_ssm: Any = None
 
 
 def _resp(status: int, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -126,24 +158,179 @@ class _Forbidden(Exception):
 
 
 _WRITE_GROUPS = ("Admin", "Author")
+_TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
+    """Cognito groups from the HTTP API JWT authorizer claims.
+
+    Read with the host's parser, ``idp_common.cognito_groups.groups_from_claim``,
+    so the bracketed form and a malformed claim read exactly as they do on the
+    host.
+    """
     claims = (
         event.get("requestContext", {})
         .get("authorizer", {})
         .get("jwt", {})
         .get("claims", {})
     ) or {}
-    raw = claims.get("cognito:groups") or []
-    if isinstance(raw, str):
-        raw = [g for g in raw.strip("[]").replace(",", " ").split() if g]
-    return list(raw)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _require_write_group(event: Dict[str, Any]) -> None:
+    """Generation and the generate form's helpers: the groups that can create a set."""
     if not any(g in _WRITE_GROUPS for g in _caller_groups(event)):
         raise _Forbidden("generating test sets requires the Admin or Author group")
+
+
+def _require_test_studio_group(event: Dict[str, Any]) -> None:
+    """Job progress and the feature's own details: the groups Test Studio serves.
+
+    The same groups as the host's ``TEST_STUDIO_GROUPS``, since Test Studio's lists are
+    what poll these routes.
+    """
+    if not any(g in _TEST_STUDIO_GROUPS for g in _caller_groups(event)):
+        raise _Forbidden(
+            "reading generation jobs requires the Admin, Author or Annotator group"
+        )
+
+
+_EXTERNAL_GRANT_SOURCES = ("IdpClaim", "Api")
+_ISOLATION_STRICT = "Strict"
+_HOST_MODE_TTL_SECONDS = 60.0
+_host_mode_cache: Dict[str, Any] = {}
+
+
+def _host_parameter(name: str, cache_key: str, closed: Any, read: Any) -> Any:
+    """A host SSM parameter's meaning, cached for ``_HOST_MODE_TTL_SECONDS``.
+
+    ``read`` maps the stored value to its meaning. Fails CLOSED: a parameter that
+    exists but cannot be read (denied, throttled, unreachable) answers ``closed``
+    and is not cached, so it is retried on the next request. A parameter that does
+    not exist is a host from before it existed, which has no such setting, and so
+    is ``read(None)``; so is an unwired variable, which the template always sets.
+    """
+    global _ssm
+    if not name:
+        return read(None)
+    now = time.time()
+    cached = _host_mode_cache.get(cache_key)
+    if cached and now - cached[1] < _HOST_MODE_TTL_SECONDS:
+        return cached[0]
+    try:
+        if _ssm is None:
+            _ssm = boto3.client("ssm")
+        value = read(_ssm.get_parameter(Name=name)["Parameter"]["Value"])
+    except Exception as exc:  # noqa: BLE001
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+        if code != "ParameterNotFound":
+            logger.warning(
+                "Could not read the host parameter %s (%s); failing closed",
+                cache_key,
+                code or type(exc).__name__,
+            )
+            return closed
+        value = read(None)
+    _host_mode_cache[cache_key] = (value, now)
+    return value
+
+
+def _unscoped_is_denied() -> bool:
+    """Whether the host denies a caller with no scope: strict tenant isolation, or
+    tenants granted by an IdP claim or an entitlement push (TenantGrantSource)."""
+    strict = _host_parameter(
+        TENANT_ISOLATION_MODE_PARAMETER,
+        "tenant-isolation-mode",
+        True,
+        lambda value: value == _ISOLATION_STRICT,
+    )
+    external = _host_parameter(
+        TENANT_GRANT_SOURCE_PARAMETER,
+        "tenant-grant-source",
+        True,
+        lambda value: value in _EXTERNAL_GRANT_SOURCES,
+    )
+    return bool(strict or external)
+
+
+def _caller_allowed_versions(claims: Dict[str, Any]) -> Optional[list]:
+    """The caller's configuration scope from the host UsersTable, failing CLOSED.
+
+    The row is found with the host's own lookup (``find_scope_row``): the
+    ``SUB#<sub>`` pointer first, then every ``EmailIndex`` page for the ``email``
+    claim. ``None`` is unrestricted, except where the host denies an unscoped
+    caller, which gets ``[STRICT_UNSCOPED_DENY]``, a scope no profile matches. So
+    does a caller whose row records a different Cognito ``sub`` there, because that
+    row's scope is another account's grant. Raises ``ScopeLookupError`` whenever the
+    scope cannot be evaluated, which the routes turn into a 403.
+    """
+    email = caller_email_from_claims(claims)
+    caller_sub = caller_sub_from_claims(claims)
+    if not email and not caller_sub:
+        raise ScopeLookupError("no caller email or sub in JWT claims")
+    if not _USERS_TABLE:
+        raise ScopeLookupError("USERS_TABLE_NAME not configured")
+    try:
+        row = find_scope_row(_dynamodb.Table(_USERS_TABLE), email, caller_sub)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("User scope lookup failed on the host UsersTable: %s", exc)
+        raise ScopeLookupError(str(exc)) from exc
+    if row is None and not email:
+        raise ScopeLookupError("no caller email, and no row records this caller's sub")
+    unscoped_denied = _unscoped_is_denied()
+    recorded_sub = str((row or {}).get("cognitoSub") or "").strip()
+    if caller_sub and recorded_sub and recorded_sub != caller_sub:
+        if unscoped_denied:
+            logger.warning(
+                "A host UsersTable row found for the caller records a different "
+                "Cognito sub; denying"
+            )
+            return [STRICT_UNSCOPED_DENY]
+        logger.warning(
+            "A host UsersTable row found for the caller records a different "
+            "Cognito sub; its scope is being applied"
+        )
+    scope = normalize_scope(row.get("allowedConfigVersions")) if row else None
+    if scope is None and unscoped_denied:
+        return [STRICT_UNSCOPED_DENY]
+    return scope
+
+
+def _caller_writer(event: Dict[str, Any]) -> Dict[str, Any]:
+    """The caller's authority to write a profile, carried on every job as ``writer``.
+
+    An Admin is never looked up. Anyone else carries their resolved scope; a scope
+    that cannot be resolved refuses the request.
+    """
+    if "Admin" in _caller_groups(event):
+        return profile_writer.writer_decision(admin=True, scope=None)
+    claims = (
+        event.get("requestContext", {})
+        .get("authorizer", {})
+        .get("jwt", {})
+        .get("claims", {})
+    ) or {}
+    try:
+        scope = _caller_allowed_versions(claims)
+    except ScopeLookupError as exc:
+        logger.warning("Refusing generation: the caller's scope is unknown (%s)", exc)
+        raise _Forbidden(
+            "your configuration scope could not be read, so no generation job was "
+            "started; try again"
+        ) from exc
+    return profile_writer.writer_decision(admin=False, scope=scope)
+
+
+def _profile_write_refusal(profile: str, writer: Dict[str, Any]) -> Optional[str]:
+    """The host's profile-write rule for ``writer`` on ``profile`` (None = allowed)."""
+    if writer.get("admin") is True:
+        return None
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    return profile_writer.write_refusal(
+        profile, writer, config_manager=ConfigurationManager(region=region)
+    )
 
 
 def _int_field(body: Dict[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -296,7 +483,7 @@ def _require_body_shape(
             raise _BadRequest(f"{name} must be a string")
 
 
-def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
+def _handle_generate(body: Dict[str, Any], writer: Dict[str, Any]) -> Dict[str, Any]:
     # Two shapes: a natural-language prompt (the processor authors a schema), or
     # a preauthored schema + target version. Require one or the other.
     _require_body_shape(
@@ -316,22 +503,36 @@ def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
         "augment": bool(body.get("augment", False)),
         "scenario": (body.get("scenario") or "").strip(),
         "generateDocs": True,
+        "writer": writer,
         **_test_set_dest(body),
     }
     if schema:
         # Preauthored path — the processor uses the schema as-is and writes it
         # into targetVersion (defaults to a bootstrap-<class> version otherwise).
+        target = body.get("configVersion")
         message["preauthoredSchema"] = schema
-        message["targetVersion"] = body.get("configVersion")
+        message["targetVersion"] = target
+        if target:
+            # Before the destination test set is claimed, so a refusal leaves
+            # nothing behind. A job with no target writes bootstrap-<class>, which
+            # the processor checks once it has the name.
+            refusal = _profile_write_refusal(target, writer)
+            if refusal:
+                raise _Forbidden(refusal)
     return _resp(202, {"jobId": _enqueue_job(message)})
 
 
-def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
+def _handle_generate_from_config(
+    body: Dict[str, Any], writer: Dict[str, Any]
+) -> Dict[str, Any]:
     _require_body_shape(body, _FROM_CONFIG_TEXT_FIELDS + _TEST_SET_FIELDS)
     version_name = body.get("versionName")
     class_name = body.get("className")
     if not version_name or not class_name:
         return _resp(400, {"error": "versionName and className are required"})
+    refusal = profile_writer.read_refusal(version_name, writer)
+    if refusal:
+        raise _Forbidden(refusal)
     message = {
         "jobId": uuid.uuid4().hex,
         "prompt": "",
@@ -346,6 +547,7 @@ def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
         # The processor reads the class from this version and builds the
         # generator schema (schema_bridge.config_class_to_generator_schema).
         "fromExistingConfig": True,
+        "writer": writer,
         **_test_set_dest(body),
     }
     return _resp(202, {"jobId": _enqueue_job(message)})
@@ -575,19 +777,28 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     try:
         if method == "POST" and path.endswith("/generate"):
             _require_write_group(event)
-            return _handle_generate(json.loads(event.get("body") or "{}"))
+            return _handle_generate(
+                json.loads(event.get("body") or "{}"), _caller_writer(event)
+            )
         if method == "POST" and path.endswith("/generate-from-config"):
             _require_write_group(event)
-            return _handle_generate_from_config(json.loads(event.get("body") or "{}"))
+            return _handle_generate_from_config(
+                json.loads(event.get("body") or "{}"), _caller_writer(event)
+            )
         if method == "POST" and path.endswith("/estimate-cost"):
+            _require_write_group(event)
             return _handle_estimate_cost(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/suggest-scenario"):
+            _require_write_group(event)
             return _handle_suggest_scenario(json.loads(event.get("body") or "{}"))
         if method == "GET" and "/jobs/" in path:
+            _require_test_studio_group(event)
             return _handle_get_job(path.rsplit("/jobs/", 1)[-1])
         if method == "GET" and path.endswith("/jobs"):
+            _require_test_studio_group(event)
             return _handle_list_active_jobs()
         if method == "GET" and path.endswith("/config"):
+            _require_test_studio_group(event)
             return _resp(
                 200, {"featureId": "idp-data-generator", "version": _FEATURE_VERSION}
             )

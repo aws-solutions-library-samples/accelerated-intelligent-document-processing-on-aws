@@ -1,5 +1,6 @@
 ---
 title: "Benchmark Datasets"
+description: "The datasets these benchmarks run on, as Test Studio test sets"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -62,7 +63,7 @@ describes where each dataset comes from and how its ground truth was made.
 - **About the dataset:** [RealKIE-FCC-Verified](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified)
 - **Preset:** `realkie-fcc-verified`
 - **Test Studio test set:** `realkie-fcc-verified`, 20 documents per run
-- **Used by:** [TR-01](index.md#planned) (planned), [DG-01](digitization.md#ocr-reader-and-extraction-accuracy), [DG-02](digitization.md#planned) (planned), [DG-03](digitization.md#planned) (planned), [DG-04](digitization.md#page-resolution), [DG-05](digitization.md#planned) (planned), [DG-06](digitization.md#textract-features), [SC-10](splitting-and-classification.md#planned) (planned), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-10](extraction.md#schema-validation-and-value-coercion), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [CF-01](confidence-assessment.md#planned) (planned), [CF-02](confidence-assessment.md#scoring-model), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-04](confidence-assessment.md#planned) (planned), [TU-02](token-use.md#planned) (planned), [TU-03](token-use.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration), [TU-05](token-use.md#planned) (planned), [CF-08](confidence-assessment.md#decision-model-for-confidence-scoring)
+- **Used by:** [TR-01](index.md#planned) (planned), [DG-01](digitization.md#ocr-reader-and-extraction-accuracy), [DG-02](digitization.md#planned) (planned), [DG-03](digitization.md#planned) (planned), [DG-04](digitization.md#page-resolution), [DG-05](digitization.md#planned) (planned), [DG-06](digitization.md#textract-features), [SC-10](splitting-and-classification.md#planned) (planned), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-10](extraction.md#schema-validation-and-value-coercion), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [EX-16](extraction.md#blueprint-mode), [CF-01](confidence-assessment.md#planned) (planned), [CF-02](confidence-assessment.md#scoring-model), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-04](confidence-assessment.md#planned) (planned), [TU-02](token-use.md#planned) (planned), [TU-03](token-use.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration), [TU-06](token-use.md#latency-and-throughput), [TU-05](token-use.md#planned) (planned), [CF-08](confidence-assessment.md#decision-model-for-confidence-scoring)
 
 ### RealKIE-FCC-Verified, all 75 invoices
 
@@ -105,19 +106,19 @@ describes where each dataset comes from and how its ground truth was made.
 - **Test Studio test set:** `ocr-benchmark`, 293 documents per run
 - **Used by:** [TU-05](token-use.md#planned) (planned)
 
-### Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)
+### Fake-W2-Tax-Forms (W-2 forms, 45 fields)
 
 - **About the dataset:** [Fake-W2-Tax-Forms](../idp-fundamentals/benchmark-datasets.md#fake-w2-tax-forms)
 - **Preset:** `fake-w2`
 - **Test Studio test set:** `fake-w2`, 20 documents per run
-- **Used by:** [DG-06](digitization.md#textract-features), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-06](confidence-assessment.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration)
+- **Used by:** [DG-06](digitization.md#textract-features), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [EX-16](extraction.md#blueprint-mode), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-06](confidence-assessment.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration), [TU-06](token-use.md#latency-and-throughput)
 
 ### DocSplit-Poly-Seq (20 packets)
 
 - **About the dataset:** [DocSplit-Poly-Seq](../idp-fundamentals/benchmark-datasets.md#docsplit-poly-seq)
 - **Preset:** `docsplit`
 - **Test Studio test set:** `docsplit`, 20 documents per run
-- **Used by:** [TR-01](index.md#planned) (planned), [SC-11](splitting-and-classification.md#holistic-or-page-by-page-classification), [SC-06](splitting-and-classification.md#planned) (planned), [SC-07](splitting-and-classification.md#planned) (planned), [SC-08](splitting-and-classification.md#planned) (planned), [SC-09](splitting-and-classification.md#planned) (planned), [CF-05](confidence-assessment.md#planned) (planned), [TU-02](token-use.md#planned) (planned), [TU-03](token-use.md#planned) (planned)
+- **Used by:** [TR-01](index.md#planned) (planned), [SC-11](splitting-and-classification.md#holistic-or-page-by-page-classification), [SC-06](splitting-and-classification.md#planned) (planned), [SC-07](splitting-and-classification.md#planned) (planned), [SC-08](splitting-and-classification.md#planned) (planned), [SC-09](splitting-and-classification.md#planned) (planned), [CF-05](confidence-assessment.md#planned) (planned), [TU-02](token-use.md#planned) (planned), [TU-03](token-use.md#planned) (planned), [TU-06](token-use.md#latency-and-throughput)
 
 ### DocSplit-Poly-Seq (100 packets)
 
@@ -128,14 +129,14 @@ describes where each dataset comes from and how its ground truth was made.
 
 ### DocSplit same-class runs (60 packets)
 
-- **About the dataset:** 60 packets we built from the pages of DocSplit packets 101 to 500, 879 pages in all. The pages are real scans; the packets are assembled. Each packet holds one run of documents of the same class back to back: 40 runs of two and 20 of three, over all 13 classes. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
+- **About the dataset:** 60 packets we built from the pages of DocSplit packets 101 to 500, 879 pages in all. Each packet holds one run of documents of the same class back to back: 40 runs of two and 20 of three, over all 13 classes. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
 - **Preset:** `docsplit`
 - **Test Studio test set:** `docsplit-sameclass`, 60 documents per run
 - **Used by:** [SC-13](splitting-and-classification.md#splitting-approaches-by-model)
 
 ### DocSplit long packets (40 packets, 30 to 60 pages)
 
-- **About the dataset:** 40 packets we built from the pages of DocSplit packets 101 to 500, 1,815 pages and 508 documents in all. There are 10 packets each of 30 to 37, 38 to 45, 46 to 53 and 54 to 60 pages. The pages are real scans; the packets are assembled. As in DocSplit, no two neighbouring documents share a class. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
+- **About the dataset:** 40 packets we built from the pages of DocSplit packets 101 to 500, 1,815 pages and 508 documents in all, 10 packets in each of 30 to 37, 38 to 45, 46 to 53 and 54 to 60 pages. As in DocSplit, no two neighbouring documents share a class. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
 - **Preset:** `docsplit`
 - **Test Studio test set:** `docsplit-long`, 40 documents per run
 - **Used by:** [SC-04](splitting-and-classification.md#holistic-window-size-on-long-packets), [SC-14](splitting-and-classification.md#long-or-short-packets)

@@ -3,7 +3,7 @@
 
 /**
  * The edit screen's body, top to bottom: the header (title, actions, notices), the
- * task context (a queue item's Review Reason) and the work area (the Edit Document
+ * task context (a queue item's Review information panel) and the work area (the Edit Document
  * widget and the dialogs its actions open). Every mode of the edit screen uses it
  * through EditScreen, so the order is the same whichever route opened the document.
  */

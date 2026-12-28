@@ -47,8 +47,9 @@ and limits, and the Bedrock client.
 - Guess pricing. Write `TODO(pricing)` and raise it with the user.
 - Add a limits pattern that duplicates a regex that already matches.
 - Swap `Config#default` to test a model.
-- Describe configuration as Pattern 1/2/3. Use BDA mode and Pipeline mode
-  (`use_bda`).
+- Describe configuration as Pattern 1/2/3. Use Blueprint mode and Pipeline mode
+  (`use_aws_blueprints`), with `blueprint_service` choosing Bedrock Data
+  Automation or Textract Insights for Blueprint mode.
 
 ## Verify with
 - `make test-config-library`

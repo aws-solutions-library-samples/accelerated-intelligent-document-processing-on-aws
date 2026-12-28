@@ -1,5 +1,6 @@
 ---
 title: "Configuration Guidance"
+description: "Measured guidance for choosing configuration options, from the benchmark suite"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -125,10 +126,11 @@ Headline results at v0.6.16:
 
 1. **Advanced (agentic) extraction is now the cheaper mode on table-heavy documents.** On the
    19-cell × 7-document grid at the control model, Textract TABLES with advanced extraction
-   costs **$0.3020 per document against simple mode's $0.5592**, and BDA **$0.3022 against
+   costs **$0.3020 per document against simple mode's $0.5592**, and the BDA-labelled cell,
+   which ran the same pipeline (see [§1](#configuration-axes-measured)), **$0.3022 against
    $0.5561**, both at recall 1.000 and cell accuracy 1.000 over 4,410 `cells_compared`, and
    the advanced cells are also the faster ones. At the shipped default on one 400-row
-   document the TABLES and BDA advanced cells cost **$0.252 and $0.246 against simple's
+   document the TABLES and BDA-labelled advanced cells cost **$0.252 and $0.246 against simple's
    $0.536**, means of five repeats each. The exceptions are Textract LAYOUT, which produces no Markdown tables for the
    tool to parse and where advanced mode is still **1.9×** simple's cost, and
    `integrated` confidence on the agentic path (§2, §3, §4).
@@ -214,7 +216,7 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
   carries a unique `SEQnnnnn` tag, so completeness and accuracy are measured exactly, and
   size, row width, list count, text length and OCR noise are controlled variables.
 - **Reference corpora (real, labelled):** `RealKIE-FCC-Verified` (20 documents, one class)
-  and `OmniAI-OCR-Benchmark` (20 documents, all bank checks), run as Test Studio test sets and
+  and `OmniAI-OCR-Benchmark` (20 documents, nine classes), run as Test Studio test sets and
   scored by the product's own evaluation against their labels. **Both were run for this
   release** (`core` suite), at the control model only.
 - **Classification corpus (real, labelled per page):** the first 20 packets of
@@ -233,7 +235,7 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 ### Configuration axes measured
 | Axis | Values |
 |------|--------|
-| OCR | Textract LAYOUT, Textract TABLES, BDA, Bedrock-LLM |
+| OCR | Textract LAYOUT, Textract TABLES, BDA (ran the pipeline — see below), Bedrock-LLM |
 | Extraction mode | simple (1 call) · advanced (agentic sharding + table tool) |
 | Assessment | off · separate (Nova Lite pass) · integrated (inline) |
 | Enforcement | `off` · `warn` (shipped default) · `escalate` |
@@ -253,6 +255,16 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 granularity, modality and strategy are held at the shipped default — `page` granularity,
 text and images, `combined` — in every pipeline cell of §2–§5.5; §5.6 is the only place
 they vary, on a different corpus and through a different driver.
+
+⚠️ **The BDA rows in this guide are Pipeline-mode results, not BDA results.** The BDA cells
+(`core-bda-*`, shown as "BDA / …" in the tables) set `use_bda: true`, and no BDA project was
+linked to their configuration profiles on the benchmark stacks, so the product processed
+every one of their runs in Pipeline mode. Every one of those runs metered the pipeline's
+OCR, classification and extraction phases and none metered BDA pages. Read them as one more
+pipeline configuration, not as a measurement of BDA, and do not choose between BDA
+and Textract on the strength of them. The benchmark harness now links a BDA project to a BDA
+cell before running it and excludes any run that took the pipeline from that cell's figures;
+see [BDA cells](index.md#bda-cells).
 
 ---
 
@@ -527,7 +539,7 @@ rather than a fix.
 | `split-llm` | 20 | 20 | 0.764 | 1.000 | 0 | $0.1943 | 39 s |
 | `split-disabled` | 20 | 20 | 0.771 | 1.000 | 0 | $0.1737 | 43 s |
 
-### OmniAI-OCR-Benchmark (20 bank checks) — extraction Sonnet 5 (shipped default), v0.6.8
+### OmniAI-OCR-Benchmark (20 docs, 9 classes) — extraction Sonnet 5 (shipped default), v0.6.8
 | cell | docs | completed | weighted accuracy | class accuracy | parse failures | cost/doc | wall |
 |---|---|---|---|---|---|---|---|
 | `core-tt-simple-sep` | 20 | 20 | 0.997 | 1.000 | 0 | $0.0411 | 26 s |
@@ -573,7 +585,7 @@ rather than a fix.
 | `split-llm` | 20 | 20 | 0.805 | 1.000 | 0 | 0.903 | $0.1433 | 40 s |
 | `split-disabled` | 20 | 20 | 0.842 | 1.000 | 0 | 0.929 | $0.1260 | 44 s |
 
-### OmniAI-OCR-Benchmark (20 bank checks) — extraction Sonnet 4.6 (control), v0.6.8
+### OmniAI-OCR-Benchmark (20 docs, 9 classes) — extraction Sonnet 4.6 (control), v0.6.8
 | cell | docs | completed | weighted accuracy | class accuracy | parse failures | mean conf | cost/doc | wall |
 |---|---|---|---|---|---|---|---|---|
 | `core-tt-simple-sep` | 20 | 20 | 0.997 | 1.000 | 0 | 0.960 | $0.0334 | 24 s |
@@ -1058,7 +1070,10 @@ Bedrock-LLM OCR on the 100-row `longdesc_100`, split the document into two secti
 returned 64 of 100 rows because **Bedrock's content filter withheld the extraction reply for
 the other section** (`extraction_failed`, severity `error`, status `COMPLETED`). Every other
 Opus 5.5 run is complete. Opus 5.5 did this for **$87.51 against $107.68 — 19% less** — and
-both are flat-rate, so that one is a true ratio. It is also the faster of the two, 234 s
+both are flat-rate, so that one is a true ratio. Both were priced at the `global.` band, which
+their `us.` rows carried at the time; Opus 5.5's `us.` row has carried the 1.1× regional band
+since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+so a new run of it is priced 10% higher per token. It is also the faster of the two, 234 s
 against 269 s per document (median 126 s against 136 s). The v0.6.14 edition measured the
 pair at 17% less, so the ratio has held across three releases while both arms got cheaper.
 
@@ -1363,7 +1378,13 @@ include the first run; where a comparison depends on it, the warm repeats are st
 The comparator is Opus 5 rather than the shipped default because the claim under test names Opus
 5: cheaper input and output ($4/$20 per 1M against $5/$25), a cache read at 0.05× input where
 every other model here is 0.1×, and fewer tokens for the same task. Those three compound, and the
-rate card predicts about −20%. The suite is **two documents** — `small_narrow` (3 pp / 100 rows)
+rate card predicts about −20%. Those are the `global.` rates, which both models' `us.` rows
+carried when this study ran, so its figures compare the two at one band. Both `us.` rows now carry
+the regional band, 1.1× the global one
+([#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+[#2852](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2852)),
+so a new run keeps the 0.8× ratio and its absolute costs are 10% higher.
+The suite is **two documents** — `small_narrow` (3 pp / 100 rows)
 and `med_narrow` (9 pp / 400 rows) — × two modes × two models × 5 repeats. The two larger
 documents `astravalue` uses are deliberately absent: Opus 5 and Opus 5.5 share one window and one
 sizing budget, so in simple mode both arms would be refused on both documents.
@@ -1408,9 +1429,13 @@ default, so this is the comparison a user who changes only the model gets.
 #### Sonnet 5 compared with GPT-6 Astra: does the larger context window extract more?
 
 Four documents chosen so that the window is the variable. `small_narrow` (3 pp) and
-`med_narrow` (9 pp) fit both models; `large_narrow` (17 pp, ~203K tokens) is the first document
-Sonnet 5 cannot reliably take in one request; `dense_250` (26 pp, ~304K, 8 columns, 4
-interleaved lists, OCR noise) is the one Astra's window reaches most comfortably. 5 repeats per
+`med_narrow` (9 pp) fit both models; `large_narrow` (17 pp, about 92,000 tokens on Sonnet 5 by its image rule) is the first
+document Sonnet 5 cannot reliably extract whole in one request; `dense_250` (26 pp, 8 columns, 4
+interleaved lists, OCR noise) is the hardest. The documents were chosen when every page
+image was estimated at about 11,220 tokens, which made `large_narrow` and `dense_250` look
+too large for Sonnet 5's window; by the per-family rules both fit it
+([Is a premium model worth it?](index.md#is-a-premium-model-worth-it)), which the results
+below bear out. 5 repeats per
 cell, 100 runs, **100 completed**.
 
 | cell | 3 pp / 100 rows | 9 pp / 400 rows | **17 pp / 800 rows** | **26 pp / 250 rows, dense** |
@@ -1472,9 +1497,10 @@ already gets right at a fraction of the price.
 Three results, in the order they matter.
 
 **Simple mode refuses at this size, and refusing is the right behaviour.** All six simple-mode
-runs are turned away up front as too long for one request — on Astra as on Sonnet 5, although
-Astra's nominal window is 1,050,000 tokens, so the nominal figure is not the usable one once page
-images are in the request. Nothing is attempted and nothing wrong is returned: the whole $1.05
+runs are turned away up front as too long for one request — on Astra as on Sonnet 5. By each
+family's image rule the request is about 306,000 tokens on Sonnet 5, over its window, and about
+284,000 on Astra, well inside its 1,050,000, so Astra's refusal is not its token window; the
+request byte limit is the likelier cause, and it was not re-measured. Nothing is attempted and nothing wrong is returned: the whole $1.05
 is the OCR and classification that preceded the refusal.
 
 **Both models hold the ceiling on the agentic path at default shards:** 3,200 of 3,200 rows at
@@ -1645,7 +1671,7 @@ denominator stated in the same cell, among arms whose cost can be quoted.
 
 | Document profile | Cheapest arm at ceiling | Mode | Measured basis | Notes |
 |---|---|---|---|---|
-| One-page statement, 5 rows (`tiny_form`) | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, and cell accuracy 1.0000 over 190 cells for every arm but Astra (0.9737, its `enforce-off` cell); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | ⚠️ `tiny_form` is a generated 5-row bank statement, not a form, so this row says nothing about real forms. For forms, see [Extraction model](../benchmark-guidance/extraction.md#extraction-model) in Benchmarks by Problem Set, measured on real invoices. On this statement Nova Lite at $0.013/doc and the default at $0.035/doc produce the same result |
+| Small forms, ≤ 1 page, few fields | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, and cell accuracy 1.0000 over 190 cells for every arm but Astra (0.9737, its `enforce-off` cell); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | Genuinely free. Nova Lite at $0.013/doc and the default at $0.035/doc produce the same result; pick on price |
 | Statements ≤ ~100 rows / ≤ 4 pages | **the shipped default** (Sonnet 5) | simple | `small_narrow` and `longdesc_100`: Sonnet 5 at recall 1.0000, cell accuracy 1.0000 over **3,800 cells each**, $0.13 and $0.21/doc. Every Claude arm and Astra are at recall 1.0000 here bar Opus 5.5's one content-filter refusal (§5.1) | **Not** the cheap end: Nova Lite and Nova Pro return every row and get up to 12% of values wrong (§5.1). Haiku 5.5 and Sonnet 5.5 are also at 1.0000 / 1.0000 over 3,800 cells each; Haiku 5.5's cost cannot be quoted as a saving, and Sonnet 5.5 is unsafe one size up |
 | Statements ~400 rows / ~9 pages | **the shipped default** | simple, or advanced | `med_narrow`, `wide_400`, `manylists_400`: Sonnet 5 19/19 each at recall 1.0000 over 15,200 cells, cell accuracy 0.9994–0.9998, $0.47–0.67/doc. Opus 5.5 is 1.0000 / 1.0000 over the same 15,200 at $0.70–0.93/doc | ⚠️ **Do not use Claude Sonnet 5.5 here** — recall 0.54–0.75 on two of the three documents, one short run unreported (§5.1, [#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)). Haiku 5.5 dips to 0.95–0.96 on `wide_400` and `manylists_400`. Advanced mode costs about half of simple mode here (§4) |
 | **Statements ~800 rows / ~17 pages** | **any model — but in `advanced` mode** | **advanced** | `large_narrow`: all seven arms 6/6 at 800/800 rows, 9,600 cells, accuracy 1.0000 in advanced; three of the seven fall well short in simple | **This is the configuration decision, not a model decision.** In simple mode the default returned the whole list on 6 of 13 runs |
@@ -2035,6 +2061,21 @@ forced section with globally unique `SEQ` tags; `small_narrow` is one 100-row st
   3 repeats) detection on and off are identical to the cent ($0.127) with recall and scalar
   accuracy 1.000 both ways. On the packet it still under-extracts 2 of 3 times when the class
   is not wrapped — detection *warns*, it does not *extract*.
+- **On sharded Advanced sections (#772, measured on the 0.7.1 development build, December
+  2026)** each shard is asked about its own pages and the section reports the largest
+  answer as a lower bound. On the new `midetectadv` suite (Claude Sonnet 4.6, Step Functions
+  shard runtime, 3 repeats, every section 5 or 6 shards) the count was 1 on all 3 runs of
+  the one-statement `scale_1200`, 2 on all 3 runs of `twodocs_2x600`, and "at least 2" on
+  all 3 runs of the three-statement `threedocs_3x400`, where no shard held all three; one
+  run of each on the in-process runtime gave the same answers. Completeness, scalar and
+  cell accuracy were 1.000 in every run of both arms, and extraction tokens rose by about
+  2% (input) and 5% (output). On the ExtractBench Pro stratified sample (26 documents,
+  Claude Sonnet 5.5, two runs per arm, 20 sections sharded) every probed section answered
+  1, so no warning fired, and the mean weighted score moved by −0.2 points over all
+  documents (10 better, 18 worse, 24 identical, sign test p = 0.19) against −0.2 to −0.8
+  points between two runs of the same arm, so no cost is resolved at this sample size.
+  The warning on the multi-statement documents is the configuration finding described
+  above, not a loss: every transaction row was extracted in both arms.
 
 **Guidance:** the v0.6.7 advice stands with one addition. Run detection once as a diagnostic;
 where it fires and the records are genuinely absent, set `x-aws-idp-multi-instance: true`
@@ -2127,6 +2168,21 @@ review queue depends on the score catching wrong values, in which case only Sonn
 score on them — at several times the assessment cost.
 
 ---
+
+## 8. Measured elsewhere: latency, Blueprint mode and discovery
+
+Three configurations this paper does not measure are measured on
+[Benchmarks by Problem Set](../benchmark-guidance/index.md), on the 0.7.1.dev1 development
+build (commit `a78e7ec`) in us-west-2 in December 2026, with each figure beside its
+results file:
+
+- **Latency percentiles and throughput** for the baseline setup:
+  [Latency and throughput](../benchmark-guidance/token-use.md#latency-and-throughput)
+  (TU-06).
+- **Blueprint mode** on Bedrock Data Automation and on Textract Insights against Pipeline
+  mode: [Blueprint mode](../benchmark-guidance/extraction.md#blueprint-mode) (EX-16).
+- **Discovery output quality**, what multi-document discovery proposes against a known
+  class set: [Discovery output quality](index.md#discovery-output-quality).
 
 ## Appendix A — Data & reproduction
 

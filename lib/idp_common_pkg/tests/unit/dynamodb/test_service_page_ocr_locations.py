@@ -126,7 +126,7 @@ def _put_legacy_row(pages, key=KEY):
 
 class TestTheWriterAndReaderRoundTrip:
     def test_locations_the_reader_cannot_derive_are_stored(self, service):
-        # BDA mode's layout: raw result.json beside parsedResult.json, and a
+        # Blueprint mode's layout: raw result.json beside parsedResult.json, and a
         # confidence location replaced after OCR.
         page = Page(
             page_id="1",
@@ -237,7 +237,7 @@ class TestARowWrittenBeforeTheFix:
         assert page.parsed_text_uri == _uri("1", "result.json")
 
     def test_a_location_in_another_layout_is_not_guessed_at(self, service):
-        # BDA mode stores parsedResult.json; a different page id in the path is
+        # Blueprint mode stores parsedResult.json; a different page id in the path is
         # not this page's output either.
         bda = _uri("1", "parsedResult.json")
         other_page = _uri("7", "result.json")

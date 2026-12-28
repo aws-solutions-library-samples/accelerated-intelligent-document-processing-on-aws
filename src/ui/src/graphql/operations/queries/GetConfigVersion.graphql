@@ -4,6 +4,7 @@ query GetConfigVersion($versionName: String!) {
     Schema
     Default
     Custom
+    policyRuleFindings
     error {
       type
       message

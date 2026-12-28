@@ -19,11 +19,19 @@ FINALIZING         RUNNING                                     recheck in 10 min
 FINALIZING         SUCCEEDED but still FINALIZING              replay the event to the tracker
 FINALIZING         FAILED / TIMED_OUT                          new attempt (≤ 3), else FINALIZE_FAILED
 FINALIZING         ABORTED                                     withdraw
-any                tracking row missing                        withdraw
+any document       tracking row missing                        withdraw
 =================  ==========================================  =================================
 
+A case item has no tracking row, phase-1 run or finalize run. It gets the
+CLAIMED rows; a FINALIZING one, whose result could not be written, has it written
+again and ends (``finish_case_item``), or is looked at again in 10 minutes.
+
 Once per run it also refreshes each registry queue's member snapshot (read by the
-Document List filter) and emits ``ReviewQueueDepth``. Every write is conditional
+Document List filter) and emits ``ReviewQueueDepth``. Until it has finished, it also
+gives the items written before ``QueueProfileIndex`` existed their ``QueueProfilePK``
+(:meth:`ReviewSweeper._backfill_profile_index`), a bounded number of pages per run,
+resuming where the last run stopped; a scoped read of a queue uses that index once
+a whole read of the queue has found no item left without it. Every write is conditional
 on the item Version; a condition failure means another writer won, so the item
 is skipped.
 """
@@ -52,6 +60,9 @@ FINALIZE_RECHECK_MS = 10 * 60_000
 MAX_FINALIZE_ATTEMPTS = 3
 DEADLINE_MARGIN_MS = 30_000
 PAGE = 50
+#: Items read per page, and pages per run, by the profile-index pass.
+BACKFILL_PAGE = 100
+BACKFILL_MAX_PAGES = 50
 
 OPEN = QueueItemState.OPEN.value
 CLAIMED = QueueItemState.CLAIMED.value
@@ -195,6 +206,8 @@ class ReviewSweeper:
             self._remind_test_set_assignments(now_ms, report)
         if self._now_ms() < stop_at:
             self._refresh_registry(report)
+        if self._now_ms() < stop_at:
+            self._backfill_profile_index(report, stop_at)
         self.metric("ReviewSweepBacklog", report.backlog)
         logger.info("event=review_sweep_done %s", json.dumps(report.model_dump()))
         return report
@@ -213,8 +226,10 @@ class ReviewSweeper:
             return 0
 
     def _visit(self, item: ReviewItemRecord, report: SweepReport) -> None:
+        case = item.subject == "case"
         if (
-            self.document_service is not None
+            not case
+            and self.document_service is not None
             and self.document_service.get_document(item.doc_key) is None
         ):
             if self._service().withdraw(item.doc_key, "document_missing"):
@@ -222,10 +237,12 @@ class ReviewSweeper:
             return
         if item.state == CLAIMED:
             self._visit_claimed(item, report)
-        elif item.state == HOLDING:
-            self._visit_holding(item, report)
         elif item.state == FINALIZING:
             self._visit_finalizing(item, report)
+        elif case:
+            logger.info("event=review_sweep_skipped reason=case_item")
+        elif item.state == HOLDING:
+            self._visit_holding(item, report)
 
     def _visit_claimed(self, item: ReviewItemRecord, report: SweepReport) -> None:
         now = self.clock()
@@ -258,14 +275,14 @@ class ReviewSweeper:
                 )
             if new.history_count < 200:
                 new.history_count += 1
-                extra.append(
-                    self.store.history_txn_item(
+                extra.extend(
+                    self.store.history_txn_items(
                         item.doc_key,
                         item.cycle_id,
                         "lease_expired",
                         None,
                         {"owner": owner_email},
-                        item.expires_after,
+                        keys.history_ttl(item),
                         now_ms=now_ms,
                         now_iso=_iso(now),
                     )
@@ -347,6 +364,12 @@ class ReviewSweeper:
             logger.info("event=review_sweep_skipped reason=hold_changed")
 
     def _visit_finalizing(self, item: ReviewItemRecord, report: SweepReport) -> None:
+        if item.subject == "case":
+            if self._service().finish_case_item(item).state == FINALIZING:
+                self._reschedule(item, FINALIZE_RECHECK_MS)
+            else:
+                report.finalize_resent += 1
+            return
         name = item.finalize_execution_name or ""
         describe = (
             self._describe(execution_arn_for(self.state_machine_arn, name))
@@ -463,3 +486,113 @@ class ReviewSweeper:
                 )
             except Exception:  # noqa: BLE001
                 logger.debug("depth metric skipped", exc_info=True)
+
+    def _backfill_profile_index(self, report: SweepReport, stop_at: int) -> None:
+        """Give OPEN and CLAIMED items their ``QueueProfilePK``, queue by queue.
+
+        Items written by this release derive the attribute themselves; only those
+        written before ``QueueProfileIndex`` existed, or by an earlier release the
+        stack was rolled back to, lack it. Every queue (the registry's and the
+        defined ones) not yet marked ready is read first, in id order, a bounded
+        number of pages per run, resuming where the last run stopped. A queue whose
+        whole read updated no item is marked ready (``QPINDEX`` / ``Q#<id>``) once
+        DynamoDB answers a query of the index; one whose read updated items is read
+        again on a later run, to confirm none was written meanwhile without the key.
+
+        The pages a run has left then re-read the ready queues in turn (``Verify*``
+        in the state row). A ready queue whose read finds an item without the key,
+        which only a release without the index can have written, gives it the key
+        and loses its mark, so its scoped reads go back to the bounded read until a
+        clean read marks it again. ``QPROF#`` rows are kept deliberately: a profile
+        with no item left costs one empty read.
+        """
+        try:
+            ready = self.store.profile_index_ready_queues()
+            known = {
+                QueueRef.from_partition(str(row.get("SK", ""))).queue
+                for row in self.store.list_registry()
+                if str(row.get("SK", "")).startswith("Q#")
+            } | {d.id for d in self.store.queue_defs.list(fresh=True)}
+            state = dict(self.store.profile_index_state())
+            budget = {"pages": 0}
+            unready = sorted(known - ready)
+            finished, position = self._profile_index_walk(
+                unready, state, "", report, stop_at, budget, verify=False
+            )
+            out = dict(position)
+            if finished:
+                _, vposition = self._profile_index_walk(
+                    sorted(known & ready),
+                    state,
+                    "Verify",
+                    report,
+                    stop_at,
+                    budget,
+                    verify=True,
+                )
+                out.update(vposition)
+            else:
+                out.update({k: v for k, v in state.items() if k.startswith("Verify")})
+            self.store.put_profile_index_state(out)
+        except Exception:  # noqa: BLE001 — the pass never stops the sweep
+            logger.warning("event=review_profile_index_backfill_failed", exc_info=True)
+
+    def _profile_index_walk(
+        self,
+        queues: list[str],
+        state: dict[str, Any],
+        prefix: str,
+        report: SweepReport,
+        stop_at: int,
+        budget: dict[str, int],
+        *,
+        verify: bool,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Read ``queues`` from the position ``state`` records under ``prefix``.
+
+        Returns whether the walk reached the end, and the position to record (empty
+        at the end, so the next walk starts again from the first queue). A queue
+        read whole with no update is marked ready, unless ``verify``: then it is
+        ready already, and one read whole with an update loses its mark.
+        """
+        current = state.get(f"{prefix}Queue")
+        index, start, updated = 0, None, 0
+        if current is not None:
+            index = next((i for i, q in enumerate(queues) if q >= current), len(queues))
+            if index < len(queues) and queues[index] == current:
+                raw = state.get(f"{prefix}StartKey")
+                start = json.loads(raw) if raw else None
+                updated = int(state.get(f"{prefix}Updated") or 0)
+        queryable: Optional[bool] = None
+        while index < len(queues):
+            if budget["pages"] >= BACKFILL_MAX_PAGES or self._now_ms() >= stop_at:
+                return False, {
+                    f"{prefix}Queue": queues[index],
+                    f"{prefix}Updated": updated,
+                    **({f"{prefix}StartKey": json.dumps(start)} if start else {}),
+                }
+            count, start = self.store.backfill_queue_profile_page(
+                queues[index], start_key=start, limit=BACKFILL_PAGE
+            )
+            budget["pages"] += 1
+            updated += count
+            report.profile_index_backfilled += count
+            if start:
+                continue
+            if verify and updated:
+                self.store.unmark_queue_profile_index_ready(queues[index])
+                logger.warning("event=review_profile_index_queue_unmarked")
+            elif not verify and not updated:
+                if queryable is None:
+                    queryable = self.store.profile_index_queryable()
+                if queryable:
+                    # Ready once DynamoDB has built the index, which can still be
+                    # running after the stack update.
+                    self.store.mark_queue_profile_index_ready(
+                        queues[index], now_iso=_iso(self.clock())
+                    )
+                    logger.info("event=review_profile_index_queue_ready")
+                else:
+                    logger.info("event=review_profile_index_building")
+            index, updated = index + 1, 0
+        return True, {}

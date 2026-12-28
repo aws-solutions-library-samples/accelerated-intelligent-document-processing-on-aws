@@ -26,11 +26,10 @@ mutation ClaimReviewItem($objectKey: String!, $cycleId: String!) {
     draftUpdatedAt
     draftUpdatedBy
     escalated
-    escalationNote
-    disposition
-    disposedBy
-    disposedAt
-    rejectReason
+    reviewResult
+    reviewReason
+    reviewReasonLabel
+    reviewTarget
     version
   }
 }

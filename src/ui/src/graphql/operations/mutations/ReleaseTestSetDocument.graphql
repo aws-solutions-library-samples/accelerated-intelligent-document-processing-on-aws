@@ -1,0 +1,7 @@
+mutation ReleaseTestSetDocument($testSetId: String!, $objectKey: String!, $reason: String!, $reviewNote: String) {
+  releaseTestSetDocument(testSetId: $testSetId, objectKey: $objectKey, reason: $reason, reviewNote: $reviewNote) {
+    testSetId
+    objectKey
+    released
+  }
+}

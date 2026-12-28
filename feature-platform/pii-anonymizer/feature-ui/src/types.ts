@@ -42,6 +42,9 @@ export interface RedactionRow {
   replacements?: number;
   halted?: boolean;
   mappingStored?: boolean;
+  // How the original's document attributes reached the redacted copy. Absent on
+  // rows written before the hook recorded it.
+  attributesCarried?: 'none' | 'inline' | 'inline-trimmed' | 'sidecar' | 'dropped';
   executionArn?: string;
 }
 

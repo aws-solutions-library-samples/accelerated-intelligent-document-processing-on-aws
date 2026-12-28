@@ -90,7 +90,7 @@ const DEFAULT_QUEUE = {
   priority: 50,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: [],
   isDefaultQueue: true,
@@ -373,7 +373,7 @@ describe("a production queue's page under en, for an Admin", () => {
       'Assign…',
       'Unassign',
       'Move to another queue…',
-      'Remove from queue…',
+      'Skip review…',
     ]);
     expect(disabledReason(menu, 'unassign')).toBe('This item is not assigned');
   });

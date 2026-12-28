@@ -9499,6 +9499,80 @@
      },
      "version": 1
     },
+    "awscc_lambda_alias": {
+     "block": {
+      "attributes": {
+       "alias_arn": {
+        "computed": true,
+        "type": "string"
+       },
+       "description": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "function_name": {
+        "required": true,
+        "type": "string"
+       },
+       "function_version": {
+        "required": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "type": "string"
+       },
+       "name": {
+        "required": true,
+        "type": "string"
+       },
+       "provisioned_concurrency_config": {
+        "computed": true,
+        "nested_type": {
+         "attributes": {
+          "provisioned_concurrent_executions": {
+           "computed": true,
+           "optional": true,
+           "type": "number"
+          }
+         },
+         "nesting_mode": "single"
+        },
+        "optional": true
+       },
+       "routing_config": {
+        "computed": true,
+        "nested_type": {
+         "attributes": {
+          "additional_version_weights": {
+           "computed": true,
+           "nested_type": {
+            "attributes": {
+             "function_version": {
+              "computed": true,
+              "optional": true,
+              "type": "string"
+             },
+             "function_weight": {
+              "computed": true,
+              "optional": true,
+              "type": "number"
+             }
+            },
+            "nesting_mode": "set"
+           },
+           "optional": true
+          }
+         },
+         "nesting_mode": "single"
+        },
+        "optional": true
+       }
+      }
+     },
+     "version": 1
+    },
     "awscc_lambda_event_invoke_config": {
      "block": {
       "attributes": {
@@ -10681,6 +10755,91 @@
        },
        "target_function_arn": {
         "required": true,
+        "type": "string"
+       }
+      }
+     },
+     "version": 1
+    },
+    "awscc_lambda_version": {
+     "block": {
+      "attributes": {
+       "code_sha_256": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "description": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "function_arn": {
+        "computed": true,
+        "type": "string"
+       },
+       "function_name": {
+        "required": true,
+        "type": "string"
+       },
+       "function_scaling_config": {
+        "computed": true,
+        "nested_type": {
+         "attributes": {
+          "max_execution_environments": {
+           "computed": true,
+           "optional": true,
+           "type": "number"
+          },
+          "min_execution_environments": {
+           "computed": true,
+           "optional": true,
+           "type": "number"
+          }
+         },
+         "nesting_mode": "single"
+        },
+        "optional": true
+       },
+       "id": {
+        "computed": true,
+        "type": "string"
+       },
+       "provisioned_concurrency_config": {
+        "computed": true,
+        "nested_type": {
+         "attributes": {
+          "provisioned_concurrent_executions": {
+           "computed": true,
+           "optional": true,
+           "type": "number"
+          }
+         },
+         "nesting_mode": "single"
+        },
+        "optional": true
+       },
+       "runtime_policy": {
+        "computed": true,
+        "nested_type": {
+         "attributes": {
+          "runtime_version_arn": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "update_runtime_on": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "nesting_mode": "single"
+        },
+        "optional": true
+       },
+       "version": {
+        "computed": true,
         "type": "string"
        }
       }

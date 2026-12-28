@@ -152,6 +152,29 @@ describe('Document Details', () => {
     return texts.filter((text) => text.trim() !== '');
   };
   const labels = (): (string | null)[] => [...document.querySelectorAll('[class*="key-label"]')].map((e) => e.textContent);
+
+  // Which Blueprint service processed the document, read from its metering keys, beside
+  // the profile it was processed with. The order test above is a Pipeline-mode document,
+  // which shows no such field.
+  it.each([
+    [{ 'BDAProject/bda/documents-custom': { pages: 2 } }, ['Amazon Bedrock Data Automation']],
+    [{ 'TextractInsights/textract-insights/documents-custom': { pages: 2 } }, ['Amazon Textract Insights']],
+  ])('names the Blueprint service that processed the document, after the profile (%j)', (metering, expected) => {
+    renderWithIntl(<DocumentAttributes item={{ ...ITEM, metering } as never} versions={[]} />);
+    const all = labels();
+    expect(all.indexOf('Blueprint service')).toBe(all.indexOf('Config Profile') + 1);
+    expect(field('Blueprint service')).toEqual(expected);
+  });
+
+  it.each([
+    ['a Pipeline-mode document OCRed with the bda backend', { 'OCR/bda/documents-standard': { pages: 2 } }],
+    ['a document with no metering yet', null],
+    ['a skipped blueprint step only', { 'BDAProject/bda/documents-skip': { documents: 1 } }],
+  ])('shows no Blueprint service for %s', (_case, metering) => {
+    renderWithIntl(<DocumentAttributes item={{ ...ITEM, metering } as never} versions={[]} />);
+    expect(labels()).not.toContain('Blueprint service');
+  });
+
   const ROUTED_BY = {
     tableId: 'review-routing',
     ruleId: 'claims-over-1000',
@@ -253,6 +276,39 @@ describe('Document Details', () => {
     expect(field('Review queue')).toEqual(['Default']);
     expect(labels()).not.toContain('Routing reason');
     expect(document.body.textContent).not.toContain('Routed by');
+  });
+
+  it('shows how the latest review ended: the result, the reason chosen and a reroute target, after the routing fields', () => {
+    const reviewed = {
+      ...ITEM,
+      reviewQueue: 'claims',
+      reviewQueueName: 'Claims team',
+      reviewRoutedBy: { ...ROUTED_BY, reason: 'Invoice total is over 1000.' },
+      reviewResult: 'rerouted',
+      reviewReason: 'fraud_team',
+      reviewReasonLabel: 'Reroute to Fraud team',
+      reviewTarget: 'Fraud team',
+    };
+    renderWithIntl(<DocumentAttributes item={reviewed as never} versions={[]} />);
+
+    expect(field('Review Result')).toEqual(['Rerouted']);
+    expect(field('Review Reason')).toEqual(['Reroute to Fraud team']);
+    expect(field('Review Target')).toEqual(['Fraud team']);
+    const all = labels();
+    expect(all.slice(all.indexOf('Routing reason'), all.indexOf('Routing reason') + 4)).toEqual([
+      'Routing reason',
+      'Review Result',
+      'Review Reason',
+      'Review Target',
+    ]);
+  });
+
+  it('shows no review result fields for a document whose review has not ended', () => {
+    renderWithIntl(<DocumentAttributes item={ITEM as never} versions={[]} />);
+
+    expect(labels()).not.toContain('Review Result');
+    expect(labels()).not.toContain('Review Reason');
+    expect(labels()).not.toContain('Review Target');
   });
 
   it('shows the status with the shared status indicator', () => {

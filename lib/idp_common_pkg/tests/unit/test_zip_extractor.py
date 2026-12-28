@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 # Import the actual Lambda handler module so the tests exercise the real
 # baseline-matching logic instead of a duplicated copy.
@@ -314,17 +315,33 @@ def _zip_bytes(entries):
     return buf.getvalue()
 
 
-def _extract_and_capture(entries, test_set_id="ts1"):
-    """Run _extract_uploaded_zip over `entries`, returning the S3 keys written."""
+def _fake_s3(entries, existing=()):
+    """A fake S3 serving `entries` as the archive, where only `existing` keys exist."""
     payload = _zip_bytes(entries)
 
     def fake_download_fileobj(bucket, key, fileobj):
         fileobj.write(payload)
 
+    def fake_paginate(Bucket, Prefix):
+        return [{"Contents": [{"Key": k} for k in existing if k.startswith(Prefix)]}]
+
     fake_s3 = Mock()
     fake_s3.download_fileobj.side_effect = fake_download_fileobj
+    fake_s3.get_paginator.return_value.paginate.side_effect = fake_paginate
+    return fake_s3
+
+
+def _extract_with(entries, test_set_id="ts1", existing=()):
+    """Run _extract_uploaded_zip over `entries`; return the fake S3 client."""
+    fake_s3 = _fake_s3(entries, existing)
     with patch.object(zip_extractor, "s3", fake_s3):
         zip_extractor._extract_uploaded_zip("bkt", test_set_id, f"{test_set_id}/a.zip")
+    return fake_s3
+
+
+def _extract_and_capture(entries, test_set_id="ts1", existing=()):
+    """Run _extract_uploaded_zip over `entries`, returning the S3 keys written."""
+    fake_s3 = _extract_with(entries, test_set_id, existing)
     return sorted(c.kwargs["Key"] for c in fake_s3.put_object.call_args_list)
 
 
@@ -440,6 +457,134 @@ class TestDocumentsOnlyZip:
             _extract_and_capture(
                 {"baseline/document1.pdf/sections/1/result.json": self._RESULT}
             )
+
+
+@pytest.mark.unit
+class TestAnAppendKeepsDocumentsAlreadyInTheSet:
+    """A zip added to a set skips the documents the set already holds, as the other
+    add sources do, so labels drafted or reviewed in the set are not replaced."""
+
+    _RESULT = json.dumps({"inference_result": {"f": "v"}})
+
+    def test_a_document_already_in_the_set_is_not_written_again(self):
+        keys = _extract_and_capture(
+            {
+                "input/document1.pdf": b"new bytes",
+                "baseline/document1.pdf/sections/1/result.json": self._RESULT,
+                "input/document2.pdf": b"pdf",
+                "baseline/document2.pdf/sections/1/result.json": self._RESULT,
+            },
+            existing={"ts1/input/document1.pdf"},
+        )
+
+        assert keys == [
+            "ts1/baseline/document2.pdf/sections/1/result.json",
+            "ts1/input/document2.pdf",
+        ]
+
+    def test_a_nested_document_already_in_the_set_keeps_its_baselines(self):
+        keys = _extract_and_capture(
+            {
+                "input/cat/document1.png": b"png",
+                "baseline/cat/document1.png/sections/1/result.json": self._RESULT,
+                "input/document2.png": b"png",
+                "baseline/document2.png/sections/1/result.json": self._RESULT,
+            },
+            existing={"ts1/input/cat/document1.png"},
+        )
+
+        assert keys == [
+            "ts1/baseline/document2.png/sections/1/result.json",
+            "ts1/input/document2.png",
+        ]
+
+    def test_an_input_is_written_only_if_nothing_is_there(self):
+        fake_s3 = _extract_with({"input/document1.pdf": b"pdf"})
+
+        assert fake_s3.put_object.call_args.kwargs["IfNoneMatch"] == "*"
+
+    def test_a_document_written_concurrently_is_skipped_with_its_baselines(self):
+        fake_s3 = _fake_s3(
+            {
+                "input/document1.pdf": b"pdf",
+                "baseline/document1.pdf/sections/1/result.json": self._RESULT,
+            }
+        )
+        fake_s3.put_object.side_effect = ClientError(
+            {"Error": {"Code": "PreconditionFailed", "Message": ""}}, "PutObject"
+        )
+        with patch.object(zip_extractor, "s3", fake_s3):
+            zip_extractor._extract_uploaded_zip("bkt", "ts1", "ts1/a.zip")
+
+        keys = [c.kwargs["Key"] for c in fake_s3.put_object.call_args_list]
+        assert keys == ["ts1/input/document1.pdf"]
+
+    def test_a_baseline_is_never_written_into_a_members_label_folder(self):
+        # An input named `sections` makes the name rule match this baseline entry to
+        # it, so a rule keyed on the matched input would write it over document1's
+        # label. The rule is about where the write lands.
+        keys = _extract_and_capture(
+            {
+                "input/sections": b"x",
+                "baseline/document1.pdf/sections/1/result.json": self._RESULT,
+            },
+            existing={"ts1/input/document1.pdf"},
+        )
+
+        assert keys == ["ts1/input/sections"]
+
+    def test_a_listing_that_errors_fails_the_archive(self):
+        fake_s3 = _fake_s3({"input/document1.pdf": b"pdf"})
+        fake_s3.get_paginator.return_value.paginate.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "Forbidden"}},
+            "ListObjectsV2",
+        )
+        with patch.object(zip_extractor, "s3", fake_s3):
+            with pytest.raises(ClientError):
+                zip_extractor._extract_uploaded_zip("bkt", "ts1", "ts1/a.zip")
+
+        fake_s3.put_object.assert_not_called()
+
+
+@pytest.mark.unit
+class TestUploadedLabelsAreRecordedAsUploaded:
+    """`_editHistory` and `labelSource` are written only by the server, so a label
+    arriving in an archive is stored without them and reads as uploaded."""
+
+    def _written_label(self, body):
+        fake_s3 = _extract_with(
+            {
+                "input/document1.pdf": b"pdf",
+                "baseline/document1.pdf/sections/1/result.json": body,
+            }
+        )
+        (written,) = [
+            c.kwargs["Body"]
+            for c in fake_s3.put_object.call_args_list
+            if c.kwargs["Key"].endswith("result.json")
+        ]
+        return written
+
+    def test_server_owned_keys_are_removed(self):
+        written = self._written_label(
+            json.dumps(
+                {
+                    "inference_result": {"f": "v"},
+                    "labelSource": "reviewed-human",
+                    "_editHistory": [{"by": "someone", "at": "2026-01-01"}],
+                }
+            )
+        )
+
+        assert json.loads(written) == {"inference_result": {"f": "v"}}
+
+    def test_a_label_without_them_is_written_unchanged(self):
+        body = json.dumps({"inference_result": {"f": "v"}}, indent=2).encode()
+
+        assert self._written_label(body) == body
+
+    def test_a_body_that_is_not_json_is_written_unchanged(self):
+        assert self._written_label(b"not json") == b"not json"
 
 
 @pytest.mark.unit

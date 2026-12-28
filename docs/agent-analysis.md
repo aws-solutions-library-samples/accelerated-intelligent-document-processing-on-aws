@@ -1,5 +1,6 @@
 ---
 title: "Agent Analysis Feature"
+description: "Natural language analytics and data visualization feature"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -77,8 +78,9 @@ The Agent Analysis feature implements a security-first design:
 
 - **Sandboxed Execution**: All Python code runs in the AWS-managed Bedrock AgentCore Code Interpreter. A session holds no AWS credentials and cannot reach public internet hosts, but it can reach Amazon S3 in its own region; see [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)
 - **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
+- **Table Descriptions From the Active Profile**: The agent describes the document classes, tables and attribute names of the active configuration profile, whatever the user's scope. The description holds no document data, and the rows a query returns stay limited as above
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
-- **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
+- **Session Management**: The agent's Code Interpreter session is stopped when the agent's answer ends, whether it succeeded or failed, rather than left to its timeout; the next question starts a new one
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
 - **Audit Trail**: Comprehensive logging and monitoring for security reviews
 
@@ -111,7 +113,34 @@ and AWS endpoints other than those listed were not tested; another region may di
 
 To re-measure, run `make stacktest-sandbox-network` (it needs no stack, and creates
 and deletes its own bucket). It prints a pass/fail table against the posture above
-and exits 1 if the posture has changed.
+and exits 1 if the posture has changed. That table describes the session itself, as
+measured by fixed code that runs without the guard described next.
+
+#### What the agent's code can do in a session
+
+The analytics agent's Python runs only after two layers:
+
+1. **A check on the code's text.** Before the code is sent, the solution reads it and
+   refuses code that imports anything outside a list of data, charting and
+   standard-library computation modules, reads or writes any file other than a
+   literal file name in the working directory, or uses dynamic lookup, evaluation,
+   type annotations that are not plain type names, or the functions that evaluate
+   annotations. Refused code is returned to the agent with the reason, so it can
+   rewrite it.
+2. **A guard in the session's Python process.** Every call the agent makes starts by
+   installing an audit hook in the session's Python process, which then refuses,
+   whatever the code says: starting a process or running a shell command, opening a
+   socket or resolving a host name (so the code has no network access at all,
+   including to Amazon S3 and the instance metadata address), loading native code
+   through `ctypes`, reading `/proc`, `/sys` and `/dev`, writing outside the working
+   and temporary directories, and writing a file Python would import. The data and
+   charting libraries are loaded before the hook is added, so charts, tables and
+   statistics work as before. If the guard cannot be installed, the code does not
+   run.
+
+The text check reads only text, and the guard works inside the process the code runs
+in, so neither is an isolation boundary on its own. The boundary is the Code
+Interpreter session, which holds no credentials, as measured above.
 
 ### Data Flow
 
@@ -163,11 +192,29 @@ The analytics agent has access to four specialized tools:
 ### 4. Python Execution Tool
 
 - **Purpose**: Generates visualizations and tables from query data
-- **Libraries**: Pandas, NumPy, Matplotlib and standard-library computation modules.
-  Code that imports anything else, evaluates code dynamically, reaches module
-  internals, contains a URL, or reads or writes a path other than a literal file name
-  in the working directory is returned to the agent with an error instead of being run.
-  This is a check on the code's text, not a sandbox boundary
+- **Libraries**: Pandas, NumPy, Matplotlib and standard-library computation
+  modules; the check also accepts SciPy and seaborn, which run only if the session
+  provides them. Before the code runs, it is checked against a list of what
+  analysis needs: it may import only those modules and a listed set of their
+  submodules (such as `matplotlib.pyplot`, `numpy.random` and `scipy.stats`), and may
+  reach into a module only through a listed path, so a module's internals and the
+  modules it imported are refused
+  however they are spelled. It may read and write only literal file names in the
+  working directory with a data or image suffix (`.csv`, `.json`, `.png`, ...), and
+  pandas' `agg`, `apply`, `transform` and `aggfunc=` take a function or a name such
+  as `'sum'`. Code that loads native libraries, imports or evaluates code by a
+  computed name, deserialises with pickle (`read_pickle`, `allow_pickle=True`), runs
+  a process, reaches frames or double-underscore attributes, contains a URL, or
+  changes a pandas or matplotlib setting that loads code by name is returned to the
+  agent with an error instead of being run
+- **What the check is**: a check on the code's text, not a sandbox boundary. A
+  construction it does not recognise still runs. While the code runs, a guard in the
+  session's Python process refuses processes, network access, native code and files
+  outside the working directory whatever the code says (see
+  [What the agent's code can do in a session](#what-the-agents-code-can-do-in-a-session)),
+  and the session itself is set by the Code Interpreter (see
+  [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)).
+  The session holds only the result of the caller's own query
 - **Output**: JSON-formatted charts and tables for web display
 
 ## Using Agent Analysis
@@ -203,8 +250,10 @@ The Agent Analysis interface allows you to select from multiple available agents
 - **Code Intelligence Agent**: Code-related assistance and technical documentation (see [code-intelligence.md](code-intelligence.md))
 - **External MCP Agents**: Custom tools and systems integrated via MCP servers
 
-The registered agents are in `lib/idp_common_pkg/idp_common/agents/factory/registry.py`.
-The **Quick Start** agent is registered there too, but it is left out of this list:
+The registered agents are in `lib/idp_common_pkg/idp_common/agents/factory/registry.py`,
+except the External MCP agents, which are read from each stack's secret by
+`lib/idp_common_pkg/idp_common/agents/external_mcp/registration.py`.
+The **Quick Start** agent is registered in `registry.py` too, but it is left out of this list:
 it runs only from its own panel, which offers it to Admins (see
 [Quick Start](quick-start.md)), and `submitAgentQuery` refuses a query that names it.
 
@@ -218,7 +267,9 @@ selected answers that it is not available instead of running. One that is used
 before any data agent has returned a result runs normally, and one selected on its
 own always runs, because no data-agent result can reach it. So "Select All Agents"
 still works; to get both a code answer and an answer about your data, ask them as
-two separate queries.
+two separate queries. While the selection holds a data agent together with another
+agent, which "Select All Agents" does whenever the deployment has both, a note under
+the agent list says so before you submit.
 
 **Agent Selection Tips:**
 
@@ -294,6 +345,29 @@ Each result includes:
 - The final visualization or answer
 - Agent reasoning and thought process
 
+### In French (Canada) or Korean
+
+The agents answer in the language the web UI is in (see
+[Interface language](web-ui.md#interface-language)), whichever language the question is
+asked in. A text answer is written in that language, and so are the title, axis labels and
+legend of a chart and the column headings of a table. The SQL the Analytics Agent runs, the
+Python it writes, and the values it returns (document IDs, document class names, dates and
+amounts as the database holds them) are as they would be in English, so a question is
+answered with the same queries in every language. If you ask for another language in the
+question, the agent uses it.
+
+The Code Intelligence agent and external MCP agents are the exception. Their queries go to
+services outside the deployment, so they are not given the UI's language, and when one of
+them is the only agent selected on the Document Analytics page its answer is in English
+unless the question asks for another language. When another agent is selected as well, the
+answer comes from the orchestrator, which writes it in the UI's language.
+
+The page sends the UI's language with each question (`locale` on `submitAgentQuery`), and
+the processor uses it only when it is exactly one of the languages the UI ships translated;
+any other value, or none, is treated as English, and in English the agents' instructions
+are unchanged. A caller that sends no `locale`, such as a script or an extension calling the
+API, gets English answers as before.
+
 ## Testing with Sample Data
 
 The solution includes sample W2 tax documents for testing the analytics feature:
@@ -354,6 +428,7 @@ choices:
 - `us.anthropic.claude-sonnet-4-6` (recommended for complex reasoning)
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (thinking cannot be turned off; no `eu.` profile, so EU stacks use the `global.` forms)
 - `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (legacy; end of life 2027-04-08)
 - `us.amazon.nova-pro-v1:0`

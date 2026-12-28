@@ -1001,7 +1001,7 @@ class TestEarlierResults:
             ANNOTATOR,
             "a.pdf",
             earlier_cycle,
-            note="Checked against the register",
+            review_note="Checked against the register",
             answers={"approve_change": True},
         )
         # Routing places it again, in the approval queue.

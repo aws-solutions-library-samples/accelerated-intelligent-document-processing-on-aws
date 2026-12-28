@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT-0
 """The live RBAC matrix drives profile writes against a profile an Author may write.
 
-Writing `default`, a stack-managed profile or a profile that does not exist yet is
-Admin-only, so the YAML's nonexistent `__nope__` profile measured that rule rather
-than the group floor, and the Author cells read "DENIED but allowed". The harness
+Writing `default` or a stack-managed profile is Admin-only, and a write to a
+profile that does not exist yet is a create, decided by the caller's scope
+(#2366), so the YAML's nonexistent `__nope__` profile measured a profile rule
+rather than the group floor (the Author cells once read "DENIED but allowed"). The harness
 creates its own profile as Admin, points the profile-write operations at it, and
 removes it in teardown.
 
@@ -225,8 +226,14 @@ def _event(field, args, group):
     return {
         "info": {"fieldName": field},
         "arguments": args,
+        # A Cognito token always carries `sub`; the multi-document zip upload
+        # builds its key under it and refuses a caller without one.
         "identity": {
-            "claims": {"cognito:groups": [group], "email": f"{group}@example.com"}
+            "claims": {
+                "cognito:groups": [group],
+                "email": f"{group}@example.com",
+                "sub": "11111111-2222-3333-4444-555555555555",
+            }
         },
     }
 
@@ -324,6 +331,18 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["error"]["type"] == "ValidationError"
         assert _stored(h.AUTHOR_PROFILE) == before
 
+    def test_label_config_profile_revision(self, stack):
+        before = _stored(h.AUTHOR_PROFILE)
+        args = _sent("labelConfigProfileRevision")
+
+        result = stack.handler(
+            _event("labelConfigProfileRevision", args, "Author"), None
+        )
+
+        assert not _refused(result)
+        assert result["error"]["type"] == "NotFound"
+        assert _stored(h.AUTHOR_PROFILE) == before
+
     def test_upload_multi_doc_discovery_zip(self, stack, monkeypatch):
         sys.path.insert(0, str(RESOLVERS / "discovery_upload_resolver"))
         try:
@@ -346,7 +365,10 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["presignedUrl"]
         assert _stored(h.AUTHOR_PROFILE) == before
 
-    def test_sync_bda_idp(self, stack, monkeypatch):
+    # syncBlueprints is the current name of syncBdaIdp, routed to the same resolver;
+    # the resolver must answer both alike.
+    @pytest.mark.parametrize("field", ["syncBdaIdp", "syncBlueprints"])
+    def test_sync_bda_idp(self, stack, monkeypatch, field):
         sync = _load(
             "_rbac_author_profile_sync",
             RESOLVERS / "sync_bda_idp_resolver" / "index.py",
@@ -355,11 +377,11 @@ class TestTheArgumentsAgainstTheRealResolvers:
             sync, "_get_user_allowed_config_versions", lambda email, sub="": None
         )
         service = MagicMock()
-        monkeypatch.setattr(sync, "BdaBlueprintService", service)
+        monkeypatch.setattr(sync, "BlueprintService", service)
         before = _stored(h.AUTHOR_PROFILE)
-        args = _sent("syncBdaIdp")
+        args = _sent(field)
 
-        result = sync.handler(_event("syncBdaIdp", args, "Author"), None)
+        result = sync.handler(_event(field, args, "Author"), None)
 
         assert not _refused(result)
         assert result["error"]["type"] == "CONFIGURATION_ERROR"
@@ -390,14 +412,23 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["success"] is True
         assert _stored(h.AUTHOR_PROFILE)[0] is None
 
-    def test_the_yaml_placeholder_is_still_refused_to_an_author(self, stack):
-        """Why the substitution is needed: `__nope__` does not exist."""
-        with pytest.raises(PermissionError, match="only an Admin can create"):
-            stack.handler(
-                _event(
-                    "updateConfiguration",
-                    {"versionName": "__nope__", "customConfig": "{}"},
-                    "Author",
-                ),
-                None,
-            )
+    def test_the_yaml_placeholder_now_measures_the_create_rule(self, stack):
+        """`__nope__` does not exist, so an Author's save to it is a create.
+
+        An unscoped Author may create a profile (#2366), so the placeholder is no
+        longer refused; with an empty delta the save writes nothing. The
+        substitution stays, so the matrix cell measures the group floor on a
+        profile that exists rather than the create rule, which the profile-create
+        suite measures.
+        """
+        result = stack.handler(
+            _event(
+                "updateConfiguration",
+                {"versionName": "__nope__", "customConfig": "{}"},
+                "Author",
+            ),
+            None,
+        )
+
+        assert result["success"] is True
+        assert _stored("__nope__")[0] is None

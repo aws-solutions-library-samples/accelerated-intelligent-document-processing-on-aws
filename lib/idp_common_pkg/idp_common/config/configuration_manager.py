@@ -8,7 +8,6 @@ import datetime
 import gzip
 import hashlib
 import json
-import os
 import secrets
 import time
 from typing import Callable, Dict, Any, Optional, Tuple, Union, List
@@ -17,6 +16,7 @@ import logging
 from dataclasses import dataclass
 from boto3.dynamodb.types import Binary
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
 from .models import (
@@ -31,6 +31,7 @@ from .models import (
 from .merge_utils import (
     deep_update,
     get_diff_dict,
+    model_region_findings,
     overlay_pricing_rows,
 )
 from .constants import (
@@ -42,10 +43,12 @@ from .constants import (
     CONFIG_TYPE_SCHEMA,
     CONFIG_TYPE_CONFIG,
     RESERVED_VERSION_NAMES,
+    STACK_MANAGED_PROFILE_NAMES,
     VALID_CONFIG_TYPES,
     DEFAULT_VERSION,
     PRE_HISTORY_NOTES,
 )
+from .flags import blueprint_mode_value, flag_is_true
 from .revisions import ConfigRevisionStore, RevisionNotRecordedError
 
 logger = logging.getLogger(__name__)
@@ -117,6 +120,10 @@ _DYNAMODB_METADATA_FIELDS = {
     "Managed",
     "LatestRevision",
     "PublishedRevision",
+    # Whether the profile is hook-only (model_routing.require_lambda_hook), copied
+    # from the configuration on every write so the profile list can show it
+    # without decompressing every profile.
+    "RequireLambdaHook",
 }
 
 # Head-item attributes that are maintained by targeted update_item calls rather
@@ -191,15 +198,39 @@ EXPIRED_REVISION_REMEDY = (
 )
 
 
-def admin_only_write_reason(
-    profile: str, *, exists: bool, managed: bool
-) -> Optional[str]:
-    """Why only an Admin may write `profile`, or None when an Author may too.
+class _NoCreateScope:
+    """The type of `NO_CREATE`: the caller's scope is not known."""
 
-    The one statement of the rule: `default`, a profile that does not exist yet
-    (writing it would create it) and a stack-managed profile are written by Admins
-    only. `ConfigurationManager.profile_write_refusal` applies it to the stored
-    profile before a write, and `list_config_versions` reports it per profile as
+    def __repr__(self) -> str:  # pragma: no cover - for log lines only
+        return "NO_CREATE"
+
+
+#: The ``creator_scope`` of a caller whose configuration scope is not known. Every
+#: create is then Admin-only, so a caller that omits the scope can never create a
+#: profile it was not meant to.
+NO_CREATE = _NoCreateScope()
+
+
+def admin_only_write_reason(
+    profile: str,
+    *,
+    exists: bool,
+    managed: bool,
+    creator_scope: Any = NO_CREATE,
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not write `profile`, or None.
+
+    The one statement of the rule:
+
+    - ``default`` is written by Admins only.
+    - A stack-managed profile is written by Admins only.
+    - A profile that does not exist yet is created by the write. An Author may
+      create one within their configuration scope, which ``creator_scope``
+      carries (see :func:`profile_create_refusal`). Without a scope
+      (``NO_CREATE``, the default) only an Admin may.
+
+    `ConfigurationManager.profile_write_refusal` applies it to the stored profile
+    before a write, and `list_config_versions` reports it per existing profile as
     `adminOnlyWrite`, which the web UI's profile pickers read.
     """
     if profile == DEFAULT_VERSION:
@@ -208,16 +239,121 @@ def admin_only_write_reason(
             f"Admin only"
         )
     if not exists:
-        return (
-            f"Configuration Profile '{profile}' does not exist, and only an "
-            f"Admin can create one"
-        )
+        return profile_create_refusal(profile, creator_scope)
     if managed:
         return (
             f"Configuration Profile '{profile}' is stack-managed and can be "
             f"changed by an Admin only"
         )
     return None
+
+
+def profile_create_refusal(
+    profile: str, creator_scope: Any = NO_CREATE
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not create `profile`, or None.
+
+    ``creator_scope`` is the caller's resolved configuration scope
+    (``allowedConfigVersions``), the value every scope check reads:
+
+    - ``None`` or empty: unrestricted. Any new name may be created, since the
+      caller already reads and edits every profile an Author may write.
+    - a list: the name must match one of its **pattern** entries (``claims-*``).
+      The caller already reaches every profile that pattern matches, so the
+      create widens nobody's access. An exact entry grants no create: it names a
+      profile an Admin chose, not a family of them.
+    - ``NO_CREATE`` (the default): the scope is unknown, so only an Admin may.
+
+    Whatever the scope, ``default`` and the names a stack deployment writes as
+    stack-managed profiles (`STACK_MANAGED_PROFILE_NAMES`) are created by Admins
+    only. Under strict tenant isolation an unscoped caller resolves to a scope
+    that matches nothing, so that caller creates nothing.
+    """
+    from fnmatch import fnmatchcase
+
+    from idp_common.config_scope import (
+        STRICT_UNSCOPED_DENY,
+        is_pattern,
+        normalize_scope,
+    )
+
+    if profile == DEFAULT_VERSION:
+        return (
+            f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
+            f"Admin only"
+        )
+    if profile in STACK_MANAGED_PROFILE_NAMES:
+        return (
+            f"Configuration Profile '{profile}' is the name of a stack-managed "
+            f"profile, and only an Admin can create it"
+        )
+    if creator_scope is NO_CREATE:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and only an "
+            f"Admin can create one"
+        )
+    entries = normalize_scope(creator_scope)
+    if not entries:
+        return None
+    if STRICT_UNSCOPED_DENY in entries:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and you have no "
+            f"configuration scope, so only an Admin can create it"
+        )
+    patterns = [entry for entry in entries if is_pattern(entry)]
+    if any(fnmatchcase(profile, pattern) for pattern in patterns):
+        return None
+    if profile in entries:
+        # In scope, but by an exact entry, which grants no create.
+        return (
+            f"Configuration Profile '{profile}' does not exist, and your scope "
+            f"names it exactly rather than by a pattern, so only an Admin can "
+            f"create it. Ask an Admin to create it, or to give you a scope "
+            f"pattern that covers it"
+        )
+    if not patterns:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and your scope "
+            f"names profiles exactly ({', '.join(entries)}), so only an Admin can "
+            f"create it. Ask an Admin to create it, or to give you a scope "
+            f"pattern that covers it"
+        )
+    return (
+        f"Configuration Profile '{profile}' is outside your scope "
+        f"({', '.join(entries)}). Ask an Admin to add a scope entry that "
+        f"covers it"
+    )
+
+
+@dataclass(frozen=True)
+class ProfileWriteCheck:
+    """`ConfigurationManager.profile_write_check`'s answer.
+
+    ``refusal`` is why a caller who is not an Admin may not write the profile, or
+    None; ``exists`` is whether the profile was stored when it was checked.
+    """
+
+    refusal: Optional[str]
+    exists: bool
+
+
+def label_change_refusal(
+    stored: Optional[str], requested: Optional[str]
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not make this label change, or None.
+
+    ``stored`` is the revision's label as stored and ``requested`` the label the
+    request would store (``None`` clears it). Setting a label on an unlabelled
+    revision, and re-sending the stored one, are allowed; clearing or replacing
+    an existing label is Admin-only, because a labelled revision is exempt from
+    retention pruning and deleting a revision is Admin-only.
+    """
+    if not stored or requested == stored:
+        return None
+    return (
+        "this revision is labelled, and only an Admin can clear or replace "
+        "its label"
+    )
 
 
 def _is_full_config(raw_dict: Dict[str, Any]) -> bool:
@@ -306,17 +442,31 @@ class ConfigurationManager:
         manager.save_configuration(CONFIG_TYPE_CONFIG, config, version="v1")
     """
 
-    def __init__(self, table_name: Optional[str] = None, region: Optional[str] = None):
+    def __init__(
+        self,
+        table_name: Optional[str] = None,
+        region: Optional[str] = None,
+        bucket: Optional[str] = None,
+    ):
         """
         Initialize the configuration manager.
 
         Args:
             table_name: Optional override for configuration table name.
-                       If not provided, uses CONFIGURATION_TABLE_NAME env var.
+                       If not provided, uses CONFIGURATION_TABLE_NAME, read
+                       through ``idp_common.deployment_env.getenv`` (the value a
+                       caller's ``deployment_scope`` binds, else the environment).
+            bucket: Optional configuration bucket that holds revision bodies.
+                   If not provided, uses CONFIGURATION_BUCKET the same way. A
+                   caller serving several stacks in one process passes it (or
+                   binds a scope), because a process-wide variable carries one
+                   stack's bucket into another stack's save.
             region: Optional AWS region for the DynamoDB and S3 clients this
-                   manager builds. ``None`` means "let boto3 resolve it"
-                   (AWS_REGION / AWS_DEFAULT_REGION / profile / IMDS), which is
-                   what a Lambda wants — the runtime always sets AWS_REGION.
+                   manager builds. ``None`` means the Region a
+                   ``deployment_scope`` binds, and outside one "let boto3
+                   resolve it" (AWS_REGION / AWS_DEFAULT_REGION / profile /
+                   IMDS), which is what a Lambda wants — the runtime always sets
+                   AWS_REGION.
                    A caller that resolved the table name in a specific region
                    MUST pass that same region: the table name is not
                    region-qualified, so reading it back under a different region
@@ -328,15 +478,19 @@ class ConfigurationManager:
         Raises:
             ValueError: If table name cannot be determined
         """
-        table_name = table_name or os.environ.get("CONFIGURATION_TABLE_NAME")
+        from idp_common import deployment_env
+
+        table_name = table_name or deployment_env.getenv("CONFIGURATION_TABLE_NAME")
         if not table_name:
             raise ValueError(
                 "Configuration table name not provided. Either set CONFIGURATION_TABLE_NAME "
                 "environment variable or provide table_name parameter."
             )
 
-        self.region = region
-        self.dynamodb = boto3.resource("dynamodb", region_name=self.region)
+        self.region = region or deployment_env.bound_region()
+        self.dynamodb = boto3.resource(
+            "dynamodb", region_name=self.region, config=DYNAMODB_RETRY_CONFIG
+        )
         self.table = self.dynamodb.Table(table_name)  # pyright: ignore[reportAttributeAccessIssue]
         self.table_name = table_name
         # Revision history for Configuration Profiles. Disabled (no-op) when no
@@ -344,7 +498,9 @@ class ConfigurationManager:
         # test that does not exercise history keeps working unchanged. The region
         # is passed through for the same reason as above: the revision objects
         # live in the configuration bucket of the stack we just resolved.
-        self.revisions = ConfigRevisionStore(self.table, region=self.region)
+        self.revisions = ConfigRevisionStore(
+            self.table, bucket=bucket, region=self.region
+        )
         logger.info(f"ConfigurationManager initialized with table: {table_name}")
 
     def get_configuration(
@@ -628,6 +784,13 @@ class ConfigurationManager:
         if raw_read is None or not raw_read[0]:
             raise ValueError(f"No Version {version} configuration found")
         version_dict, stored_metadata = raw_read
+        from .hook_only import is_empty_profile_body
+
+        # A body with no setting of its own follows `default` in every respect,
+        # hook-only setting included (#2611). Writing its resolution back below
+        # would freeze `default`'s values of this moment into it, so a later
+        # change to `default` (making it hook-only, say) would stop reaching it.
+        nothing_of_its_own = is_empty_profile_body(version_dict)
 
         # ⚠️ `managed` is the one `IDPConfig` field stored as a head-item
         # attribute (`Managed`) rather than in the body, so the raw read above
@@ -650,7 +813,7 @@ class ConfigurationManager:
             default_config,
             unresolved=lambda: full_config_fallback,
         )
-        if merged_config is None or not resolved:
+        if merged_config is None or not resolved or nothing_of_its_own:
             return merged_config
 
         # ⚠️ Persist only when the resolution CHANGED something. Every read now
@@ -760,6 +923,22 @@ class ConfigurationManager:
         # a caller that holds it elsewhere (the head's `Managed` attribute) has
         # already put it in, and otherwise the field default stands.
         stored.setdefault("managed", IDPConfig.model_fields["managed"].default)
+
+        # Nor is `model_routing` (#2611). A hook-only profile is checked when it
+        # is saved, and a profile stored before the setting existed was not: if
+        # it inherited `require_lambda_hook: true` from a hook-only `default` it
+        # would become hook-only with none of its settings checked, the routes
+        # would refuse while its head reports it is not, and its next save would
+        # be refused over settings its editor never touched. A profile without
+        # the section is therefore not hook-only, whatever `default` says.
+        from .hook_only import with_own_model_routing
+
+        # A section without the key (`model_routing: {}`) gets it too.
+        if isinstance(stored.get("model_routing"), dict):
+            stored["model_routing"] = dict(stored["model_routing"])
+        # A body with no setting of its own is left as it is, so it takes
+        # `default`'s value (`is_empty_profile_body`).
+        with_own_model_routing(stored)
 
         default_dict = default_config.model_dump(mode="python")
         merged_dict = deepcopy(default_dict)
@@ -1774,7 +1953,7 @@ class ConfigurationManager:
 
         Not subject to `_reject_inert_gating_hooks` (#982), for the same reason
         reset-to-default is not: the whole revision body is restored atomically, so
-        `use_bda` and any pipeline hook travel together and no combination is created
+        `use_aws_blueprints` and any pipeline hook travel together and no combination is created
         that was not once live in this profile. Refusing would also make a revision
         unrestorable with no way to edit it first. The dispatcher's runtime audit
         still reports an inert hook on every document.
@@ -1833,12 +2012,24 @@ class ConfigurationManager:
         revision: int,
         label: Optional[str] = None,
         notes: Optional[str] = None,
+        may_replace_label: bool = True,
     ) -> bool:
         """
         Attach a label/notes to a revision.
 
         A labeled revision is exempt from retention pruning — labeling is how a
         user says "keep this one".
+
+        With ``may_replace_label=False`` (a caller who is not an Admin) a label
+        may be set on an unlabelled revision, but an existing label may not be
+        cleared or replaced: clearing it would let retention delete the revision,
+        and deleting a revision is Admin-only. Re-sending the stored label, and
+        changing only ``notes``, are allowed. The stored label is read inside the
+        same guarded write, so a label set concurrently is not overwritten.
+
+        Raises:
+            PermissionError: ``may_replace_label`` is False and the request would
+                clear or replace the revision's existing label.
         """
         changes: Dict[str, Any] = {}
         if label is not None:
@@ -1847,7 +2038,17 @@ class ConfigurationManager:
             changes["notes"] = notes[:500] or None
         if not changes:
             return False
-        return self.revisions.update_entry(profile, revision, **changes)
+        guard: Optional[Callable[[Dict[str, Any]], None]] = None
+        if not may_replace_label and "label" in changes:
+            requested = changes["label"]
+
+            def refuse_label_change(stored: Dict[str, Any]) -> None:
+                refusal = label_change_refusal(stored.get("label"), requested)
+                if refusal:
+                    raise PermissionError(refusal)
+
+            guard = refuse_label_change
+        return self.revisions.update_entry(profile, revision, guard=guard, **changes)
 
     def mark_revision_pinned(self, profile: str, revision: int) -> bool:
         """Protect a revision from pruning because a test run scored against it."""
@@ -1892,23 +2093,43 @@ class ConfigurationManager:
             )
         return self.revisions.delete(profile, revision)
 
-    def profile_write_refusal(self, profile: str) -> Optional[str]:
+    def profile_write_refusal(
+        self, profile: str, creator_scope: Any = NO_CREATE
+    ) -> Optional[str]:
         """Why a caller who is not an Admin may not write this profile, or None.
 
-        Three profiles are written by Admins only, whichever operation writes them:
+        See :meth:`profile_write_check`, which this returns the refusal of.
+        """
+        return self.profile_write_check(profile, creator_scope).refusal
+
+    def profile_write_check(
+        self, profile: str, creator_scope: Any = NO_CREATE
+    ) -> "ProfileWriteCheck":
+        """Whether a caller who is not an Admin may write this profile.
+
+        Two kinds of profile are written by Admins only, whichever operation
+        writes them, and a third depends on the caller's scope:
 
         - ``default``, which an Admin changes with Save as Default;
         - a stack-managed profile, which a stack update revises;
-        - a profile that does not exist yet, because writing one creates it and
-          only an Admin creates a profile (Save as Profile).
+        - a profile that does not exist yet, Admin-only unless the caller's configuration
+          scope, ``creator_scope``, lets them create it (an unscoped Author may
+          create any new name, a scoped Author a name one of their pattern entries
+          matches; see :func:`profile_create_refusal`). Without a scope only an
+          Admin creates a profile.
 
         Decided from the stored profile rather than from the request, so every
         route that writes a profile's configuration applies the same rule. The
         profile listing reports the same decision for each profile it lists as
-        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`).
+        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`). The result also
+        says whether the profile existed, so the write can be held to the same
+        state (``must_exist`` for an edit, ``must_be_new`` for a create).
         """
         if profile == DEFAULT_VERSION:
-            return admin_only_write_reason(profile, exists=True, managed=False)
+            return ProfileWriteCheck(
+                admin_only_write_reason(profile, exists=True, managed=False),
+                exists=True,
+            )
         # Read consistently: an authorization decision must not be made from a
         # copy older than a write that just marked the profile stack-managed.
         item = self.table.get_item(
@@ -1920,11 +2141,51 @@ class ConfigurationManager:
             if isinstance(item, dict)
             else None
         )
-        return admin_only_write_reason(
-            profile,
+        return ProfileWriteCheck(
+            admin_only_write_reason(
+                profile,
+                exists=record is not None,
+                managed=record is not None
+                and getattr(record.config, "managed", False) is True,
+                creator_scope=creator_scope,
+            ),
             exists=record is not None,
-            managed=record is not None
-            and getattr(record.config, "managed", False) is True,
+        )
+
+    def revision_run_refusal(
+        self, profile: str, revision: Optional[int]
+    ) -> Optional[str]:
+        """Why a caller who is not an Admin may not run `profile` at `revision`, or None.
+
+        Choosing which revision of a profile new documents run is the same
+        decision as restoring that revision, so it follows the same rule
+        (:meth:`profile_write_refusal`):
+
+        - no revision named, or the profile's published revision: anyone who may
+          use the profile may run it;
+        - any other revision of a profile the caller may write: allowed, since the
+          caller could restore that revision and run it anyway;
+        - any other revision of ``default`` or of a stack-managed profile: Admins
+          only.
+
+        Upload and reprocess apply it to the revision the caller names, for a
+        caller who is not an Admin.
+        """
+        if revision is None:
+            return None
+        try:
+            number = int(revision)
+        except (TypeError, ValueError):
+            return "revision must be a whole number"
+        published = self.resolve_published_revision(profile)
+        if published is not None and number == published:
+            return None
+        if self.profile_write_refusal(profile) is None:
+            return None
+        return (
+            f"Only an Admin can run a revision of Configuration Profile "
+            f"'{profile}' other than its current one. Leave the revision unset to "
+            f"run its current configuration."
         )
 
     def _stored_managed(self, profile: str, head: Dict[str, Any]) -> bool:
@@ -1963,9 +2224,13 @@ class ConfigurationManager:
             version: Version to activate
 
         Raises:
-            ValueError: If version doesn't exist
+            ValueError: If version doesn't exist, or is a reserved name
             ClientError: If DynamoDB operation fails
         """
+        if version in RESERVED_VERSION_NAMES:
+            raise ValueError(
+                f"'{version}' is a reserved name, not a configuration profile"
+            )
         try:
             # Verify the version exists
             response = self.table.get_item(
@@ -2022,6 +2287,45 @@ class ConfigurationManager:
         except ClientError as e:
             # Non-fatal: resolution falls back to the scan.
             logger.warning(f"Could not write the active-profile pointer: {e}")
+
+    def active_version_from_pointer(self) -> Optional[str]:
+        """The active profile's name from the pointer item alone, or None.
+
+        One ``GetItem``, never a ``Scan``: for per-request callers that must not
+        cost more as profiles are added (the hook-only refusals, #2611). None
+        means the pointer is absent, which ``ensure_active_pointer`` makes
+        unreachable on a deployed stack. A read error is raised.
+        """
+        pointer = self.table.get_item(
+            Key={"Configuration": ACTIVE_POINTER_KEY},
+            ProjectionExpression="ActiveVersion",
+        ).get("Item")
+        if pointer and pointer.get("ActiveVersion"):
+            return str(pointer["ActiveVersion"])
+        return None
+
+    def ensure_active_pointer(self) -> Optional[str]:
+        """Write the active-profile pointer when it is absent; return what it names.
+
+        Run at deploy and upgrade time (the UpdateDefaultConfig custom resource),
+        where one scan is acceptable, so a stack deployed before the pointer
+        existed gets one and the per-request readers never need the scan
+        fallback. An existing pointer is left alone. The profile marked
+        ``IsActive`` is recorded, or ``default`` when none is, which is what
+        ``resolve_active_version`` answers in that case.
+        """
+        existing = self.active_version_from_pointer()
+        if existing:
+            return existing
+        active = None
+        for version_dict in self.list_config_versions(raise_errors=True):
+            if version_dict.get("isActive") and version_dict.get("versionName"):
+                active = str(version_dict["versionName"])
+                break
+        version = active or DEFAULT_VERSION
+        self._write_active_pointer(version)
+        logger.info(f"Backfilled the active-profile pointer: {version}")
+        return version
 
     def resolve_active_version(self, raise_errors: bool = False) -> str:
         """
@@ -2106,7 +2410,7 @@ class ConfigurationManager:
             List of profile info dicts with versionName, isActive, createdAt,
             updatedAt, description, bdaProjectArn, bdaSyncStatus,
             bdaLastSyncedAt, managed, adminOnlyWrite, latestRevision,
-            publishedRevision. ``adminOnlyWrite`` is True when only an Admin may
+            publishedRevision, requireLambdaHook. ``adminOnlyWrite`` is True when only an Admin may
             write the profile, by the rule `profile_write_refusal` applies.
         """
         try:
@@ -2118,10 +2422,18 @@ class ConfigurationManager:
                 "ExpressionAttributeValues": {
                     ":config_prefix": f"{CONFIG_TYPE_CONFIG}#"
                 },
-                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision",
+                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision, RequireLambdaHook, #storage, #format",
+                # The storage markers say whether a head holds a configuration at
+                # all: a record without either holds no settings, and follows
+                # default's hook-only setting (#2611, is_empty_profile_body).
+                "ExpressionAttributeNames": {
+                    "#storage": _COMPRESSED_STORAGE_MARKER,
+                    "#format": _FULL_CONFIG_MARKER,
+                },
             }
 
             versions = []
+            empty_heads: List[Dict[str, Any]] = []
             while True:
                 response = self.table.scan(**scan_kwargs)
                 for item in response.get("Items", []):
@@ -2170,14 +2482,38 @@ class ConfigurationManager:
                                 "publishedRevision": int(published)
                                 if published is not None
                                 else None,
+                                # Written by every save since hook-only profiles
+                                # exist; an older head with a configuration has
+                                # none and is not one. A head with no
+                                # configuration is resolved below.
+                                "requireLambdaHook": item.get("RequireLambdaHook")
+                                is True,
                             }
                         )
+                        if (
+                            "RequireLambdaHook" not in item
+                            and _COMPRESSED_STORAGE_MARKER not in item
+                            and _FULL_CONFIG_MARKER not in item
+                        ):
+                            empty_heads.append(versions[-1])
 
                 last_evaluated_key = response.get("LastEvaluatedKey")
                 if not last_evaluated_key:
                     break
                 scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
 
+            # A profile with nothing stored follows default's hook-only setting,
+            # as the Configuration page and the per-request check read it.
+            default_flag = next(
+                (
+                    v["requireLambdaHook"]
+                    for v in versions
+                    if v["versionName"] == DEFAULT_VERSION
+                ),
+                False,
+            )
+            for head in empty_heads:
+                head["requireLambdaHook"] = default_flag
             return versions
 
         except ClientError as e:
@@ -2218,6 +2554,124 @@ class ConfigurationManager:
                 raise
             logger.error(f"Error getting BDA project ARN for version {version}: {e}")
             return None
+
+    def bda_project_owned_by(self, version: str, arn: str) -> bool:
+        """Whether this deployment created the BDA project ``arn`` for ``version``
+        and no other profile links it.
+
+        A profile's ``BdaProjectArn`` may name any project in the account and
+        Region (``syncBdaIdp`` links an explicit ARN), so it alone does not say
+        the project belongs to this profile. The projects this deployment creates
+        are recorded in a ``BdaProject#<version>`` row
+        (``BlueprintService.get_or_create_project_for_version``). The project
+        is owned when that row names ``arn`` and no other ``Config#`` head records
+        it as ``BdaProjectArn``. Deleting a profile deletes its linked project
+        only when this is True.
+
+        Every read is consistent and a failed read raises, so "cannot tell" never
+        reads as "owned".
+        """
+        if not arn:
+            return False
+        # Textract Insights projects are recorded under their own prefix (see
+        # BlueprintService._tracking_prefix), so the row is chosen by the
+        # service the ARN names.
+        from idp_common.blueprints.backend import (
+            BACKEND_TEXTRACT_INSIGHTS,
+            backend_for_project_arn,
+        )
+
+        prefix = (
+            "TextractInsightsProject#"
+            if backend_for_project_arn(arn) == BACKEND_TEXTRACT_INSIGHTS
+            else "BdaProject#"
+        )
+        row = self.table.get_item(
+            Key={"Configuration": f"{prefix}{version}"},
+            ConsistentRead=True,
+        ).get("Item")
+        if not isinstance(row, dict) or row.get("ProjectArn") != arn:
+            return False
+        own_key = f"{CONFIG_TYPE_CONFIG}#{version}"
+        scan_kwargs: Dict[str, Any] = {
+            "FilterExpression": (
+                "begins_with(Configuration, :prefix) AND BdaProjectArn = :arn"
+            ),
+            "ExpressionAttributeValues": {
+                ":prefix": f"{CONFIG_TYPE_CONFIG}#",
+                ":arn": arn,
+            },
+            "ProjectionExpression": "Configuration",
+            "ConsistentRead": True,
+        }
+        while True:
+            response = self.table.scan(**scan_kwargs)
+            for item in response.get("Items", []):
+                if item.get("Configuration") != own_key:
+                    return False
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                return True
+            scan_kwargs["ExclusiveStartKey"] = last_key
+
+    def profiles_for_bda_project(self, arn: str) -> List[str]:
+        """The profiles this deployment associates with the project ``arn``.
+
+        A profile is associated when its head records ``arn`` as its
+        ``BdaProjectArn``, or when this deployment created the project for it (its
+        ``BdaProject#<profile>`` or ``TextractInsightsProject#<profile>`` row
+        names ``arn``), whether or not it still links it, as long as the profile still
+        exists: that row outlives a deleted profile. Sorted, without
+        duplicates. Every read is consistent and a failed read raises, so "cannot
+        tell" never reads as "no profile".
+        """
+        if not arn:
+            return []
+        head_prefix = f"{CONFIG_TYPE_CONFIG}#"
+        created_prefixes = ("BdaProject#", "TextractInsightsProject#")
+        scan_kwargs: Dict[str, Any] = {
+            "FilterExpression": (
+                "(begins_with(Configuration, :head) AND BdaProjectArn = :arn) OR "
+                "((begins_with(Configuration, :bda) OR "
+                "begins_with(Configuration, :textract)) AND ProjectArn = :arn)"
+            ),
+            "ExpressionAttributeValues": {
+                ":head": head_prefix,
+                ":bda": created_prefixes[0],
+                ":textract": created_prefixes[1],
+                ":arn": arn,
+            },
+            "ProjectionExpression": "Configuration",
+            "ConsistentRead": True,
+        }
+        linked = set()
+        created_for = set()
+        while True:
+            response = self.table.scan(**scan_kwargs)
+            for item in response.get("Items", []):
+                key = str(item.get("Configuration") or "")
+                if key.startswith(head_prefix) and len(key) > len(head_prefix):
+                    linked.add(key[len(head_prefix) :])
+                    continue
+                for prefix in created_prefixes:
+                    if key.startswith(prefix) and len(key) > len(prefix):
+                        created_for.add(key[len(prefix) :])
+                        break
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        # A project-created row outlives a deleted profile, so only a profile that
+        # still exists is associated through one.
+        for profile in sorted(created_for - linked):
+            head = self.table.get_item(
+                Key={"Configuration": f"{head_prefix}{profile}"},
+                ProjectionExpression="Configuration",
+                ConsistentRead=True,
+            ).get("Item")
+            if head:
+                linked.add(profile)
+        return sorted(linked)
 
     def set_bda_project_arn(
         self, version: str, arn: str, sync_status: str = "synced"
@@ -2275,7 +2729,7 @@ class ConfigurationManager:
 
         Args:
             version: Config version name
-            status: New sync status ("synced", "out-of-sync", "creating")
+            status: New sync status ("synced", "needs-sync", "out-of-sync", "creating")
         """
         try:
             key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{version}"}
@@ -2307,6 +2761,10 @@ class ConfigurationManager:
             if config_type == CONFIG_TYPE_CONFIG:
                 if version is None:
                     raise ValueError("Version is required for Config type")
+                if version in RESERVED_VERSION_NAMES:
+                    raise ValueError(
+                        f"'{version}' is a reserved name, not a configuration profile"
+                    )
 
                 # Prevent deletion of default version
                 if version.lower() == DEFAULT_VERSION.lower():
@@ -2504,6 +2962,7 @@ class ConfigurationManager:
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
+        must_be_new: bool = False,
     ) -> bool:
         """
         Handle the updateConfiguration GraphQL mutation.
@@ -2515,8 +2974,11 @@ class ConfigurationManager:
         replaced; after `_PROFILE_WRITE_ATTEMPTS` it raises
         `ConfigurationConflictError`. `must_exist` refuses (``PermissionError``, a 403 at the API) a
         save to a profile that has no head, so a caller allowed to edit profiles
-        but not to create one cannot create one by naming it. The other arguments
-        are documented on `_update_custom_configuration_once`.
+        but not to create one cannot create one by naming it. `must_be_new` is its
+        mirror: it refuses a save to a profile that has a head, so a caller allowed
+        to create this profile but not to edit it (it is stack-managed, say) cannot
+        overwrite one created after their check. The other arguments are
+        documented on `_update_custom_configuration_once`.
         """
         from copy import deepcopy
 
@@ -2537,6 +2999,7 @@ class ConfigurationManager:
                     routing_queue_lookup=routing_queue_lookup,
                     warnings=warnings,
                     must_exist=must_exist,
+                    must_be_new=must_be_new,
                 )
             except ConfigurationConflictError:
                 if attempt == _PROFILE_WRITE_ATTEMPTS:
@@ -2560,6 +3023,7 @@ class ConfigurationManager:
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
+        must_be_new: bool = False,
     ) -> bool:
         """
         One attempt of `handle_update_custom_configuration`.
@@ -2572,7 +3036,8 @@ class ConfigurationManager:
         Operations:
         - resetToDefault=True: Copy default config into this version
         - saveAsDefault=True: Copy this version's config as new default, then reset version to default
-        - saveAsVersion=True: Save full config as a new version
+        - saveAsVersion=True: Save full config as a new version; ``copyOf`` names
+          the profile it copies, if any (see `_validate_routing_of_copy`)
         - Normal update: Apply deltas to current full config, save full result
 
         Args:
@@ -2624,6 +3089,11 @@ class ConfigurationManager:
                 f"ROLE: Configuration Profile '{version}' does not exist, and this "
                 "save may not create it"
             )
+        if must_be_new and token.exists:
+            raise PermissionError(
+                f"ROLE: Configuration Profile '{version}' was created while this "
+                "save was being made, and this save may only create it"
+            )
 
         # Parse input
         if isinstance(custom_config, str):
@@ -2648,6 +3118,11 @@ class ConfigurationManager:
             config_dict.pop("saveAsVersion", False)
             if isinstance(config_dict, dict)
             else False
+        )
+        # The profile a Save as copies, sent by the web UI's Create profile. It
+        # says only where to look; see `_validate_routing_of_copy`.
+        copy_of = (
+            config_dict.pop("copyOf", None) if isinstance(config_dict, dict) else None
         )
 
         # Remove legacy pricing field if present
@@ -2724,8 +3199,12 @@ class ConfigurationManager:
             # Frontend sends the complete config to become the new default
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
+            self._reject_multi_doc_analysis_hook(config_dict)
+            self._reject_invalid_patterns(config_dict, version)
+            self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
+            self._collect_model_region_warnings(config, config_dict, warnings)
             if write_guard is not None:
                 write_guard(
                     self._get_full_config_for_version(DEFAULT_VERSION),
@@ -2733,6 +3212,12 @@ class ConfigurationManager:
                     DEFAULT_VERSION,
                 )
                 write_guard(self._get_full_config_for_version(version), config, version)
+            # The profile is reset to the new default, which creates it when it
+            # does not exist yet.
+            if version != DEFAULT_VERSION:
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config
+                )
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -2770,14 +3255,29 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
-                self._validate_routing(full_config, config_dict, routing_queue_lookup)
+                self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
+                self._reject_hook_only_violations(full_config)
+                self._validate_routing_of_copy(
+                    full_config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(full_config, warnings)
+                self._collect_model_region_warnings(
+                    full_config, config_dict, warnings
+                )
                 if write_guard is not None:
                     write_guard(
-                        self._get_full_config_for_version(version) or default_config,
+                        self._get_full_config_for_version(version)
+                        or self._copy_source_config(copy_of)
+                        or default_config,
                         full_config,
                         version,
                     )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, full_config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     full_config,
@@ -2792,10 +3292,26 @@ class ConfigurationManager:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
-                self._validate_routing(config, config_dict, routing_queue_lookup)
+                self._reject_multi_doc_analysis_hook(config_dict)
+                self._reject_invalid_patterns(
+                    config_dict, version, copy_of=copy_of
+                )
+                self._reject_hook_only_violations(config)
+                self._validate_routing_of_copy(
+                    config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(config, warnings)
+                self._collect_model_region_warnings(config, config_dict, warnings)
                 if write_guard is not None:
-                    write_guard(self._get_full_config_for_version(version), config, version)
+                    write_guard(
+                        self._get_full_config_for_version(version)
+                        or self._copy_source_config(copy_of),
+                        config,
+                        version,
+                    )
+                self._reject_uninvokable_functions_in_new_profile(
+                    token, version, config, copy_of=copy_of
+                )
                 self.save_configuration(
                     CONFIG_TYPE_CONFIG,
                     config,
@@ -2851,10 +3367,17 @@ class ConfigurationManager:
         # Validate and save the full config
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
+        self._reject_multi_doc_analysis_hook(config_dict)
+        self._reject_invalid_patterns(config_dict, version)
+        self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
+        self._collect_model_region_warnings(updated_config, config_dict, warnings)
         if write_guard is not None:
             write_guard(before_config, updated_config, version)
+        self._reject_uninvokable_functions_in_new_profile(
+            token, version, updated_config
+        )
         self.save_configuration(
             CONFIG_TYPE_CONFIG,
             updated_config,
@@ -2871,6 +3394,84 @@ class ConfigurationManager:
     # ===== Private Methods =====
 
     @staticmethod
+    def _reject_multi_doc_analysis_hook(delta: Optional[Dict[str, Any]]) -> None:
+        """Refuse a write that sets the multi-document analysis model to ``LambdaHook``.
+
+        The cluster analysis agent has no hook path, so that value is sent to
+        Bedrock as a model id and every analysis fails (#2778). Scoped to
+        ``delta``, what this write submitted, like ``_reject_inert_gating_hooks``:
+        an edit that does not submit the value is not refused over one already
+        stored, which ``startMultiDocDiscovery`` refuses when a job is started.
+        A write that sends the whole configuration (Save as, which the UI also
+        uses to copy a profile, and Save as default) submits the stored value,
+        so copying such a profile or saving it as default is refused until the
+        value is changed. That is deliberate: it stops the value spreading.
+        Like the other write-boundary rules this is not an ``IDPConfig``
+        validator, so a stored profile always loads.
+
+        Raises:
+            ConfigurationValidationError: with
+                ``lambda_hook_coverage.MULTI_DOC_ANALYSIS_HOOK_MESSAGE``.
+        """
+        from .lambda_hook_coverage import multi_doc_analysis_hook_refusal
+
+        refusal = multi_doc_analysis_hook_refusal(delta)
+        if refusal:
+            raise ConfigurationValidationError(refusal)
+
+    def _reject_invalid_patterns(
+        self,
+        delta: Any,
+        version: str,
+        *,
+        check_length: bool = True,
+        copy_of: Any = None,
+    ) -> None:
+        """Refuse a write that carries a new document name or page-content
+        pattern that is too long or does not compile.
+
+        Scoped to ``delta``, what this write submitted, and within it to
+        patterns that ``version``, the default profile and ``copy_of`` (the
+        profile a Save as copies) do not already store: copying a stored
+        value is not a new write.
+        The web UI resends every policy class and class on each save, and the
+        raw writers resend whole lists, so a pattern stored before this check
+        existed would otherwise refuse every edit to the profile. Every pattern
+        key is read wherever it sits (classes, policy classes, page types, and
+        the legacy spellings); see ``stored_patterns.pattern_refusals``. The
+        stored profiles are read only when the write carries a pattern that
+        would be refused.
+
+        Classes discovery, whose classes a model writes, drops such a
+        pattern from the class before it saves
+        (``stored_patterns.drop_invalid_patterns``), so a discovery run is
+        not failed by it.
+
+        This is the WRITE boundary only, not an ``IDPConfig`` validator. A
+        stored pattern that does not compile is ignored, and logged as an
+        error, where it is compiled (``stored_patterns.compile_stored_pattern``),
+        so the profile still loads and its documents still process.
+
+        Raises:
+            ConfigurationValidationError: naming every refused pattern.
+        """
+        from .stored_patterns import pattern_refusals, stored_pattern_values
+
+        if not pattern_refusals(delta, check_length=check_length):
+            return
+        sources = [version, DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in sources:
+            sources.append(copy_of)
+        stored = stored_pattern_values(
+            *(self.get_raw_configuration(CONFIG_TYPE_CONFIG, v) for v in sources)
+        )
+        refusals = pattern_refusals(delta, stored, check_length=check_length)
+        if refusals:
+            raise ConfigurationValidationError(
+                "Invalid pattern: " + "; ".join(refusals)
+            )
+
+    @staticmethod
     def _reject_inert_gating_hooks(
         config: IDPConfig, delta: Optional[Dict[str, Any]] = None
     ) -> None:
@@ -2878,7 +3479,7 @@ class ConfigurationManager:
 
         Three hook points — postOcr, postClassification, postExtraction — exist
         only on the Pipeline branch of the state machine, so with
-        ``use_bda: true`` a hook registered at one of them is never invoked and
+        ``use_aws_blueprints: true`` a hook registered at one of them is never invoked and
         its `onError: fail` policy never gates anything (#982). Accepting that
         save is fail-open: the config record shows the hook, the UI shows the
         hook, and the execution history shows nothing, because the dispatcher was
@@ -2895,7 +3496,7 @@ class ConfigurationManager:
         `skip-remaining`) is logged and saved — a config may legitimately carry an
         observing hook for a mode it will be switched to later — and the
         dispatcher repeats the whole audit at runtime into
-        `$.HookResults.preprocessing`, which is what covers both a `use_bda` flip
+        `$.HookResults.preprocessing`, which is what covers both a `use_aws_blueprints` flip
         and a hook that was already stored when this check arrived.
 
         This is the WRITE boundary only. It is deliberately NOT an IDPConfig
@@ -2909,6 +3510,93 @@ class ConfigurationManager:
         reject_inert_gating_hooks(
             config.model_dump(mode="python"), delta, log=logger
         )
+
+    @classmethod
+    def _reject_hook_only_raw_write(cls, config: IDPConfig, version: str) -> None:
+        """`_reject_hook_only_violations` for `save_raw_configuration`'s writers.
+
+        Classes discovery, the BDA blueprint optimizer, the synthesis bootstrap
+        and discovery's replace-mode clear write through it. Their writes are
+        classes and a few step switches, so a hook-only profile can be refused
+        here only over a class-schema model override in what they write, or over
+        settings the profile already broke. The refusal names the profile and
+        is raised to the writer, which reports it: a write is never dropped and
+        a hook-only profile is never stored unchecked.
+        """
+        try:
+            cls._reject_hook_only_violations(config)
+        except ConfigurationValidationError as e:
+            raise ConfigurationValidationError(
+                f"Configuration profile '{version}' was not saved: {e}"
+            ) from e
+
+    @staticmethod
+    def _reject_hook_only_violations(config: IDPConfig) -> None:
+        """Refuse a hook-only profile that selects a model call with no hook path.
+
+        Runs only when the profile about to be stored sets
+        ``model_routing.require_lambda_hook``; otherwise nothing is checked. The
+        whole merged profile is checked, not only what this write changed, because
+        the setting is a promise about every call the profile makes: turning it on
+        over a profile that still names Bedrock models must name each of them.
+        See ``idp_common.config.hook_only``.
+
+        Like the other cross-field rules this is the WRITE boundary only, not an
+        ``IDPConfig`` validator, so a stored profile always loads. Reset to default
+        and ``restore_revision`` do not run it: both copy a body that was checked
+        when it was saved, and both are how an Admin gets out of a bad profile.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        from .hook_only import HookOnlyProfileError, reject_hook_only_violations
+
+        try:
+            reject_hook_only_violations(config)
+        except HookOnlyProfileError as e:
+            raise ConfigurationValidationError(str(e)) from e
+
+    def _reject_uninvokable_functions_in_new_profile(
+        self,
+        token: ProfileToken,
+        profile: Optional[str],
+        config: IDPConfig,
+        copy_of: Any = None,
+    ) -> None:
+        """Refuse a save that creates ``profile`` naming a function the pipeline
+        cannot invoke.
+
+        Runs only when ``profile`` is named and ``token`` says it does not exist
+        yet (a save that names no profile does not create one), and then
+        checks every LambdaHook and ``lambda``-backend decision-model function the
+        new profile names, not only the ones the save changed, so a name copied
+        unchanged from another profile (Save as Profile with ``copyOf``, or any
+        create built from a whole configuration) is refused rather than spread.
+        An edit of an existing profile is held only to the changed-only rule the
+        API's write guard applies. Runs for every caller, with or without a write
+        guard. Reset to default and ``restore_revision`` do not run it. A
+        refused value that is the same in the stored ``default`` or in the
+        ``copy_of`` source is reported as coming from there. See
+        ``idp_common.config.hook_function_names``.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        if not profile or token.exists:
+            return
+        from .hook_function_names import (
+            check_new_profile_hook_function_names,
+            new_profile_hook_function_name_problems,
+        )
+
+        if not new_profile_hook_function_name_problems(config):
+            return
+        # Refused: read where the values came from, to say so in the message.
+        names = [DEFAULT_VERSION]
+        if isinstance(copy_of, str) and copy_of and copy_of not in names:
+            names.append(copy_of)
+        sources = [(name, self._get_full_config_for_version(name)) for name in names]
+        check_new_profile_hook_function_names(profile, config, sources)
 
     @staticmethod
     def _validate_routing(
@@ -2931,7 +3619,9 @@ class ConfigurationManager:
         pinned to must always load. Reset-to-default and ``restore_revision`` do
         not run it, for the same reason they skip the gating-hook check: both
         copy something that was valid when it was saved, and both must stay
-        possible when a queue has since been deleted.
+        possible when a queue has since been deleted. A Save as that copies
+        another profile's routing unchanged reports what it finds as a warning
+        instead (see ``_validate_routing_of_copy``).
 
         A write that carries the single-outcome shape (a routing rule with
         ``outcome``, a ``default_outcome`` with ``kind`` or ``queue``) is refused
@@ -2949,6 +3639,67 @@ class ConfigurationManager:
         refuse_single_outcome_shape(delta["routing"])
         validate_routing(config, queue_lookup=queue_lookup)
 
+    def _copy_source_config(self, copy_of: Any) -> Optional[IDPConfig]:
+        """The stored configuration of the profile a Save as copies, or None.
+
+        A new profile's write guard compares the copy with this rather than with
+        `default`, so an Author's copy keeps the routing rules of the profile it
+        copies (which only an Admin can change) instead of being refused for
+        differing from `default`'s. The caller must have checked that ``copy_of``
+        is within the caller's scope: the read here is not scope-checked.
+        """
+        if not isinstance(copy_of, str) or not copy_of:
+            return None
+        return self._get_full_config_for_version(copy_of)
+
+    def _validate_routing_of_copy(
+        self,
+        config: IDPConfig,
+        delta: Optional[Dict[str, Any]],
+        queue_lookup: Optional[Callable[[str], Any]],
+        copy_of: Any,
+        warnings: Optional[List[str]],
+    ) -> None:
+        """``_validate_routing`` for a Save as, which may copy another profile.
+
+        A save that does not touch ``routing`` is not checked, so a profile can
+        keep routing rules that name a class it no longer has. Copying it sends
+        the whole configuration, ``routing`` included, and was refused (#2365).
+        A copy whose ``routing`` section is the one ``copy_of`` has stored adds
+        nothing that is not already stored, as a restored revision does not, so
+        what the check finds is a warning and the copy is saved. That includes a
+        refusal of the routing section's shape (``refuse_single_outcome_shape``,
+        for a stored source that still has the single-outcome shape), not only a
+        failed save check: both are a ``ConfigurationValidationError`` from
+        ``_validate_routing``, and the identical-section comparison bounds both.
+
+        ``copy_of`` is only where to look. The section is compared with the one
+        stored on that profile, and a section that differs, or a profile that does
+        not exist, is refused as any write is. The source is read without a scope
+        check here: the API refuses a ``copyOf`` outside the caller's scope before
+        this runs (an Admin and an IAM caller are not scoped).
+        """
+        try:
+            self._validate_routing(config, delta, queue_lookup)
+        except ConfigurationValidationError as refusal:
+            source = (
+                self._get_full_config_for_version(copy_of)
+                if isinstance(copy_of, str) and copy_of
+                else None
+            )
+            if (
+                source is None
+                or source.routing.model_dump() != config.routing.model_dump()
+            ):
+                raise
+            message = (
+                f"The routing rules copied unchanged from '{copy_of}' do not pass "
+                f"the save checks: {refusal}"
+            )
+            logger.warning(message)
+            if warnings is not None:
+                warnings.append(message)
+
     @staticmethod
     def _collect_routing_warnings(
         config: IDPConfig, warnings: Optional[List[str]]
@@ -2965,6 +3716,43 @@ class ConfigurationManager:
         from .routing_validation import routing_warnings
 
         warnings.extend(routing_warnings(config))
+
+    @staticmethod
+    def _collect_model_region_warnings(
+        config: IDPConfig, delta: Any, warnings: Optional[List[str]]
+    ) -> None:
+        """Warn about each model ID ``delta`` sets that the stack's Region cannot call.
+
+        The finding ``validate_config(region=...)`` reports as an error
+        (``merge_utils.model_region_findings``): a cross-Region inference profile
+        whose geography prefix the Region cannot call, such as an ``eu.`` profile
+        on a stack in ``us-east-1``, so every call made with it fails. The Region is
+        ``regional_models.stack_region``: ``AWS_REGION`` in the Lambdas, and on the
+        SDK's upload path the Region ``_configure_config_env`` binds in a
+        ``deployment_env`` scope from the stack lookup.
+
+        Only an id that appears in ``delta``, what this write submitted, is
+        reported: the rest of ``config`` is already stored, or is the stack's
+        ``default`` profile, and a save is not the place to re-report it.
+
+        A warning here rather than a refusal. A Save as sends the whole
+        configuration it copies, so a refusal would refuse copying a profile that
+        already holds such an id (stored by an earlier release, or by a write that
+        skipped validation), the shape #2365 fixed for routing rules.
+        ``idp-cli config-upload`` refuses before it gets here, because it
+        validates with the stack's Region first. A caller that passes no list
+        collects nothing.
+        """
+        if warnings is None:
+            return
+        from idp_common.regional_models import stack_region
+
+        region = stack_region()
+        merged = config.model_dump(mode="python")
+        for finding in model_region_findings(merged, region, delta):
+            message = f"{finding} The configuration was saved."
+            logger.warning(message)
+            warnings.append(message)
 
     def _get_full_config_for_version(self, version: str) -> Optional[IDPConfig]:
         """
@@ -2994,7 +3782,10 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, raw_clean)
+            # Not inherited from default (#2611); see _resolve_against_default.
+            from .hook_only import with_own_model_routing
+
+            deep_update(merged, with_own_model_routing(deepcopy(raw_clean)))
             try:
                 return IDPConfig(**merged)
             except Exception as e:
@@ -3129,6 +3920,9 @@ class ConfigurationManager:
         # Add full config format marker for Config type versions
         if record.configuration_type == CONFIG_TYPE_CONFIG:
             item[_FULL_CONFIG_MARKER] = _FULL_CONFIG_VALUE
+            from .hook_only import requires_lambda_hook
+
+            item["RequireLambdaHook"] = requires_lambda_hook(record.config)
 
         config_key = item["Configuration"]
         subject = (
@@ -3424,12 +4218,25 @@ class ConfigurationManager:
                 )
             return
 
+        # Every writer through here (classes discovery, the blueprint optimizer,
+        # the synthesis bootstrap, the discovery upload) is refused over a
+        # new pattern it writes that does not compile, as an edit is. The
+        # length limit is for a person's edit and is not applied to them, so
+        # a long pattern that works is never refused or dropped here.
+        try:
+            self._reject_invalid_patterns(config_dict, version, check_length=False)
+        except ConfigurationValidationError as e:
+            raise ConfigurationValidationError(
+                f"Configuration profile '{version}' was not saved: {e}"
+            ) from e
+
         # If it's a full config, save through normal path
         if _is_full_config(config_dict):
             config_dict_clean = {
                 k: v for k, v in config_dict.items() if k != _FULL_CONFIG_MARKER
             }
             config = IDPConfig(**config_dict_clean)
+            self._reject_hook_only_raw_write(config, version)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -3447,8 +4254,20 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, config_dict)
+            # #2611: the hook-only setting is not inherited from default by a
+            # profile with settings of its own (see _resolve_against_default). A
+            # profile with nothing stored yet is default in every respect, so its
+            # first save (a discovered class, a bootstrap) takes default's
+            # setting, as the Configuration page shows it, and is checked below.
+            from .hook_only import is_empty_profile_body, with_own_model_routing
+
+            update = deepcopy(config_dict)
+            stored = self.get_raw_configuration(CONFIG_TYPE_CONFIG, version)
+            if not is_empty_profile_body(stored):
+                with_own_model_routing(update)
+            deep_update(merged, update)
             config = IDPConfig(**merged)
+            self._reject_hook_only_raw_write(config, version)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -3503,7 +4322,7 @@ class BdaRouting:
     """Which branch of the unified workflow a document is routed to.
 
     ``version`` is the profile the routing was read for, ``requested`` that
-    profile's ``use_bda``, and ``project_arn`` the BDA project linked to it (read
+    profile's ``use_aws_blueprints``, and ``project_arn`` the BDA project linked to it (read
     only when BDA is requested).
     """
 
@@ -3535,7 +4354,7 @@ def bda_routing(
     change to those suites.
 
     The rule: an unpinned document is processed under the ACTIVE profile (the
-    queue processor pins it before routing). ``use_bda`` is read from the revision
+    queue processor pins it before routing). ``use_aws_blueprints`` is read from the revision
     the document is pinned to (``config_revision``), or from the profile head when
     it has none, and the run goes down the BDA branch when it is set and a BDA
     project is linked to the profile — a profile that asks for BDA with no project
@@ -3574,7 +4393,7 @@ def bda_routing(
                 f"profile '{version}' for routing: {e}. Routing from the profile head."
             )
             config = manager.get_merged_configuration(version)
-    requested = bool(getattr(config, "use_bda", False)) if config else False
+    requested = flag_is_true(blueprint_mode_value(config)) if config else False
     if not requested:
         return BdaRouting(version=version, requested=False)
     return BdaRouting(

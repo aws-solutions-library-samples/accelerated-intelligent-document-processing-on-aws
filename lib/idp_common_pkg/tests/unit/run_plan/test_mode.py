@@ -5,7 +5,7 @@
 
 The queue processor routes a run by this answer and maps the run plan's start step
 with it, so it must agree with what the state machine's mode choice reads
-(``use_bda`` at the pinned revision, with a linked BDA project) and it must never
+(``use_aws_blueprints`` at the pinned revision, with a linked BDA project) and it must never
 raise: a document whose configuration cannot be read still has to start.
 """
 
@@ -14,10 +14,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from idp_common.models import ProcessingIssue
 from idp_common.run_plan.mode import (
     BDA,
+    ISSUE_BDA_PROJECT_NOT_LINKED,
     PIPELINE,
     ProcessingMode,
+    bda_fallback_issue,
+    record_mode_issue,
     resolve_processing_mode,
 )
 
@@ -46,8 +50,8 @@ class _Manager:
         return self.project_arn
 
 
-def _config(use_bda):
-    return SimpleNamespace(use_bda=use_bda)
+def _config(use_aws_blueprints):
+    return SimpleNamespace(use_aws_blueprints=use_aws_blueprints)
 
 
 @pytest.mark.unit
@@ -125,3 +129,54 @@ class TestResolveProcessingMode:
         mode = resolve_processing_mode(_Manager(head=None), "claims", None)
 
         assert mode == ProcessingMode(PIPELINE, None, None, False)
+
+
+@pytest.mark.unit
+class TestRecordModeIssue:
+    """The warning a fallback leaves on the document, set to match the run."""
+
+    def _other(self):
+        return ProcessingIssue(
+            stage="ingest",
+            severity="warning",
+            code="ingest_attributes_dropped",
+            message="dropped",
+        )
+
+    def test_a_fallback_adds_one_warning_naming_the_profile(self):
+        mode = ProcessingMode(PIPELINE, None, _config(True), True)
+
+        issues = record_mode_issue([self._other()], mode, "claims")
+
+        assert [i.code for i in issues] == [
+            "ingest_attributes_dropped",
+            ISSUE_BDA_PROJECT_NOT_LINKED,
+        ]
+        added = issues[-1]
+        assert (added.stage, added.severity) == ("routing", "warning")
+        assert "'claims'" in added.message
+        assert added.details == {"config_version": "claims"}
+
+    def test_a_resubmitted_fallback_is_not_recorded_twice(self):
+        mode = ProcessingMode(PIPELINE, None, _config(True), True)
+
+        once = record_mode_issue([], mode, "claims")
+        twice = record_mode_issue(once, mode, "claims")
+
+        assert [i.code for i in twice] == [ISSUE_BDA_PROJECT_NOT_LINKED]
+
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            ProcessingMode(BDA, _ARN, _config(True), False),
+            ProcessingMode(PIPELINE, None, _config(False), False),
+            ProcessingMode(PIPELINE, None, None, False),
+        ],
+        ids=["bda", "pipeline-profile", "unreadable-config"],
+    )
+    def test_a_run_that_did_not_fall_back_clears_an_earlier_warning(self, mode):
+        stale = bda_fallback_issue("claims")
+
+        issues = record_mode_issue([self._other(), stale], mode, "claims")
+
+        assert [i.code for i in issues] == ["ingest_attributes_dropped"]

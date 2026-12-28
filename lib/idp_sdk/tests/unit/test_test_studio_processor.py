@@ -510,10 +510,33 @@ class TestGetTestResult:
             lam.add_response(
                 "invoke",
                 _payload(run),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
 
             assert proc.get_test_result("run-1") == run
+
+    def test_without_include_config_the_configuration_is_not_asked_for(
+        self, aws_credentials
+    ):
+        """`getTestRun` returns the captured configuration only for
+        `includeConfig: true` (#2701), so `include_config=False` sends no such
+        argument and the default, which keeps `raw_data["config"]`, sends it."""
+        proc = _make_processor()
+        with _stubs(proc) as (cfn, lam):
+            _queue_resolver_lookup(cfn)
+            lam.add_response(
+                "invoke",
+                _payload({"testRunId": "run-1"}),
+                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+            )
+
+            assert proc.get_test_result("run-1", include_config=False) == {
+                "testRunId": "run-1"
+            }
 
     def test_wait_polls_status_until_a_final_state_then_fetches(
         self, aws_credentials, monkeypatch
@@ -541,7 +564,11 @@ class TestGetTestResult:
             lam.add_response(
                 "invoke",
                 _payload({"testRunId": "run-1", "status": "COMPLETE"}),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
 
             result = proc.get_test_result("run-1", wait=True, poll_interval=7)
@@ -576,7 +603,11 @@ class TestGetTestResult:
             lam.add_response(
                 "invoke",
                 _payload({"testRunId": "run-1", "status": status}),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
 
             assert proc.get_test_result("run-1", wait=True)["status"] == status
@@ -647,7 +678,11 @@ class TestGetTestResult:
             lam.add_response(
                 "invoke",
                 _payload({"errorMessage": "Test run is still EVALUATING"}),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
 
             with pytest.raises(IDPProcessingError, match="Use wait=True"):
@@ -660,7 +695,11 @@ class TestGetTestResult:
             lam.add_response(
                 "invoke",
                 _payload({"errorMessage": "DynamoDB throttled"}),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
 
             with pytest.raises(IDPProcessingError, match="DynamoDB throttled"):
@@ -719,7 +758,11 @@ class TestCompareTestRuns:
                 lam.add_response(
                     "invoke",
                     _payload(_run(run_id, internalCursor="drop-me")),
-                    _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": run_id}),
+                    _expect_invoke(
+                        RESOLVER_ARN,
+                        "getTestRun",
+                        {"testRunId": run_id, "includeConfig": True},
+                    ),
                 )
 
             result = proc.compare_test_runs(["run-1", "run-2"])
@@ -759,7 +802,11 @@ class TestCompareTestRuns:
                 lam.add_response(
                     "invoke",
                     _payload(body),
-                    _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": run_id}),
+                    _expect_invoke(
+                        RESOLVER_ARN,
+                        "getTestRun",
+                        {"testRunId": run_id, "includeConfig": True},
+                    ),
                 )
 
             metrics = proc.compare_test_runs(["run-1", "run-2"])["metrics"]
@@ -784,12 +831,20 @@ class TestCompareTestRuns:
             lam.add_response(
                 "invoke",
                 _payload(_run("run-1")),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
             lam.add_response(
                 "invoke",
                 _payload({"errorMessage": "expired"}),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-2"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-2", "includeConfig": True},
+                ),
             )
 
             metrics = proc.compare_test_runs(["run-1", "run-2"])["metrics"]
@@ -807,7 +862,11 @@ class TestCompareTestRuns:
                 lam.add_response(
                     "invoke",
                     _payload({"errorMessage": "expired"}),
-                    _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": run_id}),
+                    _expect_invoke(
+                        RESOLVER_ARN,
+                        "getTestRun",
+                        {"testRunId": run_id, "includeConfig": True},
+                    ),
                 )
 
             with pytest.raises(IDPProcessingError, match="No test runs could be"):
@@ -834,7 +893,11 @@ class TestCompareTestRuns:
                             config={"Config": {"extraction": {"model": model}}},
                         )
                     ),
-                    _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": run_id}),
+                    _expect_invoke(
+                        RESOLVER_ARN,
+                        "getTestRun",
+                        {"testRunId": run_id, "includeConfig": True},
+                    ),
                 )
 
             result = proc.compare_test_runs(["run-1", "run-2"])
@@ -864,12 +927,20 @@ class TestCompareTestRuns:
                 _payload(
                     _run("run-1", config={"Config": {"extraction": {"model": "x"}}})
                 ),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-1"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-1", "includeConfig": True},
+                ),
             )
             lam.add_response(
                 "invoke",
                 _payload(_run("run-2")),
-                _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": "run-2"}),
+                _expect_invoke(
+                    RESOLVER_ARN,
+                    "getTestRun",
+                    {"testRunId": "run-2", "includeConfig": True},
+                ),
             )
 
             result = proc.compare_test_runs(["run-1", "run-2"])
@@ -888,7 +959,11 @@ class TestCompareTestRuns:
                 lam.add_response(
                     "invoke",
                     _payload(_run(run_id, config=body)),
-                    _expect_invoke(RESOLVER_ARN, "getTestRun", {"testRunId": run_id}),
+                    _expect_invoke(
+                        RESOLVER_ARN,
+                        "getTestRun",
+                        {"testRunId": run_id, "includeConfig": True},
+                    ),
                 )
 
             result = proc.compare_test_runs(["run-1", "run-2"])

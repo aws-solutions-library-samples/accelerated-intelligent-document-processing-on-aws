@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from idp_common.evaluation.stickler_backend import StructuredModel
 
 from idp_common import s3, utils
+from idp_common.config.lambda_hook_coverage import profile_uses_lambda_hook
 from idp_common.config.models import IDPConfig
 from idp_common.evaluation.contract import (
     STICKLER_RESULT_VERSION,
@@ -41,14 +42,17 @@ from idp_common.evaluation.models import (
 )
 from idp_common.evaluation.stickler_backend import (
     DocSplitClassificationMetrics,
+    ModelCallFailed,
     SticklerConfigMapper,
     attach_page_confidence,
+    cache_evaluation_embeddings,
     collect_evaluation_metering,
     compute_boundary_and_label_accuracy,
     compute_graded_packet_metrics,
     get_stickler_model,
     load_sections_for_doc_split,
     register_idp_comparators,
+    surface_model_call_errors,
     transform_stickler_result,
 )
 from idp_common.models import Document, Section, Status
@@ -119,6 +123,7 @@ def _normalize_comparator_name(comparator: str) -> str:
         "NumericComparator": "NumericExact",
         "LevenshteinComparator": "Levenshtein",
         "SemanticComparator": "Semantic",
+        "IDPSemanticComparator": "Semantic",
         "DateComparator": "Date",
         "LLMComparator": "LLM",
     }
@@ -1137,9 +1142,13 @@ class EvaluationService:
                             else int(float(value))
                         )
                     except ValueError:
+                        # The value is an extracted one, so only its length is
+                        # logged above DEBUG.
                         logger.warning(
-                            f"Could not convert '{value}' to {expected_type} for field {field_name}"
+                            f"Could not convert a {len(value)}-character string to "
+                            f"{expected_type} for field {field_name}"
                         )
+                        logger.debug(f"Unconvertible value for {field_name}: {value!r}")
                         # Return None instead of original string to prevent Pydantic crash
                         # The field will be treated as missing/empty during comparison
                         return None
@@ -1189,9 +1198,13 @@ class EvaluationService:
                 return value
 
         except Exception as e:
+            # The exception text can quote the value, so only its type is logged
+            # above DEBUG.
             logger.warning(
-                f"Error coercing value for field {field_name}: {str(e)}. Returning original value."
+                f"Error coercing value for field {field_name}: {type(e).__name__}. "
+                "Returning original value."
             )
+            logger.debug(f"Coercion error for {field_name}: {e}")
             return value
 
     def _drop_field_at_path(
@@ -1458,11 +1471,13 @@ class EvaluationService:
                 and len(cleaned_actual) == 1
             ):
                 raw_output_preview = str(cleaned_actual.get("raw_output", ""))[:500]
+                # The raw output is model output about the document, so its preview
+                # is logged at DEBUG only.
                 logger.error(
                     f"Section {section.section_id}: Extraction produced unparsed raw_output. "
-                    f"This indicates the LLM output could not be parsed as valid JSON. "
-                    f"Raw output preview: {raw_output_preview}..."
+                    f"This indicates the LLM output could not be parsed as valid JSON."
                 )
+                logger.debug(f"Raw output preview: {raw_output_preview}...")
 
                 failure_reason = (
                     f"Extraction parsing failed for section {section.section_id}. "
@@ -1723,7 +1738,14 @@ class EvaluationService:
 
             # Check if it's a Pydantic validation error
             error_type = type(e).__name__
-            if "ValidationError" in error_type:
+            if isinstance(e, ModelCallFailed):
+                failure_type = "model_call_failed"
+                failure_reason = (
+                    f"A model call was denied in a profile that uses a LambdaHook: {e}. "
+                    "See the LambdaHook guide's list of calls that cannot use a "
+                    "hook yet."
+                )
+            elif "ValidationError" in error_type:
                 failure_type = "baseline_data_validation_error"
                 failure_reason = (
                     f"Data validation error: The baseline data format doesn't match the schema for document class '{class_name}'. "
@@ -1870,7 +1892,9 @@ class EvaluationService:
         """
         Evaluate extraction results for an entire document using Stickler.
 
-        The Bedrock usage of the evaluation's LLM comparisons is added to
+        Each distinct value a ``SEMANTIC`` field compares is embedded once for
+        the document (``cache_evaluation_embeddings``), and the Bedrock usage of
+        the evaluation's LLM comparisons and embeddings is added to
         ``actual_document.metering`` under the ``Evaluation`` context, on every
         exit including a failed evaluation, because those calls were billed
         either way.
@@ -1886,7 +1910,16 @@ class EvaluationService:
         Returns:
             Updated actual document with evaluation results
         """
-        with collect_evaluation_metering() as collector:
+        # In a profile that sends any model call to a LambdaHook, direct model
+        # calls may be denied, so a failed evaluation model call is reported as a
+        # failed section rather than scored 0 or compared as strings.
+        with (
+            collect_evaluation_metering() as collector,
+            cache_evaluation_embeddings(),
+            surface_model_call_errors(
+                profile_uses_lambda_hook(getattr(self, "config", None))
+            ),
+        ):
             try:
                 return self._evaluate_document(
                     actual_document, expected_document, store_results

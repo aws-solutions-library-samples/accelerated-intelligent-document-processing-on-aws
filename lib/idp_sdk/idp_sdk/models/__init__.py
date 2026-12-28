@@ -3,7 +3,7 @@
 
 """IDP SDK Models - Pydantic models for typed responses."""
 
-from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
 from .assessment import (
     AssessmentConfidenceResult,
@@ -36,7 +36,7 @@ from .batch import (
     BatchResult,
     BatchStatus,
 )
-from .chat import ChatResponse
+from .chat import ChatResponse, ChatSession
 from .config import (
     ConfigActivateResult,
     ConfigBootstrapResult,
@@ -74,7 +74,9 @@ from .document import (
     ReprocessStepOption,
     ReviewInfo,
     ReviewPolicyFailure,
+    ReviewResultEntry,
 )
+from .document_history import DocumentHistoryItem, DocumentHistoryResult
 from .evaluation import (
     BaselineInfo,
     BaselineResult,
@@ -88,8 +90,8 @@ from .evaluation import (
 from .fit_check import FitCheckResult
 from .manifest import ManifestDocument, ManifestResult, ManifestValidationResult
 from .mcp import McpCredential, McpCredentialIssued
-from .publish import PublishResult, TemplateTransformResult
-from .review_queues import ReviewQueueDefinition, ReviewQueuePage
+from .publish import ImagePushResult, PublishResult, TemplateTransformResult
+from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
 from .search import SearchCitation, SearchDocumentReference, SearchResult
 from .stack import (
     BucketInfo,
@@ -164,6 +166,7 @@ __all__ = [
     "BatchRerunResult",
     # Chat models
     "ChatResponse",
+    "ChatSession",
     "BatchReprocessResult",
     "BatchDownloadResult",
     "BatchDeletionResult",
@@ -171,6 +174,9 @@ __all__ = [
     "DocumentStatus",
     "ReviewInfo",
     "ReviewPolicyFailure",
+    "ReviewReasonEntry",
+    "ReviewResult",
+    "ReviewResultEntry",
     "ReviewStatus",
     "DocumentUploadResult",
     "DocumentDownloadResult",
@@ -229,6 +235,7 @@ __all__ = [
     "FitCheckResult",
     "DeleteResult",
     # Publish models
+    "ImagePushResult",
     "PublishResult",
     "TemplateTransformResult",
     # Assessment models
@@ -240,6 +247,9 @@ __all__ = [
     "AttributeIndexBackfillResult",
     "AttributeLookupDocument",
     "AttributeLookupResult",
+    # Document history models
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     # Review queue models
     "ReviewQueueDefinition",
     "ReviewQueuePage",

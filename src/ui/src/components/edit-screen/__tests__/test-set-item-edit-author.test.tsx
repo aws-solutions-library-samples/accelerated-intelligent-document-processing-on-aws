@@ -83,7 +83,7 @@ beforeEach(() => {
           getAnnotationQueue: {
             testSetId: 'ts-1',
             name: 'Invoices',
-            skipReasons: [],
+            releaseReasons: [],
             draftVersion: queue.draftVersion,
             baseVersion: queue.draftVersion ? queue.draftVersion - 1 : null,
             documents: [

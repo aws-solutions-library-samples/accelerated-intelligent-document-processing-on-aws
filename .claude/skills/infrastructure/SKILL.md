@@ -29,7 +29,8 @@ Contains pattern-agnostic resources:
 - DynamoDB Tables (Execution Tracking, Concurrency, Configuration)
 - Lambda Functions (Queue Processing, Queue Sending, Workflow Tracking, etc.)
 - CloudWatch Alarms + Dashboard
-- Web UI (CloudFront, S3 static hosting, CodeBuild)
+- Web UI (CloudFront, S3 static hosting; the publish builds the UI once and the
+  `WebUIDeployment` custom resource copies it into the Web UI bucket)
 - Authentication (Cognito User Pool + Identity Pool)
 - API Gateway REST API + dispatcher Lambda (UI ↔ backend communication) — these
   live in the `nested/api-resolvers/` stack (logical id `APIRESOLVERSTACK`),
@@ -99,11 +100,49 @@ When the gate flags a line that is genuinely fine:
     exemption needs a second file, write a second entry and its own reason — and
     if you cannot write one, that is the finding.
 
+## Template text is ASCII
+
+Write every template in plain ASCII, comments included: `-` or `--` for a dash,
+`->` for an arrow, `...` for an ellipsis, `x` for a multiplication sign.
+CloudFormation's `GetTemplate` returns each non-ASCII character of a stored
+template as `?`, so a template read back and resubmitted changes every value that
+held one. A custom resource that stores its properties then stores the `?`; the
+configuration schema in `patterns/unified/template.yaml` is one of those.
+
+- `scripts/tests/test_template_ascii.py` checks every template
+  `scripts/discover_templates.sh cfn` finds, both the raw text and every parsed key
+  and value, with no exemption list.
+- The publisher runs the same check (`idp_sdk/_core/template_ascii.py`) over each
+  packaged template before it uploads it. `sam package` writes a non-ASCII
+  character as an escape such as `\u2014`, so a packaged template is ASCII on disk
+  while its values are not; only the parsed check sees those.
+- A configuration editor label quoted in a document or an agent prompt has to be
+  changed with the label, because it is quoted verbatim.
+- The editor renders the schema's labels and descriptions as stored, so they
+  cannot be localised in the template, even as escapes. Translated editor text
+  belongs in the UI's message catalogue (see `.claude/skills/ui-i18n/SKILL.md`).
+
 ## Lambda Resource Pattern
+
+Every function is an arm64 container image that `idp-cli publish` builds, except the
+inline `ImageBootstrapFunction` that delivers the images. A function names its source
+directory and image recipe in `Metadata.IdpImage` (`scripts/image_inventory.py` derives
+the image set from it); its `requirements.txt` names `idp_common` by path when the
+function needs it, and the publish installs it into the image. The publish replaces
+`<IMAGE_DIGEST:<key>>` with the image's digest. A function carries no `Runtime`,
+`Handler`, `CodeUri` or `Layers` (`scripts/tests/test_converted_image_templates.py`
+fails on any of them); the handler is the recipe's default `index.handler` or the
+function's `ImageConfig.Command`. In the root template a function also needs
+`DependsOn: ImageBootstrap`; a nested stack's functions are covered by the root's
+`AWS::CloudFormation::Stack` depending on it.
+
 ```yaml
 MyFunction:
   Type: AWS::Serverless::Function
   Metadata:
+    IdpImage:
+      source: src/lambda/my_function
+      recipe: python
     cfn_nag:
       rules_to_suppress:
         - id: W89
@@ -116,9 +155,8 @@ MyFunction:
         - id: CKV_AWS_117
         - id: CKV_AWS_115
   Properties:
-    Runtime: python3.12
-    Handler: index.handler
-    CodeUri: ../../src/lambda/my_function
+    PackageType: Image
+    ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:my-function>"
     Architectures: [arm64]
     Timeout: 60
     MemorySize: 128
@@ -185,6 +223,18 @@ entirely and keep Lambda's auto-created one. Those are very low volume and log
 nothing but stack operations, so indefinite retention is an accepted cost rather
 than an oversight. Every other Lambda needs a log group with `RetentionInDays`.
 
+No stack of the main deployment uses the exemption. Every log group the main
+stack and its nested stacks own must use the deployment's KMS key, so their
+custom-resource handlers and install hooks (`InitializeConcurrencyTableLambda`,
+`DashboardMergerFunction`, every `nested/bedrockkb` handler and the
+feature-platform install hooks among them) each declare a log group with
+`KmsKeyId` and `RetentionInDays: !Ref LogRetentionDays`, and
+`test_lambda_log_groups.py` lists no exempt function for any of them.
+`test_log_group_encryption.py` derives the nested stacks `template.yaml`
+instantiates and fails if one is outside its rules. The only
+unencrypted groups there belong to the two handlers the key itself waits for,
+`CUSTOM_RESOURCE_ONLY_EXEMPT` in `scripts/tests/test_log_group_encryption.py`.
+
 All of this is enforced by `scripts/tests/test_lambda_log_groups.py`, which
 gates **every** template in the repo that declares a Lambda (21 of them, and a
 meta-test fails if a new one is added and not listed) on five rules:
@@ -197,11 +247,18 @@ meta-test fails if a new one is added and not listed) on five rules:
    `Fn::Sub` scalar and list form, `Fn::Join`, `Ref`, `GetAtt`, nested.
 4. A log group's `Condition` matches its function's, so a group is never created
    where its function is absent, nor missing where it is present.
-5. A custom-resource handler (a `ServiceToken` target) with a declared log
-   group has a role that denies `logs:CreateLogGroup` on that group, naming it
-   both as `!GetAtt <Group>.Arn` and as the bare
-   `arn:${AWS::Partition}:logs:...:log-group:${<Group>}`, with no `Condition`
-   and not behind `Fn::If`. CloudFormation sends the handler a
+5. Every function with a declared log group has a role that denies
+   `logs:CreateLogGroup` on that group, naming it both as `!GetAtt <Group>.Arn`
+   and as the bare `arn:${AWS::Partition}:logs:...:log-group:${<Group>}`, with
+   no `Condition`, and not behind `Fn::If` unless the `Fn::If` is on the
+   group's own `Condition` (the shape a role shared by several functions
+   needs). Every function is either covered by this rule or listed in
+   `CUSTOM_RESOURCE_ONLY`, and `test_rule_5_universe_is_closed` fails on one
+   that is neither (#2736). Any function whose group is deleted while it can
+   still run, by a stack delete during a scheduled, queued or API-driven
+   invocation or by hand, recreates the group on its next log delivery, under
+   its own role, with no retention and no KMS key. The custom-resource handler
+   is the case where that is certain. CloudFormation sends the handler a
    `Delete` while deleting the stack, and Lambda delivers that invocation's
    last lines a few seconds after the function, its role and its group are
    gone; the delivery recreates the group under the function's role, with no
@@ -212,8 +269,11 @@ meta-test fails if a new one is added and not listed) on five rules:
    policy makes the role depend on it, so CloudFormation deletes the group
    after the role rather than alongside it. On a live delete that delay is
    what kept every group gone; the deny was not exercised, so treat it as the
-   backstop, not as a proven guarantee. Copy the shape from any
-   `ServiceToken` handler in `template.yaml`.
+   backstop, not as a proven guarantee. Copy the shape from any function in
+   `template.yaml`: a SAM function adds a `- Statement:` item to `Policies`,
+   and a function with its own `AWS::IAM::Role` adds a `KeepLogGroupDeleted`
+   policy to the role. A role shared by several functions names every group in
+   one policy (`KeepLogGroupsDeleted` on `FeaturePlatformLambdaRole`).
 
 The exemption list is *verified*, not trusted: an exempt function must be a
 `ServiceToken` target or have its ARN exported via a direct `GetAtt`, and must
@@ -269,9 +329,39 @@ custom-resource Lambdas introduced by an upgrade, where that is exactly the
 scenario (this is why `MeteringHourMigrationFunctionLogGroup` in the parent
 template is deliberately unnamed).
 
+## Custom resources: a replaced function means a renamed resource
+
+CloudFormation refuses to change a custom resource's `ServiceToken` ("Modifying
+service token is not allowed"), and the token changes whenever the function behind
+it is replaced: a new `PackageType`, a new `FunctionName`, or another function. So
+a change that replaces a custom resource's function also renames the custom
+resource, in the same change:
+
+- **Append `G2` to the logical id** (`MergedDashboard` to `MergedDashboardG2`; the
+  next generation replaces the suffix, `MergedDashboardG3`), and update every
+  `Ref`, `GetAtt`, `DependsOn` and `${...}` that names it. For a resource of the
+  generic type `AWS::CloudFormation::CustomResource` the new id must extend the old
+  one or differ from it only in that suffix, because that is how the handler
+  contract recognises the rename (`lib/idp_common_pkg/idp_common/cfn/README.md`).
+- **List it in `terraform/translator/renames.yaml`**: under `neutralise`, in every
+  template including the feature stacks, because the update sends the old
+  resource's Delete to the old function, which runs the previous release's code,
+  and the upgrade neutraliser is what stops it; and, in the main template's tree,
+  under `renames` with `forget_old: true`, so Terraform forgets the old invocation
+  rather than destroying it.
+- **The new handler adopts.** Its Create finds the state the old resource managed
+  and adopts it (`Created(adopted=True)`), so a rollback of the upgrade keeps it.
+- **Never rename a nested stack.** Its parent's update removes the old stack, whose
+  handlers then read their Deletes as a stack delete. The contract does not tell
+  that apart, so `scripts/tests/test_custom_resource_renames.py` fails on a renamed
+  nested stack, and on any custom resource that is neither renamed and listed nor
+  new in the release.
+
 ## Build & Deploy
 ```bash
-# Build and publish artifacts to S3
+# Build and publish artifacts to S3. The publish builds every container image and
+# the web UI, so it needs Docker with buildx and Node.js; make check-build-tools
+# lists what is missing. Deploying a published template needs none of them.
 make publish REGION=us-east-1
 # With custom bucket
 make publish REGION=us-east-1 BUCKET_BASENAME=my-bucket PREFIX=v1
@@ -344,8 +434,9 @@ grep -oE "[a-z0-9-]+:\*" iam-roles/cloudformation-management/IDP-Cloudformation-
 Cross-check the results against the service tables and Deployment/Runtime role
 lists in `docs/aws-services-and-roles.md`, AND against the `service:*` grants +
 README tables in `iam-roles/cloudformation-management/`. Remember the
-architecture is **unified** (`use_bda` flag), not Pattern 1/2/3 — describe modes
-as "BDA mode" / "Pipeline mode", and never reintroduce the removed SageMaker
+architecture is **unified** (`use_aws_blueprints` flag, with `blueprint_service`
+choosing Bedrock Data Automation or Textract Insights), not Pattern 1/2/3 — describe modes
+as "Blueprint mode" / "Pipeline mode", and never reintroduce the removed SageMaker
 UDOP endpoint (SageMaker is now only the optional MLflow integration).
 
 The `pr-review.md` / `code-review.md` checklists already flag new IAM roles for a

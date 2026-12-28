@@ -215,7 +215,7 @@ def _has_text_and_image(page: Any) -> bool:
 def _pages_ready(document: Any, mode: str) -> bool:
     """OCR's output is there: every page has its image and its text.
 
-    In BDA mode one call produces pages and sections together, so the pages
+    In Blueprint mode one call produces pages and sections together, so the pages
     being there is the whole test.
     """
     pages = list((document.pages or {}).values())
@@ -227,7 +227,7 @@ def _pages_ready(document: Any, mode: str) -> bool:
 def _classes_ready(document: Any, mode: str) -> bool:
     """Classification's output is there: sections, and a class on every page.
 
-    In BDA mode a page that matched no blueprint has no class and is still
+    In Blueprint mode a page that matched no blueprint has no class and is still
     processed, so only the sections are required.
     """
     if not document.sections:
@@ -268,7 +268,7 @@ def resolve_resume(document: Any, config: Any, mode: str) -> Tuple[str, List[str
     6. ``summarization``, when the document has no summary;
     7. ``evaluation``.
 
-    In BDA mode the first three are all ``beginning``, and there is no assessment
+    In Blueprint mode the first three are all ``beginning``, and there is no assessment
     step.
     """
     if not _pages_ready(document, mode):
@@ -487,8 +487,8 @@ def _configuration_refusal(
         return (
             REVISION_CHANGES_MODE,
             f"Revision r{revision} of '{profile}' processes in "
-            f"{'BDA' if requested.mode == BDA else 'Pipeline'} mode, and the "
-            f"document was processed in {'BDA' if mode == BDA else 'Pipeline'} "
+            f"{'Blueprint' if requested.mode == BDA else 'Pipeline'} mode, and the "
+            f"document was processed in {'Blueprint' if mode == BDA else 'Pipeline'} "
             f"mode. Start at the beginning.",
         )
     return None

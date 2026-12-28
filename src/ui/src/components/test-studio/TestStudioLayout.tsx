@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { AppLayout, ContentLayout, Header, SpaceBetween } from '@cloudscape-design/components';
 import { useLocation } from 'react-router';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import Navigation from '../genaiidp-layout/navigation';
 import TestSets from './TestSets';
@@ -26,7 +27,21 @@ interface TestRunItem {
   configVersion?: string | null;
 }
 
+const messages = defineMessages<{ title: NoMessageValues; description: NoMessageValues }>({
+  title: {
+    id: 'testStudio.layout.title',
+    defaultMessage: 'Test Studio',
+    description: 'Heading of the Test Studio page, above its test sets, test runs and results.',
+  },
+  description: {
+    id: 'testStudio.layout.description',
+    defaultMessage: 'Run tests, view results, and compare test outcomes',
+    description: 'Description under the Test Studio page heading.',
+  },
+});
+
 const TestStudioLayout = (): React.JSX.Element => {
+  const intl = useIntl();
   const { navigationOpen, setNavigationOpen, activeTestRuns, addTestRun, removeTestRun } = useAppContext();
   const appLayoutLabels = useAppLayoutLabels();
   const location = useLocation();
@@ -101,8 +116,8 @@ const TestStudioLayout = (): React.JSX.Element => {
       content={
         <ContentLayout
           header={
-            <Header variant="h1" description="Run tests, view results, and compare test outcomes">
-              Test Studio
+            <Header variant="h1" description={intl.formatMessage(messages.description)}>
+              <FormattedMessage {...messages.title} />
             </Header>
           }
         >

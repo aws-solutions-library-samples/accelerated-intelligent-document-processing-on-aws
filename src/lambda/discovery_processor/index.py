@@ -8,16 +8,20 @@ import json
 import os
 import logging
 from datetime import datetime
+from typing import Optional
 import boto3
 import requests
+from botocore.exceptions import ClientError
 from aws_requests_auth.aws_auth import AWSRequestsAuth
+from idp_common.config.configuration_manager import ConfigurationValidationError
+from idp_common.config.hook_only import HookOnlyFeatureRefused
 from idp_common.discovery.classes_discovery import ClassesDiscovery
 from idp_common.discovery.rules_discovery import PolicyGroupChangeRefused, RulesDiscovery
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
 dynamodb = boto3.resource('dynamodb')
@@ -159,13 +163,21 @@ def _written_refusal(error):
     ``Exception``. The refusal is still the wrapper's ``__cause__`` or
     ``__context__``, so it is found there rather than recognised by its wording.
 
-    Only an exact ``ValueError`` counts. Its subclasses, such as the
-    ``JSONDecodeError`` raised on malformed model output, carry the parser's text,
-    which is not written for anyone, and get the generic hint instead.
+    Only an exact ``ValueError`` counts, and two subclasses written for the person
+    who ran discovery: ``ConfigurationValidationError``, a refused profile save (for
+    example a hook-only profile the discovered class would break, #2611), and
+    ``HookOnlyFeatureRefused``, the model-routing policy refusing a model call under
+    a hook-only profile (#2779). That includes its subclass
+    ``HookOnlyPolicyUnconfirmed``, whose message says the policy could not be
+    confirmed and to retry. Other subclasses, such as the ``JSONDecodeError`` raised
+    on malformed model output, carry the parser's text, which is not written for
+    anyone, and get the generic hint.
     """
     seen = 0
     while error is not None and seen < 8:
-        if type(error) is ValueError:
+        if type(error) is ValueError or isinstance(
+            error, (ConfigurationValidationError, HookOnlyFeatureRefused)
+        ):
             return str(error)
         error = error.__cause__ or error.__context__
         seen += 1
@@ -313,11 +325,18 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
         optimization_triggered = False
 
         # Trigger async blueprint optimization if conditions are met:
-        # 1. use_bda is enabled in config
+        # 1. Blueprint mode is on in config, on Amazon Bedrock Data Automation:
+        #    optimization is a BDA API, so a Textract Insights profile (whose
+        #    blueprints live in Textract) is never sent to it
         # 2. enable_blueprint_optimization is true in config
         # 3. Ground truth file was provided
         # 4. Document is a PDF
-        use_bda = getattr(classes_discovery.config, "use_bda", False)
+        from idp_common.blueprints.backend import BACKEND_BDA, configured_backend
+        from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+        use_bda = flag_is_true(
+            blueprint_mode_value(classes_discovery.config)
+        ) and configured_backend(classes_discovery.config) == BACKEND_BDA
         optimization_enabled = getattr(
             classes_discovery.config, "enable_blueprint_optimization", False
         )
@@ -495,7 +514,7 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
                 f"version '{saved_version}' by an earlier delivery of the same job; nothing "
                 f"was saved again. View in Configuration → Policy Schema."
             )
-            result = {**result, "warnings": []}
+            result = {**result, "warnings": [], "discoveryWarnings": []}
         elif policy_group:
             success_message = _group_change_message(
                 num_rules, policy_group, saved_type, saved_version, result.get("groupChange") or {}
@@ -519,11 +538,16 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
                 len(warnings),
             )
 
+        # The structured warnings (a sample upload, rules that may hold values
+        # from one document) go in their own attribute, written only when there
+        # are any. statusMessage keeps its text: other readers parse it.
+        discovery_warnings = result.get("discoveryWarnings") or []
         update_job_status(
             job_id,
             'COMPLETED',
             discovered_class_name=saved_type,
             status_message=success_message,
+            warnings=json.dumps(discovery_warnings) if discovery_warnings else None,
         )
 
         return {
@@ -574,7 +598,7 @@ def _group_change_message(num_rules, policy_group, saved_type, saved_version, ch
     return head + tail + " View in Configuration → Policy Schema."
 
 
-def update_job_status_via_appsync(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def update_job_status_via_appsync(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Update discovery job status via AppSync GraphQL mutation to trigger subscriptions.
     
@@ -588,19 +612,20 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
     try:
         if not APPSYNC_API_URL:
             logger.warning("APPSYNC_API_URL not configured, falling back to direct DynamoDB update")
-            update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+            update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)
             return
 
         # Prepare the GraphQL mutation with all optional fields
         mutation = """
-        mutation UpdateDiscoveryJobStatus($jobId: ID!, $status: String!, $errorMessage: String, $discoveredClassName: String, $statusMessage: String, $multiInstanceHint: String) {
-            updateDiscoveryJobStatus(jobId: $jobId, status: $status, errorMessage: $errorMessage, discoveredClassName: $discoveredClassName, statusMessage: $statusMessage, multiInstanceHint: $multiInstanceHint) {
+        mutation UpdateDiscoveryJobStatus($jobId: ID!, $status: String!, $errorMessage: String, $discoveredClassName: String, $statusMessage: String, $multiInstanceHint: String, $warnings: AWSJSON) {
+            updateDiscoveryJobStatus(jobId: $jobId, status: $status, errorMessage: $errorMessage, discoveredClassName: $discoveredClassName, statusMessage: $statusMessage, multiInstanceHint: $multiInstanceHint, warnings: $warnings) {
                 jobId
                 status
                 errorMessage
                 discoveredClassName
                 statusMessage
                 multiInstanceHint
+                warnings
             }
         }
         """
@@ -621,6 +646,8 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
             variables["statusMessage"] = status_message
         if multi_instance_hint:
             variables["multiInstanceHint"] = multi_instance_hint
+        if warnings:
+            variables["warnings"] = warnings
         
         # Set up AWS authentication
         region = session.region_name or os.environ.get('AWS_REGION', 'us-east-1')
@@ -676,11 +703,18 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
         import traceback
         logger.error(f"Error traceback: {traceback.format_exc()}")
         # Fall back to direct DynamoDB update
-        update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+        update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)
         return False
 
 
-def update_job_status_direct(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def _row_was_deleted(error):
+    """Whether a conditional status write failed because the job row is gone."""
+    return isinstance(error, ClientError) and (
+        error.response.get('Error', {}).get('Code') == 'ConditionalCheckFailedException'
+    )
+
+
+def update_job_status_direct(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Fallback method to update discovery job status directly in DynamoDB.
     Used when AppSync is not available or fails.
@@ -723,23 +757,36 @@ def update_job_status_direct(job_id, status, error_message=None, discovered_clas
             update_expression += ", multiInstanceHint = :multi_instance_hint"
             expression_attribute_values[':multi_instance_hint'] = multi_instance_hint
 
+        if warnings:
+            update_expression += ", warnings = :warnings"
+            expression_attribute_values[':warnings'] = warnings
+
+        # Conditional on the row existing: a job whose row was deleted stays
+        # deleted, rather than coming back holding only these status fields.
         table.update_item(
             Key={'jobId': job_id},
             UpdateExpression=update_expression,
             ExpressionAttributeNames=expression_attribute_names,
-            ExpressionAttributeValues=expression_attribute_values
+            ExpressionAttributeValues=expression_attribute_values,
+            ConditionExpression='attribute_exists(jobId)'
         )
 
         logger.info(f"Updated job {job_id} status to {status} (direct DynamoDB)")
 
     except Exception as e:
+        if _row_was_deleted(e):
+            logger.info(f"Job {job_id} was deleted; status {status} not written")
+            return
         logger.error(f"Error updating job status directly: {str(e)}")
         # Don't fail the processing if status update fails
 
 
 # Keep the old function name for backward compatibility
-def update_job_status(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def update_job_status(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Update discovery job status. This now uses AppSync by default.
+
+    ``warnings`` is the job's structured warnings as a JSON string, written only
+    when given.
     """
-    update_job_status_via_appsync(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+    update_job_status_via_appsync(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)

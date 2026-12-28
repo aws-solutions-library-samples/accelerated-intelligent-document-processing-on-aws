@@ -14,6 +14,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from idp_common.api_adapter import ResourceNotFound  # type: ignore
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.migrations import migrate_config  # type: ignore
 from idp_common.config_scope import (  # type: ignore
     ScopeLookupError,
@@ -87,9 +88,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 
@@ -109,11 +110,40 @@ def _require_profile_in_scope(event, profile):
     no identity and is gated by IAM on the function ARN, so it is not scoped
     either. Everything else fails CLOSED: a scope that cannot be evaluated refuses
     the run.
+
+    The Test Studio resolver's draft-label and re-extract runs are direct
+    invocations made on a user's behalf. They carry no ``identity`` and instead an
+    ``onBehalfOf`` object the resolver builds from that user's verified claims
+    (``{"claims": {...}, "exemptProfile": ...}``), so the profile resolved here is
+    held to that user's scope. ``exemptProfile`` is the test set's own profile,
+    which the resolver serves unchecked. ``onBehalfOf`` is read only when there is
+    no ``identity``: a request through the REST API always has one, and its body
+    cannot add top-level keys to the event. A direct invoker could write any
+    ``onBehalfOf``, but that invoker is already unscoped, so the object can only
+    narrow what it may do.
     """
     identity = event.get("identity")
-    if identity is None or _caller_in_groups(event, ("Admin",)):
-        return
-    claims = identity.get("claims", {}) or {}
+    if identity is not None:
+        if _caller_in_groups(event, ("Admin",)):
+            return
+        claims = identity.get("claims", {}) or {}
+    else:
+        on_behalf_of = event.get("onBehalfOf")
+        if on_behalf_of is None:
+            return
+        if not isinstance(on_behalf_of, dict) or not isinstance(
+            on_behalf_of.get("claims"), dict
+        ):
+            logger.warning("Denied startTestRun: malformed onBehalfOf")
+            raise PermissionError(
+                "Access denied: your configuration scope could not be verified"
+            )
+        claims = on_behalf_of["claims"]
+        if _caller_in_groups({"identity": {"claims": claims}}, ("Admin",)):
+            return
+        exempt_profile = on_behalf_of.get("exemptProfile")
+        if exempt_profile and profile == exempt_profile:
+            return
     try:
         allowed = resolve_allowed_config_versions(
             caller_email_from_claims(claims),
@@ -135,6 +165,52 @@ def _require_profile_in_scope(event, profile):
             f"Access denied: configuration profile '{profile}' is not in your "
             f"allowed scope"
         )
+
+
+def _require_revision_may_run(event, config_table, profile, revision):
+    """Refuse a non-Admin a revision of ``profile`` they may not choose to run.
+
+    The rule upload and reprocess apply (``ConfigurationManager.revision_run_refusal``):
+    a profile's published revision is open to anyone who may use the profile, another
+    revision to an Author only for a profile they may write, and another revision of
+    ``default`` or of a stack-managed profile to an Admin only. The caller is the
+    request's ``identity``, or for a run the Test Studio resolver starts on a user's
+    behalf (``generateDraftLabels``) the ``onBehalfOf`` claims; a direct (IAM)
+    invocation with neither is not checked, as it is not scoped. The run
+    ``reextractTestSetDocument`` starts names no revision, so it is never refused
+    here. Called after ``_require_profile_in_scope``, which has already refused a
+    malformed ``onBehalfOf``.
+    """
+    if revision is None or not profile:
+        return
+    identity = event.get("identity")
+    if identity is not None:
+        if _caller_in_groups(event, ("Admin",)):
+            return
+    else:
+        on_behalf_of = event.get("onBehalfOf")
+        if not isinstance(on_behalf_of, dict):
+            return
+        claims = on_behalf_of.get("claims")
+        if _caller_in_groups({"identity": {"claims": claims or {}}}, ("Admin",)):
+            return
+    try:
+        int(revision)
+    except (TypeError, ValueError):
+        raise ValueError("configRevision must be a whole number") from None
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    refusal = ConfigurationManager(table_name=config_table).revision_run_refusal(
+        profile, revision
+    )
+    if refusal:
+        logger.warning(
+            "Denied a %s run: revision %s of profile %r is Admin-only to run",
+            "draft-labeling" if identity is None else "startTestRun",
+            revision,
+            profile,
+        )
+        raise PermissionError(refusal)
 
 
 def handler(event, context):
@@ -272,6 +348,11 @@ def handler(event, context):
         # an error that pointed at IAM rather than at the missing profile (#878).
         if config_version:
             _require_profile(config_table, config_version)
+        # Choosing which revision a run uses is decided as restoring it is, the
+        # same rule upload and reprocess apply.
+        _require_revision_may_run(
+            event, config_table, effective_config_version, config_revision
+        )
         # Resolve the profile's current revision when the caller did not name one,
         # for the same reason the version is resolved here: the run must record
         # which configuration it actually ran, not "whatever was current".

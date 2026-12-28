@@ -57,6 +57,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest_chain import conftest_chain, rootdir_for
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -154,6 +155,9 @@ def covered_roots() -> list[Path]:
         # it ships its own `pytest.ini`, so no conftest above it can ever reach it,
         # and its placeholder credentials would let an unmocked client sign.
         "lib/idp_sdk/tests",
+        # The same, for the solution profile's build starter: its `pytest.ini` anchors
+        # it so a team can copy the directory out, so only its own conftest reaches it.
+        "solution-profile/skills/idp-build/starter/tests",
     )
     roots = [REPO_ROOT / name for name in dict.fromkeys(names)]
     missing = [r for r in roots if not r.is_dir()]
@@ -168,39 +172,6 @@ def registered_roots() -> list[Path]:
     """Every root `make test` runs, as absolute directories that exist."""
     roots = [REPO_ROOT / r for r in _run_all_tests().RUN_ROOTS]
     return [r for r in roots if r.is_dir()]
-
-
-def rootdir_for(root: Path) -> Path:
-    """The directory pytest would compute as rootdir for `pytest <root>`.
-
-    pytest walks from the argument upwards and takes the first ancestor holding an
-    inifile; `confcutdir` then defaults to that, so it is also the highest directory
-    whose `conftest.py` is loaded.
-    """
-    for candidate in (root, *root.parents):
-        if (candidate / "pytest.ini").is_file():
-            return candidate
-        if candidate == REPO_ROOT:
-            break
-    return REPO_ROOT
-
-
-def conftest_chain(root: Path) -> list[Path]:
-    """The `conftest.py` files pytest loads for `pytest <root>`, outermost first.
-
-    From the rootdir down to the root itself. Conftests *below* the root are loaded
-    too, per collected directory, and are deliberately not counted here: a control
-    present in one subdirectory does not cover the root.
-    """
-    top = rootdir_for(root)
-    chain: list[Path] = []
-    for candidate in (root, *root.parents):
-        conftest = candidate / "conftest.py"
-        if conftest.is_file():
-            chain.append(conftest)
-        if candidate == top:
-            break
-    return list(reversed(chain))
 
 
 def _is_autouse_fixture(node: ast.FunctionDef) -> bool:
@@ -297,9 +268,9 @@ def test_the_rootdir_derivation_premise_still_holds():
                 offenders.append(posix)
     assert not offenders, (
         f"these files configure pytest and so move a rootdir: {sorted(offenders)}. "
-        f"`rootdir_for` in this file only looks for pytest.ini, so a tree under one "
-        f"of these sits outside the repository-root conftest's reach while this file "
-        f"still reports closure. Teach `rootdir_for` about it. #1398."
+        f"`rootdir_for` in conftest_chain.py only looks for pytest.ini, so a tree "
+        f"under one of these sits outside the repository-root conftest's reach while "
+        f"this file still reports closure. Teach `rootdir_for` about it. #1398."
     )
 
 
@@ -311,7 +282,7 @@ def test_every_root_in_the_universe_is_covered_by_a_refusal(root: Path):
 
     A root reaches this either through the repository-root `conftest.py` — which is
     every root whose rootdir is the repository — or through a conftest of its own,
-    which is how the three packages shipping a `pytest.ini` are covered. A root
+    which is how every package shipping its own `pytest.ini` is covered. A root
     covered by neither is a suite that can transact with a real AWS account, and
     nothing will report it: these calls sit inside production `except Exception`
     handlers, which is why five roots were doing it unnoticed.

@@ -33,6 +33,40 @@ Two things to know:
   existing reporting shape. An empty `instances` list falls back to the single-row
   path.
 
+### Glue descriptions from the class schema (`schema_columns.py`)
+
+`schema_columns.iter_schema_columns` walks a class's JSON Schema and yields the
+`document_sections_<class>` columns it produces, each with its description: one
+column per leaf attribute (`inference_result.<group>.<attribute>`, lowercased,
+with `#/$defs/` references resolved and a property's own keys overriding the
+definition's), and one column per list. The analytics agent's schema prompt and
+the reporting writer both read this walk, so the two cannot disagree about which
+columns a class has.
+
+`_create_or_update_glue_table` writes the descriptions to Glue: the class
+description as the table `Description` and each attribute's description as the
+column `Comment`, plus fixed descriptions for the writer's own columns
+(`STANDARD_SECTION_COLUMN_COMMENTS`). Values are collapsed to one line and cut
+to Glue's limits (255 characters for a comment, 2,048 for a description).
+
+⚠️ They are **filled, never rewritten.** `_merge_glue_columns(..., comments)` sets
+a `Comment` only on a column that has none, and the table description is replaced
+only when it is empty or the legacy generic text. Each document is reported under
+its own configuration version, so rewriting on difference would alternate between
+two versions' descriptions and archive a table version on each switch; it would
+also overwrite a comment curated in the catalog. A table that predates this is
+backfilled by the next document of its class, in one `UpdateTable`.
+
+⚠️ That depends on the scheduled `DocumentSectionsCrawler` in `template.yaml`,
+which crawls the same tables: it is configured to merge new columns
+(`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
+existing columns and their comments alone. A crawler that replaced the column list
+would wipe the comments and the writer would refill them on every crawl.
+The crawler names the tables it creates after the prefix directories itself; the
+table-ownership rule under "File Naming Convention" governs only the tables this writer
+creates and updates.
+`scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
+
 ### SaveReportingData Class
 
 The `SaveReportingData` class is the main component of the reporting module. It provides methods to save different types of document data to a reporting bucket in Parquet format, including automated cost calculation capabilities.
@@ -95,6 +129,28 @@ cost.unpriced_row_count   # rows left out of the figure
 `unit_cost(pricing, service_api, unit, value)` documents the resolution rules: an
 exact pricing key with a longest-suffix walk, no substring matching, and `None`
 rather than $0.00 for a unit nothing declares non-chargeable.
+
+### Deleting documents' reporting objects (`document_objects.py`)
+
+`delete_document_objects(s3_client, bucket, document_ids, since=, until=)` deletes
+the Parquet objects that hold the rows of the given documents, which is what the
+Delete Tests resolver calls for a deleted Test Studio run's documents. A file name
+the writer builds is the document id encoded by `object_names.encode_name_component`
+followed by `_` or `.parquet`; the encoding is injective and never contains `_`, so
+the part before the first `_` names exactly one document, and a name that merely
+starts with the same characters (another run's, or a longer key's) is never
+selected. A name from an earlier release (`/` written as `_`) is ambiguous, so such
+an object is deleted only after its owner metadata or its `document_id` column shows
+it holds these documents' rows only; one that cannot be read is left and reported in
+`CleanupResult.unverified`. The bucket is listed folder by folder, `date=` partitions
+outside `[since, until]` are not listed, and the Athena query-result folders are
+never listed.
+
+`delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
+`idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under
+a folder with the run-id shape (`TEST_RUN_ID_FOLDER_PATTERN`, which the Analytics
+agent's query filter imports from here) whose run `run_exists` reports gone, and
+defaults to a dry run.
 
 ## Features
 
@@ -159,7 +215,7 @@ reporter = SaveReportingData(
 ### Cost Calculation Process
 
 1. **Configuration Loading**: Pricing data is loaded from the config dictionary and cached for performance
-   - A price is read with `idp_common.config.models.read_price`, never bare `float()`. It accepts a non-negative decimal with an optional exponent (`PRICE_PATTERN`) whose value is finite, with surrounding whitespace tolerated (`PRICE_WHITESPACE`: the characters both `float()` and JavaScript's `Number()` skip), and anything else makes that unit **unpriced**. An entry whose every price is invalid, or that lists no units, still matches its key, so its units are unpriced rather than priced from a shorter key the suffix walk would otherwise reach, which is also how the web UI's cost panel treats it. `PricingConfig` refuses anything `parse_price` rejects on save (whitespace included), and a null price, which `PricingUnit` otherwise reads as `"0.0"` (so a processing configuration or a stored record holding one still loads, valued at zero). The web UI reads prices with the same rule (`readPrice` in `src/ui/src/components/pricing-layout/price-format.ts`) and saves them with the same rule (`parsePrice`), so a price is valued here exactly as the web UI values it. A `PricingConfig` read back from storage is validated under `STORED_PRICING_CONTEXT`, which logs an invalid price and keeps it instead of failing the load, so a table saved before the check existed still loads.
+   - A price is read with `idp_common.config.models.read_price`, never bare `float()`. It accepts a non-negative decimal with an optional exponent (`PRICE_PATTERN`) whose value is finite, with surrounding whitespace tolerated (`PRICE_WHITESPACE`: the characters both `float()` and JavaScript's `Number()` skip), and anything else makes that unit **unpriced**. `build_pricing_map` records such a unit as `None` rather than leaving it out, so it is unpriced in every case: left out, it read as a unit the entry does not list, which is `$0.00` when the unit is declared non-chargeable or its count is 0 (the web UI's `toPricingLookup` keeps it as `null` for the same reason). An entry whose every price is invalid, or that lists no units, still matches its key, so its units are unpriced rather than priced from a shorter key the suffix walk would otherwise reach, which is also how the web UI's cost panel treats it. `PricingConfig` refuses anything `parse_price` rejects on save (whitespace included), and a null price, which `PricingUnit` otherwise reads as `"0.0"` (so a processing configuration or a stored record holding one still loads, valued at zero). The web UI reads prices with the same rule (`readPrice` in `src/ui/src/components/pricing-layout/price-format.ts`) and saves them with the same rule (`parsePrice`), so a price is valued here exactly as the web UI values it. A `PricingConfig` read back from storage is validated under `STORED_PRICING_CONTEXT`, which logs an invalid price and keeps it instead of failing the load, so a table saved before the check existed still loads.
 2. **Service Matching**: The pricing key is resolved by **exact** match on `service_api`, then on progressively shorter `/`-delimited suffixes of it (longest wins). This is the same rule the benchmark harness uses (`benchmarks/harness/lib.py::price_metering`), so a benchmark cost and a reported cost for the same metering map agree.
 3. **Unit Matching**: The unit name is matched **exactly** within the resolved entry
 4. **Cost Calculation**: `estimated_cost = value × unit_cost` for each metering record
@@ -462,7 +518,7 @@ than raw metering:
 - `metering_docs_hourly` — hourly doc/pages/runs rollup, hour × config_version (`n_docs`, `sum_pages`, `n_runs`), aggregated via MAX-per-doc to avoid fanning `number_of_pages` out by service/unit rows
 - `metering_docs_daily` — daily doc/pages/runs rollup, day × config_version (`n_docs`, `sum_pages`, `n_runs`), where `n_docs` is a doc-hours count (a doc processed across two hours counts twice)
 - `n_docs` counts documents and `n_runs` counts runs — one run is one `(document_id, timestamp)` pair, so a reprocessed document raises `n_runs` only. `SUM(n_runs)` is exact over any set of rows; `SUM(n_docs)` is an upper bound on distinct documents
-- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra
+- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra. `est_bedrock_cost` is NULL (unpriced) for a row whose Bedrock tokens have no usable rate — no pricing entry for the model, or no valid input or output token price on it — rather than 0.0; a side with no tokens costs nothing at any rate (`_bedrock_side_cost` in `src/lambda/data_mart_rollup/index.py`)
 
 See [`docs/reporting-sql-layer.md`](../../../../docs/reporting-sql-layer.md)
 for the tier picker (`<2h → raw`, `2-24h → hourly`, `>24h → daily`),
@@ -612,6 +668,55 @@ All files use a unique timestamp-based naming convention to prevent overwrites:
 
 This ensures that if the same document is processed multiple times in the same day, each processing attempt creates a separate file, preserving all data for analysis and debugging.
 
+`{escaped_doc_id}` and every other name part come from `object_names.py`, and each
+mapping there is injective, so no two documents share an object:
+
+- `encode_name_component` keeps `A-Z a-z 0-9 . -` and writes every other UTF-8 byte,
+  and a leading `.`, as `~XX`. It never emits `_`, which is why `_` can separate the
+  parts of a name (`<doc>_section_<id>.parquet`, `<doc>_<timestamp>_results.parquet`,
+  `<doc>_exec_<execution name>_results.parquet`). A key of kept characters only keeps
+  the name earlier releases gave it; they wrote `/` and `\` as `_`, which made
+  `a/b.pdf` and `a_b.pdf` one object.
+- `section_type_prefix` lowercases the class and writes `/ \ : * ? " < > | ~` as
+  `~XX`, so classes that differ other than by case get distinct prefixes. Other
+  classes keep their earlier prefix.
+- `legacy_section_table_name` is the earlier table name and cannot be injective,
+  because Athena table names hold only `a-z 0-9 _`.
+  `_create_or_update_named_section_table` treats a table as the class's own only when
+  its location's key path is the class's prefix (the bucket may differ, and a trailing
+  `/` is ignored) and returns None otherwise; `_create_or_update_glue_table` then tries
+  `alternate_section_table_name` (the legacy name plus 12 hex digits of a SHA-256 of
+  the lowercased class). Neither ever repoints another class's table. A class whose
+  name holds one of the escaped characters therefore moves to the alternate table at
+  upgrade, and its earlier rows stay in the earlier one.
+- `resolve_section_table_name(section_type, table_locations)` answers which table holds a class's rows, from a mapping of the section tables that exist to their locations: a candidate (`section_table_candidates`, in the writer's order) that already holds the class's data (`table_belongs_to_class`), otherwise the first that does not exist, which is the one the writer will create, and None when both hold other classes' data. With no mapping it returns the legacy name. The writer and the analytics agent's schema prompt (`agents/analytics/schema_provider.py`) both use these helpers, so the agent names the tables the writer creates.
+- An encoded name longer than `MAX_ENCODED_NAME` (600) characters is replaced by `~h`
+  plus the SHA-256 of the value, which keeps the key under S3's 1,024-byte limit; each
+  non-ASCII byte takes three characters, so a long key in Korean reaches it. No escape
+  starts `~h`, so the two forms cannot meet.
+
+`_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
+the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
+replace an object that holds another document's rows. An object written by an earlier
+release has no such metadata, so its `document_id` column is read instead. When
+`legacy_key` (the name an earlier release used) differs from the new key and holds only
+this document's rows, it is deleted, so a reprocessed document is not counted twice
+(within one `date=` partition: a run with a new event time writes a new partition, as
+before). An object that exists but cannot be read (a `ClientError` on `GetObject`) is treated
+as another document's, so that one write is refused and an error is logged. A failed
+`HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
+missing object when the caller may not list the bucket, any other failure has outlasted
+botocore's retries, and the names are injective, so losing the rows would be the worse
+outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409` and logs
+an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
+several data sets in one call, and the workflow tracker records the execution's metering
+as reported only on a 200, so passing one writer's 409 on would leave metering that was
+written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. The sections,
+document-review and rule-validation
+writers pass a `legacy_key`, and so does the metering writer for an execution-named
+object, because a redelivery in the same hour replaces it; the evaluation writers and
+the time-named metering objects do not, because each run writes a new object there.
+
 This structure is designed to be compatible with AWS Glue and Amazon Athena for analytics. The document sections are partitioned by `section_type` (classification) as the first partition level, followed by a single date-based partition using the format `YYYY-MM-DD`. Each file is uniquely named with the document ID and section ID to avoid conflicts, and the document ID is included as a column in the Parquet data for filtering and analysis.
 
 ### Partition Structure Benefits
@@ -749,6 +854,19 @@ def handler(event, context):
         'statusCode': 200,
         'body': "Successfully saved data to reporting bucket"
     }
+```
+
+That is the shape of the success response. When a writer declines or fails a data
+set (a result whose `statusCode` is not 2xx), the deployed Lambda
+(`src/lambda/save_reporting_data/index.py`) still answers 200, names the data sets in
+`notSaved` and changes the body:
+
+```python
+{
+    'statusCode': 200,
+    'body': "Saved data to reporting bucket, except: sections",
+    'notSaved': ['sections'],
+}
 ```
 
 ## Dependencies

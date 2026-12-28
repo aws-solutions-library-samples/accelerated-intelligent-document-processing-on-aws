@@ -70,6 +70,12 @@
  */
 
 import React, { useMemo, useState } from 'react';
+import {
+  colorBackgroundContainerContent,
+  colorBackgroundItemSelected,
+  colorBorderDividerDefault,
+  colorBorderItemSelected,
+} from '@cloudscape-design/design-tokens';
 import { createPortal } from 'react-dom';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import {
@@ -526,13 +532,13 @@ const PageCard = ({
            `overflowY: auto`. See the note at the top of the file. The card stays put
            and dims, marking where the page came from. */
         opacity: isDragging ? 0.4 : 1,
-        border: `2px solid ${isSelected ? '#0073bb' : '#d5dbdb'}`,
+        border: `2px solid ${isSelected ? colorBorderItemSelected : colorBorderDividerDefault}`,
         /* A left edge while hovered, because a drop here inserts *before* this page —
            a whole-card highlight would not say which side. */
-        borderLeft: isOver && !isDragging ? '4px solid #0073bb' : undefined,
+        borderLeft: isOver && !isDragging ? `4px solid ${colorBorderItemSelected}` : undefined,
         borderRadius: '4px',
         padding: '4px',
-        background: isSelected ? 'rgba(0, 115, 187, 0.06)' : '#ffffff',
+        background: isSelected ? colorBackgroundItemSelected : colorBackgroundContainerContent,
         width: `${CARD_WIDTH}px`,
       }}
     >
@@ -730,8 +736,8 @@ const SectionColumn = ({
               overflowY: 'auto',
               padding: '8px',
               borderRadius: '4px',
-              border: `2px dashed ${isOver ? '#0073bb' : '#d5dbdb'}`,
-              background: isOver ? 'rgba(0, 115, 187, 0.06)' : 'transparent',
+              border: `2px dashed ${isOver ? colorBorderItemSelected : colorBorderDividerDefault}`,
+              background: isOver ? colorBackgroundItemSelected : 'transparent',
             }}
           >
             {pages.length === 0 ? (
@@ -985,10 +991,10 @@ const PageGroupingEditor = ({
               <div
                 data-page-grouping-overlay
                 style={{
-                  border: '2px solid #0073bb',
+                  border: `2px solid ${colorBorderItemSelected}`,
                   borderRadius: '4px',
                   padding: '4px',
-                  background: '#ffffff',
+                  background: colorBackgroundContainerContent,
                   width: `${CARD_WIDTH}px`,
                   boxShadow: '0 4px 12px rgba(0, 7, 22, 0.35)',
                   cursor: 'grabbing',

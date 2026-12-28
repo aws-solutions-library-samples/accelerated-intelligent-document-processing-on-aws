@@ -9,6 +9,7 @@ query GetConfigVersions {
       description
       managed
       adminOnlyWrite
+      requireLambdaHook
       bdaProjectArn
       bdaSyncStatus
       bdaLastSyncedAt

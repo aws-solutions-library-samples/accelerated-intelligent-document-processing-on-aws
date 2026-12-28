@@ -53,6 +53,7 @@ from botocore.exceptions import ClientError
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import page_tokens  # noqa: E402
 import testrun_documents  # noqa: E402
+from cognito_groups import groups_from_claim  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -160,17 +161,13 @@ def _get_caller_identity(event):
     """
     identity = event.get("identity", {})
     claims = identity.get("claims", {})
-    groups = claims.get("cognito:groups", [])
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username", "") or claims.get("sub", "")
     email = caller_email_from_claims(claims)
     # The immutable Cognito sub, the config-version scope lookup's PREFERRED key.
     # It is not a fallback for the email: the two go to disjoint key spaces on the
     # UsersTable. See caller_sub_from_claims.
     caller_sub = caller_sub_from_claims(claims)
-
-    # Groups may be a string if user is in one group
-    if isinstance(groups, str):
-        groups = [groups]
 
     return {
         "groups": groups,

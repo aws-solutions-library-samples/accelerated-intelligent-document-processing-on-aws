@@ -8,9 +8,10 @@ Rich UI components for displaying batch processing progress and status.
 """
 
 import json
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import (
     BarColumn,
@@ -22,7 +23,13 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
+from . import hints
+
 console = Console()
+
+# How many documents the monitoring hints name one by one; a reprocess of a few
+# hundred documents would otherwise print a few hundred commands.
+MAX_DOCUMENT_HINTS = 5
 
 
 def create_progress_bar(status_data: Dict) -> Progress:
@@ -102,16 +109,27 @@ def create_status_table(status_data: Dict) -> Table:
         return table
 
     table.add_row(
-        "✓ Completed", str(completed), f"{completed / total * 100:.1f}%", style="green"
+        "✓ Completed",
+        escape(str(completed)),
+        f"{completed / total * 100:.1f}%",
+        style="green",
     )
     table.add_row(
-        "⟳ Running", str(running), f"{running / total * 100:.1f}%", style="yellow"
+        "⟳ Running",
+        escape(str(running)),
+        f"{running / total * 100:.1f}%",
+        style="yellow",
     )
-    table.add_row("⏸ Queued", str(queued), f"{queued / total * 100:.1f}%")
-    table.add_row("✗ Failed", str(failed), f"{failed / total * 100:.1f}%", style="red")
+    table.add_row("⏸ Queued", escape(str(queued)), f"{queued / total * 100:.1f}%")
+    table.add_row(
+        "✗ Failed",
+        escape(str(failed)),
+        f"{failed / total * 100:.1f}%",
+        style="red",
+    )
     table.add_row(
         "◐ Awaiting Review",
-        str(awaiting_review),
+        escape(str(awaiting_review)),
         f"{awaiting_review / total * 100:.1f}%",
         style="magenta",
     )
@@ -139,12 +157,60 @@ def routed_by_text(routed_by: Optional[Dict]) -> str:
 
 
 def review_cell(doc: Dict) -> str:
-    """A document's review status, with its queue when one is recorded."""
+    """A document's review status, with its queue and latest review result."""
     status = doc.get("review_status")
     if not status:
         return "—"
     queue = doc.get("review_queue")
-    return f"{status} ({queue})" if queue else status
+    cell = f"{status} ({queue})" if queue else status
+    result = doc.get("review_result")
+    return f"{cell} · {result}" if result else cell
+
+
+#: The latest review result's fields, as ``status --format json`` names them.
+REVIEW_RESULT_KEYS = (
+    "review_result",
+    "review_reason",
+    "review_reason_label",
+    "review_target",
+    "review_note",
+    "reviewed_by",
+    "reviewed_at",
+)
+
+
+def review_result_fields(review) -> Dict:
+    """A ``ReviewInfo``'s review result as display fields; empty without one.
+
+    ``review_note`` and ``review_results`` are set on single-document status
+    only (the SDK reads them from the review status object). The queue the
+    latest review ended in is the document's ``review_queue``; each earlier
+    result carries its own ``review_queue``.
+    """
+    if review is None or review.review_result is None:
+        return {}
+    fields = {
+        "review_result": getattr(review.review_result, "value", review.review_result),
+        "review_reason": review.review_reason,
+        "review_reason_label": review.review_reason_label,
+        "review_target": review.review_target,
+        "review_note": review.review_note,
+        "reviewed_by": review.reviewed_by,
+        "reviewed_at": review.reviewed_at,
+    }
+    fields = {key: value for key, value in fields.items() if value}
+    if review.review_results:
+        fields["review_results"] = [
+            entry.model_dump(mode="json") for entry in review.review_results
+        ]
+    return fields
+
+
+def review_reason_text(doc: Dict) -> str:
+    """The review reason as read: ``label → target``, or the key."""
+    label = doc.get("review_reason_label") or doc.get("review_reason") or ""
+    target = doc.get("review_target")
+    return f"{label} → {target}" if target else label
 
 
 def create_recent_completions_table(status_data: Dict, limit: int = 5) -> Table:
@@ -189,10 +255,12 @@ def create_recent_completions_table(status_data: Dict, limit: int = 5) -> Table:
         if len(doc_id) > 58:
             doc_id = doc_id[:55] + "..."
 
+        # A table cell is read as markup: escaped, so an id or queue name holding
+        # brackets is printed rather than taken for a style tag.
         table.add_row(
-            doc_id,
+            escape(doc_id),
             "✓ Success",
-            review_cell(doc),
+            escape(review_cell(doc)),
             f"{duration:.1f}s",
             style="green",
         )
@@ -231,7 +299,7 @@ def create_failures_table(status_data: Dict) -> Table:
         if len(error) > 58:
             error = error[:55] + "..."
 
-        table.add_row(doc_id, error, style="red")
+        table.add_row(escape(doc_id), escape(error), style="red")
 
     if not failed:
         table.add_row("No failures", "", style="dim")
@@ -309,14 +377,14 @@ def show_final_summary(status_data: Dict, stats: Dict, elapsed_time: float):
     summary_table.add_column("Metric", style="cyan bold")
     summary_table.add_column("Value", justify="right")
 
-    summary_table.add_row("Total Documents", str(stats["total"]))
+    summary_table.add_row("Total Documents", escape(str(stats["total"])))
     summary_table.add_row(
-        "Completed Successfully", str(stats["completed"]), style="green"
+        "Completed Successfully", escape(str(stats["completed"])), style="green"
     )
-    summary_table.add_row("Failed", str(stats["failed"]), style="red")
+    summary_table.add_row("Failed", escape(str(stats["failed"])), style="red")
     summary_table.add_row(
         "Awaiting Review",
-        str(stats.get("awaiting_review", len(awaiting))),
+        escape(str(stats.get("awaiting_review", len(awaiting)))),
         style="magenta",
     )
     summary_table.add_row("Success Rate", f"{stats['success_rate']:.1f}%")
@@ -332,11 +400,45 @@ def show_final_summary(status_data: Dict, stats: Dict, elapsed_time: float):
         for doc in status_data["failed"]:
             doc_id = doc.get("document_id", "unknown")
             error = doc.get("error", "Unknown error")
-            console.print(f"  • {doc_id}: {error}", style="red")
+            console.print(
+                f"  • {escape(str(doc_id))}: {escape(str(error))}", style="red"
+            )
         console.print()
 
     if awaiting:
         _print_awaiting_review(awaiting)
+
+
+def _print_review_result(doc: Dict) -> None:
+    """The latest review result and the earlier ones, printed as text.
+
+    Reasons and notes are a reviewer's text: never read as markup.
+    """
+    console.print(f"Review result: {doc['review_result']}", markup=False)
+    if doc.get("review_reason") or doc.get("review_reason_label"):
+        console.print(f"Review reason: {review_reason_text(doc)}", markup=False)
+    if doc.get("review_note"):
+        console.print(f"Review note: {doc['review_note']}", markup=False)
+    if doc.get("reviewed_by") or doc.get("reviewed_at"):
+        console.print(
+            f"Reviewed by: {doc.get('reviewed_by') or '—'}"
+            f" at {doc.get('reviewed_at') or '—'}",
+            markup=False,
+        )
+    earlier = doc.get("review_results") or []
+    if earlier:
+        console.print(f"Earlier reviews: {len(earlier)}")
+        for entry in earlier:
+            line = (
+                f"  {entry.get('reviewed_at') or '—'}  {entry.get('review_result')}"
+                f"  {entry.get('reviewed_by') or '—'}"
+            )
+            reason = review_reason_text(entry)
+            if reason:
+                line += f"  {reason}"
+            if entry.get("review_note"):
+                line += f"  “{entry['review_note']}”"
+            console.print(line, markup=False)
 
 
 def _print_awaiting_review(awaiting: list) -> None:
@@ -346,7 +448,9 @@ def _print_awaiting_review(awaiting: list) -> None:
         f"{REVIEW_LOCATION_HINT}"
     )
     for doc in awaiting:
-        console.print(f"  • {doc.get('document_id', 'unknown')}", style="magenta")
+        console.print(
+            f"  • {escape(str(doc.get('document_id', 'unknown')))}", style="magenta"
+        )
     console.print()
 
 
@@ -361,51 +465,130 @@ def show_batch_submission_summary(results: Dict):
 
     if results["uploaded"] > 0:
         console.print(
-            f"✓ Uploaded {results['uploaded']} documents to InputBucket", style="green"
+            f"✓ Uploaded {escape(str(results['uploaded']))} documents to InputBucket",
+            style="green",
         )
 
     if results["queued"] > 0:
         console.print(
-            f"✓ Sent {results['queued']} messages to processing queue", style="green"
+            f"✓ Sent {escape(str(results['queued']))} messages to processing queue",
+            style="green",
         )
 
     if results["failed"] > 0:
-        console.print(f"✗ Failed to process {results['failed']} documents", style="red")
+        console.print(
+            f"✗ Failed to process {escape(str(results['failed']))} documents",
+            style="red",
+        )
 
     console.print()
-    console.print(f"Batch ID: [bold cyan]{results['batch_id']}[/bold cyan]")
+    console.print(
+        f"Batch ID: [bold cyan]{escape(str(results['batch_id']))}[/bold cyan]"
+    )
     console.print()
 
 
-def show_monitoring_instructions(stack_name: str, batch_id: str):
+def show_monitoring_instructions(
+    stack_name: str, batch_id: str, region: Optional[str] = None
+):
     """
     Show instructions for monitoring progress
 
     Args:
         stack_name: CloudFormation stack name
         batch_id: Batch identifier
+        region: The Region the command was given, named in the hint when set
     """
-    console.print("To monitor progress:")
-    console.print(
-        f"  [cyan]idp-cli status --stack-name {stack_name} --batch-id {batch_id}[/cyan]"
+    # hints.command names the Region (and AWS profile) the command was run with,
+    # and escapes the result, so an id or stack name holding brackets is not read
+    # as a style tag and dropped from the command the user copies.
+    status_command = hints.command(
+        "status", "--batch-id", batch_id, stack_name=stack_name, region=region
     )
+    console.print("To monitor progress:")
+    console.print(f"  [cyan]{status_command}[/cyan]", soft_wrap=True)
     console.print()
     console.print("Or to wait for completion:")
-    console.print(
-        f"  [cyan]idp-cli status --stack-name {stack_name} --batch-id {batch_id} --wait[/cyan]"
-    )
+    console.print(f"  [cyan]{status_command} --wait[/cyan]", soft_wrap=True)
     console.print()
 
 
-def show_monitoring_header(batch_id: str):
+def show_test_result_instructions(
+    stack_name: str, test_run_id: str, region: Optional[str] = None
+):
+    """
+    Show how to read a test run's results
+
+    A test run is scored after its documents finish, by ``test-result``, which
+    takes the run's id as ``--test-run-id``.
+
+    Args:
+        stack_name: CloudFormation stack name
+        test_run_id: The test run's id
+        region: The Region the command was given, named in the hint when set
+    """
+    command = hints.command(
+        "test-result",
+        "--test-run-id",
+        test_run_id,
+        "--wait",
+        stack_name=stack_name,
+        region=region,
+    )
+    console.print("To get the test run's results once it is evaluated:")
+    console.print(f"  [cyan]{command}[/cyan]", soft_wrap=True)
+    console.print()
+
+
+def show_document_monitoring_instructions(
+    stack_name: str, document_ids: List[str], region: Optional[str] = None
+):
+    """
+    Show how to check documents that were watched without a batch id
+
+    ``status --batch-id`` reads a batch id, so a document id passed to it answers
+    "Batch not found"; each document is checked with ``--document-id`` instead.
+
+    Args:
+        stack_name: CloudFormation stack name
+        document_ids: The documents watched
+        region: The Region the command was given, named in the hint when set
+    """
+    shown = document_ids[:MAX_DOCUMENT_HINTS]
+    console.print(
+        "To check a document:" if len(shown) == 1 else "To check each document:"
+    )
+    for document_id in shown:
+        # soft_wrap: a document id is long enough that a wrapped line would paste
+        # as two commands.
+        command = hints.command(
+            "status",
+            "--document-id",
+            document_id,
+            stack_name=stack_name,
+            region=region,
+        )
+        console.print(f"  [cyan]{command}[/cyan]", soft_wrap=True)
+    hidden = len(document_ids) - len(shown)
+    if hidden > 0:
+        console.print(f"  [dim]... and {escape(str(hidden))} more, the same way[/dim]")
+    console.print()
+    console.print("Add [cyan]--wait[/cyan] to wait for a document to finish.")
+    console.print()
+
+
+def show_monitoring_header(batch_id: str, kind: str = "Batch"):
     """
     Show monitoring session header
 
     Args:
-        batch_id: Batch identifier
+        batch_id: Batch identifier, or the label of the documents watched
+        kind: What is watched, ``Batch`` or ``Documents``
     """
     console.print()
-    console.rule(f"[bold blue]Monitoring Batch: {batch_id}", style="blue")
+    console.rule(
+        f"[bold blue]Monitoring {escape(kind)}: {escape(batch_id)}", style="blue"
+    )
     console.print()
     console.print(
         "[dim]Press Ctrl+C to stop monitoring (processing will continue)[/dim]"
@@ -414,13 +597,18 @@ def show_monitoring_header(batch_id: str):
 
 
 def create_live_display(
-    batch_id: str, status_data: Dict, stats: Dict, elapsed_time: float
+    batch_id: str,
+    status_data: Dict,
+    stats: Dict,
+    elapsed_time: float,
+    kind: str = "Batch",
 ) -> Table:
     """
     Create complete live display layout
 
     Args:
-        batch_id: Batch identifier
+        batch_id: Batch identifier, or the label of the documents watched
+        kind: What is watched, ``Batch`` or ``Documents``
         status_data: Status data from progress monitor
         stats: Statistics dictionary
         elapsed_time: Elapsed time in seconds
@@ -433,7 +621,7 @@ def create_live_display(
     layout.add_column(justify="left")
 
     # Header
-    header = Text(f"Monitoring Batch: {batch_id}", style="bold blue")
+    header = Text(f"Monitoring {kind}: {batch_id}", style="bold blue")
     layout.add_row(Panel(header, border_style="blue"))
 
     # Progress bar
@@ -522,7 +710,13 @@ def format_status_json(status_data: Dict, stats: Dict) -> str:
             # Present when the document was placed in a review queue and the
             # stack records the queue, what placed it there, the reason its
             # reviewer reads and the policy rules it failed.
-            for key in ("review_queue", "routed_by", "routing_reason"):
+            for key in (
+                "review_queue",
+                "routed_by",
+                "routing_reason",
+                *REVIEW_RESULT_KEYS,
+                "review_results",
+            ):
                 if doc.get(key):
                     result[key] = doc[key]
             if doc.get("policy_failure_count"):
@@ -690,17 +884,22 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
         duration = doc.get("duration", 0) if doc else 0
         console.print()
         if doc and doc.get("review_queue"):
-            console.print(f"Review queue: {doc['review_queue']}")
+            console.print(f"Review queue: {doc['review_queue']}", markup=False)
         if doc and doc.get("routed_by"):
-            console.print(f"Routed by: {doc['routed_by']}")
+            console.print(f"Routed by: {doc['routed_by']}", markup=False)
         # The reason is a routing rule's text with the document's values in it:
         # printed as text, never read as markup.
         if doc and doc.get("routing_reason"):
             console.print(f"Reason: {doc['routing_reason']}", markup=False)
         if doc and doc.get("policy_failure_count"):
-            console.print(f"Failed policy rules: {doc['policy_failure_count']}")
+            console.print(
+                f"Failed policy rules: {escape(str(doc['policy_failure_count']))}"
+            )
+        if doc and doc.get("review_result"):
+            _print_review_result(doc)
         console.print(
-            f"FINAL STATUS: {status} | Duration: {duration:.1f}s | Exit Code: {exit_code}"
+            f"FINAL STATUS: {escape(status)} | Duration: {duration:.1f}s | "
+            f"Exit Code: {escape(str(exit_code))}"
         )
         return exit_code
 
@@ -721,6 +920,8 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
 
     console.print()
     console.print(
-        f"FINAL STATUS: {status} | Total: {stats['total']} | Success Rate: {stats['success_rate']:.1f}% | Exit Code: {exit_code}"
+        f"FINAL STATUS: {escape(status)} | Total: {escape(str(stats['total']))} | "
+        f"Success Rate: {stats['success_rate']:.1f}% | "
+        f"Exit Code: {escape(str(exit_code))}"
     )
     return exit_code

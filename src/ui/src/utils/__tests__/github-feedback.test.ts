@@ -197,9 +197,9 @@ describe('buildBugReportUrl', () => {
     expect(version).toContain('IDP1');
   });
 
-  it('maps BDA patterns to "BDA mode"', () => {
+  it('maps BDA patterns to "Blueprint mode"', () => {
     const url = new URL(buildBugReportUrl({ pattern: 'Pattern1 - BDA' }));
-    expect(url.searchParams.get('mode')).toBe('BDA mode');
+    expect(url.searchParams.get('mode')).toBe('Blueprint mode');
   });
 
   it('omits a field it has no value for rather than sending it empty', () => {

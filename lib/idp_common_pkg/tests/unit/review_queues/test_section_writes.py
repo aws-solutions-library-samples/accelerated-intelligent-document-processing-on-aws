@@ -1,60 +1,72 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""The guard on direct writes of a document's section results.
+"""Which objects of an existing document a direct upload may write.
 
-A document in a review queue is edited only through its queue item, so a direct
-upload of one of its section results (``uploadDocument``) is refused with the
-``QUEUE_MANAGED`` code the UI shows. Any other document, key or bucket passes.
+``artifact_shape`` names a key relative to the document that owns it, and
+``uploadDocument`` admits only a page's text in the Output bucket. A document in a
+review queue is edited only through its queue item, so ``assert_not_in_review``
+refuses a direct write to it with the ``QUEUE_MANAGED`` code the UI shows.
 """
 
 import logging
 
-import boto3
 import pytest
-from moto import mock_aws
 
 from idp_common.review_queues.section_writes import (
+    PAGE_TEXT,
     QUEUE_MANAGED_MESSAGE,
-    assert_section_result_writable,
-    section_result_document,
+    SECTION_RESULT,
+    artifact_shape,
+    assert_not_in_review,
 )
 
-OUTPUT = "output-bucket"
-KEY = "in/a b.pdf/sections/1/result.json"
-
-
-@pytest.fixture
-def tracking():
-    with mock_aws():
-        yield boto3.resource("dynamodb", region_name="us-east-1").create_table(
-            TableName="tracking",
-            KeySchema=[
-                {"AttributeName": "PK", "KeyType": "HASH"},
-                {"AttributeName": "SK", "KeyType": "RANGE"},
-            ],
-            AttributeDefinitions=[
-                {"AttributeName": "PK", "AttributeType": "S"},
-                {"AttributeName": "SK", "AttributeType": "S"},
-            ],
-            BillingMode="PAY_PER_REQUEST",
-        )
-
-
-def _row(table, status, document="in/a b.pdf"):
-    table.put_item(Item={"PK": f"doc#{document}", "SK": "none", "HITLStatus": status})
-
-
-def _check(table, key=KEY, bucket=OUTPUT):
-    assert_section_result_writable(table, bucket=bucket, key=key, output_bucket=OUTPUT)
+DOC = "in/a b.pdf"
 
 
 @pytest.mark.unit
-class TestSectionResultWrites:
-    def test_an_in_review_document_is_refused_with_a_warning(self, tracking, caplog):
-        _row(tracking, "in_review")
+class TestArtifactShape:
+    @pytest.mark.parametrize(
+        "relative", ["pages/1/result.json", "pages/12/parsedResult.json"]
+    )
+    def test_a_pages_text_is_page_text(self, relative):
+        assert artifact_shape(DOC, f"{DOC}/{relative}") == PAGE_TEXT
+
+    def test_a_section_result_is_a_section_result(self):
+        assert artifact_shape(DOC, f"{DOC}/sections/1/result.json") == SECTION_RESULT
+
+    @pytest.mark.parametrize(
+        "relative",
+        [
+            "review/status.json",
+            "review/drafts/c/1/000001.json",
+            "pages/1/metering.json",
+            "pages/1/rawText.json",
+            "pages/1/image.jpg",
+            "pages/1/x/result.json",
+            "runs/r1/other.json",
+            "runs/r1/manifest.json",
+            "summary/summary.json",
+            "sections/1/other.json",
+            "result.json",
+        ],
+    )
+    def test_every_other_object_of_the_document_has_no_shape(self, relative):
+        assert artifact_shape(DOC, f"{DOC}/{relative}") is None
+
+    def test_the_shape_is_relative_to_the_owner(self):
+        # A page text of a deeper key is not one of this document's page texts.
+        assert artifact_shape(DOC, f"{DOC}/sub/pages/1/result.json") is None
+        assert artifact_shape(DOC, "other.pdf/pages/1/result.json") is None
+        assert artifact_shape(DOC, f"{DOC}x/pages/1/result.json") is None
+        assert artifact_shape("", "pages/1/result.json") is None
+
+
+@pytest.mark.unit
+class TestNotInReview:
+    def test_an_in_review_document_is_refused_with_a_warning(self, caplog):
         with caplog.at_level(logging.WARNING):
             with pytest.raises(ValueError) as excinfo:
-                _check(tracking)
+                assert_not_in_review({"HITLStatus": "in_review"})
         assert str(excinfo.value) == QUEUE_MANAGED_MESSAGE
         assert str(excinfo.value).startswith("QUEUE_MANAGED:")
         assert any(
@@ -63,22 +75,9 @@ class TestSectionResultWrites:
         )
 
     @pytest.mark.parametrize("status", ["complete", "rejected", "REVIEW_IN_PROGRESS"])
-    def test_a_finished_or_legacy_review_passes(self, tracking, status):
-        _row(tracking, status)
-        _check(tracking)
+    def test_a_finished_or_legacy_review_passes(self, status):
+        assert_not_in_review({"HITLStatus": status})
 
-    def test_a_document_with_no_row_passes(self, tracking):
-        _check(tracking)
-
-    def test_a_page_key_and_another_bucket_pass_without_a_read(self, tracking):
-        _row(tracking, "in_review")
-        _check(tracking, key="in/a b.pdf/pages/1/result.json")
-        _check(tracking, bucket="baseline-bucket")
-
-    def test_a_key_with_spaces_and_slashes_names_its_document(self):
-        assert section_result_document(KEY) == "in/a b.pdf"
-        assert (
-            section_result_document("x/y/z.pdf/sections/12/result.json") == "x/y/z.pdf"
-        )
-        assert section_result_document("in/a.pdf/sections/1/other.json") is None
-        assert section_result_document("sections/1/result.json") is None
+    @pytest.mark.parametrize("row", [None, {}, {"PK": "doc#x"}])
+    def test_no_row_or_status_passes(self, row):
+        assert_not_in_review(row)

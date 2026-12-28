@@ -812,8 +812,9 @@ def score_audit_metadata(sections):
     """What the extraction stage RECORDED about itself, aggregated per document.
 
     The extraction service writes an audit block into each section's
-    ``result.json`` under ``metadata`` — ``forced_tool`` (WS-05), ``validation``
-    (schema enforcement) and ``coercion`` (deterministic value repair). Nothing in
+    ``result.json`` under ``metadata`` — ``forced_tool`` (WS-05),
+    ``structured_output`` (#1785), ``validation`` (schema enforcement) and
+    ``coercion`` (deterministic value repair). Nothing in
     this harness read it, which left three shipped features with no instrument:
 
     * A forcing A/B could not tell "forcing changed nothing" from "forcing never
@@ -829,6 +830,8 @@ def score_audit_metadata(sections):
     """
     forced_attempted = forced_honored = 0
     forced_skips: dict[str, int] = {}
+    so_requested = so_applied = 0
+    so_skips: dict[str, int] = {}
     val_seen = val_valid = val_errors = 0
     coercions = refusals = 0
     coercion_seen = False
@@ -849,6 +852,18 @@ def score_audit_metadata(sections):
                 forced_attempted += 1
                 if ft.get("honored"):
                     forced_honored += 1
+        so = md.get("structured_output")
+        if isinstance(so, dict) and so.get("requested"):
+            # Same reading as forced_tool: a skip or a rejection means the arm
+            # never constrained this section, so it is counted apart.
+            so_requested += 1
+            if so.get("applied"):
+                so_applied += 1
+            reason = so.get("skipped") or (
+                f"rejected: {so['rejected']}" if so.get("rejected") else None
+            )
+            if reason:
+                so_skips[str(reason)] = so_skips.get(str(reason), 0) + 1
         val = md.get("validation")
         if isinstance(val, dict):
             val_seen += 1
@@ -872,6 +887,11 @@ def score_audit_metadata(sections):
         if forced_attempted
         else None,
         "forced_tool_skips": forced_skips or None,
+        "structured_output_requested": so_requested or None,
+        "structured_output_applied_rate": round(so_applied / so_requested, 4)
+        if so_requested
+        else None,
+        "structured_output_skips": so_skips or None,
         "validation_sections": val_seen or None,
         "validation_valid_rate": round(val_valid / val_seen, 4) if val_seen else None,
         "validation_errors": val_errors if val_seen else None,
@@ -1495,6 +1515,46 @@ def scored_against_keys(truth):
     }
 
 
+def processing_path_keys(execution_arn, metering, read_execution=None):
+    """The branch this run actually took, and how that was established.
+
+    A configuration that sets ``use_bda: true`` runs the pipeline instead when no
+    BDA project is linked to its profile, and nothing in the run's status says so.
+    Every committed BDA-labelled benchmark row from v0.5.16 to v0.6.18 is such a
+    run, which is why this is read from the run rather than from the configuration
+    the cell uploaded.
+
+    The execution's input is read first: ``document.use_bda`` there is the value the
+    workflow's routing Choice branched on. When the execution cannot be described
+    (Step Functions keeps it for 90 days) the metering map is the fallback, since
+    each branch meters phases the other never does. ``processing_path`` is ``None``
+    with ``processing_path_unread`` naming both reasons when neither answers.
+    """
+    read_execution = read_execution or lib.read_execution_path
+    reading = read_execution(execution_arn)
+    if reading.is_present:
+        return {
+            "processing_path": reading.value,
+            "processing_path_source": "execution",
+            "processing_path_unread": None,
+        }
+    from_metering = lib.processing_path_of_metering(metering)
+    if from_metering is not None:
+        return {
+            "processing_path": from_metering,
+            "processing_path_source": "metering",
+            "processing_path_unread": None,
+        }
+    return {
+        "processing_path": None,
+        "processing_path_source": None,
+        "processing_path_unread": (
+            f"execution: {reading.state}: {reading.error}; metering names the "
+            "phases of neither branch"
+        ),
+    }
+
+
 def score_doc(bucket, tracking, run_id, doc_name, truth=None):
     doc_prefix = f"{run_id}/{doc_name}/"
     row = lib.doc_row(tracking, run_id, run_id and doc_name)
@@ -1571,6 +1631,7 @@ def score_doc(bucket, tracking, run_id, doc_name, truth=None):
         ),
         "tokens": tok,
         "tokens_by_phase": tok_by_phase,
+        **processing_path_keys(row.get("WorkflowExecutionArn"), metering),
         # Set here rather than inside either scorer so it survives the unread-sections
         # path too: `unread_sections_row` deliberately returns ONLY its two bookkeeping
         # keys, and a row that could not be read still has a knowable scorer (#1364).

@@ -77,7 +77,11 @@ class SticklerConfigMapper:
         EVALUATION_METHOD_NUMERIC_EXACT: "NumericComparator",
         EVALUATION_METHOD_FUZZY: "FuzzyComparator",
         EVALUATION_METHOD_LEVENSHTEIN: "LevenshteinComparator",
-        EVALUATION_METHOD_SEMANTIC: "SemanticComparator",
+        # IDP's subclass of Stickler's SemanticComparator (same scores for the Titan
+        # models; see stickler_backend/comparators.py), but each
+        # distinct value is embedded once per evaluation through
+        # idp_common.bedrock (metered) rather than twice per compare call.
+        EVALUATION_METHOD_SEMANTIC: "IDPSemanticComparator",
         EVALUATION_METHOD_DATE: "DateComparator",  # Stickler v0.5.0+
         EVALUATION_METHOD_LLM: "IDPLLMComparator",  # IDP's Bedrock-backed comparator
         EVALUATION_METHOD_HUNGARIAN: None,  # Built-in for arrays
@@ -857,7 +861,20 @@ class SticklerConfigMapper:
                 # verbatim to create_comparator().
                 method_config = schema.get(X_AWS_IDP_EVALUATION_METHOD_CONFIG)
                 if isinstance(method_config, dict) and method_config:
-                    schema["x-aws-stickler-comparator-config"] = dict(method_config)
+                    comparator_config = dict(method_config)
+                    # Stickler 1.1.0 takes a ``threshold`` here as the field's
+                    # match threshold and refuses one that is not a number,
+                    # failing the section. Configurations quote numbers
+                    # (``x-aws-idp-evaluation-threshold: "0.8"`` is coerced
+                    # below), so a quoted one here is read as a number too. A
+                    # string that is not one is left for Stickler to refuse.
+                    quoted = comparator_config.get("threshold")
+                    if isinstance(quoted, str):
+                        try:
+                            comparator_config["threshold"] = float(quoted)
+                        except ValueError:
+                            pass
+                    schema["x-aws-stickler-comparator-config"] = comparator_config
 
                 # LLM method: emit the caller-supplied llm_config as the
                 # per-field comparator-config. Stickler will pass this to
@@ -1115,6 +1132,7 @@ class SticklerConfigMapper:
         cls,
         document_class_schema: Dict[str, Any],
         llm_config: Optional[Dict[str, Any]] = None,
+        semantic_config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Build complete Stickler model configuration from IDP document class schema.
@@ -1128,6 +1146,9 @@ class SticklerConfigMapper:
             llm_config: Optional dict from ``evaluation.llm_method`` — surfaced
                 as ``x-aws-stickler-comparator-config`` on LLM-method fields
                 (see ``_translate_extensions_in_schema``).
+            semantic_config: Optional dict from ``evaluation.semantic_method``,
+                laid under each SEMANTIC field's method config (see
+                ``_lay_semantic_config``).
 
         Returns:
             Configuration dict with translated schema for JsonSchemaFieldConverter
@@ -1198,6 +1219,11 @@ class SticklerConfigMapper:
                 f"{removed_properties}"
             )
 
+        # SEMANTIC fields get evaluation.semantic_method's model and hook under
+        # their own method config, before translation forwards that config to the
+        # comparator.
+        cls._lay_semantic_config(schema, semantic_config)
+
         # Translate IDP extensions to Stickler extensions throughout the schema
         # document_class is threaded down so LLM-method fields can be handed their
         # {DOCUMENT_CLASS} context. Prefer the authored document type over the
@@ -1248,10 +1274,14 @@ class SticklerConfigMapper:
         # previously living in llm_comparator.py.
         evaluation_config = idp_config.get("evaluation") or {}
         llm_config: Optional[Dict[str, Any]] = None
+        semantic_config: Optional[Dict[str, Any]] = None
         if isinstance(evaluation_config, dict):
             candidate = evaluation_config.get("llm_method")
             if isinstance(candidate, dict) and candidate:
                 llm_config = candidate
+            candidate = evaluation_config.get("semantic_method")
+            if isinstance(candidate, dict) and candidate:
+                semantic_config = candidate
 
         logger.info(f"Building Stickler configs for {len(classes)} document classes")
 
@@ -1274,7 +1304,9 @@ class SticklerConfigMapper:
 
                 # Build Stickler config for this document class
                 stickler_config = cls.build_stickler_model_config(
-                    class_schema, llm_config=llm_config
+                    class_schema,
+                    llm_config=llm_config,
+                    semantic_config=semantic_config,
                 )
 
                 # Use lowercase document type as key
@@ -1293,6 +1325,49 @@ class SticklerConfigMapper:
             f"Successfully built {len(stickler_configs)} Stickler configurations"
         )
         return stickler_configs
+
+    #: The ``evaluation.semantic_method`` keys laid under a SEMANTIC field's
+    #: method config. ``model_id`` is the comparator's own parameter, and
+    #: ``model_lambda_hook_arn`` is ``IDPSemanticComparator``'s.
+    SEMANTIC_CONFIG_KEYS = ("model_id", "model_lambda_hook_arn")
+
+    @classmethod
+    def _lay_semantic_config(
+        cls, node: Any, semantic_config: Optional[Dict[str, Any]]
+    ) -> None:
+        """Lay ``semantic_config`` under every SEMANTIC field's method config.
+
+        A key the field's own ``x-aws-idp-evaluation-method-config`` sets wins,
+        as it does for the LLM method. Only non-empty values are laid, so an
+        unset ``evaluation.semantic_method`` changes nothing: the field keeps its
+        own model, else Stickler's default. Walks the whole (already inlined)
+        schema, so a SEMANTIC method on a scalar array's items is reached before
+        ``_hoist_scalar_item_keys`` moves it, with its method config, to the array.
+        """
+        if not isinstance(semantic_config, dict):
+            return
+        defaults = {
+            k: semantic_config[k]
+            for k in cls.SEMANTIC_CONFIG_KEYS
+            if semantic_config.get(k)
+        }
+        if not defaults:
+            return
+        if isinstance(node, list):
+            for item in node:
+                cls._lay_semantic_config(item, semantic_config)
+            return
+        if not isinstance(node, dict):
+            return
+        if node.get(X_AWS_IDP_EVALUATION_METHOD) == EVALUATION_METHOD_SEMANTIC:
+            own = node.get(X_AWS_IDP_EVALUATION_METHOD_CONFIG)
+            node[X_AWS_IDP_EVALUATION_METHOD_CONFIG] = {
+                **defaults,
+                **(own if isinstance(own, dict) else {}),
+            }
+        for key, value in node.items():
+            if key != X_AWS_IDP_EVALUATION_METHOD_CONFIG:
+                cls._lay_semantic_config(value, semantic_config)
 
     @staticmethod
     def _sanitize_model_name(name: str) -> str:

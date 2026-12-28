@@ -77,8 +77,9 @@ const messages = defineMessages<{
   },
   buttonSkip: {
     id: 'editScreen.toolsPanel.button.skip',
-    defaultMessage: '<b>Skip</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.',
-    description: "Help panel note on the edit page's action bar. <b>Skip</b> is the label of a button on the bar, in bold.",
+    defaultMessage:
+      '<b>Release</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.',
+    description: "Help panel note on the edit page's action bar. <b>Release</b> is the label of a button on the bar, in bold.",
   },
   buttonCancel: {
     id: 'editScreen.toolsPanel.button.cancel',
@@ -108,9 +109,9 @@ const messages = defineMessages<{
   buttonProcessChangesQueueItem: {
     id: 'editScreen.toolsPanel.button.processChangesQueueItem',
     defaultMessage:
-      'On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in BDA mode).',
+      'On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in Blueprint mode).',
     description:
-      "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; BDA mode is the processing mode that uses Bedrock Data Automation.",
+      "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; Blueprint mode is the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights).",
   },
   buttonProcessChangesTestStudio: {
     id: 'editScreen.toolsPanel.button.processChangesTestStudio',
@@ -193,9 +194,9 @@ const messages = defineMessages<{
   editorReviewReason: {
     id: 'editScreen.toolsPanel.editor.reviewReason',
     defaultMessage:
-      "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or <b>{nextAlert}</b>, to move to its field.",
+      "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or <b>{nextAlert}</b>, to move to its field.",
     description:
-      "Help panel note on the Review Reason of a review queue item, the panel above the editor that lists why the item is in review. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert.",
+      "Help panel note on the Review information panel of a review queue item, the panel above the editor that says why the item is in review. Show details is the label of the section of that panel that lists the failed policy rules and the alerts. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert.",
   },
   editorReadOnly: {
     id: 'editScreen.toolsPanel.editor.readOnly',

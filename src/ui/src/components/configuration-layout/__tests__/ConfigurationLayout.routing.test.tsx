@@ -11,7 +11,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
 type BuilderProps = Record<string, unknown> & { onRoutingChange: (routing: unknown) => void; formValues: Record<string, unknown> };
@@ -27,7 +27,11 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: s
 vi.mock('@monaco-editor/react', () => ({ default: () => null }));
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
-    versions: [{ versionName: 'default', isActive: true }],
+    versions: [
+      { versionName: 'default', isActive: true },
+      { versionName: 'claims', isActive: false },
+      { versionName: 'lending-package-pipeline', isActive: false, managed: true },
+    ],
     loaded: true,
     loading: false,
     error: null,
@@ -92,11 +96,13 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-const renderPage = async (): Promise<void> => {
-  window.location.hash = '#/documents/config';
+const renderPage = async (profile = 'default'): Promise<void> => {
+  window.location.hash = `#/documents/config/${profile}`;
   renderWithIntl(
-    <MemoryRouter>
-      <ConfigurationLayout />
+    <MemoryRouter initialEntries={[window.location.hash.slice(1)]}>
+      <Routes>
+        <Route path="/documents/config/:profile" element={<ConfigurationLayout />} />
+      </Routes>
     </MemoryRouter>,
   );
   await settle();
@@ -151,21 +157,28 @@ describe('the Routing Rules tab on the configuration page', () => {
   });
 
   it('can be changed by an Admin', async () => {
-    await renderPage();
+    await renderPage('claims');
 
     expect(builder().routingReadOnly).toBe(false);
   });
 
+  // `default` and the stack-managed profiles cannot be saved, so nothing on them is editable.
+  it.each(['default', 'lending-package-pipeline'])('is read-only on %s, even for an Admin', async (profile) => {
+    await renderPage(profile);
+
+    expect(builder().routingReadOnly).toBe(true);
+  });
+
   it('is read-only for another role', async () => {
     state.isAdmin = false;
-    await renderPage();
+    await renderPage('claims');
 
     expect(builder().routingReadOnly).toBe(true);
     expect(builder().routing).toEqual(ROUTING);
   });
 
   it('puts a change into the form and leaves the rest of it alone', async () => {
-    await renderPage();
+    await renderPage('claims');
     const changed = { ...ROUTING, max_consecutive_placements: 5 };
 
     act(() => builder().onRoutingChange(changed));
@@ -181,5 +194,24 @@ describe('the Routing Rules tab on the configuration page', () => {
 
     expect(builder().showRuleSchema).toBe(true);
     expect(builder().showRoutingTab).toBe(true);
+  });
+});
+
+describe('the form on a profile that cannot be saved', () => {
+  // The toggles of `default` and of a stack-managed profile responded to a click, and only a
+  // greyed Save changes and the banner said the change could not be kept (#3062).
+  it.each(['default', 'lending-package-pipeline'])('is read-only on %s', async (profile) => {
+    await renderPage(profile);
+
+    expect(builder().readOnly).toBe(true);
+    expect(builder().onChange).toBeUndefined();
+    expect(builder().onResetToDefault).toBeNull();
+  });
+
+  it('is editable on a custom profile', async () => {
+    await renderPage('claims');
+
+    expect(builder().readOnly).toBe(false);
+    expect(typeof builder().onChange).toBe('function');
   });
 });

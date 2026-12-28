@@ -13,6 +13,7 @@ from idp_common.api_adapter import (
     ResourceNotFound,
     caller_error_text,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
@@ -57,6 +58,55 @@ if os.environ.get("HITL_TABLE_NAME"):
 
 # Environment variables
 QUEUE_URL = os.environ.get("QUEUE_URL")
+#: Where saveDocumentSectionEdits writes a section's evaluation baseline.
+EVALUATION_BASELINE_BUCKET = os.environ.get("EVALUATION_BASELINE_BUCKET", "")
+
+# The document history (idp_common.document_history), built on first use: None
+# when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is
+# recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import history_store_from_env
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def _actor(event):
+    """Who acts, for the document history: the email claim, else the username."""
+    from idp_common.config_scope import caller_email_from_claims
+
+    identity = event.get("identity") or {}
+    claims = identity.get("claims") or {}
+    return (
+        caller_email_from_claims(claims)
+        or claims.get("cognito:username")
+        or identity.get("username")
+        or None
+    )
+
+
+def _record_history(object_key, event_code, source_id, *, actor, details):
+    """Record one document event, best-effort, after the action it records."""
+    store = _history_store()
+    if store is None or not source_id:
+        return False
+    from idp_common.document_history import DocumentHistoryEntry
+
+    return store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            event_code,
+            source="doc",
+            source_id=str(source_id),
+            actor=actor,
+            details=details,
+        )
+    )
+
 
 _QUEUE_MANAGED_MESSAGE = (
     "QUEUE_MANAGED: this document is in a review queue; work it from Review Queues"
@@ -68,11 +118,22 @@ _QUEUE_MANAGED_MESSAGE = (
 # packet split is the same kind of annotation work and, unlike processChanges, it does
 # not requeue the document through the pipeline. getProcessChangesPlan says what
 # processChanges would run, so it admits the callers processChanges admits.
+#
+# saveDocumentSectionEdits writes field edits to a section result (and, with one,
+# the evaluation baseline) outside a review queue, so it admits the groups that
+# edit documents: Admin and Author, the writers uploadDocument allowed for this
+# save before it moved to the server.
 _OPERATION_GROUPS = {
     "processChanges": {"Admin", "Reviewer"},
     "getProcessChangesPlan": {"Admin", "Reviewer"},
     "updateDocumentSections": {"Admin", "Reviewer", "Annotator"},
+    "saveDocumentSectionEdits": {"Admin", "Author"},
 }
+
+#: The operations served outside the processChanges error handling, which answers
+#: a failed write with a 200 ``success: false`` body: each answers its result or
+#: raises (403, 400 or 404).
+_DIRECT_OPERATIONS = ("getProcessChangesPlan", "saveDocumentSectionEdits")
 
 # A document being processed must not be written underneath the pipeline. This is the
 # hazard processChanges avoids by not persisting at all (it hands the document to SQS
@@ -110,11 +171,11 @@ _SCOPE_EXEMPT_GROUPS = {"Admin", "Author"}
 _SCOPED_GROUP = "Annotator"
 
 # A Reviewer works production review only: test-set documents are worked by
-# Annotators. A caller holding Reviewer and none of these is refused a document that
-# carries a `TestSetId` (`_refuse_reviewer_on_test_set`).
+# Annotators. A caller holding Reviewer and none of these is refused a document a
+# Test Studio run submitted, and a key no document is tracked under, by the rule
+# every read of a document applies (`_refuse_withheld_document`).
 _REVIEWER_GROUP = "Reviewer"
 _TEST_SET_WORK_GROUPS = {"Admin", "Author", "Annotator"}
-_REVIEWER_TEST_SET_REFUSAL = "Unauthorized: test-set documents are worked by Annotators"
 
 
 def _is_reviewer_only(groups):
@@ -122,20 +183,45 @@ def _is_reviewer_only(groups):
     return _REVIEWER_GROUP in groups and not _TEST_SET_WORK_GROUPS.intersection(groups)
 
 
-def _refuse_reviewer_on_test_set(operation, groups, test_set_id):
-    """Refuse a Reviewer-only caller a document that belongs to a test set.
+def _refuse_withheld_document(groups, object_key, row=None, *, row_read=False):
+    """Refuse a caller without Test Studio a document they are not shown.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a Reviewer)
+    is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message, so the answer does not say whether a key names a
+    document or a run's folder. With ``row_read`` the caller has read the tracking
+    row already: ``row`` is it, or a projection holding the Test Studio markers, and
+    must be ``None``, not ``{}``, when there is none, since an empty mapping is a
+    row that exists. Otherwise the row is read here. A caller holding
+    one of those groups is not read.
 
     A decision about the OBJECT, so it raises `ResourceAccessDenied` (a
     `PermissionError`, 403, ``authzControl: "resource"``), as this resolver's other
-    per-object refusals do.
+    per-object refusals do. A read that fails refuses too.
     """
-    if test_set_id and _is_reviewer_only(groups):
-        logger.warning(
-            "Forbidden: reviewer may not %s a test-set document; test-set documents "
-            "are worked by Annotators",
-            operation,
+    from idp_common import document_scope
+
+    try:
+        document_scope.refuse_withheld_document(
+            groups,
+            object_key,
+            # A callable, so the table is looked up when it is read.
+            tracking_table=lambda: _tracking_table_resource(),
+            item=row if row_read else document_scope.ABSENT,
         )
-        raise ResourceAccessDenied(_REVIEWER_TEST_SET_REFUSAL)
+    except PermissionError:
+        raise
+    except Exception as e:  # noqa: BLE001 — fail closed
+        logger.error(
+            "Refusing a reviewer: whether the document is one they are shown could "
+            "not be read: %s",
+            e,
+        )
+        raise ResourceAccessDenied(
+            "Unauthorized: your access to this document could not be verified"
+        ) from e
 
 
 # Built on first use, not at import. The scope check is the only thing in this module
@@ -145,7 +231,7 @@ _tracking_table = None
 
 
 def _tracking_table_resource():
-    """The tracking table, for the scope check's `TestSetId` read."""
+    """The tracking table, for the scope and Test Studio run checks' reads."""
     global _tracking_table
     if _tracking_table is None:
         _tracking_table = boto3.resource("dynamodb").Table(
@@ -201,9 +287,9 @@ def _assert_annotator_scope(event, object_key):
     fail in, but it also makes the role's legitimate use unavailable. See the note on
     this function in the operation's entry in `scripts/api_rbac_expectations.yaml`.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if _SCOPE_EXEMPT_GROUPS.intersection(groups):
         return
     if _SCOPED_GROUP not in groups and not _is_reviewer_only(groups):
@@ -231,7 +317,7 @@ def _assert_annotator_scope(event, object_key):
     test_set_id = (item.get("Item") or {}).get("TestSetId")
     if _is_reviewer_only(groups):
         # A Reviewer re-groups production documents only; same read, no second one.
-        _refuse_reviewer_on_test_set("re-group", groups, test_set_id)
+        _refuse_withheld_document(groups, object_key, item.get("Item"), row_read=True)
         return
     if not test_set_id:
         # A production document: an Annotator may re-group it only while holding its
@@ -417,7 +503,7 @@ def _caller_config_scope(claims):
     )
 
 
-def _assert_caller_may_process(event, object_key, document):
+def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     """The checks saving review edits applies, for a caller who is not an Admin.
 
     ``saveSectionReviewEdits`` (``src/lambda/complete_section_review``) lets a
@@ -432,6 +518,11 @@ def _assert_caller_may_process(event, object_key, document):
     caller it is out of scope for; then the review state; then the document status.
     Admin is unaffected, as it is on every sibling.
 
+    With ``edit_only`` (``saveDocumentSectionEdits``, which admits Admin and
+    Author) the configuration scope is the whole per-object check: a field-edit
+    save writes the section result only, and an Author edits documents without
+    holding a review. The caller's status checks are the save's own.
+
     Refusal classes follow the dispatcher's mapping. Scope and ownership are
     decisions about the OBJECT the caller named, so they raise
     ``ResourceAccessDenied`` (403, ``authzControl: "resource"``) rather than this
@@ -441,9 +532,7 @@ def _assert_caller_may_process(event, object_key, document):
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if "Admin" in groups:
         return
 
@@ -465,18 +554,23 @@ def _assert_caller_may_process(event, object_key, document):
         raise ResourceAccessDenied(
             "Access denied: this document is outside your allowed configuration scope"
         )
+    if edit_only:
+        return
 
     # The review state is read from the tracking row, as the sibling reads it: the
     # owner is not on the Document model.
     try:
-        row = (
+        item = (
             _tracking_table_resource()
             .get_item(
                 Key={"PK": f"doc#{object_key}", "SK": "none"},
-                ProjectionExpression="HITLStatus, HITLReviewOwner, TestSetId",
+                # PK, so a tracked row carrying none of the others still reads as
+                # a row rather than as no document.
+                ProjectionExpression=(
+                    "PK, HITLStatus, HITLReviewOwner, TestSetId, SubmissionSource"
+                ),
             )
             .get("Item")
-            or {}
         )
     except Exception as e:  # noqa: BLE001 — an unanswerable owner check refuses
         logger.error(
@@ -486,8 +580,10 @@ def _assert_caller_may_process(event, object_key, document):
             "Unauthorized: your ownership of this review could not be verified"
         ) from e
 
-    # A Reviewer processes production documents only, read off the same row.
-    _refuse_reviewer_on_test_set("process changes on", groups, row.get("TestSetId"))
+    # A Reviewer processes production documents only, read off the same row, which
+    # is None when no document is tracked under the key.
+    _refuse_withheld_document(groups, object_key, item, row_read=True)
+    row = item or {}
 
     hitl_status = row.get("HITLStatus")
     view = normalize_hitl_status(hitl_status)
@@ -523,7 +619,7 @@ _BDA_MODE_MESSAGE = (
 
 
 def _assert_not_a_bda_structural_edit(document, modified_sections, modified_pages):
-    """Refuse a section or page change to a document that would reprocess in BDA mode.
+    """Refuse a section or page change to a document that would reprocess in Blueprint mode.
 
     A BDA run keeps the sections a document already has (the workflow skips Bedrock
     Data Automation when any section exists), and this handler clears each changed
@@ -531,7 +627,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     regenerates it, so the change would lose those values. Applies to every caller,
     Admin included: it is about what the run can do, not who asked.
 
-    Stated as a capability rather than a list of edit kinds: in BDA mode this
+    Stated as a capability rather than a list of edit kinds: in Blueprint mode this
     operation changes no section and no page. Any entry in either list is refused,
     and an empty request — field values already saved, reprocessed for evaluation
     and summarization — is unaffected.
@@ -539,7 +635,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     The mode is the one the requeued run will take: the routing rule the queue
     processor applies (``idp_common.config.configuration_manager.bda_routing``),
     including that an unpinned document is processed under the ACTIVE profile and
-    that ``use_bda`` is read from the configuration revision the document is pinned
+    that ``use_aws_blueprints`` is read from the configuration revision the document is pinned
     to (the requeued document carries that pin to the queue processor, which routes
     by it), or from the profile head when it has none. The revision body lives in
     the Configuration bucket (``CONFIGURATION_BUCKET``). Every read is made strict
@@ -744,6 +840,11 @@ def _record_superseded_review(documents, event, object_key, document, record, st
     )
     documents.append_review_history(object_key, [entry])
     logger.info("Recorded that saved edits superseded a finished review")
+    store = _history_store()
+    if store is not None:
+        from idp_common.run_plan.reprocess import superseded_history_entry
+
+        store.record(superseded_history_entry(object_key, entry))
 
 
 def _caller_key(event):
@@ -780,7 +881,7 @@ def update_document_sections(event):
 
     In a review, the run that follows its completion extracts again the sections the
     regroup added or whose pages it changed. A BDA run cannot, so a document that is
-    processed in BDA mode is not regrouped in a review. The drafts of the sections a
+    processed in Blueprint mode is not regrouped in a review. The drafts of the sections a
     regroup removes are deleted once the grouping is saved, so a section that is later
     given one of their ids starts with no corrections.
     """
@@ -987,7 +1088,100 @@ def update_document_sections(event):
         f"Re-grouped {object_key} into {len(document.sections)} section(s) without "
         "reprocessing; extracted values preserved"
     )
+    _record_regroup(event, object_key, document, existing_by_id, in_review)
     return {"success": True, "message": message, "processingJobId": None}
+
+
+def _record_regroup(event, object_key, document, previous, in_review):
+    """Record ``page_grouping_edited``: the sections as saved, and those removed."""
+    import hashlib
+    import time
+
+    grouping = [
+        {
+            "section_id": section.section_id,
+            "page_ids": list(section.page_ids),
+            "classification": section.classification,
+        }
+        for section in document.sections
+    ]
+    now_ms = int(time.time() * 1000)
+    source_id = hashlib.sha256(
+        json.dumps([object_key, grouping, now_ms], default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    kept = {section.section_id for section in document.sections}
+    _record_history(
+        object_key,
+        "page_grouping_edited",
+        source_id,
+        actor=_actor(event),
+        details={
+            "sections": grouping,
+            "section_count": len(grouping),
+            "removed_sections": sorted(set(previous) - kept),
+            "during_review": bool(in_review),
+        },
+    )
+
+
+def _changes_event(modified_sections, modified_pages, classes_before):
+    """The history code of a Process Changes request, decided by its shape."""
+    pages = list(modified_pages or [])
+    sections = list(modified_sections or [])
+    if pages and not sections:
+        if all(p.get("textModified") and not p.get("classReset") for p in pages):
+            return "page_text_edited"
+        if all(p.get("classReset") for p in pages):
+            return "page_class_reset"
+    if sections and not pages:
+        unchanged = all(
+            not s.get("isNew")
+            and not s.get("isDeleted")
+            and s.get("sectionId") in classes_before
+            and s.get("classification") == classes_before[s.get("sectionId")]
+            for s in sections
+        )
+        if unchanged:
+            return "reextracted"
+    return "changes_processed"
+
+
+def _record_changes(
+    event,
+    object_key,
+    message_id,
+    modified_sections,
+    modified_pages,
+    classes_before,
+    start,
+):
+    """Record a queued Process Changes run (keyed on its message id)."""
+    _record_history(
+        object_key,
+        _changes_event(modified_sections, modified_pages, classes_before),
+        message_id,
+        actor=_actor(event),
+        details={
+            "start": start,
+            "pages": [
+                {
+                    "page_id": str(p.get("pageId")),
+                    "text_modified": bool(p.get("textModified")),
+                    "class_reset": bool(p.get("classReset")),
+                }
+                for p in modified_pages or []
+            ],
+            "sections": [
+                {
+                    "section_id": str(s.get("sectionId")),
+                    "classification": s.get("classification"),
+                    "is_new": bool(s.get("isNew")),
+                    "is_deleted": bool(s.get("isDeleted")),
+                }
+                for s in modified_sections or []
+            ],
+        },
+    )
 
 
 def process_changes_plan(event):
@@ -1034,6 +1228,105 @@ def process_changes_plan(event):
     return _planned_run_for(run_plan, mode).model_dump(by_alias=True)
 
 
+def save_document_section_edits(event):
+    """Save field edits to one section result, outside a review queue.
+
+    ``saveDocumentSectionEdits(objectKey, sectionId, editedData, baseHash,
+    baselineData, baselineBaseHash)``. The caller is checked before the document
+    is read, as for a plan: the document's profile scope, then, with the document,
+    the same scope through ``_assert_caller_may_process``. A document in a review
+    queue is refused (it is edited through its item), and so is one a run is
+    working on. ``baseHash`` is the sha256 of the section result the editor
+    loaded; a result saved since is refused with ``STALE_EDIT`` (400). The server
+    builds the result's ``_editHistory``, writes the baseline at the same key in
+    the evaluation baseline bucket when one is given, and records one
+    ``field_edited`` entry in the document's history
+    (``idp_common.document_history.field_edits.save_section_edits``).
+
+    Returns the ``SectionEditsSaved`` shape.
+    """
+    from idp_common.document_history import StaleEditError, save_section_edits
+    from idp_common.utils import parse_s3_uri
+
+    args = event.get("arguments") or {}
+    object_key = args.get("objectKey")
+    section_id = str(args.get("sectionId") or "")
+    edited = args.get("editedData")
+    base_hash = args.get("baseHash")
+    if not object_key or not section_id or edited is None or not base_hash:
+        raise _refusal(
+            "BAD_ARGUMENT: objectKey, sectionId, editedData and baseHash are required"
+        )
+
+    # Before the document is read: nothing about a document is said to a caller
+    # it is out of scope for, including whether it exists.
+    _assert_production_document_in_profile_scope(event, object_key)
+
+    document = create_document_service(mode="dynamodb").get_document(object_key)
+    if not document:
+        raise ResourceNotFound(f"Document {object_key} not found")
+    if normalize_hitl_status(document.hitl_status).in_review:
+        logger.warning(
+            "Rejecting saveDocumentSectionEdits on a document in a review queue"
+        )
+        raise _refusal(_QUEUE_MANAGED_MESSAGE)
+    _assert_caller_may_process(event, object_key, document, edit_only=True)
+    if args.get("baselineData") is not None:
+        # A Test Studio run's baseline is its test set's ground truth, edited in
+        # Test Studio; copyToBaseline refuses such a document for every role, with
+        # this text, and so does this save when it carries a baseline.
+        from idp_common import document_scope
+
+        if document_scope.is_test_run_document_key(
+            object_key, tracking_table=_tracking_table_resource
+        ):
+            logger.warning(
+                "Rejecting saveDocumentSectionEdits with a baseline: the document "
+                "is a Test Studio run's"
+            )
+            raise _refusal(document_scope.TEST_RUN_BASELINE_REFUSAL)
+    status = str(getattr(document.status, "value", document.status) or "").upper()
+    if status not in _EDITABLE_STATUSES:
+        logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")
+        raise _refusal(
+            f"{object_key} is currently {status.lower() or 'in an unknown state'}. "
+            "Wait for processing to finish before saving edits."
+        )
+    section = next(
+        (s for s in document.sections if str(s.section_id) == section_id), None
+    )
+    if section is None or not section.extraction_result_uri:
+        raise _refusal(
+            f"BAD_ARGUMENT: section {section_id} of {object_key} has no result to edit"
+        )
+    bucket, key = parse_s3_uri(section.extraction_result_uri)
+    try:
+        saved = save_section_edits(
+            s3=s3_client,
+            store=_history_store(),
+            bucket=bucket,
+            key=key,
+            edited=edited,
+            actor=_actor(event) or "",
+            base_hash=str(base_hash),
+            object_key=object_key,
+            section_id=section_id,
+            baseline_bucket=EVALUATION_BASELINE_BUCKET or None,
+            baseline=args.get("baselineData"),
+            baseline_base_hash=args.get("baselineBaseHash"),
+        )
+    except StaleEditError as e:
+        logger.warning("Rejecting a stale saveDocumentSectionEdits")
+        raise _refusal(str(e)) from None
+    except json.JSONDecodeError:
+        raise _refusal(
+            "BAD_ARGUMENT: editedData and baselineData must be JSON"
+        ) from None
+    except ValueError as e:
+        raise _refusal(str(e)) from None
+    return saved.to_api()
+
+
 def _assert_operation_group(event, field_name):
     """Refuse a caller who is in none of the groups the operation admits (403).
 
@@ -1042,11 +1335,9 @@ def _assert_operation_group(event, field_name):
     caller can never reach an operation even if the schema directive is
     missing/misconfigured.
     """
-    caller_groups = (
-        event.get("identity", {}).get("claims", {}).get("cognito:groups") or []
+    caller_groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
     )
-    if isinstance(caller_groups, str):
-        caller_groups = [caller_groups]
     required = _OPERATION_GROUPS.get(field_name, {"Admin", "Reviewer"})
     if not (required.intersection(caller_groups)):
         logger.warning(
@@ -1064,12 +1355,14 @@ def handler(event, context):
         f"ProcessChanges resolver invoked with event: {json.dumps(sanitize_event_for_logging(event))}"
     )
 
-    if (event.get("info") or {}).get("fieldName") == "getProcessChangesPlan":
+    direct = (event.get("info") or {}).get("fieldName")
+    if direct in _DIRECT_OPERATIONS:
         # Served outside the error handling below, which answers a write that
-        # failed with a 200 `success: false` body. This read answers a planned
-        # run or an error: a refusal (403 or 400), a missing document (404) or
-        # a fault.
-        _assert_operation_group(event, "getProcessChangesPlan")
+        # failed with a 200 `success: false` body. These answer their result or
+        # an error: a refusal (403 or 400), a missing document (404) or a fault.
+        _assert_operation_group(event, direct)
+        if direct == "saveDocumentSectionEdits":
+            return save_document_section_edits(event)
         return process_changes_plan(event)
 
     # Add comprehensive error handling
@@ -1108,6 +1401,17 @@ def handler(event, context):
                 "No section or page modifications - reprocessing for evaluation/summarization only"
             )
 
+        # Before the document is read: a caller without Test Studio is not told
+        # whether a key names a document (`_refuse_withheld_document`).
+        _refuse_withheld_document(
+            groups_from_claim(
+                ((event.get("identity") or {}).get("claims") or {}).get(
+                    "cognito:groups"
+                )
+            ),
+            object_key,
+        )
+
         logger.info(f"Processing changes for document: {object_key}")
         logger.info(f"Modified sections: {json.dumps(modified_sections)}")
         logger.info(f"Modified pages: {json.dumps(modified_pages)}")
@@ -1138,6 +1442,7 @@ def handler(event, context):
             _assert_not_a_bda_structural_edit(
                 document, modified_sections, modified_pages
             )
+            _assert_page_uris_are_the_pages_own(object_key, modified_pages)
             _assert_no_other_run(object_key, document)
 
             # Set bucket names from environment variables (fix for null bucket issue)
@@ -1273,6 +1578,8 @@ def handler(event, context):
 
         # Track modified section IDs for selective processing
         modified_section_ids = []
+        # The classes before the edit: what the history entry's code is decided on.
+        classes_before = {s.section_id: s.classification for s in document.sections}
 
         # Process page-level modifications first (if any)
         if modified_pages:
@@ -1299,7 +1606,9 @@ def handler(event, context):
                 if section_to_delete:
                     # Clear S3 extraction data before removing section
                     if section_to_delete.extraction_result_uri:
-                        clear_extraction_data(section_to_delete.extraction_result_uri)
+                        clear_extraction_data(
+                            section_to_delete.extraction_result_uri, object_key
+                        )
                         logger.info(
                             f"Cleared extraction data for deleted section: {section_id}"
                         )
@@ -1351,7 +1660,9 @@ def handler(event, context):
 
                     # Clear extraction data for reprocessing
                     if existing_section.extraction_result_uri:
-                        clear_extraction_data(existing_section.extraction_result_uri)
+                        clear_extraction_data(
+                            existing_section.extraction_result_uri, object_key
+                        )
                         existing_section.extraction_result_uri = None
                         existing_section.attributes = None
 
@@ -1488,6 +1799,15 @@ def handler(event, context):
                 prefix="process_changes",
             )
             logger.info(f"Sent document to SQS queue. MessageId: {processing_job_id}")
+            _record_changes(
+                event,
+                object_key,
+                processing_job_id,
+                modified_sections,
+                modified_pages,
+                classes_before,
+                run_plan.start,
+            )
         else:
             logger.warning("QUEUE_URL not configured, skipping SQS message")
             processing_job_id = None
@@ -1554,6 +1874,50 @@ def handler(event, context):
         }
 
 
+#: The page text and confidence locations a page edit may name.
+_PAGE_URI_ARGUMENTS = ("newTextUri", "newConfidenceUri")
+
+
+def _assert_page_uris_are_the_pages_own(object_key, modified_pages):
+    """Refuse a page edit naming a text or confidence location outside the page's own.
+
+    A page's OCR outputs live in the Output bucket under
+    ``<document key>/pages/<page id>/``, and the pipeline reads the confidence
+    location a page edit stores, so a ``newTextUri`` or ``newConfidenceUri`` is
+    accepted only there. Checked for every page before anything is written.
+    """
+    from idp_common.utils import parse_s3_uri
+
+    output_bucket = os.environ.get("OUTPUT_BUCKET") or ""
+    for modified_page in modified_pages or []:
+        page_id = modified_page.get("pageId")
+        prefix = f"{object_key}/pages/{page_id}/"
+        for argument in _PAGE_URI_ARGUMENTS:
+            uri = modified_page.get(argument)
+            if not uri:
+                continue
+            try:
+                bucket, key = parse_s3_uri(str(uri))
+            except ValueError:
+                bucket, key = "", ""
+            if (
+                not output_bucket
+                or bucket != output_bucket
+                or not key.startswith(prefix)
+                or len(key) == len(prefix)
+            ):
+                logger.warning(
+                    "Refusing a page edit of page %s naming a %s outside the page's "
+                    "own location",
+                    page_id,
+                    argument,
+                )
+                raise _refusal(
+                    f"BAD_ARGUMENT: {argument} of page {page_id} must name an object "
+                    "under that page's own location in the output bucket"
+                )
+
+
 def process_page_changes(document, modified_pages, modified_section_ids):
     """
     Process page-level modifications
@@ -1568,7 +1932,7 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         page_id_str = str(page_id)
         text_modified = modified_page.get("textModified", False)
         class_reset = modified_page.get("classReset", False)
-        new_text_uri = modified_page.get("newTextUri")
+        # Checked by _assert_page_uris_are_the_pages_own before any write.
         new_confidence_uri = modified_page.get("newConfidenceUri")
 
         logger.info(
@@ -1604,7 +1968,9 @@ def process_page_changes(document, modified_pages, modified_section_ids):
             # Clear extraction data and remove sections
             for section in sections_to_remove:
                 if section.extraction_result_uri:
-                    clear_extraction_data(section.extraction_result_uri)
+                    clear_extraction_data(
+                        section.extraction_result_uri, document.input_key or document.id
+                    )
                 document.sections = [
                     s for s in document.sections if s.section_id != section.section_id
                 ]
@@ -1616,11 +1982,9 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         elif text_modified:
             logger.info(f"Text modified for page {page_id}")
 
-            # Update page URIs if provided
-            if new_text_uri:
-                page.text_uri = new_text_uri
-                logger.info(f"Updated text URI for page {page_id}: {new_text_uri}")
-
+            # The edited text is rewritten in place at the page's own text
+            # location, so a newTextUri (which the web UI sends as that same
+            # location) changes no page attribute.
             if new_confidence_uri:
                 page.text_confidence_uri = new_confidence_uri
                 logger.info(
@@ -1631,7 +1995,10 @@ def process_page_changes(document, modified_pages, modified_section_ids):
             for section in document.sections:
                 if page_id_str in section.page_ids:
                     if section.extraction_result_uri:
-                        clear_extraction_data(section.extraction_result_uri)
+                        clear_extraction_data(
+                            section.extraction_result_uri,
+                            document.input_key or document.id,
+                        )
                         section.extraction_result_uri = None
                         section.attributes = None
                         logger.info(
@@ -1643,11 +2010,19 @@ def process_page_changes(document, modified_pages, modified_section_ids):
                         modified_section_ids.append(section.section_id)
 
 
-def clear_extraction_data(s3_uri):
-    """Clear extraction data from S3"""
+def clear_extraction_data(s3_uri, object_key=None):
+    """Clear extraction data from S3.
+
+    With ``object_key``, the result's field edits from before the document
+    history existed are copied into it first (best-effort; never raises).
+    """
     try:
         if not s3_uri or not s3_uri.startswith("s3://"):
             return
+        if object_key:
+            from idp_common.document_history import carry_section_edits
+
+            carry_section_edits(s3_client, _history_store(), object_key, [s3_uri])
 
         # Parse S3 URI
         parts = s3_uri.replace("s3://", "").split("/", 1)

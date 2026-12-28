@@ -85,18 +85,21 @@ def _acl_is_public(s3, bucket, key):
 # by a recorder so the order they ran in can be asserted.
 _SIMPLE_PHASES = (
     "check_parameters",
+    "apply_mirror_settings",
     "_prepare_for_build_at_start",
     "setup_environment",
     "check_prerequisites",
     "setup_artifacts_bucket",
     "upload_config_library",
-    "package_multi_doc_discovery_source",
     "write_catalog_file",
     "_upload_catalog_to_artifacts",
     "generate_samples_manifest",
     "_upload_samples_manifest_to_artifacts",
     "upload_samples",
+    "build_container_images",
+    "publish_image_layout",
     "build_main_template",
+    "check_every_image_is_stamped",
     "update_component_checksum",
     "print_outputs",
     "print_error_summary",
@@ -106,6 +109,18 @@ _SIMPLE_PHASES = (
 # Phase names that run on worker threads, so their position in the recorded
 # sequence is not deterministic.
 _CONCURRENT_PHASES = {"build_components_with_smart_detection"}
+
+
+class _DoneFuture:
+    """A finished bundle build."""
+
+    def result(self):
+        return "bundle"
+
+
+class _NoopExecutor:
+    def shutdown(self, wait=True):
+        return None
 
 
 class _Harness:
@@ -126,8 +141,9 @@ class _Harness:
         self.build_results = {"nested": True, "patterns": True}
         self.discovered = discovered if discovered is not None else {}
         self.linting_ok = True
-        self.ui_future = None
-        self.ui_executor = None
+        # The bundle stage always runs; by default it resolves to a bundle.
+        self.ui_future = _DoneFuture()
+        self.ui_executor = _NoopExecutor()
 
         pub.account_id = _ACCOUNT
         pub.max_workers = 3
@@ -141,22 +157,17 @@ class _Harness:
             pub, "_validate_cfn_lint", self._recorder("_validate_cfn_lint", True)
         )
         monkeypatch.setattr(pub, "smart_rebuild_detection", self._smart_rebuild)
-        monkeypatch.setattr(pub, "start_ui_validation_parallel", self._start_ui)
+        monkeypatch.setattr(pub, "start_ui_bundle_parallel", self._start_ui)
         monkeypatch.setattr(
             pub, "clear_component_cache", self._recorder("clear_component_cache")
         )
-        monkeypatch.setattr(pub, "build_all_lambda_layers", self._build_layers)
-        monkeypatch.setattr(pub, "_discover_existing_layer_zips", self._discover)
         monkeypatch.setattr(
             pub, "build_components_with_smart_detection", self._build_category
         )
         monkeypatch.setattr(
-            pub, "package_ui", self._recorder("package_ui", "webui-1234.zip")
-        )
-        monkeypatch.setattr(
             pub,
-            "package_unified_source",
-            self._recorder("package_unified_source", "unified-source-abcd.zip"),
+            "upload_ui_bundle",
+            self._recorder("upload_ui_bundle", "webui/webui-1234.zip"),
         )
         monkeypatch.setattr(
             pub,
@@ -186,19 +197,8 @@ class _Harness:
         return self.rebuild
 
     def _start_ui(self):
-        self._record("start_ui_validation_parallel")
+        self._record("start_ui_bundle_parallel")
         return self.ui_future, self.ui_executor
-
-    def _build_layers(self):
-        self._record("build_all_lambda_layers")
-        return {
-            name: {"zip_name": f"{name}.zip"}
-            for name in ("base", "reporting", "agents", "multi_document_discovery")
-        }
-
-    def _discover(self):
-        self._record("_discover_existing_layer_zips")
-        return self.discovered
 
     def _build_category(self, components, category, max_workers):
         self._record("build_components_with_smart_detection", (category, max_workers))
@@ -218,12 +218,15 @@ def _args():
 
 
 def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
-    """The happy path, with one component to rebuild and the layers reused.
+    """The happy path, with one component to rebuild.
 
     Order is load-bearing in several places and each is asserted by this one
-    sequence: linting gates the S3 setup, rebuild detection precedes the cache
-    clearing it drives, every packaging step precedes `build_main_template`
-    (which substitutes their output filenames into template tokens),
+    sequence: linting gates the S3 setup, the images are built and their layout
+    published before the rebuild detection (images.json is a dependency of the
+    main template) and before any template that names them is uploaded, rebuild
+    detection precedes the cache clearing it drives, every packaging step precedes
+    `build_main_template` (which substitutes their output filenames into template
+    tokens), every image must be stamped once the main template is built,
     `_validate_cfn_lint` runs on the *packaged* templates so it must follow that
     build, and `update_component_checksum` runs only after cfn-lint passes — a
     checksum written before the last gate would mark a failed build as current.
@@ -243,19 +246,19 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
 
     assert harness.sequence == [
         "check_parameters",
+        "apply_mirror_settings",
         "_prepare_for_build_at_start",
         "setup_environment",
         "check_prerequisites",
         "_validate_python_linting",
         "setup_artifacts_bucket",
+        "start_ui_bundle_parallel",
+        "build_container_images",
+        "publish_image_layout",
         "smart_rebuild_detection",
-        "start_ui_validation_parallel",
         "clear_component_cache",
-        "_discover_existing_layer_zips",
         "upload_config_library",
-        "package_ui",
-        "package_unified_source",
-        "package_multi_doc_discovery_source",
+        "upload_ui_bundle",
         "build_and_upload_sample_features",
         "write_catalog_file",
         "_upload_catalog_to_artifacts",
@@ -263,6 +266,7 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "_upload_samples_manifest_to_artifacts",
         "upload_samples",
         "build_main_template",
+        "check_every_image_is_stamped",
         "_validate_cfn_lint",
         "update_component_checksum",
         "print_outputs",
@@ -363,9 +367,8 @@ def test_run_never_clears_the_cache_for_the_lib_component(monkeypatch, tmp_path)
     """`lib` has no SAM build, so `clear_component_cache("lib")` would be wrong.
 
     It would resolve to removing `lib/.aws-sam`, which does not exist — harmless
-    today, but the reason the guard is there is that `lib`'s artifacts are the
-    layer zips under `.aws-sam/layers`, and a future widening of that helper
-    would delete them.
+    today, but a future widening of that helper could reach the shared
+    `.aws-sam` tree, which holds the image layout every template is stamped from.
     """
     monkeypatch.chdir(tmp_path)
     pub = _publisher()
@@ -383,60 +386,6 @@ def test_run_never_clears_the_cache_for_the_lib_component(monkeypatch, tmp_path)
     pub.run(_args())
 
     assert harness.args_for("clear_component_cache") == ["main", "patterns/unified"]
-
-
-def test_run_builds_the_layers_when_the_shared_library_changed(monkeypatch, tmp_path):
-    """A changed `idp_common` must produce new layer zips, not reuse discovery.
-
-    This is the branch `_is_lib_changed` exists for. Taking the discovery path
-    instead would publish a stack whose Lambdas attach a layer built from the
-    previous library source — the exact stale-artifact failure the checksum
-    machinery is there to prevent.
-    """
-    monkeypatch.chdir(tmp_path)
-    pub = _publisher()
-    harness = _Harness(
-        monkeypatch, pub, rebuild=[{"component": "lib"}], lib_changed=True
-    )
-
-    pub.run(_args())
-
-    assert "build_all_lambda_layers" in harness.sequence
-    assert "_discover_existing_layer_zips" not in harness.sequence
-    assert set(pub._layer_arns) == {
-        "base",
-        "reporting",
-        "agents",
-        "multi_document_discovery",
-    }
-
-
-def test_run_falls_back_to_a_layer_build_when_discovery_finds_too_few(
-    monkeypatch, tmp_path
-):
-    """Fewer than three discovered layers forces a rebuild.
-
-    Partial discovery is the dangerous state: the template needs a zip name for
-    every layer token, and a missing one would be substituted with the hardcoded
-    fallback name (`idp-common-base.zip`) that no publish ever uploads.
-    """
-    monkeypatch.chdir(tmp_path)
-    pub = _publisher()
-    harness = _Harness(
-        monkeypatch,
-        pub,
-        rebuild=[{"component": "main"}],
-        discovered={"base": {}, "reporting": {}},
-    )
-
-    pub.run(_args())
-
-    assert harness.sequence.count("_discover_existing_layer_zips") == 1
-    assert "build_all_lambda_layers" in harness.sequence
-    assert harness.sequence.index(
-        "_discover_existing_layer_zips"
-    ) < harness.sequence.index("build_all_lambda_layers")
-    assert "Layer discovery incomplete" in _text(pub)
 
 
 def test_run_stops_at_a_failed_lint_before_touching_s3(monkeypatch, tmp_path):
@@ -458,6 +407,7 @@ def test_run_stops_at_a_failed_lint_before_touching_s3(monkeypatch, tmp_path):
     assert excinfo.value.code == 1
     assert harness.sequence == [
         "check_parameters",
+        "apply_mirror_settings",
         "_prepare_for_build_at_start",
         "setup_environment",
         "check_prerequisites",
@@ -516,7 +466,7 @@ def test_run_exits_on_a_nested_stack_build_failure_and_summarises_the_errors(
 
     assert excinfo.value.code == 1
     assert "print_error_summary" in harness.sequence
-    assert "package_ui" not in harness.sequence
+    assert "upload_ui_bundle" not in harness.sequence
     assert "update_component_checksum" not in harness.sequence
     text = _text(pub)
     assert "Failed to build one or more nested stacks" in text
@@ -539,10 +489,10 @@ def test_run_exits_on_a_pattern_build_failure(monkeypatch, tmp_path):
     assert "update_component_checksum" not in harness.sequence
 
 
-def test_run_exits_when_the_parallel_ui_validation_fails_and_shuts_its_pool_down(
+def test_run_exits_when_the_parallel_ui_bundle_build_fails_and_shuts_its_pool_down(
     monkeypatch, tmp_path
 ):
-    """The UI validation runs on its own executor, so it must be shut down either way.
+    """The UI bundle builds on its own executor, so it must be shut down either way.
 
     The failure arrives late — the future is only resolved after the component
     builds — and the `finally` that shuts the pool down is what stops the
@@ -573,15 +523,13 @@ def test_run_exits_when_the_parallel_ui_validation_fails_and_shuts_its_pool_down
     assert excinfo.value.code == 1
     assert shutdowns == [True]
     text = _text(pub)
-    assert "UI validation failed" in text
+    assert "Web UI bundle build failed" in text
     assert "npm run lint found 3 problems" in text
-    assert "package_ui" not in harness.sequence
+    assert "upload_ui_bundle" not in harness.sequence
 
 
-def test_run_waits_for_a_successful_ui_validation_before_packaging_the_ui(
-    monkeypatch, tmp_path
-):
-    """Packaging the UI before its validation resolved would ship an unlinted build."""
+def test_run_waits_for_the_ui_bundle_before_uploading_it(monkeypatch, tmp_path):
+    """Uploading before the build resolved would publish no bundle, or a stale one."""
     monkeypatch.chdir(tmp_path)
     pub = _publisher()
     harness = _Harness(
@@ -605,8 +553,7 @@ def test_run_waits_for_a_successful_ui_validation_before_packaging_the_ui(
     pub.run(_args())
 
     assert resolved == ["ui", "shutdown"]
-    assert "UI validation completed successfully" in _text(pub)
-    assert "package_ui" in harness.sequence
+    assert "upload_ui_bundle" in harness.sequence
 
 
 def test_run_builds_the_feature_platform_stack_only_when_its_directory_exists(
@@ -656,9 +603,8 @@ def test_run_passes_the_sample_feature_results_into_the_main_template_build(
         monkeypatch, pub, rebuild=[{"component": "main"}], lib_changed=True
     )
 
-    def build_main(webui, unified, components, **kwargs):
+    def build_main(webui, components, **kwargs):
         recorded["webui"] = webui
-        recorded["unified"] = unified
         recorded["components"] = components
         recorded.update(kwargs)
         harness._record("build_main_template")
@@ -666,8 +612,7 @@ def test_run_passes_the_sample_feature_results_into_the_main_template_build(
     monkeypatch.setattr(pub, "build_main_template", build_main)
     pub.run(_args())
 
-    assert recorded["webui"] == "webui-1234.zip"
-    assert recorded["unified"] == "unified-source-abcd.zip"
+    assert recorded["webui"] == "webui/webui-1234.zip"
     assert recorded["components"] == [{"component": "main"}]
     assert recorded["sample_features_hash"] == "feathash"
     assert recorded["sample_features_list"] == ["sf"]

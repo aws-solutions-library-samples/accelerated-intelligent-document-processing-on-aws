@@ -6,7 +6,7 @@
 `postOcr`, `postClassification` and `postExtraction` are states on the Pipeline
 branch of the unified state machine only — BDA performs OCR, classification and
 extraction inside one Bedrock Data Automation invocation, so there is no separate
-step to hook after. A configuration with `use_bda: true` that registers a hook at
+step to hook after. A configuration with `use_aws_blueprints: true` that registers a hook at
 one of them describes a hook that is never invoked: nothing runs, no `onError:
 fail` policy gates, and the execution history is empty because the dispatcher was
 never called.
@@ -41,9 +41,9 @@ pytestmark = pytest.mark.unit
 _ARN = "arn:aws:lambda:us-east-1:123456789012:function:redact"
 
 
-def _config(use_bda, point_section="ocr", on_error="fail", **extra):
+def _config(use_aws_blueprints, point_section="ocr", on_error="fail", **extra):
     return {
-        "use_bda": use_bda,
+        "use_aws_blueprints": use_aws_blueprints,
         point_section: {
             "postHook": [
                 {
@@ -89,7 +89,7 @@ def test_the_same_hook_in_pipeline_mode_is_not_a_finding():
 def test_points_both_modes_reach_are_never_findings(section):
     if section in ("preprocessing", "postprocessing"):
         cfg = {
-            "use_bda": True,
+            "use_aws_blueprints": True,
             section: {
                 "enabled": True,
                 "featureId": "pii-anonymizer",
@@ -117,7 +117,7 @@ def test_an_unrecognisable_mode_yields_nothing():
 def test_disabled_and_arnless_registrations_are_not_findings():
     """The dispatcher skips both, so neither can be an inert gate."""
     cfg = {
-        "use_bda": True,
+        "use_aws_blueprints": True,
         "ocr": {
             "postHook": [
                 {"featureId": "a", "arn": _ARN, "onError": "fail", "enabled": False},
@@ -174,8 +174,8 @@ def test_update_mutation_saves_a_reachable_gating_registration():
 #
 # `handle_update_custom_configuration` merges a DELTA onto the stored config, and
 # three of its five callers are BDA blueprint↔class synchronisation
-# (`idp_common.bda.bda_blueprint_service`), which sends `{"classes": [...]}`, runs
-# only in BDA mode, and swallows exceptions. An unscoped check would refuse those
+# (`idp_common.blueprints.service`), which sends `{"classes": [...]}`, runs
+# only in Blueprint mode, and swallows exceptions. An unscoped check would refuse those
 # over a hook they never mentioned and the classes would silently not sync — the
 # same fail-open shape one layer up. It would also refuse an operator's unrelated
 # save because of a hook that was already stored.
@@ -201,11 +201,11 @@ def test_a_delta_that_writes_the_hook_is_refused():
 
 
 def test_a_delta_that_flips_the_mode_is_refused():
-    """Turning BDA mode on is what makes an already-stored hook inert, so the
+    """Turning Blueprint mode on is what makes an already-stored hook inert, so the
     write that does it is exactly the one that must be told."""
     with pytest.raises(InertGatingHookError):
         ConfigurationManager._reject_inert_gating_hooks(
-            IDPConfig(**_config(True)), {"use_bda": True}
+            IDPConfig(**_config(True)), {"use_aws_blueprints": True}
         )
 
 
@@ -219,7 +219,7 @@ def test_an_unrelated_edit_to_the_same_section_is_not_refused():
 @pytest.mark.parametrize(
     "delta,point,expected",
     [
-        ({"use_bda": True}, "postOcr", True),
+        ({"use_aws_blueprints": True}, "postOcr", True),
         ({"ocr": {"postHook": []}}, "postOcr", True),
         ({"ocr": {"image": {}}}, "postOcr", False),
         ({"classes": []}, "postOcr", False),
@@ -233,7 +233,7 @@ def test_an_unrelated_edit_to_the_same_section_is_not_refused():
         # included. Both halves therefore test key PRESENCE, not a value shape.
         ({"ocr": None}, "postOcr", True),
         ({"preprocessing": None}, "preprocessing", True),
-        ({"use_bda": None}, "postOcr", True),
+        ({"use_aws_blueprints": None}, "postOcr", True),
         # A null section for a DIFFERENT point still says nothing about this one.
         ({"summarization": None}, "postOcr", False),
     ],
@@ -247,7 +247,7 @@ def test_restore_from_default_of_a_hook_section_is_refused():
 
     `_apply_deltas_with_default_restore` copies `Config#default`'s whole `ocr` block
     into the target when the delta's value is null — `postHook` and all. Against a
-    `use_bda: true` profile that installs exactly the inert `onError: fail` gate at
+    `use_aws_blueprints: true` profile that installs exactly the inert `onError: fail` gate at
     `postOcr` that #982 is about. Refusing the literal spelling while allowing the
     restore spelling would be a hole in the shape the backend documents as
     supported, reachable by the actor the check protects from themselves.
@@ -285,14 +285,16 @@ def test_the_update_mutation_refuses_a_restore_that_installs_the_defaults_hook()
     """End to end through the real entry point, not just the predicate.
 
     A `default` in Pipeline mode may legitimately hold an `onError: fail` hook at
-    `postOcr`. Saving `{"ocr": null}` against a `use_bda: true` profile copies that
+    `postOcr`. Saving `{"ocr": null}` against a `use_aws_blueprints: true` profile copies that
     hook into the profile, where it can never fire — so this write, and not some
     earlier one, is what creates the inert gate.
     """
     saved = {}
     manager = _stub_manager(
         default_config=IDPConfig(**_config(False)),  # hook lives in Pipeline default
-        current_config=IDPConfig(use_bda=True),  # profile has the mode, not the hook
+        current_config=IDPConfig(
+            use_aws_blueprints=True
+        ),  # profile has the mode, not the hook
         saved=saved,
     )
 
@@ -305,7 +307,7 @@ def test_the_update_mutation_allows_a_restore_of_an_unrelated_section():
     saved = {}
     manager = _stub_manager(
         default_config=IDPConfig(**_config(False)),
-        current_config=IDPConfig(use_bda=True),
+        current_config=IDPConfig(use_aws_blueprints=True),
         saved=saved,
     )
 
@@ -313,7 +315,7 @@ def test_the_update_mutation_allows_a_restore_of_an_unrelated_section():
         manager.handle_update_custom_configuration({"summarization": None}, version="P")
         is True
     )
-    assert saved["config"].use_bda is True
+    assert saved["config"].use_aws_blueprints is True
 
 
 def test_reject_returns_advisory_findings_instead_of_raising():
@@ -356,7 +358,7 @@ def test_reset_to_default_succeeds_even_when_default_holds_an_inert_gate():
         is True
     )
     assert saved["version"] == "P"
-    assert saved["config"].use_bda is True
+    assert saved["config"].use_aws_blueprints is True
     assert saved["config"].ocr.postHook[0].onError == "fail"
 
 
@@ -370,5 +372,5 @@ def test_a_stored_config_in_this_shape_still_loads():
     is rejected; the dispatcher reports the already-stored ones at runtime.
     """
     config = IDPConfig(**_config(True))
-    assert config.use_bda is True
+    assert config.use_aws_blueprints is True
     assert config.ocr.postHook[0].onError == "fail"

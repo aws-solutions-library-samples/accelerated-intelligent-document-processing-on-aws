@@ -176,8 +176,8 @@ const messages = defineMessages<{
   },
   tasksSkip: {
     id: 'home.toolsPanels.tasksSkip',
-    defaultMessage: '<b>Skip</b> on an item hands it back to its queue unfinished; your saved work is kept.',
-    description: 'Tasks info panel, "On this page" item. <b>Skip</b> is the label of a button, shown in bold.',
+    defaultMessage: '<b>Release</b> on an item hands it back to its queue unfinished; your saved work is kept.',
+    description: 'Tasks info panel, "On this page" item. <b>Release</b> is the label of a button, shown in bold.',
   },
   tasksClaimMore: {
     id: 'home.toolsPanels.tasksClaimMore',

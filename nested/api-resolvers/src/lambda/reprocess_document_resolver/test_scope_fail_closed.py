@@ -27,7 +27,7 @@ refusal here.
 
 The reprocess itself is `idp_common.run_plan.reprocess.ReprocessService`, covered
 in `lib/idp_common_pkg/tests/unit/run_plan/test_reprocess_service.py`: the pin to
-a scoped caller's own profile, the prefix mappings, the malware refusal, the
+the document's own profile (every caller's), the prefix mappings, the malware refusal, the
 review withdrawal and the output purge. Here the service is replaced by a
 recorder, so only what the resolver decides is exercised: who may call, and the
 scope it hands on.
@@ -342,10 +342,11 @@ class TestTheScopeIsHandedToTheService:
 
     An unpinned reprocess reaches `queue_processor` with no `config_version`, which
     resolves the **globally active** profile — a value nothing scope-checks. The
-    reprocess service pins a scoped caller's reprocess to the document's own
-    profile, and it can only do that when it is told the caller's scope. So the
-    scope this resolver resolved is what it passes on: the list for a scoped
-    caller, and nothing for an unscoped caller or an Admin.
+    reprocess service pins every caller's reprocess to the document's own profile,
+    and refuses a document or a named profile outside the caller's scope, which it
+    can only do when it is told that scope. So the scope this resolver resolved is
+    what it passes on: the list for a scoped caller, and nothing for an unscoped
+    caller or an Admin.
     """
 
     def test_a_scoped_callers_scope_is_passed_on(

@@ -12,7 +12,12 @@ import pytest
 
 from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 from idp_common.review_queues import status_object
-from idp_common.review_queues.models import ReviewItemRecord, ReviewReason, RunRef
+from idp_common.review_queues.models import (
+    ReviewItemRecord,
+    ReviewReason,
+    ReviewResultEntry,
+    RunRef,
+)
 from idp_common.review_queues.statuses import ReviewStatus
 
 NOW = datetime(2026, 10, 18, 12, 30, 0, 123000, tzinfo=timezone.utc)
@@ -95,7 +100,7 @@ class _Store:
 @pytest.mark.unit
 class TestBuildStatus:
     def test_in_review_carries_no_disposition_and_no_final_output(self):
-        obj = _build(_item(), ReviewStatus.IN_REVIEW)
+        obj = _build(_item(**UNDISPOSED_ITEM), ReviewStatus.IN_REVIEW)
         assert obj.status == "in_review" and obj.sequence == 5
         assert obj.final_output is None and obj.disposition is None
         assert obj.reviewer is None and obj.reject_reason is None
@@ -118,6 +123,81 @@ class TestBuildStatus:
         assert obj.final_output is None
         assert obj.reject_reason == "Illegible" and obj.reject_note == "page 2 is blank"
         assert obj.timestamps.disposed_at == "2026-10-18T12:00:00.000Z"
+        # An item written before review results: its result is read from it.
+        assert (obj.review_result, obj.review_reason, obj.review_note) == (
+            "rejected",
+            "Illegible",
+            "page 2 is blank",
+        )
+
+    def test_the_latest_result_is_flat_and_the_earlier_ones_are_listed(self):
+        item = _item(
+            disposition="rejected",
+            reject_reason=None,
+            reject_note=None,
+            recorded_results=[REROUTED, REJECTED],
+        )
+        obj = _build(item, ReviewStatus.REJECTED)
+        assert obj.schema_version == "1.2"
+        assert (obj.review_result, obj.review_reason_label, obj.review_queue) == (
+            "rejected",
+            "Duplicate document",
+            "fraud",
+        )
+        assert (obj.reject_reason, obj.reject_note) == (
+            "Duplicate document",
+            "same as b.pdf",
+        )
+        [earlier] = obj.review_results
+        assert (earlier.review_result, earlier.review_target, earlier.review_note) == (
+            "rerouted",
+            "Fraud team",
+            "looks forged",
+        )
+
+    def test_not_reviewed_points_at_the_final_output_and_has_no_disposition(self):
+        item = _item(
+            disposition="skipped",
+            reject_reason=None,
+            reject_note=None,
+            recorded_results=[SKIPPED],
+        )
+        obj = _build(item, ReviewStatus.NOT_REVIEWED)
+        assert obj.status == "not_reviewed" and obj.final_output == FINAL
+        assert (obj.disposition, obj.reviewer, obj.reject_reason) == (None, None, None)
+        assert obj.review_result == "skipped"
+        assert obj.timestamps.finalized_at == "2026-10-18T12:30:00.123Z"
+
+
+#: Fields that make ``_item`` an item still in review (no disposition yet).
+UNDISPOSED_ITEM = dict(disposition=None, reject_reason=None, reject_note=None)
+REROUTED = ReviewResultEntry(
+    review_result="rerouted",
+    review_reason="fraud_team",
+    review_reason_label="Reroute to Fraud team",
+    review_target="Fraud team",
+    review_note="looks forged",
+    reviewed_by="ann@example.com",
+    reviewed_at="2026-10-18T11:00:00.000Z",
+    review_queue="default",
+)
+REJECTED = ReviewResultEntry(
+    review_result="rejected",
+    review_reason="Duplicate document",
+    review_reason_label="Duplicate document",
+    review_note="same as b.pdf",
+    reviewed_by="bob@example.com",
+    reviewed_at="2026-10-18T12:00:00.000Z",
+    review_queue="fraud",
+)
+SKIPPED = ReviewResultEntry(
+    review_result="skipped",
+    review_reason="Other (see note)",
+    review_reason_label="Other (see note)",
+    reviewed_by="admin@example.com",
+    reviewed_at="2026-10-18T12:00:00.000Z",
+    review_queue="default",
+)
 
 
 @pytest.mark.unit
@@ -128,7 +208,7 @@ class TestPublish:
             store,
             s3,
             "out",
-            _item(),
+            _item(**UNDISPOSED_ITEM),
             ReviewStatus.IN_REVIEW,
             run_id="r1",
             machine_ref=MACHINE,
@@ -144,6 +224,25 @@ class TestPublish:
             "review-cycle-id": "c1",
             "review-schema-version": status_object.SCHEMA_VERSION,
         }
+
+    def test_write_uses_the_sequence_given_and_names_the_result_in_metadata(self):
+        s3 = _S3()
+        item = _item(**UNDISPOSED_ITEM, recorded_results=[REROUTED], status_sequence=9)
+        obj = status_object.write(
+            s3,
+            "out",
+            item,
+            ReviewStatus.IN_REVIEW,
+            sequence=9,
+            run_id="r1",
+            machine_ref=MACHINE,
+            now=NOW,
+        )
+        [(body, _bucket, _key, metadata)] = s3.written
+        assert obj.sequence == body["sequence"] == 9
+        # The value only: never the reason label or the note.
+        assert metadata["review-result"] == "rerouted"
+        assert "looks forged" not in str(metadata)
 
     def test_a_version_race_rereads_the_item_and_retries(self):
         fresh = _item(version=3, status_sequence=6)

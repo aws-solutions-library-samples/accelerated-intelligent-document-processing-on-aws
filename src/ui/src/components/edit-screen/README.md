@@ -30,9 +30,17 @@ calls.
 | ---------------- | ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------- |
 | Direct edit      | `DocumentEdit.tsx`       | `direct-edit-model.tsx`          | `document-edit-adapter.ts`, `document-edit-save.ts`                                   |
 | Production item  | `ProductionItemEdit.tsx` | `production-item-edit-model.tsx` | `production-item-edit-adapter.ts`                                                     |
+| Case item        | `CaseItemEdit.tsx`       | `case-item-edit-model.tsx`       | `production-item-edit-adapter.ts`, without the document                               |
 | Test Studio item | `TestSetItemEdit.tsx`    | `test-set-item-edit-model.tsx`   | `test-set-item-edit-adapter.ts`, with the editor slots in `test-set-editor-slots.tsx` |
 
 A section result is read through `section-result.ts` (`fetchSectionResult`) in every mode.
+
+A case item is a review item about a step of a workflow case, opened at
+`/review-queues/cases/:key`. It has no document of its own, so its model shows the case,
+and the content parts its workflow gave it (`../review-queues/ContentParts.tsx`) beside
+the questionnaire, with no editor, and ends the review through the Production item's
+operations and dialogs. The holder's edits of an editable draft part are autosaved with
+the answers (`use-review-answers.ts`) and sent with Submit and Reject.
 
 ## Adding an action
 
@@ -119,12 +127,84 @@ none: the server decides where the run starts, and
   sends no start step. The model offers it (`sendBack`) to whoever may finish the
   item; the dialog shows the option when the model does (`canSendBack`). A refusal
   is shown inside the dialog.
-- **BDA mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
+- **Blueprint mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
   (`document-edit-status.ts`) for an item whose `processingMode` is `bda`: a BDA run
   cannot extract a section again, and the server refuses the regroup.
 - **Reports.** `EditDocumentHeader.ruleValidation` (`reportUri`, or
   `unavailableReason`) gives the bar its Policy Rule Validation Summary item, in the
   direct edit and the Production item; `EditScreen` opens it in `DocumentReportDialog`.
+
+## History and saving field edits
+
+- **History.** `EditReady.history` (`EditHistory`) says what Reports › History shows.
+  The direct edit and the Production item give `{ objectKey }`, and
+  `EditorHistoryModal` shows the document's History report
+  (`../document-history/DocumentHistoryReport.tsx`), read from the server with
+  `listDocumentHistory`: **Timeline**, **Field Edits** (every section) and **Review
+  Results**, each tab read a page at a time with Load more. The Document Details page
+  opens the same report from its Reports menu, for every role. The Test Studio item
+  gives the open label's field edits and review activity instead, and the dialog shows
+  **Field Edits** and **Review Activity** from them.
+- **The direct save.** A direct edit's Save goes through `document-edit-save.ts`. An
+  Admin or Author saves with `saveDocumentSectionEdits`, sending the edited section
+  and `baseHash`, the sha256 of the section result's text as it was loaded or last
+  saved. The server refuses a stale base (`STALE_EDIT`), a document in a review queue
+  (`QUEUE_MANAGED`) and a document still processing; it builds the section's
+  `_editHistory`, writes the baseline at the same key when it changed, records the
+  edit in the document's history, and returns the saved text and its hash for the
+  next save. A reviewer-only caller saves the prediction with `saveSectionReviewEdits`
+  and no baseline. A Test Studio run's document (`isTestRunDocument`) offers no
+  baseline editing, because its baseline is the test set's ground truth and the
+  server refuses a save that carries one.
+- **Reload.** A Production item is read again every 60 seconds
+  (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
+  saved as the reviewer types.
+
+## List items and missing fields (Test Studio)
+
+`EditEditor.structureEdits` (SectionEditor's `structureEdits`) turns on **Add item**,
+the per-item remove button and **Add field** in the Visual Editor. Only the Test Studio
+model sets it: annotation builds ground truth, while a Production review and the direct
+edit correct the values a run extracted, so their editors keep only the value controls
+(and the JSON Editor tab). `document-edit.test.tsx` and `production-item-edit.test.tsx`
+pin that they do not set it.
+
+- **The schema.** The editor finds the open section's class in `mergedConfig`
+  (`findClassSchema` in
+  [`../common/structure-edits.ts`](../common/structure-edits.ts), which the field
+  renderer also imports) and hands the field renderer a `StructureEditing`: the schema
+  and the four operations. The renderer asks `listEditing`, `missingFields` and
+  `nullFillKind` what to offer at each path and calls the operations; the editor
+  applies them to the working copy with the pure functions of the same file. Where the
+  schema does not describe a list's items or an object's fields, nothing is offered
+  there. A `$ref` the class's own `$defs` does not define is one such place, and the
+  editor names it in a warning (`unresolvedRefs` in `utils/idpSchemaExtensions.ts`,
+  which the schema editor's save check also uses). The controls are hidden read-only, under a Show Fields filter, while
+  comparing with a baseline and while real values are shown.
+- **Explainability follows the row.** `removeListItem` removes the item's entry from
+  `explainability_info` too, which is positional; an added item has no entry, and
+  `addField` and `fillNull` remove any entry at the path they fill.
+- **Types.** The input of an empty field stores text, so before saving
+  `coerceFilledValues` turns text into a number or boolean where the schema types the
+  field so and the text reads as one, but only in values the controls created and in
+  fields that were empty when loaded. The editor keeps the created paths in a ref,
+  moved up by `shiftCreated` as items above them are removed, and the removals
+  themselves, re-based by `shiftRemovals` when an item of an outer list goes, so a
+  value is compared with where its row was when loaded (`loadedIndexOf`, which the
+  edited-field set the renderer gets uses too, so rows that moved up are not shown as
+  edits); it clears both on load, discard, save and any change made in the JSON Editor
+  tab. A structure edit also sets Show Fields back to all fields: the controls are
+  offered under a filter only on a section with no fields, and the first value added
+  would otherwise hide them.
+- **Notes.** While a Show Fields filter hides the controls, or the section's class
+  schema cannot be read (the labelling profile is loading, out of the user's
+  `allowedConfigVersions`, or lacks the class), a line in the Visual Editor says so.
+- **The save check.** Before `onSave`, `introducedViolations` compares the working copy
+  with the section as loaded and refuses the save (the editor's error alert, nothing
+  sent) when the edits introduced a `minItems`, `maxItems` or `required` violation,
+  counted per path with list indices dropped so a removed row does not move an existing
+  violation into a "new" one. The server does not check labels against the schema; the
+  resolvers store the section as sent, as before.
 
 ## Questionnaires and what a queue shows
 
@@ -138,9 +218,9 @@ The panel, earlier results and a submitted item's result go in `EditReady.aside`
 `EditBar.primaryLabel` (Submit), and `EditProcess.precheck` holds it, naming the
 required questions unanswered, before anything is saved or asked. The answers live in
 `use-review-answers.ts`: cleared when a Show when hides their question, autosaved with
-`saveReviewAnswers` and the revision they were edited from, and flushed before Skip,
+`saveReviewAnswers` and the revision they were edited from, and flushed before Release,
 Reject and Submit. A flush that finds newer answers (`STALE_ANSWERS`) stops Submit and
-Reject, so nothing the person has not seen is sent, and a failed one stops Skip. The
+Reject, so nothing the person has not seen is sent, and a failed one stops Release. The
 panel is disabled while an action runs, and once the review has ended (`settled`)
 nothing more is saved. Answers and channel are sent only for an item with a
 questionnaire, and the queue dialog sends the questionnaire settings only when they
