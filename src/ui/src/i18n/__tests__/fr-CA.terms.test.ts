@@ -8,7 +8,8 @@
  * - a configuration profile is « profil », also where the English still says "version" for it, and
  *   « version » is left to a revision (glossary rows configuration version and revision);
  * - the drag sentences of the Edit Page Grouping board say « au-dessus de », as the routing rules'
- *   and the schema lists' do.
+ *   and the schema lists' do;
+ * - a few entries keep the wording their sibling messages use (the review of PR 3, findings 8 to 15).
  */
 import { describe, expect, it } from 'vitest';
 import en from '../en.json';
@@ -69,5 +70,29 @@ describe('the fr-CA terms one glossary row settles', () => {
     ]) {
       expect(french[id].message, id).toMatch(/au-dessus/);
     }
+  });
+
+  it('keeps the wording each sibling message already uses', () => {
+    const say = (id: string): string => french[id].message;
+    // An upload result reads like its failure line (« Échec »), with no participle to agree with « vérité terrain ».
+    expect(say('discovery.panel.uploadSucceeded')).toMatch(/Téléversement réussi$/);
+    expect(say('discovery.panel.uploadFailed')).toMatch(/ Échec /);
+    // The two discovery modes' descriptions, and the inspector's Override help texts, are imperatives.
+    expect(say('discovery.panel.modeSingleDescription')).toMatch(/^Découvrez /);
+    expect(say('discovery.panel.modeMultiDescription')).toMatch(/^Définissez /);
+    for (const id of ['extractionModelHelp', 'systemPromptHelp', 'taskPromptHelp']) {
+      expect(say(`schemaBuilder.inspector.${id}`), id).toMatch(/^Remplacez /);
+    }
+    // « aucune » takes a « ne ».
+    for (const id of ['maxItemsDescription', 'maxContainsDescription']) {
+      expect(say(`schemaBuilder.constraints.array.${id}`), id).toMatch(/pour ne fixer aucune limite\.$/);
+    }
+    // The catalog's packet term, and one French form for JSON Schema on the Multiple Documents tab.
+    expect(say('discovery.multiDoc.intro')).toMatch(/paquets multisections/);
+    expect(say('discovery.multiDoc.intro')).toMatch(/un schéma JSON pour chaque classe/);
+    expect(say('discovery.multiDoc.startDescription')).toMatch(/schémas JSON/);
+    expect(say('discovery.multiDoc.intro')).not.toMatch(/JSON Schema/);
+    // The undeclared item type is a word, so it is French inside the JSON Schema notation.
+    expect(say('schemaBuilder.diagram.arrayOfItem')).toBe('array[élément]');
   });
 });
