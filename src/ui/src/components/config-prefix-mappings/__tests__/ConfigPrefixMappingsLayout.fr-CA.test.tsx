@@ -107,7 +107,9 @@ const ALLOWED = [
   ...TENANTS.flatMap((t) => [t.tenantId, ...t.prefixes, t.profilePattern, ...t.grantedBy, t.description, t.updatedBy]),
   // The dates, as `Intl` formats them for fr-CA (its "h", "min", "s" are not catalog text).
   formatDateTime(new Date(UPDATED), 'fr-CA'),
-  // A server reason and a server source code are shown as the server sent them.
+  // The sentence the backend writes for Test a key, and a source code, are shown as the server sent
+  // them (docs/web-ui.md, What stays English: "the sentence the backend writes to say which
+  // configuration profile a document key gets and why").
   REASON,
   'mapping',
   // The placeholders are example values, not text to translate.

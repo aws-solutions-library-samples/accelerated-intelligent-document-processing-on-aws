@@ -1339,7 +1339,10 @@ once more.
   the warning's first sentence is translated, and the list of runs and reasons after it is the
   backend's;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
-  for the Inbox's message types and for the review queues, such as the **Default** queue;
+  for the Inbox's message types and for the review queues, such as the **Default** queue, and the
+  sentence the backend writes to say which configuration profile a document key gets and why: the
+  result of **Test a key** on the **Prefix Mappings** page, and the notices on the **Upload
+  Documents** page that show the same sentence;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a
