@@ -37,6 +37,7 @@ from idp_common.run_plan.mode import PIPELINE, ProcessingMode, resolve_processin
 from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.planned import planned_run
 from idp_common.run_plan.restart import decide_restart
+from idp_common.run_plan.routing_rerun import release_hand_off
 from idp_common.run_plan.sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
 from idp_common.run_plan.steps import BEGINNING, POLICY_RULE_VALIDATION
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -1730,6 +1731,11 @@ def handler(event, context):
                 superseded_record,
                 run_plan.start,
             )
+
+        # A run a routing rule asked for can still be waiting to be queued, on a
+        # document aborted meanwhile. It is given up before this run is queued:
+        # its late event would delete the edits and take this run over.
+        release_hand_off(dynamodb_service, _history_store(), object_key)
 
         # Update document status and timing - reset for reprocessing
         current_time = datetime.now(timezone.utc).isoformat()
