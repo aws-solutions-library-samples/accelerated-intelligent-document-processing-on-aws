@@ -23,6 +23,9 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import { valueSourceLabel } from '../common/labels';
 import { colorBackgroundInputDisabled, colorTextBodyDefault } from '@cloudscape-design/design-tokens';
 
+/** The key of the edit history in the document's JSON: data, not text shown as a label of its own. */
+const EDIT_HISTORY_KEY = '_editHistory';
+
 const messages = defineMessages<{
   sectionInferenceResult: NoMessageValues;
   sectionDocumentClass: NoMessageValues;
@@ -229,7 +232,7 @@ const JSONEditorTab = ({
   const intl = useIntl();
   const [predictionError, setPredictionError] = useState<JsonError | null>(null);
   const [baselineError, setBaselineError] = useState<JsonError | null>(null);
-  const [copySuccess, setCopySuccess] = useState<string | null>(null);
+  const [copySuccess, setCopySuccess] = useState<'prediction' | 'baseline' | null>(null);
 
   // Section selection state - default to inference_result only
   const [selectedSections, setSelectedSections] = useState<MultiselectProps.Option[]>([
@@ -265,8 +268,8 @@ const JSONEditorTab = ({
     if (data.metadata) {
       available.push({ label: 'metadata', value: 'metadata', description: intl.formatMessage(messages.sectionMetadata) });
     }
-    if (data._editHistory) {
-      available.push({ label: '_editHistory', value: '_editHistory', description: intl.formatMessage(messages.sectionEditHistory) });
+    if (data[EDIT_HISTORY_KEY]) {
+      available.push({ label: EDIT_HISTORY_KEY, value: EDIT_HISTORY_KEY, description: intl.formatMessage(messages.sectionEditHistory) });
     }
 
     return available;
@@ -394,7 +397,7 @@ const JSONEditorTab = ({
   };
 
   // Copy to clipboard
-  const handleCopy = async (text: string, label: string) => {
+  const handleCopy = async (text: string, label: 'prediction' | 'baseline') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopySuccess(label);
@@ -494,7 +497,7 @@ const JSONEditorTab = ({
                     <Button
                       variant="icon"
                       iconName="copy"
-                      onClick={() => handleCopy(localPrediction, 'Prediction')}
+                      onClick={() => handleCopy(localPrediction, 'prediction')}
                       ariaLabel={intl.formatMessage(messages.copyPrediction)}
                     />
                     {!isReadOnly && (
@@ -506,7 +509,7 @@ const JSONEditorTab = ({
                 }
               >
                 {predictionTitle ?? valueSourceLabel(intl, null).panelTitle}
-                {copySuccess === 'Prediction' && (
+                {copySuccess === 'prediction' && (
                   <Box variant="span" color="text-status-success" margin={{ left: 's' }}>
                     <FormattedMessage {...messages.copied} />
                   </Box>
@@ -553,7 +556,7 @@ const JSONEditorTab = ({
                       <Button
                         variant="icon"
                         iconName="copy"
-                        onClick={() => handleCopy(localBaseline, 'Baseline')}
+                        onClick={() => handleCopy(localBaseline, 'baseline')}
                         ariaLabel={intl.formatMessage(messages.copyBaseline)}
                       />
                       {!isReadOnly && (
@@ -565,7 +568,7 @@ const JSONEditorTab = ({
                   }
                 >
                   <FormattedMessage {...messages.expectedBaseline} />
-                  {copySuccess === 'Baseline' && (
+                  {copySuccess === 'baseline' && (
                     <Box variant="span" color="text-status-success" margin={{ left: 's' }}>
                       <FormattedMessage {...messages.copied} />
                     </Box>

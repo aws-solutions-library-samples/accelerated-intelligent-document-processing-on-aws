@@ -184,7 +184,7 @@ vi.mock('../../../hooks/use-page-thumbnails', () => ({ default: () => ({ urls: {
 // with the model's own wording.
 vi.mock('../../common/document-grouping', () => ({
   saveDocumentGrouping: (...a: unknown[]) => saveDocumentGrouping(...a),
-  saveDocumentGroupingOrThrow: async (objectKey: string, sections: unknown, describeError: (err: unknown) => string) => {
+  saveDocumentGroupingOrThrow: async (objectKey: string, sections: unknown, _intl: unknown, describeError: (err: unknown) => string) => {
     let result: { success: boolean; message: string | null };
     try {
       result = await saveDocumentGrouping(objectKey, sections);

@@ -57,6 +57,9 @@ const pageNumberFor = (pageIndex: number): number => pageIndex + 1;
  */
 const MISSING_CLASS = 'Missing';
 
+/** True for the stand-in a page gets when the evaluation recorded no class for it; a screen names it with a message of its own. */
+export const isMissingClass = (className: string): boolean => className === MISSING_CLASS;
+
 /**
  * A page-number-keyed index over a document's classification comparison.
  *

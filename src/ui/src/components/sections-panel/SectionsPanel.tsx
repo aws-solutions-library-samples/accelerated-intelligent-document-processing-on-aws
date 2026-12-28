@@ -31,6 +31,7 @@ import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import { documentEditHref } from '../../routes/constants';
 import { getFilePresignedUrl } from '../../graphql/generated';
+import { UiError } from '../../hooks/utils/graphql-error';
 import { isBaselineAvailable } from '../document-panel/document-export';
 import { actionReasonMessages } from '../document-actions/action-reasons';
 import { ColumnPreferences, fillTableColumns, useColumnPreferences } from '../common/detail-table-columns';
@@ -112,6 +113,8 @@ const messages = defineMessages<{
   downloadBaselineFailed: NoMessageValues;
   downloadBaselineFailedWithError: { readonly error: string };
   downloadBaselineNotFound: NoMessageValues;
+  downloadNoUrl: NoMessageValues;
+  downloadFetchFailed: { readonly status: string; readonly statusText: string };
   editData: NoMessageValues;
   viewData: NoMessageValues;
   downloadData: NoMessageValues;
@@ -276,6 +279,18 @@ const messages = defineMessages<{
     id: 'documents.sections.download.predictionFailedWithError',
     defaultMessage: 'Failed to download prediction data: {error}',
     description: "Error notice when a section row's Download Data fails. {error} is the failure's message, in English.",
+  },
+  downloadNoUrl: {
+    id: 'documents.sections.download.noUrl',
+    defaultMessage: 'No presigned URL returned',
+    description:
+      'Why a section row\'s Download Data failed, after "Failed to download ... data:": the server gave no address to download the data from.',
+  },
+  downloadFetchFailed: {
+    id: 'documents.sections.download.fetchFailed',
+    defaultMessage: 'S3 fetch failed: {status} {statusText}',
+    description:
+      'Why a section row\'s Download Data failed, after "Failed to download ... data:": the storage (Amazon S3) refused to send the data. Keep S3 as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage\'s own short text for it, such as Forbidden, shown as it is.',
   },
   downloadBaselineFailed: {
     id: 'documents.sections.download.baselineFailed',
@@ -734,12 +749,12 @@ const ActionsCell = ({ item, documentItem }: { item: SectionItem; documentItem: 
       const result = response.data.getFilePresignedUrl;
 
       if (!result?.presignedUrl) {
-        throw new Error('No presigned URL returned');
+        throw new UiError(messages.downloadNoUrl);
       }
 
       const s3Response = await fetch(result.presignedUrl);
       if (!s3Response.ok) {
-        throw new Error(`S3 fetch failed: ${s3Response.status} ${s3Response.statusText}`);
+        throw new UiError(messages.downloadFetchFailed, { status: String(s3Response.status), statusText: s3Response.statusText });
       }
       const content = await s3Response.text();
 
@@ -764,7 +779,7 @@ const ActionsCell = ({ item, documentItem }: { item: SectionItem; documentItem: 
       logger.error(`Error downloading ${type} data:`, error);
 
       // The failure's own message is shown as it is; which download failed picks the sentence.
-      const failure = (error as Error).message;
+      const failure = error instanceof UiError ? error.wordedWith(intl) : (error as Error).message;
       let errorMessage = intl.formatMessage(type === 'baseline' ? messages.downloadBaselineFailed : messages.downloadPredictionFailed);
 
       if (type === 'baseline' && failure?.includes('not found')) {

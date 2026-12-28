@@ -6,7 +6,7 @@
  * empty text and Close button, each report's loading, binary-content, access-denied and failed
  * sentences, the viewer's toolbar and the page text's empty view read French. A report is
  * requested once: neither the catalog's arrival nor a language switch requests it again, while
- * an error already shown rewords. The printed page keeps its English title, and the report's own
+ * an error already shown rewords. The printed page takes its title and `lang` from the UI's language, and the report's own
  * content stays as generated. Under `en` the same renders read today's English.
  */
 import React from 'react';
@@ -34,7 +34,7 @@ type Sentences = Record<'loading' | 'binary' | 'failed', string>;
 
 interface ReportCase {
   report: MarkdownReportKind;
-  /** The title the printed page carries, in English whatever the UI's language. */
+  /** The title the printed page carries under `en`. */
   printTitle: string;
   /** The report as generated. */
   content: string;
@@ -113,6 +113,9 @@ const FR = {
   'documents.markdownViewer.expandDetails': 'Développer les détails',
   'documents.markdownViewer.download': 'Télécharger',
   'documents.markdownViewer.print': 'Imprimer',
+  'documents.markdownReport.summary.printTitle': 'Résumé du document',
+  'documents.markdownReport.evaluation.printTitle': 'Rapport d’évaluation',
+  'documents.markdownReport.ruleValidation.printTitle': 'Résumé de la validation des règles de politique',
   // Each report's three sentences, from the table above.
   ...Object.fromEntries(
     REPORTS.flatMap(({ report, fr }) =>
@@ -143,16 +146,24 @@ const deferred = () => {
   return { promise, reject };
 };
 
+/** Each report's printed title in French, from the catalog above. */
+const FR_PRINT_TITLES: Record<MarkdownReportKind, string> = {
+  summary: 'Résumé du document',
+  evaluation: 'Rapport d’évaluation',
+  ruleValidation: 'Résumé de la validation des règles de politique',
+};
+
 const buttonLabels = () => screen.getAllByRole('button').map((button) => button.textContent);
 
-/** Presses the toolbar's Print button and returns the title of the page it writes for printing. */
-const printedTitle = (printLabel: string) => {
+/** Presses the toolbar's Print button and returns the title and `lang` of the page it writes for printing. */
+const printedPage = (printLabel: string) => {
   const written: string[] = [];
   const printWindow = { document: { open: vi.fn(), write: (html: string) => written.push(html), close: vi.fn() }, print: vi.fn() };
   const open = vi.spyOn(window, 'open').mockReturnValue(printWindow as unknown as Window);
   act(() => screen.getByRole('button', { name: printLabel }).click());
   open.mockRestore();
-  return new DOMParser().parseFromString(written.join(''), 'text/html').title;
+  const doc = new DOMParser().parseFromString(written.join(''), 'text/html');
+  return { title: doc.title, lang: doc.documentElement.lang };
 };
 
 const dialog = () => createWrapper().findModal()!;
@@ -184,7 +195,7 @@ describe('the markdown reports under fr-CA', () => {
     expect(state.graphql).not.toHaveBeenCalled();
   });
 
-  describe.each(REPORTS)('$report', ({ report, printTitle, content, toolbar, fr }) => {
+  describe.each(REPORTS)('$report', ({ report, content, toolbar, fr }) => {
     it('reads its loading sentence in French', async () => {
       state.graphql.mockReturnValue(new Promise(() => undefined));
       renderWithIntl(markdownReport(report), FR_CA);
@@ -209,12 +220,12 @@ describe('the markdown reports under fr-CA', () => {
       expect(await screen.findByText(fr.failed)).toBeInTheDocument();
     });
 
-    it('labels its toolbar in French and prints under its English title', async () => {
+    it('labels its toolbar in French and prints under its French title, in a page marked fr-CA', async () => {
       state.graphql.mockResolvedValue(contents(content));
       renderWithIntl(markdownReport(report), FR_CA);
       expect(await screen.findByRole('button', { name: 'Imprimer' })).toBeInTheDocument();
       expect(buttonLabels()).toEqual(toolbar.fr);
-      expect(printedTitle('Imprimer')).toBe(`${printTitle} - doc.pdf`);
+      expect(printedPage('Imprimer')).toEqual({ title: `${FR_PRINT_TITLES[report]} - doc.pdf`, lang: 'fr-CA' });
     });
   });
 
@@ -286,7 +297,7 @@ describe('the markdown reports under en', () => {
       renderWithIntl(markdownReport(report));
       expect(await screen.findByRole('button', { name: 'Print' })).toBeInTheDocument();
       expect(buttonLabels()).toEqual(toolbar.en);
-      expect(printedTitle('Print')).toBe(`${printTitle} - doc.pdf`);
+      expect(printedPage('Print')).toEqual({ title: `${printTitle} - doc.pdf`, lang: 'en' });
     });
   });
 

@@ -43,6 +43,7 @@ import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
 import { documentDetailHref } from '../../routes/constants';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
 
 const client = generateClient();
 
@@ -102,6 +103,12 @@ const messages = defineMessages<{
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
+  resultsLine: { readonly file: string; readonly result: string };
+  importedProfileDescription: NoMessageValues;
+  invalidConfigFormat: { readonly configId: string };
+  configImportFailed: { readonly configId: string };
+  putMethodUnsupported: NoMessageValues;
+  httpError: { readonly status: number };
   resultsObjectKey: { readonly key: string; readonly link: MessageTag };
   attributesLabel: NoMessageValues;
   attributesDescription: { readonly example: string };
@@ -323,6 +330,42 @@ const messages = defineMessages<{
     description:
       'Result of one file in the upload results, after the file name and a colon: the upload failed. {error} is the error message.',
   },
+  resultsLine: {
+    id: 'documents.upload.results.line',
+    defaultMessage: '{file}: {result}',
+    description:
+      "One line of the upload results: {file} is the file name and {result} is how its upload went (documents.upload.results.success or documents.upload.results.failed). Put the language's spacing before the colon.",
+  },
+  importedProfileDescription: {
+    id: 'documents.upload.autoImport.profileDescription',
+    defaultMessage: 'Imported from configuration library for sample document',
+    description:
+      'Description saved with the new configuration profile that is created when a sample document is uploaded with its library configuration. Shown in the configuration profile list.',
+  },
+  invalidConfigFormat: {
+    id: 'documents.upload.autoImport.invalidFormat',
+    defaultMessage: "Invalid configuration format for ''{configId}''",
+    description:
+      'Error when the library configuration of a sample document is not a valid configuration file. {configId} is the name of the configuration; it is shown between single quotes.',
+  },
+  configImportFailed: {
+    id: 'documents.upload.autoImport.failed',
+    defaultMessage: "Failed to import configuration ''{configId}''",
+    description:
+      'Error when saving the library configuration of a sample document as a new profile failed without a reason from the server. {configId} is the name of the configuration; it is shown between single quotes.',
+  },
+  putMethodUnsupported: {
+    id: 'documents.upload.putMethodUnsupported',
+    defaultMessage: 'Server returned PUT method which is not supported. Please update your backend code.',
+    description:
+      'Error shown on the upload page when the server asks for an upload method (PUT) that this page does not support. The user is expected to report it to whoever manages the deployment. PUT is an HTTP method name.',
+  },
+  httpError: {
+    id: 'documents.upload.httpError',
+    defaultMessage: 'HTTP error! status: {status}',
+    description:
+      'Error shown on the upload page when storing the file failed. {status} is the HTTP status code of the response, a number such as 403.',
+  },
   resultsObjectKey: {
     id: 'documents.upload.results.objectKey',
     defaultMessage: 'Object Key: <link>{key}</link>',
@@ -366,6 +409,7 @@ export const submitMessages = defineMessages<{ sample: NoMessageValues; upload: 
 
 const UploadDocumentPanel = (): React.JSX.Element => {
   const intl = useIntl();
+  const fileTokenFormatters = useFileTokenFormatters();
   const { settings } = useSettingsContext();
   const { versions, getVersionOptions, saveAsNewVersion } = useConfigurationVersions();
   const { isAdmin } = useUserRole();
@@ -568,15 +612,15 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error(`Invalid configuration format for '${configId}'`);
+      throw new Error(intl.formatMessage(messages.invalidConfigFormat, { configId }));
     }
     const result = await saveAsNewVersion(
       parsed as Record<string, unknown>,
       configId,
-      `Imported from configuration library for sample document`,
+      intl.formatMessage(messages.importedProfileDescription),
     );
     if (!result.success) {
-      throw new Error(result.error || `Failed to import configuration '${configId}'`);
+      throw new Error(result.error || intl.formatMessage(messages.configImportFailed, { configId }));
     }
     return configId;
   };
@@ -629,7 +673,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           const usePost = usePostMethod?.toLowerCase() === 'true';
 
           if (!usePost) {
-            throw new Error('Server returned PUT method which is not supported. Please update your backend code.');
+            throw new Error(intl.formatMessage(messages.putMethodUnsupported));
           }
 
           logger.debug('Received presigned POST data for:', objectKey);
@@ -661,10 +705,10 @@ const UploadDocumentPanel = (): React.JSX.Element => {
 
           if (!uploadResponse.ok) {
             console.error(`Upload failed with status: ${uploadResponse.status}`);
-            // Try to get more error details
+            // Try to get more error details. Written to the console only, never shown, so it stays English.
             const errorText = await uploadResponse.text().catch(() => 'Could not read error response');
             console.error(`Error details: ${errorText}`);
-            throw new Error(`HTTP error! status: ${uploadResponse.status}`);
+            throw new Error(intl.formatMessage(messages.httpError, { status: uploadResponse.status }));
           }
 
           logger.info(`Successfully uploaded ${file.name}`);
@@ -885,6 +929,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               onChange={({ detail }) => handleFileChange(detail.value)}
               value={selectedFiles}
               i18nStrings={{
+                ...fileTokenFormatters,
                 uploadButtonText: (multiple: boolean) => intl.formatMessage(multiple ? messages.chooseMultiple : messages.chooseSingle),
                 dropzoneText: (multiple: boolean) => intl.formatMessage(multiple ? messages.dropMultiple : messages.dropSingle),
                 removeFileAriaLabel: (fileIndex: number) => intl.formatMessage(messages.removeFile, { index: fileIndex + 1 }),
@@ -970,12 +1015,16 @@ const UploadDocumentPanel = (): React.JSX.Element => {
                 // eslint-disable-next-line react/no-array-index-key
                 <div key={index}>
                   <StatusIndicator type={item.status === 'success' ? 'success' : 'error'}>
-                    {item.file}:{' '}
-                    {item.status === 'success' ? (
-                      <FormattedMessage {...messages.resultsSuccess} />
-                    ) : (
-                      <FormattedMessage {...messages.resultsFailed} values={{ error: String(item.error) }} />
-                    )}
+                    <FormattedMessage
+                      {...messages.resultsLine}
+                      values={{
+                        file: item.file,
+                        result:
+                          item.status === 'success'
+                            ? intl.formatMessage(messages.resultsSuccess)
+                            : intl.formatMessage(messages.resultsFailed, { error: String(item.error) }),
+                      }}
+                    />
                     {item.status === 'success' && item.objectKey && (
                       <div>
                         <small>

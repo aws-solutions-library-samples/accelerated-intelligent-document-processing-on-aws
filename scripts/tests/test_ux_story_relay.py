@@ -1870,7 +1870,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/test-studio/AddProcessedDocumentsModal.tsx",
             "Add 2 documents",
-            source="`Add ${selectedCount}",
+            source="defaultMessage: 'Add {count, plural, one {# document} other {# documents}}'",
             inside_dialog=True,
         ),
     ),

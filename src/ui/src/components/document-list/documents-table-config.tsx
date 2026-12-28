@@ -24,6 +24,7 @@ import { useFormatters } from '../../i18n/format';
 import { hitlStatusLabel, renderHitlStatus } from '../common/hitl-status-renderer';
 import { isInReviewQueue, isQueueManaged } from '../common/review-status';
 import { renderObjectStatus, statusLabel } from '../common/object-status-renderer';
+import { evaluationStatusLabel } from '../common/evaluation-status-label';
 import { MALWARE_REFUSED_STATUSES, MALWARE_SCANNING_STATUS } from '../common/malware-scan';
 import CircuitBreakerBadge from './CircuitBreakerBadge';
 import AddToTestSetButton from './AddToTestSetButton';
@@ -508,6 +509,9 @@ export const listTitleMessages = defineMessages<{ title: NoMessageValues; titleT
   },
 });
 
+/** The stored evaluation status as shown: its label with `intl`, the stored value (the English) without. */
+const shownEvaluationStatus = (status: string, intl?: IntlShape): string => (intl ? evaluationStatusLabel(status, intl) : status);
+
 /** The text in the UI's language; without `intl`, the English source text. */
 const labelOf = (message: TypedMessageDescriptor<NoMessageValues>, intl?: IntlShape): string =>
   intl ? intl.formatMessage(message) : String(message.defaultMessage);
@@ -690,8 +694,14 @@ export const COLUMN_DEFINITIONS_MAIN = (
   {
     id: 'evaluationStatus',
     header: labelOf(columnMessages.evaluationStatus, intl),
-    cell: (item) => item.evaluationStatus || labelOf(messages.notApplicable, intl),
+    cell: (item) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : labelOf(messages.notApplicable, intl)),
     sortingField: 'evaluationStatus',
+    // Sorted by the label shown; a document with no status sorts first, as it did by the stored value.
+    sortingComparator: compareByShownText(
+      (item: MappedDocument) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : ''),
+      intl?.locale ?? 'en',
+      (item: MappedDocument) => item.evaluationStatus ?? '',
+    ),
     width: 150,
   },
   {

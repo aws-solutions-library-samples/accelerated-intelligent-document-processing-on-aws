@@ -399,7 +399,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
         canChangeClass: true,
         consequence: <FormattedMessage {...messages.regroupConsequence} values={{ b: bold, processChanges }} />,
         save: async (next) => {
-          const message = await saveDocumentGroupingOrThrow(objectKey, next);
+          const message = await saveDocumentGroupingOrThrow(objectKey, next, intl);
           await reload();
           return message;
         },

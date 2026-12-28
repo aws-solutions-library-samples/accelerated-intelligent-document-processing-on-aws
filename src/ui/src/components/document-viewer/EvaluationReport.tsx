@@ -49,12 +49,18 @@ import type {
   SplitAnalysis,
   SplitRow,
 } from './evaluationReportModel';
-import { extractClassificationIndex, formatPageRanges, evaluationResultsUriFrom } from '../common/classification-comparison-utils';
+import {
+  extractClassificationIndex,
+  formatPageRanges,
+  evaluationResultsUriFrom,
+  isMissingClass,
+} from '../common/classification-comparison-utils';
 import {
   attributeRows,
   describeValue,
   evaluationMethodsUsed,
   excludedSectionRows,
+  exclusionReasonLabel,
   formatDuration,
   formatScore,
   metricRows,
@@ -187,6 +193,7 @@ const messages = defineMessages<{
     readonly b: MessageTag;
   };
   misclassifiedHint: NoMessageValues;
+  misclassifiedMissingClass: NoMessageValues;
   excludedHeader: { readonly count: number };
   excludedDescription: NoMessageValues;
   excludedExplanation: { readonly key: string; readonly code: MessageTag };
@@ -586,6 +593,12 @@ const messages = defineMessages<{
       '{count, plural, one {Page} other {Pages}} <b>{pages}</b> classified as <b>{predicted}</b>, but ground truth says <b>{expected}</b>.',
     description:
       'Line of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them. {count} is how many pages the line lists; {pages} lists their numbers, as ranges such as 2-3; {predicted} is the class they were given; {expected} is the class the ground truth gives them. <b> makes a part bold.',
+  },
+  misclassifiedMissingClass: {
+    id: 'documents.evaluationReport.misclassified.missingClass',
+    defaultMessage: 'Missing',
+    description:
+      'Stands for a class in the warning about misclassified pages in Reports › Evaluation Report on the document page ("classified as <b>Missing</b>, but ground truth says <b>Invoice</b>"), when the evaluation recorded no class for those pages: no predicted class, or no class in the ground truth.',
   },
   misclassifiedHint: {
     id: 'documents.evaluationReport.misclassified.hint',
@@ -1324,7 +1337,11 @@ const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element 
   );
 };
 
-/** The comparison methods' names as the evaluation writes them: data, never translated. */
+/**
+ * The comparison methods' names as the evaluation writes them: data, never translated. The field tables'
+ * Method column and the list of methods used show the recorded name, so the help names it the same way.
+ * English by design: counted by the string-debt gate.
+ */
 const comparisonMethods = {
   exact: 'Exact',
   numericExact: 'NumericExact',
@@ -1569,7 +1586,10 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
         {summary.excluded && (
           <Alert type="info" header={intl.formatMessage(messages.documentNotScored)}>
             {summary.exclusionReason ? (
-              <FormattedMessage {...messages.documentNotScoredBodyWithReason} values={{ reason: summary.exclusionReason }} />
+              <FormattedMessage
+                {...messages.documentNotScoredBodyWithReason}
+                values={{ reason: exclusionReasonLabel(summary.exclusionReason, intl) }}
+              />
             ) : (
               <FormattedMessage {...messages.documentNotScoredBody} />
             )}
@@ -1641,8 +1661,8 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
                     values={{
                       count: group.pages.length,
                       pages: formatPageRanges(group.pages),
-                      predicted: group.predicted,
-                      expected: group.expected,
+                      predicted: isMissingClass(group.predicted) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.predicted,
+                      expected: isMissingClass(group.expected) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.expected,
                       b: bold,
                     }}
                   />

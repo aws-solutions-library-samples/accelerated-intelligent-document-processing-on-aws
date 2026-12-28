@@ -220,7 +220,7 @@
     "sourceHash": "14ac11e550410479"
   },
   "agentChat.layout.welcomeChat": {
-    "message": "Clavardage compagnon d’agent",
+    "message": "Clavardage avec l’agent compagnon",
     "sourceHash": "88d5b30e33ea26c5"
   },
   "agentChat.layout.welcomeQuickStart": {
@@ -247,6 +247,18 @@
     "message": "Échec de la découverte de documents",
     "sourceHash": "67aa5ace3b627e16"
   },
+  "agentChat.quickStartUpload.discoveryNotStarted": {
+    "message": "Échec du démarrage de la découverte de documents",
+    "sourceHash": "43f56061e9096935"
+  },
+  "agentChat.quickStartUpload.noDiscoveryBucket": {
+    "message": "Le compartiment de découverte n’est pas configuré",
+    "sourceHash": "b617ea6601deb51c"
+  },
+  "agentChat.quickStartUpload.noUploadUrl": {
+    "message": "Impossible d’obtenir une URL de téléversement",
+    "sourceHash": "252d344e90941d91"
+  },
   "agentChat.quickStartUpload.packaging": {
     "message": "Préparation des documents",
     "sourceHash": "60467322e15e60c1"
@@ -255,9 +267,21 @@
     "message": "La découverte n’a pas démarré, car les paramètres du profil de configuration n’ont pas pu être confirmés pour l’instant. Réessayez dans un moment.",
     "sourceHash": "764c56f35e21b175"
   },
+  "agentChat.quickStartUpload.unsupportedUploadMethod": {
+    "message": "Le serveur a renvoyé une méthode de téléversement non prise en charge",
+    "sourceHash": "94e958b120f79403"
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "message": "Échec du téléversement",
     "sourceHash": "6efc5d27f30b20c1"
+  },
+  "agentChat.quickStartUpload.uploadHttpError": {
+    "message": "Échec du téléversement : HTTP {status} {statusText}",
+    "sourceHash": "8f374595f5c19b52"
+  },
+  "agentChat.quickStartUpload.uploadHttpStatus": {
+    "message": "Échec du téléversement : HTTP {status}",
+    "sourceHash": "d06a1196165f735d"
   },
   "agentChat.quickStartWidget.close": {
     "message": "Fermer",
@@ -280,7 +304,7 @@
     "sourceHash": "2956e06ac0651084"
   },
   "agentChat.quickStartWidget.titleChat": {
-    "message": "Clavardage compagnon d’agent",
+    "message": "Clavardage avec l’agent compagnon",
     "sourceHash": "88d5b30e33ea26c5"
   },
   "agentChat.quickStartWidget.titleQuickStart": {
@@ -306,6 +330,14 @@
   "agentChat.session.loadFailed": {
     "message": "Impossible de charger la session de clavardage. Veuillez réessayer.",
     "sourceHash": "da06cffaaa722cd0"
+  },
+  "agentChat.session.noStreamingCredentials": {
+    "message": "Aucun identifiant AWS n’est disponible pour la diffusion en continu.",
+    "sourceHash": "fbef2527dbab2af7"
+  },
+  "agentChat.session.replyTimedOut": {
+    "message": "Le délai d’attente de la réponse de l’assistant est écoulé. La demande est peut-être encore en cours de traitement — essayez de recharger la session de clavardage.",
+    "sourceHash": "6af6974f0595ebdf"
   },
   "agentChat.session.sendFailed": {
     "message": "Impossible d’envoyer le message. Veuillez réessayer.",
@@ -442,6 +474,10 @@
   "agents.page.jobFailed": {
     "message": "Échec du traitement du travail",
     "sourceHash": "fb5a95bd416a2c4a"
+  },
+  "agents.page.noJob": {
+    "message": "Impossible de créer le travail d’analyse : réponse vide reçue",
+    "sourceHash": "499182f3cb1f6eb2"
   },
   "agents.page.submitFailed": {
     "message": "Échec de l’envoi de la requête",
@@ -1051,9 +1087,137 @@
     "message": "Certains quotas de Bedrock n’ont pas pu être lus",
     "sourceHash": "3ea413fe2a2b0362"
   },
+  "cloudscape.modal.closeAriaLabel": {
+    "message": "Fermer la boîte de dialogue",
+    "sourceHash": "207bd886add536b4"
+  },
+  "common.apiError.code.alreadyReviewed": {
+    "message": "Document déjà révisé : {detail}",
+    "sourceHash": "6a547eb2d1a02409"
+  },
+  "common.apiError.code.alreadyYours": {
+    "message": "Élément déjà pris en charge par vous : {detail}",
+    "sourceHash": "02104d5cd689b39c"
+  },
+  "common.apiError.code.assigneeNotEligible": {
+    "message": "Personne attribuée non admissible : {detail}",
+    "sourceHash": "27c400e044143d4b"
+  },
+  "common.apiError.code.badArgument": {
+    "message": "Argument non valide : {detail}",
+    "sourceHash": "b41d4a4d33bcd229"
+  },
+  "common.apiError.code.badConfiguration": {
+    "message": "Configuration non valide : {detail}",
+    "sourceHash": "f89f46af5ade379b"
+  },
+  "common.apiError.code.cycleChanged": {
+    "message": "Cycle de révision modifié : {detail}",
+    "sourceHash": "e05797504b02b6fa"
+  },
+  "common.apiError.code.documentNotFound": {
+    "message": "Document introuvable : {detail}",
+    "sourceHash": "86d5b492b93f725b"
+  },
+  "common.apiError.code.draftTooLarge": {
+    "message": "Brouillon trop volumineux : {detail}",
+    "sourceHash": "47db0a7b689353c8"
+  },
+  "common.apiError.code.invalidRouting": {
+    "message": "Acheminement non valide : {detail}",
+    "sourceHash": "ea0799f582a0e457"
+  },
+  "common.apiError.code.invalidState": {
+    "message": "État non valide : {detail}",
+    "sourceHash": "765d5085c3f32cab"
+  },
+  "common.apiError.code.jobActive": {
+    "message": "Travail déjà en cours : {detail}",
+    "sourceHash": "2d57d561ef08c67f"
+  },
+  "common.apiError.code.jobFinished": {
+    "message": "Travail déjà terminé : {detail}",
+    "sourceHash": "cdea728ca1d40596"
+  },
+  "common.apiError.code.leaseExpired": {
+    "message": "Prise en charge expirée : {detail}",
+    "sourceHash": "e0bc238d76760ad0"
+  },
+  "common.apiError.code.noLabel": {
+    "message": "Aucune étiquette dans le jeu de tests : {detail}",
+    "sourceHash": "e77d89a85e0c39fe"
+  },
+  "common.apiError.code.notEligible": {
+    "message": "Non admissible : {detail}",
+    "sourceHash": "69e915ab8587ab06"
+  },
+  "common.apiError.code.notInSet": {
+    "message": "Document absent du jeu de tests : {detail}",
+    "sourceHash": "bc174d0743c95767"
+  },
+  "common.apiError.code.notLeaseHolder": {
+    "message": "Élément non pris en charge par vous : {detail}",
+    "sourceHash": "77748f31576fe6d8"
+  },
+  "common.apiError.code.protectedQueue": {
+    "message": "File d’attente protégée : {detail}",
+    "sourceHash": "f3aaf72244970816"
+  },
+  "common.apiError.code.queueExists": {
+    "message": "File d’attente déjà existante : {detail}",
+    "sourceHash": "182f7796737ae078"
+  },
+  "common.apiError.code.reasonRequired": {
+    "message": "Motif requis : {detail}",
+    "sourceHash": "209bbbd06c693ef1"
+  },
+  "common.apiError.code.role": {
+    "message": "Rôle non autorisé : {detail}",
+    "sourceHash": "e7cff37bab51c1f0"
+  },
+  "common.apiError.code.staleCycle": {
+    "message": "Cycle de révision périmé : {detail}",
+    "sourceHash": "2bc5160a33c1715a"
+  },
+  "common.apiError.code.tooLarge": {
+    "message": "Taille maximale dépassée : {detail}",
+    "sourceHash": "a4e7ed847f7a6d76"
+  },
+  "common.apiError.code.unknownQueue": {
+    "message": "File d’attente inconnue : {detail}",
+    "sourceHash": "98dc7a61243f8053"
+  },
   "common.apiError.failed": {
     "message": "Impossible de {action} : {error}",
     "sourceHash": "13b3d59836fa6edb"
+  },
+  "common.apiError.internal": {
+    "message": "Une erreur inattendue s’est produite sur le serveur. ID de la demande : {requestId}",
+    "sourceHash": "b4ba6580ab2e5787"
+  },
+  "common.apiError.noData": {
+    "message": "{operation} n’a renvoyé aucune donnée",
+    "sourceHash": "9982323de98b077b"
+  },
+  "common.apiError.noDocument": {
+    "message": "{operation} n’a renvoyé aucun document",
+    "sourceHash": "3d5fe1cc4adb223d"
+  },
+  "common.apiError.noIdToken": {
+    "message": "{client} : aucun jeton d’identité Cognito disponible",
+    "sourceHash": "6098b40fa1a71b3f"
+  },
+  "common.apiError.noPayload": {
+    "message": "{operation} n’a renvoyé aucune charge utile",
+    "sourceHash": "1c3f37cbb1f9e071"
+  },
+  "common.apiError.noResult": {
+    "message": "{operation} n’a renvoyé aucun résultat",
+    "sourceHash": "08e2f07fd45cf379"
+  },
+  "common.apiError.noRun": {
+    "message": "Le serveur n’a renvoyé aucune exécution",
+    "sourceHash": "1ef7c19024051767"
   },
   "common.apiError.pageTokenRefused": {
     "message": "Impossible de {action} : votre position dans cette liste n’est plus valide. Rechargez la liste depuis le début.",
@@ -1247,6 +1411,10 @@
     "message": "Une copie vers la référence d’évaluation est en cours",
     "sourceHash": "17b872f770ad53c1"
   },
+  "common.copyToBaseline.notStarted": {
+    "message": "La copie vers la référence d’évaluation n’a pas pu être lancée",
+    "sourceHash": "4a7e0f2bf017f7ee"
+  },
   "common.createIssueButton.label": {
     "message": "Créer un problème GitHub",
     "sourceHash": "64ef63f0293fc285"
@@ -1278,6 +1446,10 @@
   "common.dateRangeFields.chooseStartDateSelected": {
     "message": "Choisissez la date de début, la date sélectionnée est {selectedDate}",
     "sourceHash": "b5fa805ebc6e2af8"
+  },
+  "common.dateRangeFields.dateFormat": {
+    "message": "AAAA/MM/JJ",
+    "sourceHash": "347d4684107e08e2"
   },
   "common.dateRangeFields.endDate": {
     "message": "Date de fin",
@@ -1323,9 +1495,33 @@
     "message": "Sélectionnez une plage de dates personnalisée",
     "sourceHash": "65bd9ef45147d875"
   },
+  "common.documentGrouping.notSaved": {
+    "message": "Le regroupement de pages n’a pas pu être enregistré.",
+    "sourceHash": "eb4506530fa09c1a"
+  },
+  "common.documentGrouping.saveFailed": {
+    "message": "Impossible d’enregistrer le regroupement de pages : {error}",
+    "sourceHash": "635231e7095f34f1"
+  },
   "common.fileAccess.denied": {
     "message": "Vous n’avez pas la permission de voir ce fichier. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.",
     "sourceHash": "5ab6a11f23e50eda"
+  },
+  "common.fileSize.gb": {
+    "message": "{size} Go",
+    "sourceHash": "53a5ad02d44cc4a2"
+  },
+  "common.fileSize.kb": {
+    "message": "{size} Ko",
+    "sourceHash": "9d5d72c6a1cccb0c"
+  },
+  "common.fileSize.mb": {
+    "message": "{size} Mo",
+    "sourceHash": "55aa0a3318ad1002"
+  },
+  "common.fileSize.tb": {
+    "message": "{size} To",
+    "sourceHash": "bccc3e078e4726eb"
   },
   "common.geometry.highlight": {
     "message": "Surligner {field} sur l’image de la page",
@@ -1354,6 +1550,26 @@
   "common.infoLink.info": {
     "message": "Infos",
     "sourceHash": "170322a32f3c35b2"
+  },
+  "common.jsonError.incomplete": {
+    "message": "Fichier JSON incomplet. Le fichier semble tronqué ou il manque des crochets fermants.",
+    "sourceHash": "c32782d2d879d371"
+  },
+  "common.jsonError.invalidCharacter": {
+    "message": "Caractère « {token} » non valide trouvé à la position {position}. Vérifiez s’il manque des guillemets, des virgules ou des crochets.",
+    "sourceHash": "774d2bdb4037b962"
+  },
+  "common.jsonError.invalidPropertyName": {
+    "message": "Nom de propriété non valide. Les noms de propriété doivent être entre guillemets doubles.",
+    "sourceHash": "630b1b1adf366402"
+  },
+  "common.jsonError.invalidString": {
+    "message": "Format de chaîne non valide. Vérifiez s’il y a des guillemets non échappés ou s’il manque des virgules entre les propriétés.",
+    "sourceHash": "56d5e2d10bf0a120"
+  },
+  "common.jsonError.invalidSyntax": {
+    "message": "Syntaxe JSON non valide. Vérifiez s’il manque des guillemets, des virgules ou des crochets.",
+    "sourceHash": "55342c7b0e7f9694"
   },
   "common.labels.editGroundTruth": {
     "message": "Modifier la vérité terrain",
@@ -1563,6 +1779,14 @@
     "message": "Page précédente",
     "sourceHash": "1208ec01f223c616"
   },
+  "common.processChanges.noResponse": {
+    "message": "Échec du traitement des modifications : aucune réponse reçue",
+    "sourceHash": "8f3d610343be827d"
+  },
+  "common.processChanges.timedOut": {
+    "message": "La demande a expiré après 30 secondes",
+    "sourceHash": "2f262b7619573e11"
+  },
   "common.processChangesModal.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
@@ -1738,6 +1962,10 @@
   "common.propertyFilter.date": {
     "message": "Date",
     "sourceHash": "99c40ab405926cb5"
+  },
+  "common.propertyFilter.datePlaceholder": {
+    "message": "AAAA/MM/JJ",
+    "sourceHash": "347d4684107e08e2"
   },
   "common.propertyFilter.dismiss": {
     "message": "Fermer",
@@ -1975,6 +2203,14 @@
     "message": "Fermer",
     "sourceHash": "7d9eb7acb13e2462"
   },
+  "common.resizableModal.handleLabel": {
+    "message": "Redimensionner la boîte de dialogue. Les touches fléchées modifient la largeur; la touche Origine l’ajuste à la fenêtre.",
+    "sourceHash": "4bdc2c9e099560a4"
+  },
+  "common.resizableModal.handleTitle": {
+    "message": "Faites glisser pour redimensionner. Double-cliquez pour ajuster à la fenêtre.",
+    "sourceHash": "10b8c82714ba9115"
+  },
   "common.reviewStatus.inReviewQueue.canWork": {
     "message": "Ce document est dans une file d’attente de révision. Choisissez Modifier pour travailler dessus là-bas.",
     "sourceHash": "6a2f7de3a7ce61a3"
@@ -2098,6 +2334,18 @@
   "common.sectionGrouping.pagesNotInSection": {
     "message": "{count, plural, one {La page {pageIds} n’est dans aucune section. Chaque page doit appartenir à une section.} other {Les pages {pageIds} ne sont dans aucune section. Chaque page doit appartenir à une section.}}",
     "sourceHash": "f24685fdbcd61017"
+  },
+  "common.streamClient.httpError": {
+    "message": "streamClient : HTTP {status} {text}",
+    "sourceHash": "dc02b5f40d54ff77"
+  },
+  "common.streamClient.httpStatus": {
+    "message": "streamClient : HTTP {status}",
+    "sourceHash": "66b3db92a34ea5e8"
+  },
+  "common.streamClient.requestFailed": {
+    "message": "streamClient : échec de la demande : {message}",
+    "sourceHash": "2e1e739750d26424"
   },
   "common.summaryReport.empty": {
     "message": "Rapport sommaire non disponible pour ce document",
@@ -5248,7 +5496,7 @@
     "sourceHash": "504a773b70ee68fb"
   },
   "configSchema.hitl.bulkSkipSyncLimit.title": {
-    "message": "Limite synchrone de l’omission groupée",
+    "message": "Limite synchrone pour ignorer en bloc",
     "sourceHash": "3455aebfb4fc5f34"
   },
   "configSchema.hitl.confidenceThreshold.description": {
@@ -9163,6 +9411,14 @@
     "message": "Sélectionnez un modèle de clavardage",
     "sourceHash": "b76235494577eed6"
   },
+  "documents.chat.noStreamingCredentials": {
+    "message": "Aucun identifiant AWS n’est disponible pour la diffusion en continu.",
+    "sourceHash": "fbef2527dbab2af7"
+  },
+  "documents.chat.replyTimedOut": {
+    "message": "Le délai d’attente de la réponse est écoulé. La demande est peut-être encore en traitement — rouvrez le document pour voir la réponse.",
+    "sourceHash": "3114ba566055a1bb"
+  },
   "documents.chat.send": {
     "message": "Envoyer",
     "sourceHash": "f6f4688ff23d50c6"
@@ -9360,7 +9616,7 @@
     "sourceHash": "c4643a39de03856a"
   },
   "documents.downloadOptions.layoutBulk": {
-    "message": "<code>{scope} La structure des dossiers reflète les compartiments S3 (<code>output/, baseline/, <code>input/</code>), avec</code> <code>un dossier de niveau</code> supérieur par document et un index racine manifest.json.</code>",
+    "message": "{scope} La structure des dossiers reflète celle des compartiments S3 (<code>output/</code>, <code>baseline/</code>, <code>input/</code>), avec un dossier de niveau supérieur par document et un index <code>manifest.json</code> à la racine.",
     "sourceHash": "bb5545684ccda1d7"
   },
   "documents.downloadOptions.scope.all": {
@@ -9483,6 +9739,78 @@
     "message": "Chargement des données de prix…",
     "sourceHash": "4b3601355b7ca92c"
   },
+  "documents.estimatedCost.phase.assessment": {
+    "message": "Évaluation de la confiance",
+    "sourceHash": "7808eeeb45dfa074"
+  },
+  "documents.estimatedCost.phase.autoDetectSections": {
+    "message": "Détection automatique des sections",
+    "sourceHash": "6054683b97241265"
+  },
+  "documents.estimatedCost.phase.bdaProject": {
+    "message": "Projet Amazon Bedrock Data Automation",
+    "sourceHash": "fd7932a39d29be35"
+  },
+  "documents.estimatedCost.phase.catalogMatch": {
+    "message": "Correspondance avec le catalogue",
+    "sourceHash": "4bcb53f813bb75ea"
+  },
+  "documents.estimatedCost.phase.chatWithDocument": {
+    "message": "Clavardage avec le document",
+    "sourceHash": "74de078ac599ab04"
+  },
+  "documents.estimatedCost.phase.classesDiscovery": {
+    "message": "Découverte des classes",
+    "sourceHash": "671d437907f66e49"
+  },
+  "documents.estimatedCost.phase.classesDiscoveryWithGroundTruth": {
+    "message": "Découverte des classes avec vérité terrain",
+    "sourceHash": "15741371ee2e5fc3"
+  },
+  "documents.estimatedCost.phase.classification": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "documents.estimatedCost.phase.extraction": {
+    "message": "Extraction",
+    "sourceHash": "3ded2af71d1e6250"
+  },
+  "documents.estimatedCost.phase.extractionCorrection": {
+    "message": "Correction de l’extraction",
+    "sourceHash": "72acb6b8147f588c"
+  },
+  "documents.estimatedCost.phase.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "documents.estimatedCost.phase.ruleValidation": {
+    "message": "Validation des règles",
+    "sourceHash": "771128a7fe12b688"
+  },
+  "documents.estimatedCost.phase.rulesDiscovery": {
+    "message": "Découverte des règles",
+    "sourceHash": "9fc315aeac89ed61"
+  },
+  "documents.estimatedCost.phase.schemaAuthor": {
+    "message": "Rédaction du schéma",
+    "sourceHash": "d0ae65f2bd26e29a"
+  },
+  "documents.estimatedCost.phase.sectionClassification": {
+    "message": "Classification des sections",
+    "sourceHash": "090df5c41b1edff0"
+  },
+  "documents.estimatedCost.phase.splitting": {
+    "message": "Découpage en sections",
+    "sourceHash": "56f1d512baead8e0"
+  },
+  "documents.estimatedCost.phase.summarization": {
+    "message": "Synthèse",
+    "sourceHash": "30f5b09d7e66bc25"
+  },
+  "documents.estimatedCost.phase.textractInsights": {
+    "message": "Textract Insights",
+    "sourceHash": "0d47f27f12b4f332"
+  },
   "documents.estimatedCost.subtotal": {
     "message": "Sous-total {context}",
     "sourceHash": "eb7967a87dbd6132"
@@ -9586,6 +9914,10 @@
   "documents.evaluationReport.excludedReason": {
     "message": "exclue",
     "sourceHash": "cfa5ad96f5be4fc2"
+  },
+  "documents.evaluationReport.exclusionReason.noExtractableSchema": {
+    "message": "Aucun attribut à évaluer dans la classe",
+    "sourceHash": "82520b57c2d8fef1"
   },
   "documents.evaluationReport.executionTime": {
     "message": "L’évaluation a pris {executionTime}.",
@@ -9831,6 +10163,10 @@
     "message": "L’extraction s’exécute selon le schéma de la classe attribuée; les champs de ces pages peuvent donc être erronés même s’ils semblent plausibles. Corrigez la classe et relancez l’extraction avant de consulter les chiffres ici.",
     "sourceHash": "dc83311688eb5b4e"
   },
+  "documents.evaluationReport.misclassified.missingClass": {
+    "message": "(aucune)",
+    "sourceHash": "6be36ca49ee85210"
+  },
   "documents.evaluationReport.misclassified.pages": {
     "message": "{count,plural,one{Page <b>{pages}</b> classée comme <b>{predicted}</b>, mais la vérité terrain dit <b>{expected}</b>.} other{Pages <b>{pages}</b> classées comme <b>{predicted}</b>, mais la vérité terrain dit <b>{expected}</b>.}}",
     "sourceHash": "8e86c0f9344226a2"
@@ -10042,6 +10378,62 @@
   "documents.evaluationReport.value.objectValue": {
     "message": "Valeur de l’objet",
     "sourceHash": "c053b11245e4a81c"
+  },
+  "documents.evaluationStatus.baselineAvailable": {
+    "message": "RÉFÉRENCE D’ÉVALUATION DISPONIBLE",
+    "sourceHash": "8dac19c2349e4ba2"
+  },
+  "documents.evaluationStatus.baselineCopying": {
+    "message": "COPIE VERS LA RÉFÉRENCE D’ÉVALUATION",
+    "sourceHash": "793171a71da2d586"
+  },
+  "documents.evaluationStatus.baselineError": {
+    "message": "ERREUR DE RÉFÉRENCE D’ÉVALUATION",
+    "sourceHash": "151625d60b96791c"
+  },
+  "documents.evaluationStatus.completed": {
+    "message": "TERMINÉE",
+    "sourceHash": "c48179f5246e3cc7"
+  },
+  "documents.evaluationStatus.disabled": {
+    "message": "DÉSACTIVÉE",
+    "sourceHash": "0c7ef33e451eadb5"
+  },
+  "documents.evaluationStatus.failed": {
+    "message": "ÉCHOUÉE",
+    "sourceHash": "02bd349299173f7f"
+  },
+  "documents.evaluationStatus.noBaseline": {
+    "message": "AUCUNE RÉFÉRENCE D’ÉVALUATION",
+    "sourceHash": "e2c083ce448d12d9"
+  },
+  "documents.evaluationStatus.running": {
+    "message": "EN COURS",
+    "sourceHash": "d80ffc8dc0795348"
+  },
+  "documents.evaluationStatus.timedOut": {
+    "message": "DÉLAI EXPIRÉ",
+    "sourceHash": "e86bcd0975c86c2e"
+  },
+  "documents.export.credentialsRequired": {
+    "message": "exportDocuments : les identifiants sont requis",
+    "sourceHash": "1c5386dbcff386ad"
+  },
+  "documents.export.detailsPath": {
+    "message": "(détails du document)",
+    "sourceHash": "4437e899bea1e258"
+  },
+  "documents.export.detailsUnavailable": {
+    "message": "Impossible de récupérer les détails du document — seuls les attributs du document ont été exportés pour ce document",
+    "sourceHash": "1739a0214592f521"
+  },
+  "documents.export.noPresignedUrl": {
+    "message": "getFilePresignedUrl n’a renvoyé aucune URL pour {uri}",
+    "sourceHash": "14af1dd6a1c28b15"
+  },
+  "documents.export.presignFailed": {
+    "message": "Impossible de créer une URL présignée pour {uri}",
+    "sourceHash": "b9b82e53832c46c4"
   },
   "documents.fileViewer.cannotDisplay": {
     "message": "Impossible d’afficher le document.",
@@ -10587,6 +10979,10 @@
     "message": "Chargement du rapport d’évaluation…",
     "sourceHash": "c4f052ae965b95fc"
   },
+  "documents.markdownReport.evaluation.printTitle": {
+    "message": "Rapport d’évaluation",
+    "sourceHash": "8477f1912def6117"
+  },
   "documents.markdownReport.ruleValidation.binary": {
     "message": "Ce fichier contient du contenu binaire qui ne peut pas être affiché dans le sommaire de validation des règles de politique.",
     "sourceHash": "acc6412334e74317"
@@ -10599,6 +10995,10 @@
     "message": "Chargement du sommaire de validation des règles de politique…",
     "sourceHash": "5720afb597d029aa"
   },
+  "documents.markdownReport.ruleValidation.printTitle": {
+    "message": "Résumé de la validation des règles de politique",
+    "sourceHash": "f7e71a5e01ad8813"
+  },
   "documents.markdownReport.summary.binary": {
     "message": "Ce fichier contient du contenu binaire qui ne peut pas être visualisé dans le résumé du document.",
     "sourceHash": "c825e05c97ef55cf"
@@ -10610,6 +11010,10 @@
   "documents.markdownReport.summary.loading": {
     "message": "Chargement du résumé du document…",
     "sourceHash": "f7c2e491fcf76ae6"
+  },
+  "documents.markdownReport.summary.printTitle": {
+    "message": "Résumé du document",
+    "sourceHash": "c5d11ca5a113d22d"
   },
   "documents.markdownViewer.download": {
     "message": "Télécharger",
@@ -10626,6 +11030,14 @@
   "documents.markdownViewer.print": {
     "message": "Imprimer",
     "sourceHash": "df0fe79898ef413e"
+  },
+  "documents.markdownViewer.printFallbackDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "documents.markdownViewer.printFallbackTitle": {
+    "message": "Rapport",
+    "sourceHash": "b6ce788d9786917c"
   },
   "documents.markdownViewer.unmatchedItems": {
     "message": "Éléments non concordants",
@@ -10727,6 +11139,10 @@
     "message": "inférieur",
     "sourceHash": "8ada24bf6bf31392"
   },
+  "documents.pageText.binaryContent": {
+    "message": "Le fichier texte contient des données binaires",
+    "sourceHash": "42a2d4ce474216c3"
+  },
   "documents.pageText.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
@@ -10771,6 +11187,10 @@
     "message": "Les régions de signature détectées sont listées à la fin — une faible confiance à cet endroit signifie une marque pâle ou ambiguë plutôt qu’une signature nette.",
     "sourceHash": "f9de4b90cc24ced9"
   },
+  "documents.pageText.invalidS3Uri": {
+    "message": "Format d’URI S3 non valide",
+    "sourceHash": "97b3302f41edac58"
+  },
   "documents.pageText.loadFailed": {
     "message": "Impossible de charger le contenu de la page : {error}",
     "sourceHash": "e1ccbf9971bd8e4e"
@@ -10795,6 +11215,10 @@
     "message": "Page suivante",
     "sourceHash": "6ead5dfdc11ef7da"
   },
+  "documents.pageText.noFileResponse": {
+    "message": "Aucune réponse de getFileContents",
+    "sourceHash": "eb3fc67ff4f2d5ec"
+  },
   "documents.pageText.noGeometry": {
     "message": "Ce moteur OCR n’a pas fourni la géométrie des zones de délimitation pour cette page; les lignes ne peuvent donc pas être mises en surbrillance sur l’image.",
     "sourceHash": "12e6ee7d4cedbf59"
@@ -10810,6 +11234,10 @@
   "documents.pageText.previousPage": {
     "message": "Page précédente",
     "sourceHash": "a163aaa22cf7ce6c"
+  },
+  "documents.pageText.putMethodUnsupported": {
+    "message": "Le serveur a renvoyé la méthode PUT, qui n’est pas prise en charge",
+    "sourceHash": "a8ef06339f975b1e"
   },
   "documents.pageText.rawEditable": {
     "message": "Markdown brut (modifiable)",
@@ -10874,6 +11302,10 @@
   "documents.pageText.unsaved.title": {
     "message": "Modifications non enregistrées",
     "sourceHash": "f507179bd454425e"
+  },
+  "documents.pageText.uploadFailed": {
+    "message": "Échec du téléversement : {error}",
+    "sourceHash": "30ea219c7895af3f"
   },
   "documents.pageText.view.markdown": {
     "message": "Markdown",
@@ -11008,7 +11440,7 @@
     "sourceHash": "e2b4286b71d80ff6"
   },
   "documents.panel.field.reviewOwner": {
-    "message": "Propriétaire de la révision",
+    "message": "Responsable de la révision",
     "sourceHash": "03ceb23a5b7c9d1c"
   },
   "documents.panel.field.reviewQueue": {
@@ -11108,7 +11540,7 @@
     "sourceHash": "981f9ba108a251f3"
   },
   "documents.processingFlow.diagram.moreIterations": {
-    "message": "+ {count} plus",
+    "message": "+{count} de plus",
     "sourceHash": "ecccea94c62457a7"
   },
   "documents.processingFlow.diagram.noSteps": {
@@ -11404,11 +11836,11 @@
     "sourceHash": "0258a1dda5f27945"
   },
   "documents.processingIssue.code.extractionFailed": {
-    "message": "échec de l’extraction",
+    "message": "Échec de l’extraction",
     "sourceHash": "9e45a16f005eab3f"
   },
   "documents.processingIssue.code.extractionIncomplete": {
-    "message": "extraction_incomplète",
+    "message": "Extraction incomplète",
     "sourceHash": "0d31774fdf850437"
   },
   "documents.processingIssue.code.extractionListFieldNotAList": {
@@ -11416,15 +11848,15 @@
     "sourceHash": "d762e80044c38b55"
   },
   "documents.processingIssue.code.extractionListTruncated": {
-    "message": "liste_extraction_tronquée",
+    "message": "Liste d’extraction tronquée",
     "sourceHash": "0eccd84933433923"
   },
   "documents.processingIssue.code.extractionMultiInstanceDetected": {
-    "message": "extraction_multi_instance_détectée",
+    "message": "Instances multiples détectées à l’extraction",
     "sourceHash": "d334ea25a2707436"
   },
   "documents.processingIssue.code.extractionMultiInstanceSuspected": {
-    "message": "extraction_multi_instance_suspectée",
+    "message": "Instances multiples soupçonnées à l’extraction",
     "sourceHash": "b929fcd81e8d879c"
   },
   "documents.processingIssue.code.extractionOffSchemaFields": {
@@ -11468,7 +11900,7 @@
     "sourceHash": "fdc8e11ff3afc67d"
   },
   "documents.processingIssue.code.extractionValidationFailed": {
-    "message": "échec de la validation de l’extraction",
+    "message": "Échec de la validation de l’extraction",
     "sourceHash": "11531746392d88f3"
   },
   "documents.processingIssue.code.ruleValidationFailed": {
@@ -11480,7 +11912,7 @@
     "sourceHash": "9350a3b28b85d827"
   },
   "documents.processingIssue.code.sectionProcessingFailed": {
-    "message": "échec du traitement de la section",
+    "message": "Échec du traitement de la section",
     "sourceHash": "1a399b4adbbc3a9c"
   },
   "documents.processingReport.details.avgOcrConfidence": {
@@ -12131,9 +12563,17 @@
     "message": "Données de référence introuvables. La référence d’évaluation n’a peut-être pas encore été définie pour ce document.",
     "sourceHash": "139f1a7240ef310f"
   },
+  "documents.sections.download.fetchFailed": {
+    "message": "Échec de la lecture S3 : {status} {statusText}",
+    "sourceHash": "f1194bf005cbfc54"
+  },
   "documents.sections.download.noFileUri": {
     "message": "URI du fichier non disponible",
     "sourceHash": "5e0ebfff41600db3"
+  },
+  "documents.sections.download.noUrl": {
+    "message": "Aucune URL présignée renvoyée",
+    "sourceHash": "1c557fcf21450b21"
   },
   "documents.sections.download.predictionFailed": {
     "message": "Impossible de télécharger les données de prédiction",
@@ -12292,7 +12732,7 @@
     "sourceHash": "02bd349299173f7f"
   },
   "documents.status.hitlInProgress": {
-    "message": "HITL_IN_PROGRESS",
+    "message": "RÉVISION HUMAINE EN COURS",
     "sourceHash": "c043c52a14d50a0e"
   },
   "documents.status.inProgress": {
@@ -12611,6 +13051,10 @@
     "message": "Studio de test",
     "sourceHash": "7c2597048e6154c8"
   },
+  "documents.troubleshoot.agentUnavailable": {
+    "message": "L’agent Error-Analyzer-Agent n’est pas disponible. Agents disponibles : {agents}",
+    "sourceHash": "25506bda807fb2bc"
+  },
   "documents.troubleshoot.analyzing": {
     "message": "Analyse du document : <strong>{objectKey}</strong>",
     "sourceHash": "fc3895b156a01711"
@@ -12638,6 +13082,10 @@
   "documents.troubleshoot.minimize": {
     "message": "Minimiser",
     "sourceHash": "d72e311c4ddaf4ac"
+  },
+  "documents.troubleshoot.noJob": {
+    "message": "Impossible de créer le travail de dépannage",
+    "sourceHash": "5fe8d11c5f8c1595"
   },
   "documents.troubleshoot.ready": {
     "message": "Résultats du dépannage prêts",
@@ -12687,13 +13135,25 @@
     "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
     "sourceHash": "cdafd2d3865b8908"
   },
+  "documents.upload.autoImport.failed": {
+    "message": "Échec de l’importation de la configuration « {configId} »",
+    "sourceHash": "18c071d991ee0d8d"
+  },
   "documents.upload.autoImport.hint": {
     "message": "Cet exemple est réglé pour la configuration de la bibliothèque « {configId} », qui n’est pas encore importée. Il sera enregistré en tant que nouveau profil de configuration et sélectionné pour traitement.",
     "sourceHash": "1a2ff3863d1a8c7f"
   },
+  "documents.upload.autoImport.invalidFormat": {
+    "message": "Format de configuration non valide pour « {configId} »",
+    "sourceHash": "a372fcf4ddf75b48"
+  },
   "documents.upload.autoImport.label": {
     "message": "Importer et utiliser également sa configuration ({configId})",
     "sourceHash": "11747ad41d7a7323"
+  },
+  "documents.upload.autoImport.profileDescription": {
+    "message": "Importé de la bibliothèque de configurations pour le document exemple",
+    "sourceHash": "11d89e0f876c56ab"
   },
   "documents.upload.autoImport.unavailable": {
     "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
@@ -12743,6 +13203,10 @@
     "message": "Avertissement",
     "sourceHash": "e981ddae45d8f4ca"
   },
+  "documents.upload.httpError": {
+    "message": "Erreur HTTP! Statut : {status}",
+    "sourceHash": "a472b9acb8b41502"
+  },
   "documents.upload.importFailed": {
     "message": "Échec de l’importation de la configuration : {error}",
     "sourceHash": "2221b699953ab7c0"
@@ -12783,6 +13247,10 @@
     "message": "Sélectionnez le profil de configuration",
     "sourceHash": "b4a0fa0d3b8073ee"
   },
+  "documents.upload.putMethodUnsupported": {
+    "message": "Le serveur a renvoyé la méthode PUT, qui n’est pas prise en charge. Veuillez mettre à jour le code de votre serveur dorsal.",
+    "sourceHash": "d7b6605ad3c87ffc"
+  },
   "documents.upload.refused": {
     "message": "Ce téléversement serait refusé",
     "sourceHash": "f6c704897aef8d6a"
@@ -12794,6 +13262,10 @@
   "documents.upload.results.failed": {
     "message": "Échec - {error}",
     "sourceHash": "669e1f03cb95acc5"
+  },
+  "documents.upload.results.line": {
+    "message": "{file} : {result}",
+    "sourceHash": "60a13b07a47d389a"
   },
   "documents.upload.results.objectKey": {
     "message": "Clé d’objet : <link>{key}</link>",
@@ -12826,6 +13298,14 @@
   "documents.upload.sample.loading": {
     "message": "Chargement des échantillons…",
     "sourceHash": "3b1416185328421a"
+  },
+  "documents.upload.samples.listFailed": {
+    "message": "Impossible de lister les documents exemples",
+    "sourceHash": "88885b5ec1481d27"
+  },
+  "documents.upload.samples.uploadFailed": {
+    "message": "Échec du téléversement du document exemple",
+    "sourceHash": "72f1d4023c6fee44"
   },
   "documents.upload.selectionWins": {
     "message": "Votre sélection remplace le mappage",
@@ -13354,6 +13834,10 @@
   "editScreen.history.tab.reviewActivity": {
     "message": "Activité de révision",
     "sourceHash": "5a5b15c6dda7e700"
+  },
+  "editScreen.mode.notRead": {
+    "message": "L’élément de révision n’a pas été lu",
+    "sourceHash": "eb581dc148ee30ee"
   },
   "editScreen.page.claim": {
     "message": "Prendre en charge",
@@ -13923,6 +14407,14 @@
     "message": "Vous avez des modifications non enregistrées. Voulez-vous quitter ce document et les abandonner?",
     "sourceHash": "988ffe11bf112d99"
   },
+  "editScreen.sectionResult.fetchFailed": {
+    "message": "Échec de la lecture S3 : {status}",
+    "sourceHash": "4960fe2cbba1458a"
+  },
+  "editScreen.sectionResult.noUrl": {
+    "message": "Le serveur n’a renvoyé aucune URL présignée",
+    "sourceHash": "16991b59cb6fac3a"
+  },
   "editScreen.shared.assignedTo": {
     "message": "Attribué à {assignee}",
     "sourceHash": "88708b04aa1a8eaf"
@@ -14115,6 +14607,14 @@
     "message": "Impossible de réextraire cette section : {error}",
     "sourceHash": "8fd0f4b35e923e28"
   },
+  "editScreen.testSetSlots.reextractNoJob": {
+    "message": "Aucun travail renvoyé",
+    "sourceHash": "01817516080d89ba"
+  },
+  "editScreen.testSetSlots.reextractNoReason": {
+    "message": "Échec de la réextraction",
+    "sourceHash": "66bab8930688b5eb"
+  },
   "editScreen.testSetSlots.reextractSectionAria": {
     "message": "Réextraire la section {sectionId}",
     "sourceHash": "6f2d3792bfc7cf56"
@@ -14224,7 +14724,7 @@
     "sourceHash": "d452583a74d0e772"
   },
   "editScreen.toolsPanel.heading.documentEditor": {
-    "message": "Éditeur de documents",
+    "message": "Éditeur de document",
     "sourceHash": "6fa8949295791af8"
   },
   "editScreen.toolsPanel.heading.moreActions": {
@@ -14278,6 +14778,18 @@
   "editScreen.toolsPanel.title": {
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
+  },
+  "featurePage.bundle.loadFailed": {
+    "message": "Impossible de charger le paquet de code de la fonctionnalité depuis {url}",
+    "sourceHash": "d79d1429edec18d1"
+  },
+  "featurePage.bundle.notRegistered": {
+    "message": "Le paquet de code de la fonctionnalité à {url} a été chargé, mais n’a pas appelé window.IdpFeatures.register(''{featureId}'', ...)",
+    "sourceHash": "cf5ce655c933662e"
+  },
+  "featurePage.bundle.timedOut": {
+    "message": "Délai dépassé pendant l’attente de l’enregistrement du paquet de code {featureId} ({ms} ms)",
+    "sourceHash": "329cc749658041a0"
   },
   "featurePage.catalog.availableIn": {
     "message": "Disponible dans {regions}. Déployez l’accélérateur dans l’une de ces régions pour l’installer.",
@@ -14534,6 +15046,18 @@
   "featurePage.loader.loading": {
     "message": "Chargement de la fonctionnalité…",
     "sourceHash": "a23040cf90828426"
+  },
+  "featurePage.noIdToken": {
+    "message": "Aucun idToken Cognito disponible",
+    "sourceHash": "343f3762b775f751"
+  },
+  "featurePage.noLaunchUrl": {
+    "message": "Le serveur n’a renvoyé aucune URL de lancement",
+    "sourceHash": "b98eeb793ae87554"
+  },
+  "featurePage.noMarketplaceUrl": {
+    "message": "subscribeFeature n’a pas renvoyé de marketplaceUrl — le serveur ne peut pas créer de cible de redirection",
+    "sourceHash": "7ad52714b0260314"
   },
   "featurePage.state.activeHeader": {
     "message": "Abonnement actif ({source})",
@@ -14931,6 +15455,10 @@
     "message": "Source du module",
     "sourceHash": "18bac6bc92bca249"
   },
+  "featurePage.terraform.noConfiguration": {
+    "message": "Le serveur n’a renvoyé aucune configuration Terraform",
+    "sourceHash": "47bc98ec54e89590"
+  },
   "featurePage.terraform.noFiles": {
     "message": "Le serveur n’a renvoyé aucun fichier pour cette action. Utilisez les commandes et l’équivalent en ligne de commande ci-dessous.",
     "sourceHash": "f5738b8bc07a2ccf"
@@ -15030,6 +15558,14 @@
   "featurePage.terraform.version": {
     "message": "Version",
     "sourceHash": "dd167905de0defca"
+  },
+  "feedback.issueNote.redaction": {
+    "message": "> ⚠️ Les problèmes signalés dans ce dépôt sont publics. Veuillez vérifier les détails ci-dessous et **caviarder toute donnée sensible des documents** avant de soumettre.",
+    "sourceHash": "ef84cab7fc158569"
+  },
+  "feedback.issueNote.truncation": {
+    "message": "…(tronqué — utilisez « Copier tous les détails » dans l’application et collez le reste ici)",
+    "sourceHash": "858fa630c935b6be"
   },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
@@ -15140,7 +15676,7 @@
     "sourceHash": "2e6e000642f70ebd"
   },
   "guidedTour.step.pricing.title": {
-    "message": "Consulter / modifier les prix",
+    "message": "Consulter/modifier les prix",
     "sourceHash": "409ad01d381fb62d"
   },
   "guidedTour.step.testExecutions.content": {
@@ -15624,7 +16160,7 @@
     "sourceHash": "e342b58e11e68763"
   },
   "home.toolsPanels.jobsLinkLimit": {
-    "message": "Limite synchrone pour sauter en bloc",
+    "message": "Limite synchrone pour ignorer en bloc",
     "sourceHash": "3455aebfb4fc5f34"
   },
   "home.toolsPanels.jobsLinkSkipAll": {
@@ -15820,7 +16356,7 @@
     "sourceHash": "ba3bbbe10d8bef66"
   },
   "inbox.bell.markAllRead": {
-    "message": "Marquer tout comme lu",
+    "message": "Tout marquer comme lu",
     "sourceHash": "d7592650e1c90a85"
   },
   "inbox.bell.noUnread": {
@@ -16791,6 +17327,26 @@
     "message": "Oui",
     "sourceHash": "85a39ab345d672ff"
   },
+  "mcp.credentialStatus.active": {
+    "message": "Actif",
+    "sourceHash": "96879611650f80a8"
+  },
+  "mcp.credentialStatus.disabled": {
+    "message": "Désactivé",
+    "sourceHash": "17eb3c0168d0d7b2"
+  },
+  "mcp.credentialStatus.expired": {
+    "message": "Expiré",
+    "sourceHash": "fa64ea1e82e1206f"
+  },
+  "mcp.credentialStatus.revoked": {
+    "message": "Révoqué",
+    "sourceHash": "4bb47f186df233e4"
+  },
+  "mcp.credentialStatus.unknown": {
+    "message": "Inconnu",
+    "sourceHash": "b23a6a8439c0dde5"
+  },
   "navigation.assistants.agentChat": {
     "message": "Clavardage avec l’agent",
     "sourceHash": "f085d2e840edaa34"
@@ -16872,11 +17428,11 @@
     "sourceHash": "a020fcdf2adeddc5"
   },
   "navigation.deploymentInfo.currentVersion": {
-    "message": "Actuellement déployé : <strong>v {version}</strong>",
+    "message": "Actuellement déployée : <strong>v{version}</strong>",
     "sourceHash": "45cb69527f8aad24"
   },
   "navigation.deploymentInfo.latestVersion": {
-    "message": "Dernière version publiée : <strong>v {version}</strong>",
+    "message": "Dernière version publiée : <strong>v{version}</strong>",
     "sourceHash": "f24612d966ccaab3"
   },
   "navigation.deploymentInfo.pattern": {
@@ -17884,7 +18440,7 @@
     "sourceHash": "4e252d33aa80176f"
   },
   "reviewBulk.bulkResultsTable.matches": {
-    "message": "{count, plural, one {# résultat} other {# résultats}}",
+    "message": "{count, plural, one {# correspondance} other {# correspondances}}",
     "sourceHash": "132450e51e34273d"
   },
   "reviewBulk.bulkResultsTable.noMatchDescription": {
@@ -18176,7 +18732,7 @@
     "sourceHash": "5e23ec6a300dc60a"
   },
   "reviewBulk.jobsPage.columnPreferences": {
-    "message": "Préférences de colonne",
+    "message": "Préférences des colonnes",
     "sourceHash": "d734d75121ff81a2"
   },
   "reviewBulk.jobsPage.columnProcessed": {
@@ -18192,7 +18748,7 @@
     "sourceHash": "9199a054972b1489"
   },
   "reviewBulk.jobsPage.columnSkipped": {
-    "message": "Omises",
+    "message": "Ignorées",
     "sourceHash": "12698ce1ea5cd4ab"
   },
   "reviewBulk.jobsPage.columnStatus": {
@@ -21847,6 +22403,266 @@
     "message": "Cette action arrêtera tous les flux de travail de documents en cours. Les documents terminés seront conservés.",
     "sourceHash": "735224f0d894947f"
   },
+  "testStudio.addDocuments.addDocuments": {
+    "message": "Ajouter les documents",
+    "sourceHash": "764f7a87c4b2e326"
+  },
+  "testStudio.addDocuments.addFailed": {
+    "message": "Échec de l’ajout des documents : {error}",
+    "sourceHash": "354411347bcada28"
+  },
+  "testStudio.addDocuments.addNoData": {
+    "message": "Échec de l’ajout des documents : aucune donnée retournée",
+    "sourceHash": "b0b832b044a32c7c"
+  },
+  "testStudio.addDocuments.addingPattern": {
+    "message": "Ajout de documents au jeu de tests « {name} »…",
+    "sourceHash": "4f5b307d2f549b96"
+  },
+  "testStudio.addDocuments.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "testStudio.addDocuments.checkFailed": {
+    "message": "Échec de la vérification des fichiers : {error}",
+    "sourceHash": "b336dbb29b166269"
+  },
+  "testStudio.addDocuments.checkFiles": {
+    "message": "Vérifier les fichiers",
+    "sourceHash": "723214183f8a2796"
+  },
+  "testStudio.addDocuments.chooseDate": {
+    "message": "Choisir une date",
+    "sourceHash": "343b5a9c7fd6dcc0"
+  },
+  "testStudio.addDocuments.chooseDateSelected": {
+    "message": "Choisir une date, date sélectionnée : {selectedDate}",
+    "sourceHash": "86e31540f6eb4bc3"
+  },
+  "testStudio.addDocuments.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "testStudio.addDocuments.datePlaceholder": {
+    "message": "AAAA/MM/JJ",
+    "sourceHash": "347d4684107e08e2"
+  },
+  "testStudio.addDocuments.filePatternDescriptionInput": {
+    "message": "Utilisez * pour un niveau de dossier et ** pour toute profondeur; le chemin du dossier avant le premier caractère générique est exact, le reste ne tient pas compte de la casse. Exemples : prefix*, folder-name/*, folder-name/**/*.pdf, folder-prefix*/file-prefix*",
+    "sourceHash": "d125d055f33530f8"
+  },
+  "testStudio.addDocuments.filePatternDescriptionTestSet": {
+    "message": "Utilisez * pour un niveau de dossier et ** pour toute profondeur; le chemin du dossier avant le premier caractère générique est exact, le reste ne tient pas compte de la casse. Exemples : test-set-name/input/*, test-set-name/input/**, test-set-prefix*/input/file-prefix*",
+    "sourceHash": "0af4b84b37f7b933"
+  },
+  "testStudio.addDocuments.filePatternLabel": {
+    "message": "Motif de fichier",
+    "sourceHash": "d6632d7895117547"
+  },
+  "testStudio.addDocuments.matchingFilesHeader": {
+    "message": "Fichiers correspondants ({count, number})",
+    "sourceHash": "de6218522892559b"
+  },
+  "testStudio.addDocuments.modifiedAfterDescription": {
+    "message": "Facultatif : inclure uniquement les fichiers modifiés pendant cette période",
+    "sourceHash": "d730922d2a7954b3"
+  },
+  "testStudio.addDocuments.modifiedAfterLabel": {
+    "message": "Modifié depuis",
+    "sourceHash": "36fa72c543043b8f"
+  },
+  "testStudio.addDocuments.noMatchingFiles": {
+    "message": "Aucun fichier correspondant trouvé",
+    "sourceHash": "c16e835eb857b3e2"
+  },
+  "testStudio.addDocuments.patternHeader": {
+    "message": "Ajouter des documents à « {name} »",
+    "sourceHash": "cdfc50ef4a36838b"
+  },
+  "testStudio.addDocuments.patternRequired": {
+    "message": "Le motif de fichier est obligatoire",
+    "sourceHash": "a85bff0a7f800f8a"
+  },
+  "testStudio.addDocuments.sourceBucketDescription": {
+    "message": "Sélectionnez le compartiment dans lequel rechercher des fichiers",
+    "sourceHash": "ce0beb137c92b4ca"
+  },
+  "testStudio.addDocuments.sourceBucketLabel": {
+    "message": "Compartiment source",
+    "sourceHash": "934020dec34d6913"
+  },
+  "testStudio.addDocuments.structureHeader": {
+    "message": "Afficher la structure de fichiers requise",
+    "sourceHash": "8142be80b57f5149"
+  },
+  "testStudio.addDocuments.structureNote": {
+    "message": "Incluez un dossier <b>baseline/</b> pour apporter des étiquettes avec les documents; un fichier zip contenant seulement <b>input/</b> ajoute des documents non étiquetés, que vous pourrez doter d’ébauches d’étiquettes par la suite. Lorsque <b>baseline/</b> est présent, chaque document doit avoir un dossier du même nom.",
+    "sourceHash": "c2e2461257821ba7"
+  },
+  "testStudio.addDocuments.structureOptionalNote": {
+    "message": "(facultatif — omettez-le pour ajouter des documents non étiquetés)",
+    "sourceHash": "bb399692a07fc618"
+  },
+  "testStudio.addDocuments.unlabeledNote": {
+    "message": "Les fichiers sans données de référence correspondantes dans le compartiment d’évaluation sont ajoutés sans étiquettes. Si ce jeu est étiqueté, un seul de ces fichiers le fait apparaître comme non étiqueté jusqu’à ce qu’il soit doté d’ébauches d’étiquettes; ses étiquettes existantes sont conservées.",
+    "sourceHash": "0d33ce62f8ba2249"
+  },
+  "testStudio.addDocuments.uploadAndAdd": {
+    "message": "Téléverser et ajouter les documents",
+    "sourceHash": "cb9ab15f70f27e43"
+  },
+  "testStudio.addDocuments.uploadFailed": {
+    "message": "Échec du téléversement : {status} {statusText}",
+    "sourceHash": "26ca9d20cd537257"
+  },
+  "testStudio.addDocuments.uploadHeader": {
+    "message": "Ajouter des documents à « {name} » par téléversement",
+    "sourceHash": "46d984ff9b8e09f5"
+  },
+  "testStudio.addDocuments.uploadUrlFailed": {
+    "message": "Impossible d’obtenir l’URL de téléversement auprès du serveur",
+    "sourceHash": "7033dc2c1e85de2e"
+  },
+  "testStudio.addDocuments.uploadingZip": {
+    "message": "Téléversement des documents dans le jeu de tests « {name} ». Le fichier zip est en cours de traitement.",
+    "sourceHash": "a5cd0212dfc5b5ec"
+  },
+  "testStudio.addDocuments.zipChoose": {
+    "message": "Choisir un fichier zip",
+    "sourceHash": "597ac187f6baf5e6"
+  },
+  "testStudio.addDocuments.zipConstraint": {
+    "message": "Un seul fichier .zip",
+    "sourceHash": "2289f845d3069a74"
+  },
+  "testStudio.addDocuments.zipDescription": {
+    "message": "Sélectionnez un fichier zip contenant les documents et les données de référence à ajouter",
+    "sourceHash": "0674756a2df89f3a"
+  },
+  "testStudio.addDocuments.zipDrop": {
+    "message": "Déposez un fichier zip à téléverser",
+    "sourceHash": "0cbe2725b7428b52"
+  },
+  "testStudio.addDocuments.zipErrorIcon": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "testStudio.addDocuments.zipLabel": {
+    "message": "Fichier zip",
+    "sourceHash": "57099100b0a745a1"
+  },
+  "testStudio.addDocuments.zipRemove": {
+    "message": "Retirer le fichier {index}",
+    "sourceHash": "0ec3fde09a4dacd3"
+  },
+  "testStudio.addDocuments.zipRequired": {
+    "message": "Le fichier zip est obligatoire",
+    "sourceHash": "f465027bc0d212bc"
+  },
+  "testStudio.addDocuments.zipTooLarge": {
+    "message": "La taille du fichier zip ({size} Go) dépasse la limite maximale de 1 Go",
+    "sourceHash": "1a21f74f4578e7b3"
+  },
+  "testStudio.addDocuments.zipWarningIcon": {
+    "message": "Avertissement",
+    "sourceHash": "e981ddae45d8f4ca"
+  },
+  "testStudio.addProcessedDocuments.addCount": {
+    "message": "Ajouter {count, plural, one {# document} other {# documents}}",
+    "sourceHash": "6cec953465f50fdd"
+  },
+  "testStudio.addProcessedDocuments.addDocuments": {
+    "message": "Ajouter des documents",
+    "sourceHash": "3eb58ce47d42eb79"
+  },
+  "testStudio.addProcessedDocuments.addedUnlabeledBody": {
+    "message": "{count, plural, one {Il est ajouté sans étiquettes.} other {Ils sont ajoutés sans étiquettes.}} Générez ensuite des ébauches d’étiquettes pour le jeu.",
+    "sourceHash": "6a4b80f97dd344fc"
+  },
+  "testStudio.addProcessedDocuments.andMore": {
+    "message": "et {count, number} de plus",
+    "sourceHash": "01a10495968ebced"
+  },
+  "testStudio.addProcessedDocuments.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "testStudio.addProcessedDocuments.colConfigProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "testStudio.addProcessedDocuments.colDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "testStudio.addProcessedDocuments.colGroundTruth": {
+    "message": "Vérité terrain",
+    "sourceHash": "1b07da8e9939c006"
+  },
+  "testStudio.addProcessedDocuments.colSubmitted": {
+    "message": "Soumis le",
+    "sourceHash": "64900440a8c9a5ed"
+  },
+  "testStudio.addProcessedDocuments.completedHeader": {
+    "message": "Documents traités",
+    "sourceHash": "dc153d08c0a9dc88"
+  },
+  "testStudio.addProcessedDocuments.findAriaLabel": {
+    "message": "Rechercher des documents",
+    "sourceHash": "a9cd675d1df1bb60"
+  },
+  "testStudio.addProcessedDocuments.findPlaceholder": {
+    "message": "Rechercher des documents",
+    "sourceHash": "a9cd675d1df1bb60"
+  },
+  "testStudio.addProcessedDocuments.fixedIntro": {
+    "message": "Choisissez des documents dont le traitement est terminé. Chacun est copié dans le jeu avec toute vérité terrain déjà enregistrée pour lui; un document sans vérité terrain est ajouté sans étiquettes afin qu’il puisse ensuite être doté d’ébauches d’étiquettes ici. Les documents déjà présents dans ce jeu sont ignorés, de sorte que les étiquettes révisées ici sont conservées.",
+    "sourceHash": "9a231f9eadbe3f2a"
+  },
+  "testStudio.addProcessedDocuments.groundTruthAvailable": {
+    "message": "Disponible",
+    "sourceHash": "e674447337e83c13"
+  },
+  "testStudio.addProcessedDocuments.groundTruthNone": {
+    "message": "Aucune pour l’instant",
+    "sourceHash": "adb85cf22bfc3254"
+  },
+  "testStudio.addProcessedDocuments.labelStateDraft": {
+    "message": "doté d’ébauches d’étiquettes",
+    "sourceHash": "c11534f1c5031d8c"
+  },
+  "testStudio.addProcessedDocuments.labelStateLabeled": {
+    "message": "étiqueté",
+    "sourceHash": "94917adb4a0628fb"
+  },
+  "testStudio.addProcessedDocuments.loadError": {
+    "message": "Impossible de charger les documents : {error}",
+    "sourceHash": "dcb39344107e25ae"
+  },
+  "testStudio.addProcessedDocuments.loadOlder": {
+    "message": "Charger des documents plus anciens",
+    "sourceHash": "6fb8151da5a3503f"
+  },
+  "testStudio.addProcessedDocuments.loadingDocuments": {
+    "message": "Chargement des documents",
+    "sourceHash": "77266c8334559a3f"
+  },
+  "testStudio.addProcessedDocuments.losesLabelsBody": {
+    "message": "Ce jeu est {labelState}. {unlabeledCount, plural, one {# des {selectedCount} documents sélectionnés n’a pas de vérité terrain, et son ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’il soit doté d’ébauches d’étiquettes.} other {# des {selectedCount} documents sélectionnés n’ont pas de vérité terrain, et leur ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’ils soient dotés d’ébauches d’étiquettes.}} Ses étiquettes existantes sont conservées.",
+    "sourceHash": "28cadf15eee79e02"
+  },
+  "testStudio.addProcessedDocuments.matchCount": {
+    "message": "{count, plural, one {# correspondance} other {# correspondances}}",
+    "sourceHash": "132450e51e34273d"
+  },
+  "testStudio.addProcessedDocuments.noCompleted": {
+    "message": "Aucun document traité",
+    "sourceHash": "238c92f27dc1ff93"
+  },
+  "testStudio.addProcessedDocuments.noMatch": {
+    "message": "Aucun document ne correspond au filtre",
+    "sourceHash": "aab126ca88d93232"
+  },
   "testStudio.addProcessedDocuments.notCompletedBody": {
     "message": "Seuls les documents dont le traitement est terminé peuvent être ajoutés à un jeu de tests.",
     "sourceHash": "a53561fe1feab7bb"
@@ -21863,9 +22679,33 @@
     "message": "Chaque document sélectionné est copié dans le jeu de tests avec la vérité terrain déjà enregistrée pour celui-ci, le cas échéant. Un document sans vérité terrain est ajouté sans étiquettes, afin de pouvoir recevoir des étiquettes provisoires dans le Studio de test par la suite. Les documents déjà présents dans le jeu sont ignorés, ce qui conserve les étiquettes qui y ont été révisées.",
     "sourceHash": "e17d2d1d3aa628c5"
   },
+  "testStudio.addProcessedDocuments.selectAll": {
+    "message": "sélectionner tous les documents de cette page",
+    "sourceHash": "f41ac280e3fdd932"
+  },
+  "testStudio.addProcessedDocuments.selectItem": {
+    "message": "sélectionner {key}",
+    "sourceHash": "2e661e47f1ce8c33"
+  },
   "testStudio.addProcessedDocuments.selectedHeader": {
     "message": "Documents sélectionnés",
     "sourceHash": "7650d0893baf1e21"
+  },
+  "testStudio.addProcessedDocuments.selectionGroup": {
+    "message": "Sélection de documents",
+    "sourceHash": "f77059e0c92070c0"
+  },
+  "testStudio.addProcessedDocuments.someUnlabeled": {
+    "message": "{unlabeledCount, plural, one {# sur {selectedCount} n’a pas encore de vérité terrain} other {# sur {selectedCount} n’ont pas encore de vérité terrain}}",
+    "sourceHash": "978cf266e24c098e"
+  },
+  "testStudio.addProcessedDocuments.submitted": {
+    "message": "Ajout de {count, plural, one {# document} other {# documents}} au jeu de tests « {name} ».",
+    "sourceHash": "f44aeecc2c276638"
+  },
+  "testStudio.addProcessedDocuments.submittedUnlabeled": {
+    "message": "Ajout de {count, plural, one {# document} other {# documents}} au jeu de tests « {name} ». {unlabeledCount, plural, one {# n’a pas de vérité terrain et sera considéré comme non étiqueté} other {# n’ont pas de vérité terrain et seront considérés comme non étiquetés}} jusqu’à ce que des ébauches d’étiquettes soient générées.",
+    "sourceHash": "1a1fdafddb9240ef"
   },
   "testStudio.addProcessedDocuments.testSetDescription": {
     "message": "Les documents sont ajoutés à un jeu de tests existant. Pour commencer un nouveau jeu, créez-le d’abord dans le Studio de test.",
@@ -21898,6 +22738,22 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
+  },
+  "testStudio.addProcessedDocuments.title": {
+    "message": "Ajouter des documents traités à « {name} »",
+    "sourceHash": "d9de05524fd26565"
+  },
+  "testStudio.addProcessedDocuments.willReadUnlabeled": {
+    "message": "« {name} » sera considéré comme non étiqueté",
+    "sourceHash": "f6019f7a85378224"
+  },
+  "testStudio.addProcessedDocuments.withoutGroundTruth": {
+    "message": "Sans vérité terrain :",
+    "sourceHash": "25787970a47990a1"
+  },
+  "testStudio.addProcessedDocuments.withoutGroundTruthList": {
+    "message": "Documents sans vérité terrain",
+    "sourceHash": "9b7fe279ddb18032"
   },
   "testStudio.annotationEditFlags.classListUnavailableConstraint": {
     "message": "Votre rôle ne peut pas lire le profil de configuration avec lequel ce jeu a été étiqueté; les classes valides sont donc inconnues. Un administrateur ou un auteur peut modifier la classe.",

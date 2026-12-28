@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Alert, Box, ColumnLayout, Container, SpaceBetween, Header, StatusIndicator } from '@cloudscape-design/components';
+import { evaluationStatusLabel } from '../common/evaluation-status-label';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
@@ -480,7 +481,10 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
       )}
       <Field label={intl.formatMessage(fieldLabels.pageCount)}>{item.pageCount || 0}</Field>
       <Field label={intl.formatMessage(fieldLabels.evaluation)}>
-        {evaluationCell ?? (item.evaluationStatus || <FormattedMessage {...messages.notApplicable} />)}
+        {evaluationCell ??
+          ((item.evaluationStatus && evaluationStatusLabel(item.evaluationStatus, intl)) || (
+            <FormattedMessage {...messages.notApplicable} />
+          ))}
       </Field>
       <Field label={intl.formatMessage(fieldLabels.reviewStatus)}>{renderHitlStatus(item, undefined, intl)}</Field>
       <Field label={intl.formatMessage(fieldLabels.reviewOwner)}>{item.hitlReviewOwnerEmail || item.hitlReviewOwner || '-'}</Field>

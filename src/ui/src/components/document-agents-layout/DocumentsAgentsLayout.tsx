@@ -9,6 +9,7 @@ import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessa
 import { submitAgentQuery, getAgentJobStatus, onAgentJobComplete } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import type { AnalyticsError } from '../../types/analytics';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
@@ -30,6 +31,7 @@ const messages = defineMessages<{
   invalidNotification: NoMessageValues;
   subscriptionError: { readonly error: string };
   subscriptionSetupFailed: { readonly error: string };
+  noJob: NoMessageValues;
   submitFailed: NoMessageValues;
   unknownError: NoMessageValues;
 }>({
@@ -76,6 +78,11 @@ const messages = defineMessages<{
     description:
       "Error on the agents page when following the agents' job could not start. {error} is the error's own text, as it arrives, or the unknown-error text.",
   },
+  noJob: {
+    id: 'agents.page.noJob',
+    defaultMessage: 'Failed to create analytics job - received null response',
+    description: 'Error on the agents page when the server accepted the question but started no job for it and sent no reason.',
+  },
   submitFailed: {
     id: 'agents.page.submitFailed',
     defaultMessage: 'Failed to submit query',
@@ -91,6 +98,7 @@ const messages = defineMessages<{
 /** The page's error in the UI language. A thrown error without text of its own reads as the unknown-error text. */
 const errorText = (error: AnalyticsError | null, intl: IntlShape): string | null => {
   if (error === null || typeof error === 'string') return error;
+  if (error instanceof UiError) return error.wordedWith(intl);
   if ('detail' in error) return intl.formatMessage(error.message, { error: error.detail || intl.formatMessage(messages.unknownError) });
   return intl.formatMessage(error.message);
 };
@@ -248,7 +256,9 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       logger.debug('Job created:', job);
 
       if (!job) {
-        throw new Error('Failed to create analytics job - received null response');
+        logger.error('submitAgentQuery returned no job');
+        updateAnalyticsState({ error: { message: messages.noJob }, jobStatus: 'FAILED' });
+        return;
       }
 
       updateAnalyticsState({
@@ -296,19 +306,23 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       let errorMessage: AnalyticsError = { message: messages.submitFailed };
 
       const typedErr = err as Record<string, unknown>;
-      // Extract error message from GraphQL error structure
-      if (
+      // An error the UI raised itself (no sign-in token, say) is worded in the UI's language;
+      // otherwise, the message from the GraphQL error structure, with the codes the server puts
+      // before its text worded in the UI's language.
+      if (err instanceof UiError) {
+        errorMessage = err;
+      } else if (
         typedErr.errors &&
         (typedErr.errors as Array<Record<string, unknown>>).length > 0 &&
         (typedErr.errors as Array<Record<string, unknown>>)[0].message
       ) {
-        errorMessage = (typedErr.errors as Array<Record<string, unknown>>)[0].message as string;
+        errorMessage = describeServerText((typedErr.errors as Array<Record<string, unknown>>)[0].message as string, intl);
       } else if (typedErr.message) {
-        errorMessage = typedErr.message as string;
+        errorMessage = describeServerText(typedErr.message as string, intl);
       } else if (typedErr.data && (typedErr.data as Record<string, unknown>).errors) {
         const dataErrors = (typedErr.data as Record<string, unknown>).errors as Array<Record<string, unknown>>;
         if (dataErrors.length > 0 && dataErrors[0].message) {
-          errorMessage = dataErrors[0].message as string;
+          errorMessage = describeServerText(dataErrors[0].message as string, intl);
         }
       } else if (typeof err === 'string') {
         errorMessage = err;

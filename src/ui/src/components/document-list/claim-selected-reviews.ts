@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import type { IntlShape } from 'react-intl';
+
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { isClaimableForReview, type MappedDocument } from './documents-table-config';
 
@@ -29,6 +32,8 @@ export interface ClaimSelectionResult {
 export const claimSelectedReviews = async (
   selected: readonly MappedDocument[],
   claim: (objectKey: string) => Promise<ClaimedReview>,
+  /** Words an error the UI raised itself in the UI's language; without it, its English. */
+  intl?: Pick<IntlShape, 'formatMessage'>,
 ): Promise<ClaimSelectionResult> => {
   const claimable = selected.filter(isClaimableForReview);
   const claimed: ClaimSelectionResult['claimed'] = [];
@@ -36,10 +41,10 @@ export const claimSelectedReviews = async (
   for (const item of claimable) {
     try {
       const review = await claim(item.objectKey);
-      if (!review) throw new Error('claimReview returned no document');
+      if (!review) throw new UiError(raisedErrorMessages.noDocument, { operation: 'claimReview' });
       claimed.push({ objectKey: item.objectKey, review });
     } catch (e) {
-      failures.push(`${item.objectKey}: ${getErrorMessage(e)}`);
+      failures.push(`${item.objectKey}: ${getErrorMessage(e, intl)}`);
     }
   }
   const navigateTo = claimable.length === 1 && failures.length === 0 ? claimable[0].objectKey : null;

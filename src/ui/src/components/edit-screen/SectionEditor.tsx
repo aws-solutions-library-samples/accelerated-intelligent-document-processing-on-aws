@@ -65,7 +65,7 @@ import {
   type StructureViolation,
 } from '../common/structure-edits';
 import { unresolvedRefs } from '../../utils/idpSchemaExtensions';
-import { collapseKeysAbove, focusFieldNode } from './field-focus';
+import { collapseKeysAbove, DOCUMENT_DATA_ROOT_KEY, focusFieldNode } from './field-focus';
 import type { FieldFocusRequest } from './field-focus';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
 import type { SectionEvaluation } from './use-section-evaluation';
@@ -1097,7 +1097,7 @@ const SectionEditor = ({
   /** The Visual Editor's fields, through the field renderer. */
   const renderFields = () => (
     <FormFieldRenderer
-      fieldKey="Document Data"
+      fieldKey={DOCUMENT_DATA_ROOT_KEY}
       value={shownInference}
       onChange={updateShownInference}
       isReadOnly={isReadOnly}

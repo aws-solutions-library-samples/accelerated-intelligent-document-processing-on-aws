@@ -106,7 +106,7 @@ export const documentFailedModel = (
     type: 'error',
     header: intl.formatMessage(editScreenSharedMessages.couldNotOpenDocument),
     body: intl.formatMessage(statesMessages.documentFailedBody, {
-      error: getErrorMessage(error) || intl.formatMessage(editScreenSharedMessages.documentCouldNotLoad),
+      error: getErrorMessage(error, intl) || intl.formatMessage(editScreenSharedMessages.documentCouldNotLoad),
       backLink: backLink(annotatorOnly, intl),
     }),
     retry,

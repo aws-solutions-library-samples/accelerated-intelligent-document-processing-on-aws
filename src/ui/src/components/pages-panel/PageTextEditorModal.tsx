@@ -34,6 +34,11 @@ const CONFIDENCE_HIGH = 90;
 const CONFIDENCE_MEDIUM = 70;
 
 const messages = defineMessages<{
+  noFileResponse: NoMessageValues;
+  binaryContent: NoMessageValues;
+  invalidS3Uri: NoMessageValues;
+  putMethodUnsupported: NoMessageValues;
+  uploadFailed: { readonly error: string };
   loadFailed: { readonly error: string };
   saveFailed: { readonly page: string; readonly error: string };
   restored: { readonly page: string };
@@ -70,6 +75,35 @@ const messages = defineMessages<{
   renderedReadOnly: NoMessageValues;
   markdownNote: NoMessageValues;
 }>({
+  noFileResponse: {
+    id: 'documents.pageText.noFileResponse',
+    defaultMessage: 'No response from getFileContents',
+    description:
+      'Error in the page text dialog, after "Failed to load page content:", when the server returned nothing for the page\'s text file. getFileContents is the name of the server call.',
+  },
+  binaryContent: {
+    id: 'documents.pageText.binaryContent',
+    defaultMessage: 'Text file contains binary content',
+    description: 'Error in the page text dialog, after "Failed to load page content:", when the page\'s text file is not text.',
+  },
+  invalidS3Uri: {
+    id: 'documents.pageText.invalidS3Uri',
+    defaultMessage: 'Invalid S3 URI format',
+    description:
+      'Error in the page text dialog, after the save failed, when the address of the page text file (an S3 URI such as s3://bucket/key) is malformed.',
+  },
+  putMethodUnsupported: {
+    id: 'documents.pageText.putMethodUnsupported',
+    defaultMessage: 'Server returned PUT method which is not supported',
+    description:
+      'Error in the page text dialog, after the save failed, when the server asks for an upload method (PUT) that this dialog does not support. PUT is an HTTP method name.',
+  },
+  uploadFailed: {
+    id: 'documents.pageText.uploadFailed',
+    defaultMessage: 'Upload failed: {error}',
+    description:
+      "Error in the page text dialog, after the save failed, when storing the file was refused. {error} is the storage service's own response text, in English.",
+  },
   loadFailed: {
     id: 'documents.pageText.loadFailed',
     defaultMessage: 'Failed to load page content: {error}',
@@ -545,10 +579,10 @@ const PageTextEditorModal = ({
 
       const textResult = textResponse.data?.getFileContents;
       if (!textResult) {
-        throw new Error('No response from getFileContents');
+        throw new Error(intl.formatMessage(messages.noFileResponse));
       }
       if (textResult.isBinary) {
-        throw new Error('Text file contains binary content');
+        throw new Error(intl.formatMessage(messages.binaryContent));
       }
 
       // Extract plain text from JSON wrapper
@@ -671,7 +705,7 @@ const PageTextEditorModal = ({
     // Parse S3 URI to get bucket and key
     const match = s3Uri.match(/^s3:\/\/([^/]+)\/(.+)$/);
     if (!match) {
-      throw new Error('Invalid S3 URI format');
+      throw new Error(intl.formatMessage(messages.invalidS3Uri));
     }
 
     const [, bucket, fullPath] = match;
@@ -693,7 +727,7 @@ const PageTextEditorModal = ({
     const usePost = usePostMethod?.toLowerCase() === 'true';
 
     if (!usePost) {
-      throw new Error('Server returned PUT method which is not supported');
+      throw new Error(intl.formatMessage(messages.putMethodUnsupported));
     }
 
     // Parse presigned POST data
@@ -716,8 +750,9 @@ const PageTextEditorModal = ({
     });
 
     if (!uploadResponse.ok) {
+      // Stands where the storage service's own English response text goes, so it stays English.
       const errorText = await uploadResponse.text().catch(() => 'Could not read error response');
-      throw new Error(`Upload failed: ${errorText}`);
+      throw new Error(intl.formatMessage(messages.uploadFailed, { error: errorText }));
     }
 
     return s3Uri; // Return the same URI (content updated in place)

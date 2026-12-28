@@ -20,8 +20,9 @@ import AgentResultDisplay from '../document-agents-layout/AgentResultDisplay';
 import AgentMessagesDisplay from '../document-agents-layout/AgentMessagesDisplay';
 import './TroubleshootModal.css';
 import useDeploymentContext from '../../hooks/use-deployment-context';
-import { buildBugReportUrl, buildFullDetailsText, type DocumentContext } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFullDetailsText, feedbackNotes, type DocumentContext } from '../../utils/github-feedback';
 import { extractFindingsText } from './troubleshootFindings';
+import { UiError } from '../../hooks/utils/graphql-error';
 
 interface DocumentItem {
   objectKey: string;
@@ -31,10 +32,10 @@ interface DocumentItem {
 
 /**
  * The job's error: the server's or a thrown error's own text, kept as it arrives, or one of the
- * dialog's messages, worded at render so it follows a language switch. The minimized chip keeps
- * the job running while the language menu stays usable.
+ * dialog's messages or an error the UI raised (UiError), worded at render so it follows a language
+ * switch. The minimized chip keeps the job running while the language menu stays usable.
  */
-export type TroubleshootError = string | { message: TypedMessageDescriptor<NoMessageValues> };
+export type TroubleshootError = string | UiError | { message: TypedMessageDescriptor<NoMessageValues> };
 
 interface ExistingJob {
   jobId: string;
@@ -78,6 +79,8 @@ const logger = new ConsoleLogger('TroubleshootModal');
 
 const messages = defineMessages<{
   submitFailed: NoMessageValues;
+  agentUnavailable: { readonly agents: string };
+  noJob: NoMessageValues;
   jobFailed: NoMessageValues;
   restoreAriaLabel: NoMessageValues;
   running: NoMessageValues;
@@ -97,6 +100,18 @@ const messages = defineMessages<{
     id: 'documents.troubleshoot.submitFailed',
     defaultMessage: 'Failed to submit troubleshoot query',
     description: 'Error in the Troubleshoot dialog when the troubleshooting request could not be sent and gave no reason.',
+  },
+  agentUnavailable: {
+    id: 'documents.troubleshoot.agentUnavailable',
+    defaultMessage: 'Error-Analyzer-Agent agent is not available. Available agents: {agents}',
+    description:
+      'Error in the Troubleshoot dialog when the deployment has no Error Analyzer agent, which does the troubleshooting. Error-Analyzer-Agent is the id of that agent; keep it as it is. {agents} is the comma-separated list of the ids of the agents the deployment has, shown as they are.',
+  },
+  noJob: {
+    id: 'documents.troubleshoot.noJob',
+    defaultMessage: 'Failed to create troubleshoot job',
+    description:
+      'Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason.',
   },
   jobFailed: {
     id: 'documents.troubleshoot.jobFailed',
@@ -174,8 +189,10 @@ const messages = defineMessages<{
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 /** The job's error in the UI language. */
-const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null =>
-  error === null || typeof error === 'string' ? error : intl.formatMessage(error.message);
+const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null => {
+  if (error === null || typeof error === 'string') return error;
+  return error instanceof UiError ? error.wordedWith(intl) : intl.formatMessage(error.message);
+};
 
 const TroubleshootModal = ({
   visible,
@@ -200,7 +217,8 @@ const TroubleshootModal = ({
   const intl = useIntl();
   const deploymentContext = useDeploymentContext();
 
-  // English on purpose: the request the agent reads, which its results also print as "Results for: …".
+  // English on purpose (README "Text the UI sends to an agent"): the request the error-analyzer agent reads. The results panel echoes
+  // the same sent text after "Results for:", so what is shown is exactly what was sent; it stays counted by the string-debt gate.
   const query = `Troubleshoot ${documentItem?.objectKey} for failures or performance issues.`;
 
   // A terminal (COMPLETED/FAILED) job with either findings or an error is worth
@@ -220,10 +238,10 @@ const TroubleshootModal = ({
     findings: findings || undefined,
   };
 
-  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext);
+  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext, undefined, feedbackNotes(intl));
 
   const handleCopyFullDetails = async (): Promise<void> => {
-    const text = buildFullDetailsText(deploymentContext, docContext);
+    const text = buildFullDetailsText(deploymentContext, docContext, feedbackNotes(intl));
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -282,7 +300,7 @@ const TroubleshootModal = ({
       const errorAnalyzer = agents.find((agent) => agent.agent_id === 'Error-Analyzer-Agent');
 
       if (!errorAnalyzer) {
-        throw new Error(`Error-Analyzer-Agent agent is not available. Available agents: ${agents.map((a) => a.agent_id).join(', ')}`);
+        throw new UiError(messages.agentUnavailable, { agents: agents.map((a) => a.agent_id).join(', ') });
       }
 
       logger.debug('Submitting troubleshoot query for document:', documentItem?.objectKey);
@@ -306,7 +324,7 @@ const TroubleshootModal = ({
       logger.debug('Job created:', job);
 
       if (!job) {
-        throw new Error('Failed to create troubleshoot job');
+        throw new UiError(messages.noJob);
       }
 
       setJobId(job.jobId);
@@ -315,7 +333,7 @@ const TroubleshootModal = ({
       subscribeToJobCompletion(job.jobId);
     } catch (err) {
       logger.error('Error submitting troubleshoot query:', err);
-      setError((err as Error).message || { message: messages.submitFailed });
+      setError(err instanceof UiError ? err : (err as Error).message || { message: messages.submitFailed });
       setJobStatus('FAILED');
     } finally {
       setIsSubmitting(false);
