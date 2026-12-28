@@ -14,6 +14,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { evaluationStatusLabel } from '../common/evaluation-status-label';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
@@ -728,7 +729,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
   ];
   const controls = bar.filter((c): c is ActionBarControl => !!c);
 
-  // The baseline copy's states are messages; any other evaluation status shows as stored.
+  // The baseline copy's states have their own messages; any other evaluation status shows its label.
   const evaluationStatusCell =
     baselineRequestInFlight || item.evaluationStatus === 'BASELINE_COPYING' ? (
       <StatusIndicator type="in-progress">
@@ -743,7 +744,9 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         <FormattedMessage {...messages.baselineFailed} />
       </StatusIndicator>
     ) : (
-      item.evaluationStatus || <FormattedMessage {...messages.baselineNotApplicable} />
+      (item.evaluationStatus && evaluationStatusLabel(item.evaluationStatus, intl)) || (
+        <FormattedMessage {...messages.baselineNotApplicable} />
+      )
     );
 
   const dialogs = (

@@ -212,6 +212,195 @@ const apiErrorMessages = defineMessages<{
 /** Words the English form, for the screens not translated yet. */
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
+/**
+ * One message per error code the server puts before its text (`CODE: detail`), keyed by the code as
+ * sent. English is the code and the detail exactly as sent, so the English screen is unchanged; a
+ * translation spells the code out as a short label followed by the detail, which stays the server's
+ * English. A code that is not here is shown as sent, in every language. `BAD_CURSOR` is not here:
+ * `describeApiError` words it first, as a refused page token.
+ */
+const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: string }>>({
+  BAD_ARGUMENT: {
+    id: 'common.apiError.code.badArgument',
+    defaultMessage: 'BAD_ARGUMENT: {detail}',
+    description:
+      "Error text the server sent as the code BAD_ARGUMENT followed by a detail, shown in the message for a failed call. The code means a request argument is missing or not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  INVALID_STATE: {
+    id: 'common.apiError.code.invalidState',
+    defaultMessage: 'INVALID_STATE: {detail}',
+    description:
+      "Error text the server sent as the code INVALID_STATE followed by a detail, shown in the message for a failed call. The code means the item is not in a state that allows the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  ROLE: {
+    id: 'common.apiError.code.role',
+    defaultMessage: 'ROLE: {detail}',
+    description:
+      "Error text the server sent as the code ROLE followed by a detail, shown in the message for a failed call. The code means the role of the user does not allow the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  ASSIGNEE_NOT_ELIGIBLE: {
+    id: 'common.apiError.code.assigneeNotEligible',
+    defaultMessage: 'ASSIGNEE_NOT_ELIGIBLE: {detail}',
+    description:
+      "Error text the server sent as the code ASSIGNEE_NOT_ELIGIBLE followed by a detail, shown in the message for a failed call. The code means the person chosen as assignee cannot take the item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  REASON_REQUIRED: {
+    id: 'common.apiError.code.reasonRequired',
+    defaultMessage: 'REASON_REQUIRED: {detail}',
+    description:
+      "Error text the server sent as the code REASON_REQUIRED followed by a detail, shown in the message for a failed call. The code means the action needs a reason and none was given. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  NOT_LEASE_HOLDER: {
+    id: 'common.apiError.code.notLeaseHolder',
+    defaultMessage: 'NOT_LEASE_HOLDER: {detail}',
+    description:
+      "Error text the server sent as the code NOT_LEASE_HOLDER followed by a detail, shown in the message for a failed call. The code means the user does not hold the claim on the review item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  DRAFT_TOO_LARGE: {
+    id: 'common.apiError.code.draftTooLarge',
+    defaultMessage: 'DRAFT_TOO_LARGE: {detail}',
+    description:
+      "Error text the server sent as the code DRAFT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the draft being saved is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  INVALID_ROUTING: {
+    id: 'common.apiError.code.invalidRouting',
+    defaultMessage: 'INVALID_ROUTING: {detail}',
+    description:
+      "Error text the server sent as the code INVALID_ROUTING followed by a detail, shown in the message for a failed call. The code means the routing rules sent are not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  NOT_ELIGIBLE: {
+    id: 'common.apiError.code.notEligible',
+    defaultMessage: 'NOT_ELIGIBLE: {detail}',
+    description:
+      "Error text the server sent as the code NOT_ELIGIBLE followed by a detail, shown in the message for a failed call. The code means the item or document is not eligible for the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  JOB_ACTIVE: {
+    id: 'common.apiError.code.jobActive',
+    defaultMessage: 'JOB_ACTIVE: {detail}',
+    description:
+      "Error text the server sent as the code JOB_ACTIVE followed by a detail, shown in the message for a failed call. The code means a bulk review job is still running. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  PROTECTED_QUEUE: {
+    id: 'common.apiError.code.protectedQueue',
+    defaultMessage: 'PROTECTED_QUEUE: {detail}',
+    description:
+      "Error text the server sent as the code PROTECTED_QUEUE followed by a detail, shown in the message for a failed call. The code means the review queue is protected, such as the Default queue, and cannot be changed this way. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  UNKNOWN_QUEUE: {
+    id: 'common.apiError.code.unknownQueue',
+    defaultMessage: 'UNKNOWN_QUEUE: {detail}',
+    description:
+      "Error text the server sent as the code UNKNOWN_QUEUE followed by a detail, shown in the message for a failed call. The code means the review queue named does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  NO_LABEL: {
+    id: 'common.apiError.code.noLabel',
+    defaultMessage: 'NO_LABEL: {detail}',
+    description:
+      "Error text the server sent as the code NO_LABEL followed by a detail, shown in the message for a failed call. The code means the section has no labels in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  NOT_IN_SET: {
+    id: 'common.apiError.code.notInSet',
+    defaultMessage: 'NOT_IN_SET: {detail}',
+    description:
+      "Error text the server sent as the code NOT_IN_SET followed by a detail, shown in the message for a failed call. The code means the document is not in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  TOO_LARGE: {
+    id: 'common.apiError.code.tooLarge',
+    defaultMessage: 'TOO_LARGE: {detail}',
+    description:
+      "Error text the server sent as the code TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the content is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  BAD_CONFIGURATION: {
+    id: 'common.apiError.code.badConfiguration',
+    defaultMessage: 'BAD_CONFIGURATION: {detail}',
+    description:
+      "Error text the server sent as the code BAD_CONFIGURATION followed by a detail, shown in the message for a failed call. The code means the deployment is misconfigured. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  JOB_FINISHED: {
+    id: 'common.apiError.code.jobFinished',
+    defaultMessage: 'JOB_FINISHED: {detail}',
+    description:
+      "Error text the server sent as the code JOB_FINISHED followed by a detail, shown in the message for a failed call. The code means the bulk review job has already finished. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  QUEUE_EXISTS: {
+    id: 'common.apiError.code.queueExists',
+    defaultMessage: 'QUEUE_EXISTS: {detail}',
+    description:
+      "Error text the server sent as the code QUEUE_EXISTS followed by a detail, shown in the message for a failed call. The code means a review queue with this id already exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  STALE_CYCLE: {
+    id: 'common.apiError.code.staleCycle',
+    defaultMessage: 'STALE_CYCLE: {detail}',
+    description:
+      "Error text the server sent as the code STALE_CYCLE followed by a detail, shown in the message for a failed call. The code means the review item has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  DOCUMENT_NOT_FOUND: {
+    id: 'common.apiError.code.documentNotFound',
+    defaultMessage: 'DOCUMENT_NOT_FOUND: {detail}',
+    description:
+      "Error text the server sent as the code DOCUMENT_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the document no longer exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  LEASE_EXPIRED: {
+    id: 'common.apiError.code.leaseExpired',
+    defaultMessage: 'LEASE_EXPIRED: {detail}',
+    description:
+      "Error text the server sent as the code LEASE_EXPIRED followed by a detail, shown in the message for a failed call. The code means the claim of the user on the review item expired. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  ALREADY_YOURS: {
+    id: 'common.apiError.code.alreadyYours',
+    defaultMessage: 'ALREADY_YOURS: {detail}',
+    description:
+      "Error text the server sent as the code ALREADY_YOURS followed by a detail, shown in the message for a failed call. The code means the review item is already claimed by the same user. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  CYCLE_CHANGED: {
+    id: 'common.apiError.code.cycleChanged',
+    defaultMessage: 'CYCLE_CHANGED: {detail}',
+    description:
+      "Error text the server sent as the code CYCLE_CHANGED followed by a detail, shown in the message for a failed call. The code means the document has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+  ALREADY_REVIEWED: {
+    id: 'common.apiError.code.alreadyReviewed',
+    defaultMessage: 'ALREADY_REVIEWED: {detail}',
+    description:
+      "Error text the server sent as the code ALREADY_REVIEWED followed by a detail, shown in the message for a failed call. The code means the document is already reviewed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
+});
+
+/** The server's generic text for an unexpected error, which carries the id its log lines are found by. */
+const INTERNAL_ERROR_TEXT = /^An unexpected server error occurred\. Request ID: (.+)$/;
+
+/** A line of server text that starts with a code: `CODE: detail`. */
+const CODED_LINE = /^([A-Z][A-Z_]+): (.*)$/;
+
+const serverErrorMessages = defineMessages<{ internal: { readonly requestId: string } }>({
+  internal: {
+    id: 'common.apiError.internal',
+    defaultMessage: 'An unexpected server error occurred. Request ID: {requestId}',
+    description:
+      'Error text the server sends when a call failed for a reason it does not describe, shown in the message for a failed call. {requestId} is the id the support team finds the failure in the logs by; keep it as it is.',
+  },
+});
+
+/**
+ * The server's own text for a failed call, with the codes and the generic error it is known to send worded in
+ * the UI's language. Each line is read on its own, because several errors are joined with line breaks. A line
+ * that does not start with a known code, or is not the generic error, is returned as it is. In English every
+ * line comes back as it was sent.
+ */
+export function describeServerText(text: string, intl: Pick<IntlShape, 'formatMessage'> = englishIntl): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const internal = INTERNAL_ERROR_TEXT.exec(line);
+      if (internal) return intl.formatMessage(serverErrorMessages.internal, { requestId: internal[1] });
+      const coded = CODED_LINE.exec(line);
+      return coded && Object.hasOwn(apiErrorCodeMessages, coded[1])
+        ? intl.formatMessage(apiErrorCodeMessages[coded[1]], { detail: coded[2] })
+        : line;
+    })
+    .join('\n');
+}
+
 /** The sentence in English, for a screen not translated yet: `action` is an English phrase. */
 export function describeApiError(err: unknown, action: string): string;
 /** The sentence in the UI's language: `action` is a phrase message, worded with `intl` like the sentence around it. */
@@ -232,5 +421,5 @@ export function describeApiError(
   if (isAuthorizationError(err)) {
     return intl.formatMessage(apiErrorMessages.permissionDenied, { action: phrase });
   }
-  return intl.formatMessage(apiErrorMessages.failed, { action: phrase, error: extractGraphQLErrorMessage(err) });
+  return intl.formatMessage(apiErrorMessages.failed, { action: phrase, error: describeServerText(extractGraphQLErrorMessage(err), intl) });
 }

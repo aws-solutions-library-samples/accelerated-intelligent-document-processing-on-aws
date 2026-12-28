@@ -55,6 +55,7 @@ import {
   describeValue,
   evaluationMethodsUsed,
   excludedSectionRows,
+  exclusionReasonLabel,
   formatDuration,
   formatScore,
   metricRows,
@@ -1324,7 +1325,11 @@ const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element 
   );
 };
 
-/** The comparison methods' names as the evaluation writes them: data, never translated. */
+/**
+ * The comparison methods' names as the evaluation writes them: data, never translated. The field tables'
+ * Method column and the list of methods used show the recorded name, so the help names it the same way.
+ * English by design: counted by the string-debt gate.
+ */
 const comparisonMethods = {
   exact: 'Exact',
   numericExact: 'NumericExact',
@@ -1569,7 +1574,10 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
         {summary.excluded && (
           <Alert type="info" header={intl.formatMessage(messages.documentNotScored)}>
             {summary.exclusionReason ? (
-              <FormattedMessage {...messages.documentNotScoredBodyWithReason} values={{ reason: summary.exclusionReason }} />
+              <FormattedMessage
+                {...messages.documentNotScoredBodyWithReason}
+                values={{ reason: exclusionReasonLabel(summary.exclusionReason, intl) }}
+              />
             ) : (
               <FormattedMessage {...messages.documentNotScoredBody} />
             )}

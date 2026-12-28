@@ -352,6 +352,31 @@ describe('Reports › Evaluation Report under fr-CA', () => {
     expect(screen.getByText('No evaluation configuration found for Payslip')).toBeInTheDocument();
   });
 
+  it('spells the no_extractable_schema exclusion reason out, in the sections table and the not-scored notice, and leaves other reasons as written', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.excluded_sections = [
+      { section_id: '3', classification: 'Cover', exclusion_reason: 'no_extractable_schema', page_ids: ['3'] },
+      { section_id: '4', classification: 'Cover', exclusion_reason: 'Cover pages are not scored', page_ids: ['4'] },
+    ];
+    state.graphql.mockResolvedValue(contents(recorded));
+    const table = renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.exclusionReason.noExtractableSchema': 'aucun schéma extractible' },
+    });
+    expect(await screen.findByText('aucun schéma extractible')).toBeInTheDocument();
+    expect(screen.getByText('Cover pages are not scored')).toBeInTheDocument();
+    expect(screen.queryByText('no_extractable_schema')).toBeNull();
+    table.unmount();
+
+    const notScored = { ...recorded, overall_metrics: { evaluation_excluded: true, exclusion_reason: 'no_extractable_schema' } };
+    state.graphql.mockResolvedValue(contents(notScored));
+    renderWithIntl(report(), {
+      ...FR_CA,
+      messages: { ...FR, 'documents.evaluationReport.exclusionReason.noExtractableSchema': 'aucun schéma extractible' },
+    });
+    expect((await screen.findAllByText(/aucun schéma extractible/)).length).toBeGreaterThan(1);
+  });
+
   it('leaves the comparison method names and the metric keys as the evaluation writes them', async () => {
     renderWithIntl(report(), FR_CA);
     expect(await screen.findAllByText('Méthode')).not.toHaveLength(0);
@@ -398,6 +423,14 @@ describe('Reports › Evaluation Report under fr-CA', () => {
 });
 
 describe('Reports › Evaluation Report under en', () => {
+  it('shows the no_extractable_schema exclusion reason as the evaluation records it', async () => {
+    const recorded = JSON.parse(JSON.stringify(PACKET));
+    recorded.excluded_sections = [{ section_id: '3', classification: 'Cover', exclusion_reason: 'no_extractable_schema', page_ids: ['3'] }];
+    state.graphql.mockResolvedValue(contents(recorded));
+    renderWithIntl(report());
+    expect(await screen.findByText('no_extractable_schema')).toBeInTheDocument();
+  });
+
   it("labels the headline scores, their notes and their ratings with today's English", async () => {
     renderWithIntl(report());
     expect(await screen.findByText('Extraction accuracy')).toBeInTheDocument();

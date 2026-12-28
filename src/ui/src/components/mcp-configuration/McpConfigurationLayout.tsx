@@ -732,6 +732,45 @@ const STATUS_TYPE: Record<string, 'success' | 'stopped' | 'error' | 'warning'> =
   revoked: 'error',
 };
 
+// One message per stored credential status, whose English is the stored value. A status not here is
+// shown as stored; the colour stays keyed by the stored value in STATUS_TYPE.
+const credentialStatusMessages = defineMessages<Record<string, NoMessageValues>>({
+  active: {
+    id: 'mcp.credentialStatus.active',
+    defaultMessage: 'active',
+    description:
+      'Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. active: the credential can be used.',
+  },
+  disabled: {
+    id: 'mcp.credentialStatus.disabled',
+    defaultMessage: 'disabled',
+    description:
+      'Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. disabled: an administrator switched the credential off.',
+  },
+  expired: {
+    id: 'mcp.credentialStatus.expired',
+    defaultMessage: 'expired',
+    description:
+      'Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. expired: the credential passed its expiry date.',
+  },
+  revoked: {
+    id: 'mcp.credentialStatus.revoked',
+    defaultMessage: 'revoked',
+    description:
+      'Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. revoked: the credential was withdrawn and cannot be used again.',
+  },
+  unknown: {
+    id: 'mcp.credentialStatus.unknown',
+    defaultMessage: 'unknown',
+    description: 'Shown in the Status column of the credentials table on the MCP configuration page when a credential has no status.',
+  },
+});
+
+const credentialStatusLabel = (status: string | null | undefined, intl: IntlShape): string =>
+  Object.hasOwn(credentialStatusMessages, status ?? 'unknown')
+    ? intl.formatMessage(credentialStatusMessages[status ?? 'unknown'])
+    : (status as string);
+
 const formatDate = (value: string | null | undefined, locale: Locale): string => (value ? formatDateTime(new Date(value), locale) : '—');
 
 /**
@@ -1245,7 +1284,7 @@ const McpConfigurationLayout = (): React.JSX.Element => {
               c.activating && c.status === 'active' ? (
                 <StatusIndicator type="pending">{intl.formatMessage(messages.activatingStatus)}</StatusIndicator>
               ) : (
-                <StatusIndicator type={STATUS_TYPE[c.status ?? ''] ?? 'info'}>{c.status ?? 'unknown'}</StatusIndicator>
+                <StatusIndicator type={STATUS_TYPE[c.status ?? ''] ?? 'info'}>{credentialStatusLabel(c.status, intl)}</StatusIndicator>
               ),
           },
           {
