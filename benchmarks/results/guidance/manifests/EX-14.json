@@ -1,6 +1,6 @@
 {
   "ablation": "EX-14",
-  "verdict": "If your documents have long lists, keep the schema in the prompt. Structured output matched its weighted accuracy, but on three of the four models it lost line items from long invoices unless the list's description asked for every row: with Claude Sonnet 5.5, list recall was 0.21 with the prompt, 0.13 with structured output and 0.22 when asked. Avoid the forced tool: it returned the string `\"null\"` for missing numbers, and Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6 don't support it ([supported models](../schema-enforcement.md#supported-models)).",
+  "verdict": "If your documents have lists, start with the schema in the prompt. Structured output matched its weighted accuracy but lost line items: the average list score fell from 0.55 to 0.44 with Claude Haiku 5.5 and from 0.59 to 0.52 with Claude Sonnet 5.5. Asking for every row in the list's description brought Sonnet 5.5 back to 0.58 and Haiku 5.5 to 0.50. Avoid the forced tool: it returned the string `\"null\"` for missing numbers, and Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6 don't support it ([supported models](../schema-enforcement.md#supported-models)).",
   "runs": {
     "realkie_all": {
       "Schema in prompt \u00b7 Claude Haiku 5.5": [
