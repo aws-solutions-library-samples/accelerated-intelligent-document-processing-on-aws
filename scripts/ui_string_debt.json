@@ -23,7 +23,7 @@
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
     "files": 16,
-    "findings": 162
+    "findings": 180
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -39,12 +39,13 @@
     "src/ui/src/components/test-studio/TestResultsList.export.ts: the Test Studio run list's CSV download (its column headers and the quoting of its rows), English by design; the list itself shows every text through messages (#2267)",
     "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)",
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the Capacity Planning CSV exports (capacity plan, document configurations, processing schedule, quota requirements), their column headers and report headings, English by design (#2267)",
-    "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the tokens figure 0M that the capacity plan and quota exports write when there are no tokens, as they did before the page showed other languages, English by design (#2267)"
+    "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the tokens figure 0M that the capacity plan and quota exports write when there are no tokens, as they did before the page showed other languages, English by design (#2267)",
+    "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the capacity calculator's words that the Capacity Planning CSV exports write (the summary cards' labels, the processing step names, the quota words and the Not configured cell), English by design like the module's other strings. They moved out of ALL_CAPS constants, whose strings this gate skips, so that it counts them."
   ],
   "stringDebt": {
     "src/ui/src/api/rest-client.ts": 1,
     "src/ui/src/components/agent-chat/AgentChatLayout.tsx": 21,
-    "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts": 54,
+    "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts": 72,
     "src/ui/src/components/configuration-layout/ConfigurationComparison.export.ts": 2,
     "src/ui/src/components/document-agents-layout/AgentMessagesDisplay.tsx": 1,
     "src/ui/src/components/document-panel/TroubleshootModal.tsx": 1,

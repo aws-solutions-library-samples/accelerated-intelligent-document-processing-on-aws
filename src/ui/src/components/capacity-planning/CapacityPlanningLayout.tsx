@@ -49,9 +49,9 @@ import {
   buildScheduleCsv,
   downloadCsv,
   fileNumber,
-  METRIC_LABELS,
-  QUOTA_TEXT,
-  STEP_NAMES,
+  metricLabels,
+  quotaText,
+  stepNames,
   type AggregatedModelQuota,
   type CapacityMetric,
   type DocumentConfig,
@@ -1951,21 +1951,21 @@ const stepMessages = {
 
 // The calculator names the steps in English; a known name is shown in the language chosen.
 const STEP_MESSAGES: Record<string, MessageDescriptor> = {
-  [STEP_NAMES.ocr]: stepMessages.ocr,
-  [STEP_NAMES.classification]: stepMessages.classification,
-  [STEP_NAMES.extraction]: stepMessages.extraction,
-  [STEP_NAMES.assessment]: stepMessages.assessment,
-  [STEP_NAMES.summarization]: stepMessages.summarization,
-  [STEP_NAMES.evaluation]: stepMessages.evaluation,
-  [STEP_NAMES.escalation]: stepMessages.escalation,
+  [stepNames.ocr]: stepMessages.ocr,
+  [stepNames.classification]: stepMessages.classification,
+  [stepNames.extraction]: stepMessages.extraction,
+  [stepNames.assessment]: stepMessages.assessment,
+  [stepNames.summarization]: stepMessages.summarization,
+  [stepNames.evaluation]: stepMessages.evaluation,
+  [stepNames.escalation]: stepMessages.escalation,
 };
 const stepLabel = (step: string, intl: IntlShape): string => (STEP_MESSAGES[step] ? intl.formatMessage(STEP_MESSAGES[step]) : step);
 
 // The cards the calculator names in English; a known label is shown in the language chosen.
 const METRIC_MESSAGES: Record<string, MessageDescriptor> = {
-  [METRIC_LABELS.totalDocs]: resultMessages.totalDocs,
-  [METRIC_LABELS.totalPages]: resultMessages.totalPages,
-  [METRIC_LABELS.totalTokens]: resultMessages.totalTokens,
+  [metricLabels.totalDocs]: resultMessages.totalDocs,
+  [metricLabels.totalPages]: resultMessages.totalPages,
+  [metricLabels.totalTokens]: resultMessages.totalTokens,
 };
 
 const LATENCY_RANGES: ReadonlyArray<{ value: string; label: MessageDescriptor }> = [
@@ -1979,7 +1979,7 @@ const LATENCY_RANGES: ReadonlyArray<{ value: string; label: MessageDescriptor }>
 ];
 
 const quotaNeedsIncrease = (statusText: string): boolean =>
-  statusText.includes(QUOTA_TEXT.warningSign) || statusText.includes(QUOTA_TEXT.increaseNeeded);
+  statusText.includes(quotaText.warningSign) || statusText.includes(quotaText.increaseNeeded);
 
 // A client-built result keeps a code; the text and the metrics are made here, at render time.
 const localizeResult = (result: CapacityResult | null, intl: IntlShape): CapacityResult | null => {
@@ -2276,27 +2276,27 @@ const CapacityPlanningLayout = () => {
         } else if (CLASSIFICATION_METERING_PREFIXES.some((prefix) => key.startsWith(prefix))) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.classificationTokens += Number(tokenCount) || 0;
-          data.classificationRequests += estimateRequestsFromTokens(tokenCount, STEP_NAMES.classification);
+          data.classificationRequests += estimateRequestsFromTokens(tokenCount, stepNames.classification);
         } else if (key.startsWith('Extraction/') || key.startsWith('ExtractionCorrection/')) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.extractionTokens += Number(tokenCount) || 0;
-          data.extractionRequests += estimateRequestsFromTokens(tokenCount, STEP_NAMES.extraction);
+          data.extractionRequests += estimateRequestsFromTokens(tokenCount, stepNames.extraction);
         } else if (key.startsWith('Assessment/')) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.assessmentTokens += Number(tokenCount) || 0;
-          data.assessmentRequests += estimateRequestsFromTokens(tokenCount, STEP_NAMES.assessment);
+          data.assessmentRequests += estimateRequestsFromTokens(tokenCount, stepNames.assessment);
         } else if (key.startsWith('GranularAssessment/')) {
           // GranularAssessment tokens are included only when granular assessment is enabled in config
           // When disabled, these tokens should not be counted for capacity planning
           if (isGranularAssessmentEnabled()) {
             const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
             data.assessmentTokens += Number(tokenCount) || 0;
-            data.assessmentRequests += estimateRequestsFromTokens(tokenCount, STEP_NAMES.assessment);
+            data.assessmentRequests += estimateRequestsFromTokens(tokenCount, stepNames.assessment);
           }
         } else if (key.startsWith('Summarization/')) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.summarizationTokens += Number(tokenCount) || 0;
-          data.summarizationRequests += estimateRequestsFromTokens(tokenCount, STEP_NAMES.summarization);
+          data.summarizationRequests += estimateRequestsFromTokens(tokenCount, stepNames.summarization);
         } else if (isBlueprintMeteringKey(key) && metrics.pages) {
           const pages = Number(metrics.pages) || 0;
           // Extract page count from Blueprint-mode metering (either service)
@@ -2304,7 +2304,7 @@ const CapacityPlanningLayout = () => {
           logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
           const totalTokens = pages * UI_CONSTANTS.bdaTokensPerPage;
           data.summarizationTokens += totalTokens;
-          data.summarizationRequests += estimateRequestsFromTokens(totalTokens, STEP_NAMES.summarization);
+          data.summarizationRequests += estimateRequestsFromTokens(totalTokens, stepNames.summarization);
         }
         // Also check for PageCount field in metrics (common pattern)
         if (metrics.pages && !key.startsWith('BDAProject/') && !key.startsWith('TextractInsights/')) {
@@ -3476,16 +3476,16 @@ const CapacityPlanningLayout = () => {
 
     return [
       {
-        label: METRIC_LABELS.totalDocs,
+        label: metricLabels.totalDocs,
         value: totalDocsPerHour > 0 ? totalDocsPerHour.toString() : '0',
       },
       {
-        label: METRIC_LABELS.totalPages,
+        label: metricLabels.totalPages,
         value: totalPagesPerHour > 0 ? Math.round(totalPagesPerHour).toString() : '0',
       },
       {
         // The "M" unit is added where it is shown (and in the file), from the number of millions.
-        label: METRIC_LABELS.totalTokens,
+        label: metricLabels.totalTokens,
         value: '',
         millions: safeTokensPerHour > 0 ? safeTokensPerHour / 1000000 : 0,
       },
@@ -3512,9 +3512,9 @@ const CapacityPlanningLayout = () => {
           const modelDisplayName = quota.modelId ? (quota.modelId.split('.').pop() ?? '').split(':')[0] : '';
 
           // Transform category names to spell out abbreviations
-          let category = quota.category || QUOTA_TEXT.bedrockModels;
-          category = category.replace(/\bTPM\b/g, QUOTA_TEXT.tokensPerMinute);
-          category = category.replace(/\bRPM\b/g, QUOTA_TEXT.requestsPerMinute);
+          let category = quota.category || quotaText.bedrockModels;
+          category = category.replace(/\bTPM\b/g, quotaText.tokensPerMinute);
+          category = category.replace(/\bRPM\b/g, quotaText.requestsPerMinute);
 
           return {
             ...quota,
@@ -3541,15 +3541,15 @@ const CapacityPlanningLayout = () => {
       const hasOcrTokens = documentConfigs.some((config) => config.ocrTokens && parseFloat(String(config.ocrTokens)) > 0);
       if (hasOcrTokens && configuration?.ocr?.backend === 'bedrock') {
         const ocrModelId = configuration?.ocr?.model_id || configuration?.ocr?.model || 'us.amazon.nova-lite-v1:0';
-        models.push({ id: ocrModelId, step: STEP_NAMES.ocr });
+        models.push({ id: ocrModelId, step: stepNames.ocr });
       }
 
       // Add other models
       [
-        { id: classificationModelOf(configuration?.classification), step: STEP_NAMES.classification },
-        { id: configuration?.extraction?.model, step: STEP_NAMES.extraction },
-        { id: configuration?.extraction?.confidence?.model ?? configuration?.assessment?.model, step: STEP_NAMES.assessment },
-        { id: configuration?.summarization?.model, step: STEP_NAMES.summarization },
+        { id: classificationModelOf(configuration?.classification), step: stepNames.classification },
+        { id: configuration?.extraction?.model, step: stepNames.extraction },
+        { id: configuration?.extraction?.confidence?.model ?? configuration?.assessment?.model, step: stepNames.assessment },
+        { id: configuration?.summarization?.model, step: stepNames.summarization },
       ].forEach((model) => {
         if (model.id) models.push(model);
       });
@@ -3569,11 +3569,11 @@ const CapacityPlanningLayout = () => {
             if (docConfig) {
               let tokensPerDoc = 0;
 
-              if (step === STEP_NAMES.classification) tokensPerDoc = parseFloat(String(docConfig.classificationTokens || 0));
-              else if (step === STEP_NAMES.extraction) tokensPerDoc = parseFloat(String(docConfig.extractionTokens || 0));
-              else if (step === STEP_NAMES.assessment) tokensPerDoc = parseFloat(String(docConfig.assessmentTokens || 0));
-              else if (step === STEP_NAMES.summarization) tokensPerDoc = parseFloat(String(docConfig.summarizationTokens || 0));
-              else if (step === STEP_NAMES.ocr) tokensPerDoc = parseFloat(String(docConfig.ocrTokens || 0));
+              if (step === stepNames.classification) tokensPerDoc = parseFloat(String(docConfig.classificationTokens || 0));
+              else if (step === stepNames.extraction) tokensPerDoc = parseFloat(String(docConfig.extractionTokens || 0));
+              else if (step === stepNames.assessment) tokensPerDoc = parseFloat(String(docConfig.assessmentTokens || 0));
+              else if (step === stepNames.summarization) tokensPerDoc = parseFloat(String(docConfig.summarizationTokens || 0));
+              else if (step === stepNames.ocr) tokensPerDoc = parseFloat(String(docConfig.ocrTokens || 0));
 
               const slotTokensPerMinute = (docsPerHour / 60) * tokensPerDoc;
               peakTokensPerMinute = Math.max(peakTokensPerMinute, slotTokensPerMinute);
@@ -3586,11 +3586,11 @@ const CapacityPlanningLayout = () => {
         const requiredQuota = fileNumber(Math.ceil(peakTokensPerMinute));
 
         quotaList.push({
-          service: `${modelId} (${step}) - ${QUOTA_TEXT.tokensPerMinute}`,
-          category: QUOTA_TEXT.bedrockModels,
-          currentQuota: QUOTA_TEXT.apiRequired,
+          service: `${modelId} (${step}) - ${quotaText.tokensPerMinute}`,
+          category: quotaText.bedrockModels,
+          currentQuota: quotaText.apiRequired,
           requiredQuota,
-          statusText: QUOTA_TEXT.checkConsole,
+          statusText: quotaText.checkConsole,
           modelId,
         });
       });
@@ -3603,7 +3603,7 @@ const CapacityPlanningLayout = () => {
   const groupQuotasByCategory = (quotas: QuotaRequirement[]) => {
     const grouped: Record<string, QuotaRequirement[]> = {};
     quotas.forEach((quota) => {
-      const category = quota.category || QUOTA_TEXT.otherServices;
+      const category = quota.category || quotaText.otherServices;
 
       // Show ALL Bedrock models, not just classification
       if (!grouped[category]) {
@@ -3634,8 +3634,8 @@ const CapacityPlanningLayout = () => {
       if (!modelId) return;
 
       // Determine if this is TPM or RPM based on category
-      const isTPM = quota.category && quota.category.includes(QUOTA_TEXT.tokensPerMinute);
-      const isRPM = quota.category && quota.category.includes(QUOTA_TEXT.requestsPerMinute);
+      const isTPM = quota.category && quota.category.includes(quotaText.tokensPerMinute);
+      const isRPM = quota.category && quota.category.includes(quotaText.requestsPerMinute);
 
       // Parse required quota (remove commas and convert to number)
       const requiredNum = parseInt((quota.requiredQuota || '0').replace(/,/g, ''), 10);
@@ -3645,8 +3645,8 @@ const CapacityPlanningLayout = () => {
           modelId,
           totalRequiredTPM: 0,
           totalRequiredRPM: 0,
-          currentQuotaTPM: QUOTA_TEXT.apiRequired,
-          currentQuotaRPM: QUOTA_TEXT.apiRequired,
+          currentQuotaTPM: quotaText.apiRequired,
+          currentQuotaRPM: quotaText.apiRequired,
           needsIncreaseTPM: false,
           needsIncreaseRPM: false,
           steps: [],
@@ -3680,14 +3680,14 @@ const CapacityPlanningLayout = () => {
       let utilizationTPM = 0;
       let utilizationRPM = 0;
 
-      if (item.totalRequiredTPM > 0 && item.currentQuotaTPM !== QUOTA_TEXT.apiRequired) {
+      if (item.totalRequiredTPM > 0 && item.currentQuotaTPM !== quotaText.apiRequired) {
         const currentTPM = parseInt(item.currentQuotaTPM.replace(/,/g, ''), 10);
         if (currentTPM > 0) {
           utilizationTPM = Math.round((item.totalRequiredTPM / currentTPM) * 100);
         }
       }
 
-      if (item.totalRequiredRPM > 0 && item.currentQuotaRPM !== QUOTA_TEXT.apiRequired) {
+      if (item.totalRequiredRPM > 0 && item.currentQuotaRPM !== quotaText.apiRequired) {
         const currentRPM = parseInt(item.currentQuotaRPM.replace(/,/g, ''), 10);
         if (currentRPM > 0) {
           utilizationRPM = Math.round((item.totalRequiredRPM / currentRPM) * 100);
@@ -3730,8 +3730,8 @@ const CapacityPlanningLayout = () => {
       const modelId = quota.modelId;
       if (!modelId) return;
 
-      const isTPM = quota.category && quota.category.includes(QUOTA_TEXT.tokensPerMinute);
-      const isRPM = quota.category && quota.category.includes(QUOTA_TEXT.requestsPerMinute);
+      const isTPM = quota.category && quota.category.includes(quotaText.tokensPerMinute);
+      const isRPM = quota.category && quota.category.includes(quotaText.requestsPerMinute);
       const inferenceType = quota.inferenceType || quota.service.split('(')[0].trim();
 
       if (!byModel[modelId]) {
@@ -3745,10 +3745,10 @@ const CapacityPlanningLayout = () => {
           modelId,
           inferenceType,
           requiredTPM: '-',
-          currentTPM: QUOTA_TEXT.apiRequired,
+          currentTPM: quotaText.apiRequired,
           statusTPM: '',
           requiredRPM: '-',
-          currentRPM: QUOTA_TEXT.apiRequired,
+          currentRPM: quotaText.apiRequired,
           statusRPM: '',
         };
         byModel[modelId].push(entry);
@@ -3782,7 +3782,7 @@ const CapacityPlanningLayout = () => {
       : intl.formatMessage(latencyMessages.seconds, { seconds: value });
   };
   const shownQuota = (text: string): string =>
-    text === QUOTA_TEXT.apiRequired ? intl.formatMessage(quotaMessages.apiRequired) : shownFigure(text);
+    text === quotaText.apiRequired ? intl.formatMessage(quotaMessages.apiRequired) : shownFigure(text);
   const shownRequired = (total: number): string => (total > 0 ? formatNumber(total) : '-');
   const quotaStatusCell = (needsIncrease: boolean, required: number, utilization: number) => {
     // Only show status if the quota is used (not "-")
@@ -3815,7 +3815,7 @@ const CapacityPlanningLayout = () => {
     if (!filename) return;
 
     const currentVersion = versions.find((v) => v.versionName === selectedConfigVersion?.value);
-    const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(QUOTA_TEXT.bedrock));
+    const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(quotaText.bedrock));
     downloadCsv(
       buildCapacityPlanCsv({
         profile: selectedConfigVersion?.value,
@@ -4643,7 +4643,7 @@ const CapacityPlanningLayout = () => {
 
               {/* Aggregated Quota Requirements by Model */}
               {(() => {
-                const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(QUOTA_TEXT.bedrock));
+                const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(quotaText.bedrock));
                 if (bedrockQuotas.length === 0) return null;
 
                 const aggregatedModels = aggregateQuotasByModel(bedrockQuotas);
@@ -4723,7 +4723,7 @@ const CapacityPlanningLayout = () => {
               {/* Detailed Quota Requirements by Processing Step */}
               <ExpandableSection headerText={intl.formatMessage(quotaMessages.detailedHeading)} variant="container">
                 {(() => {
-                  const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(QUOTA_TEXT.bedrock));
+                  const bedrockQuotas = quotaData.filter((q) => q.category && q.category.includes(quotaText.bedrock));
                   if (bedrockQuotas.length === 0) return null;
 
                   const detailedByModel = getDetailedRequirementsByModel(bedrockQuotas);
@@ -5302,11 +5302,11 @@ const CapacityPlanningLayout = () => {
                           peakHour.assessmentTokens,
                           peakHour.summarizationTokens,
                         );
-                        let peakInferenceType: string = STEP_NAMES.classification;
-                        if (peakInference === peakHour.ocrTokens) peakInferenceType = STEP_NAMES.ocr;
-                        else if (peakInference === peakHour.extractionTokens) peakInferenceType = STEP_NAMES.extraction;
-                        else if (peakInference === peakHour.assessmentTokens) peakInferenceType = STEP_NAMES.assessment;
-                        else if (peakInference === peakHour.summarizationTokens) peakInferenceType = STEP_NAMES.summarization;
+                        let peakInferenceType: string = stepNames.classification;
+                        if (peakInference === peakHour.ocrTokens) peakInferenceType = stepNames.ocr;
+                        else if (peakInference === peakHour.extractionTokens) peakInferenceType = stepNames.extraction;
+                        else if (peakInference === peakHour.assessmentTokens) peakInferenceType = stepNames.assessment;
+                        else if (peakInference === peakHour.summarizationTokens) peakInferenceType = stepNames.summarization;
 
                         return (
                           <div style={{ fontSize: '12px', lineHeight: '1.4' }}>
@@ -5581,7 +5581,7 @@ const CapacityPlanningLayout = () => {
                           {(() => {
                             // Check if ANY model quota is exceeded (from quotaRequirements)
                             const anyQuotaExceeded = results.quotaRequirements?.some(
-                              (req) => req.statusText?.includes(QUOTA_TEXT.increaseNeeded) || req.status === 'warning',
+                              (req) => req.statusText?.includes(quotaText.increaseNeeded) || req.status === 'warning',
                             );
                             const quotaOverloaded = results.latencyDistribution.quotaOverloaded || anyQuotaExceeded;
 

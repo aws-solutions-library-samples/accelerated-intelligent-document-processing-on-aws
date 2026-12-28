@@ -8,6 +8,10 @@
  * parses the same headers back. Numbers are written as en-US, as the page wrote them under English
  * before it showed other languages, so a file reads the same in every language and browser.
  * Nothing here is a message and nothing here formats for the screen.
+ *
+ * The constants that hold the files' words have camelCase names, not ALL_CAPS ones: the string-debt
+ * gate skips every string in a `const ALL_CAPS` declaration, and these words reach users in the
+ * files, so the gate counts them, as English by design (`scripts/ui_string_debt.json`).
  */
 
 export interface DocumentConfig {
@@ -67,7 +71,7 @@ export interface AggregatedModelQuota {
 }
 
 /** The labels of the three summary cards, as the calculator names them. */
-export const METRIC_LABELS = { totalDocs: 'Total Docs', totalPages: 'Total Pages', totalTokens: 'Total Tokens' } as const;
+export const metricLabels = { totalDocs: 'Total Docs', totalPages: 'Total Pages', totalTokens: 'Total Tokens' } as const;
 
 /**
  * A number in a file as the page wrote it before it showed other languages (`toLocaleString()` under
@@ -86,7 +90,7 @@ const metricText = (metric: CapacityMetric): string => {
   return metric.millions > 0 ? `${fileNumber(metric.millions, 2)}M` : '0M';
 };
 
-const NOT_CONFIGURED = 'Not configured';
+const notConfiguredText = 'Not configured';
 
 export interface CapacityPlanExport {
   profile: string | undefined;
@@ -130,14 +134,14 @@ export const buildCapacityPlanCsv = (plan: CapacityPlanExport): string => {
   csvContent += '-------------------\n';
   csvContent += 'Processing Step,Model ID\n';
   if (plan.bedrockOcr) {
-    csvContent += `OCR,"${plan.models.ocr || NOT_CONFIGURED}"\n`;
+    csvContent += `OCR,"${plan.models.ocr || notConfiguredText}"\n`;
   } else {
     csvContent += `OCR,Textract (No model)\n`;
   }
-  csvContent += `Classification,"${plan.models.classification || NOT_CONFIGURED}"\n`;
-  csvContent += `Extraction,"${plan.models.extraction || NOT_CONFIGURED}"\n`;
-  csvContent += `Assessment,"${plan.models.assessment || NOT_CONFIGURED}"\n`;
-  csvContent += `Summarization,"${plan.models.summarization || NOT_CONFIGURED}"\n`;
+  csvContent += `Classification,"${plan.models.classification || notConfiguredText}"\n`;
+  csvContent += `Extraction,"${plan.models.extraction || notConfiguredText}"\n`;
+  csvContent += `Assessment,"${plan.models.assessment || notConfiguredText}"\n`;
+  csvContent += `Summarization,"${plan.models.summarization || notConfiguredText}"\n`;
   csvContent += '\n';
 
   // ===== EXPECTED TOKEN USAGE BY DOCUMENT TYPE =====
@@ -294,7 +298,7 @@ export const downloadCsv = (csvContent: string, fileName: string): void => {
 };
 
 /** The names the calculator gives the processing steps; the page shows each in the language chosen. */
-export const STEP_NAMES = {
+export const stepNames = {
   ocr: 'OCR',
   classification: 'Classification',
   extraction: 'Extraction',
@@ -308,7 +312,7 @@ export const STEP_NAMES = {
  * Words of a quota record that the page tests for or builds record text from. They are keys, not
  * display text: the calculator writes the same words, and the exported file keeps them.
  */
-export const QUOTA_TEXT = {
+export const quotaText = {
   bedrockModels: 'Bedrock Models',
   otherServices: 'Other Services',
   bedrock: 'Bedrock',
