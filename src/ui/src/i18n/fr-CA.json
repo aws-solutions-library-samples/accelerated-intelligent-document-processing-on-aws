@@ -2844,7 +2844,7 @@
     "sourceHash": "69ed4c868b6c4cba"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.description": {
-    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil imposé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère les classes, la première et la dernière page de chaque segment, ainsi que la confiance demandée par l’appel, tous obligatoires. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil imposé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
+    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil forcé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère les classes, la première et la dernière page de chaque segment, ainsi que la confiance demandée par l’appel, tous obligatoires. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil forcé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
     "sourceHash": "4d3ded830168aecd"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.enum.native": {
@@ -2856,7 +2856,7 @@
     "sourceHash": "4c17fddec31a9919"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.enum.tool": {
-    "message": "Outil imposé",
+    "message": "Outil forcé",
     "sourceHash": "30abb579e99aa618"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.title": {
@@ -3768,7 +3768,7 @@
     "sourceHash": "69ed4c868b6c4cba"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.description": {
-    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil imposé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère uniquement la première et la dernière page de chaque segment, sans classe. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil imposé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
+    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil forcé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère uniquement la première et la dernière page de chaque segment, sans classe. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil forcé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
     "sourceHash": "b8f14734bf37421f"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.enum.native": {
@@ -3780,7 +3780,7 @@
     "sourceHash": "4c17fddec31a9919"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.enum.tool": {
-    "message": "Outil imposé",
+    "message": "Outil forcé",
     "sourceHash": "30abb579e99aa618"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.title": {
