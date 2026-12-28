@@ -8283,6 +8283,454 @@
     "defaultMessage": "In the Discovery bucket, only your own uploads can be read: use a folder under {folder}.",
     "description": "Constraint text under the S3 Prefix field of the multi-document discovery form, shown when the Discovery bucket is the source. {folder} is the key prefix of the uploads of the signed-in user, such as discovery-uploads/1234abcd-.../."
   },
+  "discovery.page.multipleDocumentsTab": {
+    "defaultMessage": "Multiple Documents",
+    "description": "Label of the Discovery page tab for discovering document classes from a collection of documents."
+  },
+  "discovery.page.policyDiscoveryTab": {
+    "defaultMessage": "Policy Discovery",
+    "description": "Label of the Discovery page tab for discovering policy rules from a policy document."
+  },
+  "discovery.page.singleDocumentTab": {
+    "defaultMessage": "Single Document",
+    "description": "Label of the Discovery page tab for discovering document classes from one document."
+  },
+  "discovery.panel.advancedOptions": {
+    "defaultMessage": "Advanced options",
+    "description": "Header of the collapsed section of the Discovery form that holds the optional folder prefix."
+  },
+  "discovery.panel.autoDetectFailed": {
+    "defaultMessage": "Auto-detect failed: {message}",
+    "description": "Error shown above the Discovery form when the Auto-detect sections button fails. {message} is the reason."
+  },
+  "discovery.panel.bucketMissing": {
+    "defaultMessage": "Discovery bucket not configured",
+    "description": "Error shown on the Discovery tabs when this deployment has no Discovery storage bucket set up."
+  },
+  "discovery.panel.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel button of the table preferences dialog of the Discovery jobs table."
+  },
+  "discovery.panel.columnConfigProfile": {
+    "defaultMessage": "Config Profile",
+    "description": "Column header of the Discovery jobs table: the configuration profile the job saves into. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnCreated": {
+    "defaultMessage": "Created",
+    "description": "Column header of the Discovery jobs table: when the job was created. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnDocument": {
+    "defaultMessage": "Document",
+    "description": "Column header of the Discovery jobs table: the name of the document analyzed. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnDuration": {
+    "defaultMessage": "Duration",
+    "description": "Column header of the Discovery jobs table: how long the job ran, in minutes and seconds. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnJobId": {
+    "defaultMessage": "Job ID",
+    "description": "Column header of the Discovery jobs table: the identifier of the job. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnResult": {
+    "defaultMessage": "Result",
+    "description": "Column header of the Discovery jobs table: the class found or the error. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.columnStatus": {
+    "defaultMessage": "Status",
+    "description": "Column header of the Discovery jobs table: the status of the job. Also its entry in the visible-columns preferences."
+  },
+  "discovery.panel.confirm": {
+    "defaultMessage": "Confirm",
+    "description": "Confirm button of the table preferences dialog of the Discovery jobs table."
+  },
+  "discovery.panel.createProfile": {
+    "defaultMessage": "Create profile",
+    "description": "Button beside the configuration profile drop-down on the Discovery form that opens the dialog to create a new profile."
+  },
+  "discovery.panel.createProfileInfo": {
+    "defaultMessage": "Creates a new configuration profile that inherits its settings and document classes from the selected source profile. Discovered schema will then be saved to this new profile.",
+    "description": "Explanation at the top of the Create profile dialog opened from the Discovery form."
+  },
+  "discovery.panel.creatingJob": {
+    "defaultMessage": "Creating discovery job...",
+    "description": "Progress text next to the Start Discovery button while the single discovery job is created."
+  },
+  "discovery.panel.creatingJobs": {
+    "defaultMessage": "{count, plural, one {Creating # discovery job...} other {Creating # discovery jobs...}}",
+    "description": "Progress text next to the Start Discovery button while the discovery jobs of a multi-section PDF are created. {count} is the number of page ranges, one job per range."
+  },
+  "discovery.panel.defaultProfileReadOnly": {
+    "defaultMessage": "The <strong>default</strong> configuration profile is read-only and cannot be overwritten by discovery. Click <strong>Create profile</strong> to save the discovered schema to a new configuration profile (it will be seeded from <strong>default</strong>).",
+    "description": "Warning shown on the Discovery form when the built-in configuration profile named default is selected. \"default\" is the profile name as stored; \"Create profile\" names the button beside the drop-down. Both are shown in bold."
+  },
+  "discovery.panel.defaultReadOnly": {
+    "defaultMessage": "The \"default\" configuration profile is read-only. Create a new profile to save the discovered schema.",
+    "description": "Error shown on the Discovery form when Start Discovery is used with the built-in configuration profile named default, which cannot be changed. \"default\" is the profile name as stored."
+  },
+  "discovery.panel.deleteFailed": {
+    "defaultMessage": "Failed to delete jobs: {message}",
+    "description": "Error shown above the Discovery upload form when deleting the selected discovery jobs fails. {message} is the reason given by the server, shown as received."
+  },
+  "discovery.panel.deleteJobs": {
+    "defaultMessage": "Delete selected discovery jobs",
+    "description": "Accessible name of the icon button that deletes the discovery jobs selected in the Discovery jobs table."
+  },
+  "discovery.panel.discoveryCompleted": {
+    "defaultMessage": "Discovery completed",
+    "description": "Text in the Result column of the Discovery jobs table for a finished job that gave no message and found no class name."
+  },
+  "discovery.panel.discoveryModeLabel": {
+    "defaultMessage": "Discovery Mode",
+    "description": "Label of the choice, shown for a PDF on the Single Document tab, between discovering one class from the whole document and several from page ranges."
+  },
+  "discovery.panel.documentFileDescription": {
+    "defaultMessage": "Select the document to analyze",
+    "description": "Help text of the document file picker on the Discovery form."
+  },
+  "discovery.panel.documentFileLabel": {
+    "defaultMessage": "Document File",
+    "description": "Label of the file picker for the document to analyze, on the Discovery form."
+  },
+  "discovery.panel.emptyFiltered": {
+    "defaultMessage": "No jobs match the current filter.",
+    "description": "Text of the empty state of the Discovery jobs table when a search text or time range hides every job."
+  },
+  "discovery.panel.emptyNoJobs": {
+    "defaultMessage": "Upload documents above to start discovery analysis.",
+    "description": "Text of the empty state of the Discovery jobs table when there is no job at all."
+  },
+  "discovery.panel.emptyTitle": {
+    "defaultMessage": "No discovery jobs found",
+    "description": "Title of the empty state of the Discovery jobs table."
+  },
+  "discovery.panel.filterPlaceholder": {
+    "defaultMessage": "Find discovery jobs",
+    "description": "Placeholder of the search box above the Discovery jobs table."
+  },
+  "discovery.panel.folderPrefixDescription": {
+    "defaultMessage": "Optional S3 folder prefix (e.g., experiments/batch1)",
+    "description": "Help text of the folder prefix field of the Discovery form. experiments/batch1 is an example folder path."
+  },
+  "discovery.panel.folderPrefixLabel": {
+    "defaultMessage": "Folder prefix",
+    "description": "Label of the optional S3 folder prefix field of the Discovery form."
+  },
+  "discovery.panel.folderPrefixPlaceholder": {
+    "defaultMessage": "Leave empty for root folder",
+    "description": "Placeholder of the folder prefix field of the Discovery form."
+  },
+  "discovery.panel.groundTruthDescription": {
+    "defaultMessage": "JSON file with expected field structure to guide discovery",
+    "description": "Help text of the ground truth file picker on the Discovery form."
+  },
+  "discovery.panel.groundTruthEmpty": {
+    "defaultMessage": "Ground truth file is empty. Please select a valid JSON file.",
+    "description": "Error shown when the ground truth file chosen on the Discovery form has no content."
+  },
+  "discovery.panel.groundTruthInvalid": {
+    "defaultMessage": "Invalid JSON format in ground truth file: {message}",
+    "description": "Error shown when the ground truth file chosen on the Discovery form is not valid JSON. {message} says what is wrong with the file; it comes from a shared helper and is shown as it is."
+  },
+  "discovery.panel.groundTruthLabel": {
+    "defaultMessage": "Ground Truth File (optional)",
+    "description": "Label of the optional file picker for the ground truth JSON file on the Discovery form."
+  },
+  "discovery.panel.groundTruthNotJson": {
+    "defaultMessage": "Ground truth file must be a JSON file",
+    "description": "Error shown when the file chosen as ground truth on the Discovery form is not a .json file."
+  },
+  "discovery.panel.groundTruthReadFailed": {
+    "defaultMessage": "Failed to read ground truth file",
+    "description": "Error shown when the browser cannot read the ground truth file chosen on the Discovery form."
+  },
+  "discovery.panel.importantNotice": {
+    "defaultMessage": "Use the Discovery feature in non-production environments to discover class models from documents and images. Discovery creates a starting point, not a final class model config. Be sure to inspect, test and refine the generated custom class configuration before exporting it to production.",
+    "description": "Body of the warning at the top of the Discovery upload form."
+  },
+  "discovery.panel.importantNoticeHeader": {
+    "defaultMessage": "Important Notice",
+    "description": "Header of the warning at the top of the Discovery upload form."
+  },
+  "discovery.panel.intro": {
+    "defaultMessage": "Upload a document to start a discovery analysis. The system will use AI to analyze the document structure and generate a document class schema. Optionally upload ground truth data (JSON) to guide the discovery.",
+    "description": "Introduction paragraph above the Discovery upload form."
+  },
+  "discovery.panel.jobProperties": {
+    "defaultMessage": "Job properties",
+    "description": "Name of the group of columns in the visible columns choice of the Discovery jobs table."
+  },
+  "discovery.panel.jobsHeader": {
+    "defaultMessage": "Discovery Jobs",
+    "description": "Heading of the Discovery jobs table, followed by the number of jobs listed."
+  },
+  "discovery.panel.loadJobsFailed": {
+    "defaultMessage": "Failed to load discovery jobs: {message}",
+    "description": "Error shown above the Discovery upload form when the list of discovery jobs cannot be loaded. {message} is the reason, shown as received."
+  },
+  "discovery.panel.loadingJobs": {
+    "defaultMessage": "Loading discovery jobs...",
+    "description": "Loading text of the Discovery jobs table."
+  },
+  "discovery.panel.modeMulti": {
+    "defaultMessage": "Multi-Section Package",
+    "description": "Discovery mode option: the PDF holds several sections of different document types, each defined by a page range."
+  },
+  "discovery.panel.modeMultiDescription": {
+    "defaultMessage": "Define page ranges to discover multiple classes from different sections",
+    "description": "Explanation of the Multi-Section Package discovery mode."
+  },
+  "discovery.panel.modeSingle": {
+    "defaultMessage": "Single Section Document",
+    "description": "Discovery mode option: the whole PDF is one section of one document type."
+  },
+  "discovery.panel.modeSingleDescription": {
+    "defaultMessage": "Discover one class from the entire document, with optional ground truth",
+    "description": "Explanation of the Single Section Document discovery mode."
+  },
+  "discovery.panel.optimizationCompleted": {
+    "defaultMessage": "Blueprint optimization completed",
+    "description": "Text in the Result column of the Discovery jobs table when the blueprint optimization finished and the job gave no message of its own."
+  },
+  "discovery.panel.optimizingBlueprint": {
+    "defaultMessage": "Optimizing blueprint...",
+    "description": "Text in the Result column of the Discovery jobs table while the blueprint is optimized and the job gave no message of its own."
+  },
+  "discovery.panel.pageRangeBadge": {
+    "defaultMessage": "pp {range}",
+    "description": "Badge after the document name in the Discovery jobs table, for a job that covers some pages of a PDF. \"pp\" abbreviates \"pages\". {range} is the page range as stored, such as 1-3."
+  },
+  "discovery.panel.pageSizeOption": {
+    "defaultMessage": "{count, plural, one {# job} other {# jobs}}",
+    "description": "Page size option in the table preferences dialog of the Discovery jobs table. {count} is the number of jobs per page."
+  },
+  "discovery.panel.pageSizeTitle": {
+    "defaultMessage": "Page size",
+    "description": "Title of the page size choice in the table preferences dialog of the Discovery jobs table."
+  },
+  "discovery.panel.preferencesTitle": {
+    "defaultMessage": "Preferences",
+    "description": "Title of the table preferences dialog of the Discovery jobs table."
+  },
+  "discovery.panel.profileDescriptionAdmin": {
+    "defaultMessage": "Select which configuration profile to save the discovered document schema to, or create a new one",
+    "description": "Help text of the configuration profile drop-down on the Discovery form, shown to an Admin."
+  },
+  "discovery.panel.profileLabel": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Label of the drop-down where the user picks the configuration profile the discovered schema is saved into."
+  },
+  "discovery.panel.profilePlaceholder": {
+    "defaultMessage": "Select configuration profile",
+    "description": "Placeholder of the configuration profile drop-down on the Discovery form."
+  },
+  "discovery.panel.profilesLoading": {
+    "defaultMessage": "Loading profiles...",
+    "description": "Placeholder and loading text of the configuration profile drop-down on the Discovery form while the profiles load."
+  },
+  "discovery.panel.putNotSupported": {
+    "defaultMessage": "Server returned PUT method which is not supported. Please update your backend code.",
+    "description": "Reason shown after \"Upload process failed: \" on the Discovery form when the server asks for a PUT upload, which this page does not support. PUT is the HTTP method name."
+  },
+  "discovery.panel.recordsInSample": {
+    "defaultMessage": "{count, plural, one {# record in sample} other {# records in sample}}",
+    "description": "Badge in the Result column of the Discovery jobs table when the sample document held several records of the discovered class. {count} is the number of records found."
+  },
+  "discovery.panel.refreshJobs": {
+    "defaultMessage": "Refresh discovery jobs",
+    "description": "Accessible name of the icon button that reloads the Discovery jobs table."
+  },
+  "discovery.panel.refreshingJobs": {
+    "defaultMessage": "Refreshing jobs list...",
+    "description": "Progress text next to the Start Discovery button while the jobs table is reloaded after an upload."
+  },
+  "discovery.panel.replaceWarning": {
+    "defaultMessage": "Replace mode removes all existing document classes in profile <strong>{profile}</strong> <strong>immediately, before discovery runs</strong>, then saves the newly discovered schema. If discovery fails, the profile is left with no classes. This cannot be undone — consider creating a new profile instead.",
+    "description": "Warning shown on the Discovery form when Replace existing schema is chosen. {profile} is the name of the selected configuration profile, shown as stored, in bold; the second bold phrase stresses when the classes are removed."
+  },
+  "discovery.panel.saveModeAdd": {
+    "defaultMessage": "Add to existing schema",
+    "description": "Save mode option on the Discovery form: keep the profile's classes and add the discovered ones."
+  },
+  "discovery.panel.saveModeAddDescription": {
+    "defaultMessage": "Keep the existing document classes and add/update discovered ones (classes with the same name are overwritten).",
+    "description": "Explanation of the Add to existing schema save mode on the Discovery form."
+  },
+  "discovery.panel.saveModeDescription": {
+    "defaultMessage": "Choose whether discovered classes are added to the profile's existing schema or replace it",
+    "description": "Help text of the Save mode choice on the Discovery form."
+  },
+  "discovery.panel.saveModeLabel": {
+    "defaultMessage": "Save mode",
+    "description": "Label of the choice, on the Discovery form, between adding the discovered classes to the profile and replacing its schema."
+  },
+  "discovery.panel.saveModeReplace": {
+    "defaultMessage": "Replace existing schema",
+    "description": "Save mode option on the Discovery form: remove the profile's classes first and save only the discovered ones."
+  },
+  "discovery.panel.saveModeReplaceDescription": {
+    "defaultMessage": "Remove all existing document classes in the selected profile, then save only the newly discovered ones.",
+    "description": "Explanation of the Replace existing schema save mode on the Discovery form."
+  },
+  "discovery.panel.selectDocument": {
+    "defaultMessage": "Please select a document file to upload",
+    "description": "Error shown when Start Discovery is used on the Discovery form before a document is chosen."
+  },
+  "discovery.panel.selectedFile": {
+    "defaultMessage": "Selected: {name}",
+    "description": "Confirmation under the document file picker of the Discovery form. {name} is the name of the file chosen, shown as it is."
+  },
+  "discovery.panel.selectedGroundTruth": {
+    "defaultMessage": "Selected: {name} (Valid JSON)",
+    "description": "Confirmation under the ground truth file picker once the file is checked. {name} is the name of the file chosen, shown as it is."
+  },
+  "discovery.panel.showErrorDetails": {
+    "defaultMessage": "Show error details",
+    "description": "Header of the collapsed section in the Result column of the Discovery jobs table that holds the error of a failed job."
+  },
+  "discovery.panel.startDiscovery": {
+    "defaultMessage": "Start Discovery",
+    "description": "Label of the button that uploads the document and starts the discovery on the Discovery form."
+  },
+  "discovery.panel.startDiscoverySections": {
+    "defaultMessage": "{count, plural, one {Start Discovery (# section)} other {Start Discovery (# sections)}}",
+    "description": "Label of the Start Discovery button of the Discovery form when page ranges are defined. {count} is the number of page ranges (sections)."
+  },
+  "discovery.panel.statusCompleted": {
+    "defaultMessage": "Completed",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the job finished."
+  },
+  "discovery.panel.statusFailed": {
+    "defaultMessage": "Failed",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the job failed."
+  },
+  "discovery.panel.statusInProgress": {
+    "defaultMessage": "In Progress",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the job is running."
+  },
+  "discovery.panel.statusOptimizationFailed": {
+    "defaultMessage": "Optimization Failed",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the blueprint optimization failed."
+  },
+  "discovery.panel.statusOptimized": {
+    "defaultMessage": "Optimized",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the blueprint optimization finished."
+  },
+  "discovery.panel.statusOptimizing": {
+    "defaultMessage": "Optimizing",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the blueprint of the discovered class is being optimized after discovery."
+  },
+  "discovery.panel.statusPending": {
+    "defaultMessage": "Pending",
+    "description": "Status of a discovery job in the Status column of the Discovery jobs table: the job has not started yet."
+  },
+  "discovery.panel.title": {
+    "defaultMessage": "Discovery",
+    "description": "Heading of the container of the Discovery upload form, on the Single Document and Policy Discovery tabs."
+  },
+  "discovery.panel.unknownError": {
+    "defaultMessage": "Unknown error",
+    "description": "Error text in the Result column of the Discovery jobs table for a failed job that gave no reason."
+  },
+  "discovery.panel.uploadFailed": {
+    "defaultMessage": "{type}: {file} Failed - {error}",
+    "description": "A line of the Upload Results: a file could not be uploaded. {type} is the word for the kind of file (document or ground truth); {file} is the file name, shown as it is; {error} is the reason."
+  },
+  "discovery.panel.uploadHttpError": {
+    "defaultMessage": "HTTP error! status: {status}",
+    "description": "Reason shown after \"Failed - \" in the Upload Results of the Discovery form when storing a file is refused. {status} is the HTTP status code, such as 403."
+  },
+  "discovery.panel.uploadProcessFailed": {
+    "defaultMessage": "Upload process failed: {message}",
+    "description": "Error shown above the Discovery upload form when starting a discovery fails. {message} is the reason."
+  },
+  "discovery.panel.uploadResults": {
+    "defaultMessage": "Upload Results",
+    "description": "Heading of the list of uploaded files, under the Start Discovery button of the Discovery form."
+  },
+  "discovery.panel.uploadSucceeded": {
+    "defaultMessage": "{type}: {file} Uploaded successfully",
+    "description": "A line of the Upload Results: a file was uploaded. {type} is the word for the kind of file (document or ground truth); {file} is the file name, shown as it is."
+  },
+  "discovery.panel.uploadTypeDocument": {
+    "defaultMessage": "document",
+    "description": "Lower-case word naming the document file in a line of the Upload Results, such as \"document: invoice.pdf Uploaded successfully\"."
+  },
+  "discovery.panel.uploadTypeGroundTruth": {
+    "defaultMessage": "ground truth",
+    "description": "Lower-case word naming the ground truth file in a line of the Upload Results, such as \"ground truth: invoice.json Uploaded successfully\"."
+  },
+  "discovery.panel.uploadingDocument": {
+    "defaultMessage": "Uploading document to S3 ({size} MB)...",
+    "description": "Progress text next to the Start Discovery button while the document is uploaded to the S3 storage bucket. {size} is the file size in megabytes, already formatted for the language."
+  },
+  "discovery.panel.uploadingGroundTruth": {
+    "defaultMessage": "Uploading ground truth file...",
+    "description": "Progress text next to the Start Discovery button while the ground truth file is uploaded."
+  },
+  "discovery.panel.validatingJson": {
+    "defaultMessage": "Validating JSON format...",
+    "description": "Status shown under the ground truth file picker while the file is checked to be valid JSON."
+  },
+  "discovery.panel.visibleColumnsTitle": {
+    "defaultMessage": "Visible columns",
+    "description": "Title of the visible columns choice in the table preferences dialog of the Discovery jobs table."
+  },
+  "discovery.panel.waitingInQueue": {
+    "defaultMessage": "Waiting in queue...",
+    "description": "Text in the Result column of the Discovery jobs table for a pending job that has not given a status message yet."
+  },
+  "discovery.pdfPageSelector.addRange": {
+    "defaultMessage": "Add page range",
+    "description": "Button that adds a page range to the multi-section discovery form."
+  },
+  "discovery.pdfPageSelector.autoDetect": {
+    "defaultMessage": "✨ Auto-detect sections",
+    "description": "Button that asks the model to find the sections of the PDF and fill the page ranges. Starts with a sparkles emoji."
+  },
+  "discovery.pdfPageSelector.labelPlaceholder": {
+    "defaultMessage": "Document type (optional)",
+    "description": "Placeholder of the field where the user names the type of document found in a page range."
+  },
+  "discovery.pdfPageSelector.loadFailed": {
+    "defaultMessage": "Failed to load PDF preview: {message}",
+    "description": "Error shown in place of the page thumbnails of the PDF chosen for multi-section discovery when the PDF cannot be read. {message} is the reason the PDF reader gave, shown as it is."
+  },
+  "discovery.pdfPageSelector.loading": {
+    "defaultMessage": "Loading PDF pages...",
+    "description": "Loading indicator shown while the page thumbnails of the PDF chosen for multi-section discovery are drawn."
+  },
+  "discovery.pdfPageSelector.pageAlt": {
+    "defaultMessage": "Page {number}",
+    "description": "Alternative text of one page thumbnail of the PDF chosen for multi-section discovery. {number} is the page number, starting at 1."
+  },
+  "discovery.pdfPageSelector.pages": {
+    "defaultMessage": "Pages",
+    "description": "Word before the first-page field of a page-range row: the range runs over \"Pages 3 to 5\"."
+  },
+  "discovery.pdfPageSelector.previewHeading": {
+    "defaultMessage": "📄 Document Preview ({count, plural, one {# page} other {# pages}})",
+    "description": "Heading above the page thumbnails of the PDF chosen for multi-section discovery, which starts with a page emoji. {count} is the number of pages of the PDF."
+  },
+  "discovery.pdfPageSelector.previewHelp": {
+    "defaultMessage": "Define page ranges below to discover multiple classes from different sections of this document. Each range will create a separate discovery job.",
+    "description": "Help text under the heading of the page thumbnails of the PDF chosen for multi-section discovery."
+  },
+  "discovery.pdfPageSelector.rangeLabel": {
+    "defaultMessage": "Range {number}:",
+    "description": "Label at the start of one page-range row of the multi-section discovery form. {number} is the position of the range, starting at 1."
+  },
+  "discovery.pdfPageSelector.rangeSize": {
+    "defaultMessage": "({count, plural, one {# page} other {# pages}})",
+    "description": "Size of one page range, in parentheses after its last-page field. {count} is the number of pages the range covers."
+  },
+  "discovery.pdfPageSelector.removeRange": {
+    "defaultMessage": "Remove range {number}",
+    "description": "Accessible name of the button that removes one page range. {number} is the position of the range, starting at 1."
+  },
+  "discovery.pdfPageSelector.to": {
+    "defaultMessage": "to",
+    "description": "Word between the first-page field and the last-page field of a page-range row: the range runs over \"Pages 3 to 5\"."
+  },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",
     "description": "Constraint text under the policy group field. {maxLength} is the maximum length (64)."
@@ -8347,6 +8795,10 @@
     "defaultMessage": "Choose at least one rule to supersede, or choose Add to group.",
     "description": "Validation error when Supersede is chosen with no rules selected."
   },
+  "discovery.policyGroupChange.profileUnreadable": {
+    "defaultMessage": "the profile could not be read",
+    "description": "Reason shown in the error of the Policy Discovery form when the policy classes of the chosen configuration profile cannot be read and the server gave no reason of its own. It ends a sentence, so it starts in lower case."
+  },
   "discovery.policyGroupChange.replace": {
     "defaultMessage": "Replace this group's rules",
     "description": "Option: the upload’s rules become the policy group’s whole ruleset (for an amended manual)."
@@ -8374,6 +8826,78 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "defaultMessage": "For a rider: the rules you choose are removed and this upload's rules are added. A new rule with a superseded rule's name takes its place; the rest are added alongside.",
     "description": "Explanation of the Supersede chosen rules option."
+  },
+  "discovery.replaceGuard.replaceOnActive": {
+    "defaultMessage": "Replace can't be used on the active configuration profile, because documents being processed would be classified against an empty class list while discovery runs. Choose Add to existing schema, or discover into another profile and activate it afterwards.",
+    "description": "Error shown on the Discovery upload forms (single document, policy and multiple documents) when Replace existing schema is chosen with the active configuration profile. \"Add to existing schema\" names the other save mode of the same form."
+  },
+  "discovery.timeRange.allTime": {
+    "defaultMessage": "All time",
+    "description": "Option of the time-range drop-down above the Discovery jobs table: every job, whatever its age."
+  },
+  "discovery.timeRange.last24Hours": {
+    "defaultMessage": "Last 24 hours",
+    "description": "Option of the time-range drop-down above the Discovery jobs table: only jobs created in the last 24 hours."
+  },
+  "discovery.timeRange.last2Days": {
+    "defaultMessage": "Last 2 days",
+    "description": "Option of the time-range drop-down above the Discovery jobs table: only jobs created in the last 2 days. Selected when the page opens."
+  },
+  "discovery.timeRange.last7Days": {
+    "defaultMessage": "Last 7 days",
+    "description": "Option of the time-range drop-down above the Discovery jobs table: only jobs created in the last 7 days."
+  },
+  "discovery.timeRange.lastHour": {
+    "defaultMessage": "Last hour",
+    "description": "Option of the time-range drop-down above the Discovery jobs table: only jobs created in the last hour."
+  },
+  "discovery.toolsPanel.featureDetect": {
+    "defaultMessage": "Automatically detect document types, layouts, and key fields",
+    "description": "Item of the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.featureGenerate": {
+    "defaultMessage": "Generate initial classification and extraction configurations",
+    "description": "Item of the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.featureReview": {
+    "defaultMessage": "Review discovery results to refine processing settings",
+    "description": "Item of the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.featureTrack": {
+    "defaultMessage": "Track discovery job history and compare results across runs",
+    "description": "Item of the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.featureUpload": {
+    "defaultMessage": "Upload sample documents and run discovery analysis",
+    "description": "Item of the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.featuresHeading": {
+    "defaultMessage": "Features",
+    "description": "Heading above the list of Discovery features in the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.header": {
+    "defaultMessage": "Discovery",
+    "description": "Heading of the help panel (right-hand side panel) of the Discovery page."
+  },
+  "discovery.toolsPanel.intro": {
+    "defaultMessage": "Run document discovery jobs to analyze document structure and content before configuring processing pipelines. Discovery helps you understand your documents and auto-generate initial configurations.",
+    "description": "Introduction paragraph of the help panel of the Discovery page."
+  },
+  "discovery.toolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Heading of the list of documentation links at the foot of the Discovery help panel. An external-link icon follows it."
+  },
+  "discovery.toolsPanel.linkClassification": {
+    "defaultMessage": "Classification",
+    "description": "Text of a documentation link in the Discovery help panel: the documentation page about document classification."
+  },
+  "discovery.toolsPanel.linkDiscovery": {
+    "defaultMessage": "Discovery",
+    "description": "Text of a documentation link in the Discovery help panel: the documentation page of the Discovery feature."
+  },
+  "discovery.toolsPanel.linkExtraction": {
+    "defaultMessage": "Extraction",
+    "description": "Text of a documentation link in the Discovery help panel: the documentation page about data extraction."
   },
   "discovery.warnings.count": {
     "defaultMessage": "{count, plural, one {# warning} other {# warnings}}",

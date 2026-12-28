@@ -39,6 +39,26 @@ describe('sortJobs', () => {
     expect(ids(sortJobs(JOBS, 'totalDocuments', false, 'fr-CA', ['totalDocuments']))).toEqual(['j2', 'j1', 'j3']);
   });
 
+  it('sorts a field named in shownText by the text shown, ties by the stored value', () => {
+    const jobs = [
+      { jobId: 'a', status: 'COMPLETED' },
+      { jobId: 'b', status: 'FAILED' },
+      { jobId: 'c', status: 'PENDING' },
+      { jobId: 'd', status: 'OTHER' },
+    ];
+    // In French: Échoué < En attente < OTHER (no label, shown as stored) < Terminé.
+    const shown = {
+      status: (job: { status: string }) =>
+        ({ COMPLETED: 'Terminé', FAILED: 'Échoué', PENDING: 'En attente' })[job.status as 'COMPLETED'] ?? job.status,
+    };
+    expect(sortJobs(jobs, 'status', false, 'fr-CA', [], shown).map((j) => j.jobId)).toEqual(['b', 'c', 'd', 'a']);
+    // Without it the stored values decide.
+    expect(sortJobs(jobs, 'status', false, 'fr-CA').map((j) => j.jobId)).toEqual(['a', 'b', 'd', 'c']);
+    // Two jobs with one label keep the stored value's order.
+    const same = { status: () => 'Même' };
+    expect(sortJobs(jobs, 'status', false, 'fr-CA', [], same).map((j) => j.jobId)).toEqual(['a', 'b', 'd', 'c']);
+  });
+
   it('leaves the input untouched', () => {
     sortJobs(JOBS, 'name', false, 'fr-CA');
     expect(ids(JOBS)).toEqual(['j1', 'j2', 'j3']);
