@@ -32,6 +32,8 @@ import Editor from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import usePricing from '../../hooks/use-pricing';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { getJsonValidationError } from '../common/utilities';
 import useUserRole from '../../hooks/use-user-role';
 import { defaultUnitPriceLookup, hasPricingCustomizations, pricesDiffer } from './pricing-customizations';
 import { findInvalidPrices, parsePrice } from './price-format';
@@ -559,9 +561,14 @@ const unitLabel = (intl: IntlShape, code: string): string =>
 interface Notice {
   message: MessageDescriptor;
   values?: Record<string, string | number>;
+  /** The error `{error}` shows, worded while the page renders: a JSON parser's error when `json`, else any other. */
+  cause?: unknown;
+  json?: boolean;
 }
 
 const notice = (message: MessageDescriptor, values?: Record<string, string | number>): Notice => ({ message, values });
+
+const noticeFor = (message: MessageDescriptor, cause: unknown, json = false): Notice => ({ message, cause, json });
 
 /** Product names: shown as they are in every language. */
 const SERVICE_DISPLAY_NAMES: Record<string, string> = {
@@ -603,7 +610,13 @@ const PricingLayout = (): React.JSX.Element => {
   const { pricing, defaultPricing, loading, refreshing, error, updatePricing, fetchPricing, restoreDefaultPricing } = usePricing();
   const { isAdmin } = useUserRole();
   const intl = useIntl();
-  const showNotice = (n: Notice): string => intl.formatMessage(n.message, n.values);
+  const showNotice = (n: Notice): string =>
+    intl.formatMessage(
+      n.message,
+      'cause' in n
+        ? { ...n.values, error: n.json ? getJsonValidationError(n.cause as Error, intl) : getErrorMessage(n.cause, intl) }
+        : n.values,
+    );
 
   const [formValues, setFormValues] = useState<PricingFormValues>({ pricing: [] });
   const [jsonContent, setJsonContent] = useState('');
@@ -756,7 +769,7 @@ const PricingLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Save error:', err);
-      setSaveError(notice(messages.errorDetail, { error: (err as Error).message }));
+      setSaveError(noticeFor(messages.errorDetail, err));
     } finally {
       setIsSaving(false);
     }
@@ -779,7 +792,7 @@ const PricingLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Restore error:', err);
-      setSaveError(notice(messages.errorDetail, { error: (err as Error).message }));
+      setSaveError(noticeFor(messages.errorDetail, err));
     } finally {
       setIsRestoring(false);
     }
@@ -873,7 +886,7 @@ const PricingLayout = (): React.JSX.Element => {
       URL.revokeObjectURL(url);
       setShowExportModal(false);
     } catch (err) {
-      setSaveError(notice(messages.exportFailed, { error: (err as Error).message }));
+      setSaveError(noticeFor(messages.exportFailed, err));
     }
   };
 
@@ -903,7 +916,7 @@ const PricingLayout = (): React.JSX.Element => {
           setImportError(notice(messages.invalidFileFormat));
         }
       } catch (err) {
-        setImportError(notice(messages.importFailed, { error: (err as Error).message }));
+        setImportError(noticeFor(messages.importFailed, err, !(file.name.endsWith('.yaml') || file.name.endsWith('.yml'))));
       }
     };
     reader.readAsText(file);
@@ -1368,7 +1381,9 @@ const PricingLayout = (): React.JSX.Element => {
                 {validationErrors.map((e, index) => (
                   // eslint-disable-next-line react/no-array-index-key
                   <li key={index}>
-                    {intl.formatMessage(e.format === 'json' ? messages.invalidJson : messages.invalidYaml, { error: e.detail })}
+                    {intl.formatMessage(e.format === 'json' ? messages.invalidJson : messages.invalidYaml, {
+                      error: e.format === 'json' ? getJsonValidationError({ message: e.detail, toString: () => e.detail }, intl) : e.detail,
+                    })}
                   </li>
                 ))}
               </ul>

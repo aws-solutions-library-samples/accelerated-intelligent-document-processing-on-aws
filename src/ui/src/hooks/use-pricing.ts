@@ -7,6 +7,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import { getPricing, updatePricing as updatePricingOp, restoreDefaultPricing as restoreDefaultPricingOp } from '../graphql/generated';
 import { parseNonChargeableUnits, parsePricingData } from '../graphql/awsjson-parsers';
+import { describeServerText } from './utils/graphql-error';
 import type { NonChargeableUnits } from '../graphql/awsjson-types';
 
 interface UsePricingReturn {
@@ -111,7 +112,7 @@ const FAILED_MESSAGE = { load: messages.loadFailed, update: messages.updateFaile
 const FALLBACK_MESSAGE = { load: messages.loadFallback, update: messages.updateFallback, restore: messages.restoreFallback } as const;
 
 const formatFailure = (intl: IntlShape, failure: PricingFailure): string => {
-  let error = failure.detail;
+  let error = describeServerText(failure.detail, intl);
   if (!failure.detailIsServerText) {
     error = intl.formatMessage(failure.detail === 'parse' ? messages.parseFailed : FALLBACK_MESSAGE[failure.action]);
   }

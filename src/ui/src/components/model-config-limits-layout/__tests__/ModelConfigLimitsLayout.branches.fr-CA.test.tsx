@@ -76,7 +76,6 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Fermer le modal',
   'Effacer',
   'Avertissement',
   // Error texts the tests raise themselves.
@@ -239,11 +238,13 @@ describe('Model Limits page branches, fr-CA', () => {
     vi.spyOn(yaml, 'dump').mockImplementation(() => {
       throw new Error('boom');
     });
-    const { container } = await setup();
+    const { container, setLocale } = await setup();
     chooseView(container, '⟦YAML View⟧');
     const editor = (await screen.findByTestId('raw-editor')) as HTMLTextAreaElement;
-    // The text is formatted by the mount effect, before the lazy fr-CA catalog has loaded.
+    // The mount effect stores a marker, not text, and the view words it while it renders.
     expect(editor.value).toBe('⟦# Error converting to YAML⟧');
+    setLocale('en');
+    await waitFor(() => expect((screen.getByTestId('raw-editor') as HTMLTextAreaElement).value).toBe('# Error converting to YAML'));
   });
 
   it('shows the savedHeader and savedBody alert from the catalog when the save succeeds', async () => {
@@ -275,5 +276,64 @@ describe('Model Limits page branches, fr-CA', () => {
     await screen.findByText('⟦View Model Limits⟧');
     expect(container.textContent).not.toContain('⟦Model Limits Configuration⟧');
     expect(textOutsideCatalog(container, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('words the server error of a failed save in French, then in English', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = vi.fn().mockRejectedValue(new Error('An unexpected server error occurred. Request ID: r-1'));
+    const { container, setLocale } = await setup({ updateModelConfigLimits: failing });
+    clickByText(container, '⟦Save changes⟧');
+    await screen.findByText(/⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    const alert = alertWith(container, SAVE_ERROR_HEADER);
+    expect(alert.textContent).toContain('⟦An unexpected server error occurred. Request ID: ⟧r-1');
+    expect(textOutsideCatalog(alert, { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual([]);
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving model limits').textContent).toContain(
+        'Error: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
+  });
+
+  it('words the server error of a failed restore in French, then in English', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container, setLocale } = await setup({
+      restoreDefaultModelConfigLimits: vi.fn().mockRejectedValue(new Error('An unexpected server error occurred. Request ID: r-1')),
+    });
+    clickByText(container, '⟦Restore default (All)⟧');
+    clickByText(visibleModal(), '⟦Restore Defaults⟧');
+    await screen.findByText(/⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving model limits').textContent).toContain(
+        'Error: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
+  });
+
+  it('words the server error of a failed export in French, then in English', async () => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: () => {
+        throw new Error('An unexpected server error occurred. Request ID: r-1');
+      },
+    });
+    const { container, setLocale } = await setup();
+    clickByText(container, '⟦Export⟧');
+    clickByText(visibleModal(), '⟦Export⟧');
+    await screen.findByText(/⟦Export failed: ⟧⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving model limits').textContent).toContain(
+        'Export failed: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
   });
 });

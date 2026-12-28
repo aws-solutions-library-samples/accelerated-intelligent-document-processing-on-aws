@@ -70,7 +70,6 @@ const DATA = [
   'Avertissement',
   'Erreur',
   "Ignorer l'alerte",
-  'Fermer le modal',
   'Effacer',
 ];
 
@@ -187,5 +186,24 @@ describe('Pricing page views, import and Add dialog, fr-CA', () => {
 
     await waitFor(() => expect(modal.getElement().textContent).toContain('⟦Enter a non-negative decimal number'));
     expect(textOutsideCatalog(modal.getElement(), { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('words the JSON parser error of the JSON view and of a JSON import in French, not as the parser wrote it', async () => {
+    const { container } = await setup();
+    chooseView(container, '⟦JSON View⟧');
+    fireEvent.change(await screen.findByTestId('raw-editor'), { target: { value: BAD_JSON } });
+    await screen.findByText(/⟦Validation errors⟧/);
+    const alert = alertWith(container, '⟦Validation errors⟧');
+    expect(alert.textContent).not.toContain(jsonDetail(BAD_JSON));
+    expect(alert.textContent).toMatch(/⟦Invalid JSON: ⟧⟦[^⟧]+⟧/);
+    expect(textOutsideCatalog(alert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+
+    const input = document.getElementById('import-pricing-file') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([BAD_JSON], 'pricing.json')] } });
+    await screen.findByText(/⟦Import error⟧/);
+    const importAlert = alertWith(container, '⟦Import error⟧');
+    expect(importAlert.textContent).not.toContain(jsonDetail(BAD_JSON));
+    expect(importAlert.textContent).toMatch(/⟦Import failed: ⟧⟦[^⟧]+⟧/);
+    expect(textOutsideCatalog(importAlert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
   });
 });

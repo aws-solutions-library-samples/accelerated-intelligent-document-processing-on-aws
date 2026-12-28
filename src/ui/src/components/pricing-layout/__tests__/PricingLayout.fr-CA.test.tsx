@@ -81,7 +81,6 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Fermer le modal',
   'Effacer',
 ];
 

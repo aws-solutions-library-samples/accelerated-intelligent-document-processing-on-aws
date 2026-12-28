@@ -11,6 +11,7 @@ import {
   restoreDefaultModelConfigLimits as restoreDefaultModelConfigLimitsOp,
 } from '../graphql/generated';
 import { parseModelConfigLimitsData } from '../graphql/awsjson-parsers';
+import { describeServerText } from './utils/graphql-error';
 import type { ModelConfigLimitsData } from '../graphql/awsjson-types';
 
 interface UseModelConfigLimitsReturn {
@@ -105,7 +106,7 @@ const FAILED_MESSAGE = { load: messages.loadFailed, update: messages.updateFaile
 const FALLBACK_MESSAGE = { load: messages.loadFallback, update: messages.updateFallback, restore: messages.restoreFallback } as const;
 
 const formatFailure = (intl: IntlShape, failure: LimitsFailure): string => {
-  let error = failure.detail;
+  let error = describeServerText(failure.detail, intl);
   if (!failure.detailIsServerText) {
     error = intl.formatMessage(failure.detail === 'parse' ? messages.parseFailed : FALLBACK_MESSAGE[failure.action]);
   }

@@ -107,6 +107,14 @@ const chooseView = (container: HTMLElement, name: string): void => {
   act(() => item.click());
 };
 
+const alertWith = (container: HTMLElement, header: string): HTMLElement => {
+  const found = createWrapper(container)
+    .findAllAlerts()
+    .find((a) => a.getElement().textContent?.includes(header));
+  if (!found) throw new Error(`no alert ${header}`);
+  return found.getElement();
+};
+
 describe('Model Limits page views and import, fr-CA', () => {
   it.each([
     ['JSON', '⟦JSON View⟧', BAD_JSON, jsonDetail(BAD_JSON), '⟦Invalid JSON: ⟧'],
@@ -150,5 +158,24 @@ describe('Model Limits page views and import, fr-CA', () => {
       .find((a) => a.getElement().textContent?.includes('⟦Import error⟧'))!;
     expect(alert.getElement().textContent).toMatch(/⟦Invalid file format/);
     expect(textOutsideCatalog(alert.getElement(), { allowed: [...DATA, 'model_limits'], attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('words the JSON parser error of the JSON view and of a JSON import in French, not as the parser wrote it', async () => {
+    const { container } = await setup();
+    chooseView(container, '⟦JSON View⟧');
+    fireEvent.change(await screen.findByTestId('raw-editor'), { target: { value: BAD_JSON } });
+    await screen.findByText(/⟦Validation errors⟧/);
+    const alert = alertWith(container, '⟦Validation errors⟧');
+    expect(alert.textContent).not.toContain(jsonDetail(BAD_JSON));
+    expect(alert.textContent).toMatch(/⟦Invalid JSON: ⟧⟦[^⟧]+⟧/);
+    expect(textOutsideCatalog(alert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+
+    const input = document.getElementById('import-model-limits-file') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File([BAD_JSON], 'limits.json')] } });
+    await screen.findByText(/⟦Import error⟧/);
+    const importAlert = alertWith(container, '⟦Import error⟧');
+    expect(importAlert.textContent).not.toContain(jsonDetail(BAD_JSON));
+    expect(importAlert.textContent).toMatch(/⟦Import failed: ⟧⟦[^⟧]+⟧/);
+    expect(textOutsideCatalog(importAlert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
   });
 });

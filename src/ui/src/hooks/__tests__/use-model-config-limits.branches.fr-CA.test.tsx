@@ -88,4 +88,22 @@ describe('useModelConfigLimits branches', () => {
       ),
     );
   });
+
+  it('words the generic server error of a failed update in French and then leaves it as sent in English', async () => {
+    graphql.mockResolvedValueOnce(loadFails).mockResolvedValueOnce({
+      data: { updateModelConfigLimits: { success: false, error: { message: 'An unexpected server error occurred. Request ID: r-1' } } },
+    });
+    const view = renderHookWithIntl(() => useModelConfigLimits(), fr);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    await act(async () => {
+      await view.result.current.updateModelConfigLimits({ model_limits: [] });
+    });
+    expect(view.result.current.error).toBe(
+      '⟦Failed to update model config limits: ⟧⟦An unexpected server error occurred. Request ID: ⟧r-1',
+    );
+    view.setLocale('en');
+    await waitFor(() =>
+      expect(view.result.current.error).toBe('Failed to update model config limits: An unexpected server error occurred. Request ID: r-1'),
+    );
+  });
 });

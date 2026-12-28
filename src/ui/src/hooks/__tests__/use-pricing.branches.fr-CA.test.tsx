@@ -78,4 +78,20 @@ describe('usePricing branches', () => {
       expect(view.result.current.error).toBe('Failed to load pricing: Failed to parse pricing data from server response'),
     );
   });
+
+  it('words the generic server error of a failed update in French and then leaves it as sent in English', async () => {
+    graphql.mockResolvedValueOnce(loadFails).mockResolvedValueOnce({
+      data: { updatePricing: { success: false, error: { message: 'An unexpected server error occurred. Request ID: r-1' } } },
+    });
+    const view = renderHookWithIntl(() => usePricing(), fr);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    await act(async () => {
+      await view.result.current.updatePricing({ pricing: [] });
+    });
+    expect(view.result.current.error).toBe('⟦Failed to update pricing: ⟧⟦An unexpected server error occurred. Request ID: ⟧r-1');
+    view.setLocale('en');
+    await waitFor(() =>
+      expect(view.result.current.error).toBe('Failed to update pricing: An unexpected server error occurred. Request ID: r-1'),
+    );
+  });
 });

@@ -10,14 +10,19 @@
 
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { I18n } from 'aws-amplify/utils';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
-vi.mock('@monaco-editor/react', () => ({ default: () => <div data-testid="raw-editor" /> }));
+// An editor that reports what is typed, as Monaco does.
+vi.mock('@monaco-editor/react', () => ({
+  default: (p: { value?: string; onChange?: (v: string) => void }) => (
+    <textarea data-testid="raw-editor" value={p.value} onChange={(e) => p.onChange?.(e.target.value)} />
+  ),
+}));
 
 // Stable objects: the page re-syncs its views whenever the hook returns a new one.
 const state = vi.hoisted(() => ({
@@ -85,7 +90,6 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Fermer le modal',
   'Effacer',
   // Cloudscape's French name for the spinner in the syncing alert.
   'Chargement',
@@ -121,6 +125,17 @@ const clickButtonByText = (root: HTMLElement, text: string): void => {
   if (!found) throw new Error(`no button ${text}`);
   fireEvent.click(found.getElement());
 };
+
+/** Choose a view in the view switch by its marked name. */
+const chooseView = (container: HTMLElement, name: string): void => {
+  const dropdown = createWrapper(container).findButtonDropdown()!;
+  act(() => dropdown.openDropdown());
+  const item = dropdown.findItems().find((i) => i.getElement().textContent?.includes(name));
+  if (!item) throw new Error(`no view ${name}`);
+  act(() => item.click());
+};
+
+const SAVE_ERROR_HEADER = '⟦Error saving pricing⟧';
 
 /** The alert of `root` whose text includes `text`. */
 const alertWith = (root: HTMLElement, text: string): HTMLElement => {
@@ -192,5 +207,133 @@ describe('Pricing page branches, fr-CA', () => {
     });
     await waitFor(() => expect(document.body.textContent).toContain('⟦This unit already has its default price.⟧'));
     await waitFor(() => expect(document.body.textContent).toContain('⟦This unit is in the default price list, so it cannot be deleted'));
+  });
+
+  it('shows the cannotSaveValidation save error from the catalog when the JSON typed is invalid', async () => {
+    const { container } = await setup();
+    chooseView(container, '⟦JSON View⟧');
+    fireEvent.change(await screen.findByTestId('raw-editor'), { target: { value: '{ "pricing": [' } });
+    clickButtonByText(container, '⟦Save changes⟧');
+    await screen.findByText(SAVE_ERROR_HEADER);
+    const alert = alertWith(container, SAVE_ERROR_HEADER);
+    expect(alert.textContent).toContain('⟦Cannot save: Pricing contains validation errors⟧');
+    expect(textOutsideCatalog(alert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('shows the saveFailed error from the catalog when the save returns false', async () => {
+    const { container } = await setup();
+    clickButtonByText(container, '⟦Save changes⟧');
+    await screen.findByText(SAVE_ERROR_HEADER);
+    const alert = alertWith(container, SAVE_ERROR_HEADER);
+    await waitFor(() => expect(alert.textContent).toContain('⟦Failed to save pricing. Please try again.⟧'));
+    expect(textOutsideCatalog(alert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('shows the errorDetail error from the catalog when the save throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = await setup({ updatePricing: vi.fn().mockRejectedValue(new Error('boom')) });
+    clickButtonByText(container, '⟦Save changes⟧');
+    await screen.findByText(/⟦Error: ⟧boom/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'boom'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+  });
+
+  it('shows the restoreFailed error from the catalog when the restore returns false', async () => {
+    const { container } = await setup();
+    clickButtonByText(container, '⟦Restore default (All)⟧');
+    clickButtonByText(visibleModal(), '⟦Restore Defaults⟧');
+    await screen.findByText(SAVE_ERROR_HEADER);
+    const alert = alertWith(container, SAVE_ERROR_HEADER);
+    await waitFor(() => expect(alert.textContent).toContain('⟦Failed to restore default pricing. Please try again.⟧'));
+    expect(textOutsideCatalog(alert, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('shows the errorDetail error from the catalog when the restore throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container } = await setup({ restoreDefaultPricing: vi.fn().mockRejectedValue(new Error('boom')) });
+    clickButtonByText(container, '⟦Restore default (All)⟧');
+    clickButtonByText(visibleModal(), '⟦Restore Defaults⟧');
+    await screen.findByText(/⟦Error: ⟧boom/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'boom'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+  });
+
+  it('shows the exportFailed error from the catalog when the download cannot be made', async () => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: () => {
+        throw new Error('boom');
+      },
+    });
+    const { container } = await setup();
+    clickButtonByText(container, '⟦Export⟧');
+    clickButtonByText(visibleModal(), '⟦Export⟧');
+    await screen.findByText(/⟦Export failed: ⟧boom/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'boom'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+  });
+
+  it('words the server error of a failed save in French, then in English', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container, setLocale } = await setup({
+      updatePricing: vi.fn().mockRejectedValue(new Error('An unexpected server error occurred. Request ID: r-1')),
+    });
+    clickButtonByText(container, '⟦Save changes⟧');
+    await screen.findByText(/⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    const alert = alertWith(container, SAVE_ERROR_HEADER);
+    expect(alert.textContent).toContain('⟦An unexpected server error occurred. Request ID: ⟧r-1');
+    expect(textOutsideCatalog(alert, { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual([]);
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving pricing').textContent).toContain(
+        'Error: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
+  });
+
+  it('words the server error of a failed restore in French, then in English', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { container, setLocale } = await setup({
+      restoreDefaultPricing: vi.fn().mockRejectedValue(new Error('An unexpected server error occurred. Request ID: r-1')),
+    });
+    clickButtonByText(container, '⟦Restore default (All)⟧');
+    clickButtonByText(visibleModal(), '⟦Restore Defaults⟧');
+    await screen.findByText(/⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving pricing').textContent).toContain(
+        'Error: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
+  });
+
+  it('words the server error of a failed export in French, then in English', async () => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: () => {
+        throw new Error('An unexpected server error occurred. Request ID: r-1');
+      },
+    });
+    const { container, setLocale } = await setup();
+    clickButtonByText(container, '⟦Export⟧');
+    clickButtonByText(visibleModal(), '⟦Export⟧');
+    await screen.findByText(/⟦Export failed: ⟧⟦An unexpected server error occurred. Request ID: ⟧r-1/);
+    expect(textOutsideCatalog(alertWith(container, SAVE_ERROR_HEADER), { allowed: [...DATA, 'r-1'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+    setLocale('en');
+    await waitFor(() =>
+      expect(alertWith(container, 'Error saving pricing').textContent).toContain(
+        'Export failed: An unexpected server error occurred. Request ID: r-1',
+      ),
+    );
   });
 });

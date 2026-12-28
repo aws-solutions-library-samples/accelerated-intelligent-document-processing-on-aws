@@ -73,7 +73,6 @@ const DATA = [
   'Erreur',
   "Ignorer l'alerte",
   // Cloudscape's French name for a dialog's close button.
-  'Fermer le modal',
   // Cloudscape's French names for the input's clear button and the success alert's type.
   'Effacer',
   'Réussi',
