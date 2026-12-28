@@ -306,6 +306,7 @@ const MarkdownViewer = ({
     const printContent = `
       <!DOCTYPE html>
       <html lang="${escapeHtmlText(intl.locale)}">
+        <!-- The title is in the UI's language; the report below is generated in English. -->
         <head>
           <title>${escapeHtmlText(title || intl.formatMessage(messages.printFallbackTitle))} - ${escapeHtmlText(documentName || intl.formatMessage(messages.printFallbackDocument))}</title>
           <style>
@@ -320,7 +321,7 @@ const MarkdownViewer = ({
           </style>
         </head>
         <body>
-          <div>${contentRef.current?.innerHTML || ''}</div>
+          <div lang="en">${contentRef.current?.innerHTML || ''}</div>
         </body>
       </html>
     `;
