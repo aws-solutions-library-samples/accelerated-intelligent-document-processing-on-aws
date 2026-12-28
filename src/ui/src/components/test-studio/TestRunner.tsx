@@ -14,7 +14,6 @@ import useUserRole from '../../hooks/use-user-role';
 import { mayWriteProfile } from '../discovery/writableProfiles';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { testSetVersionOptions, CURRENT_LABELS, type TestSetVersionOption } from './testSetVersionOptions';
-import { defaultRunContext } from './TestRunner.export';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -60,6 +59,7 @@ const messages = defineMessages<{
   contextDescription: NoMessageValues;
   contextTooLong: NoMessageValues;
   contextPlaceholder: NoMessageValues;
+  contextDefault: { readonly testSetName: string; readonly versionName: string; readonly files: number };
 }>({
   title: {
     id: 'testStudio.runner.title',
@@ -254,6 +254,12 @@ const messages = defineMessages<{
     defaultMessage: 'Enter context information...',
     description: 'Placeholder of the Context field of the Run Test Set form.',
   },
+  contextDefault: {
+    id: 'testStudio.runner.context.default',
+    defaultMessage: 'Test set: {testSetName} using version ({versionName}) with {files, plural, one {# file} other {# files}}',
+    description:
+      'Text the Run Test Set form puts in its Context field once a test set and a configuration version are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the configuration version name; {files} is how many documents the run processes.',
+  },
 });
 
 interface ActiveTestRun {
@@ -369,11 +375,10 @@ const TestRunner = ({
       const versionName = selectedVersion.value; // Use value instead of label to avoid "(Active)"
       const totalFiles = testSetData?.fileCount || 0;
       const filesToProcess = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
-      // Saved with the run as its context and shown to every user of the list, whatever their
-      // language, so it stays English like the rest of the stored run data.
-      setContext(defaultRunContext(testSetName, versionName, filesToProcess));
+      // Written in the language of the form, like a context the user types; saved with the run as is.
+      setContext(intl.formatMessage(messages.contextDefault, { testSetName, versionName: versionName ?? '', files: filesToProcess }));
     }
-  }, [selectedTestSet, selectedVersion, testSets, numberOfFiles]);
+  }, [selectedTestSet, selectedVersion, testSets, numberOfFiles, intl]);
 
   const loadTestSets = async () => {
     try {

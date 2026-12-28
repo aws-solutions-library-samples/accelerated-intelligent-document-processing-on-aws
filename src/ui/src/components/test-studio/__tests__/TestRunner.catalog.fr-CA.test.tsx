@@ -3,9 +3,8 @@
 
 /**
  * The Run Test Set form under `fr-CA`, rendered from the marked catalog: every text it shows
- * comes from the catalog, its Test set version options and the error of a start that returned
- * no run included, apart from the sets', versions' and profiles' own names and the default
- * context, which is saved with the run and stays English (TestRunner.export.ts).
+ * comes from the catalog, its Test set version options, the default context and the error of a
+ * start that returned no run included, apart from the sets', versions' and profiles' own names.
  */
 
 import React from 'react';
@@ -56,14 +55,13 @@ const routeGraphql = ({ query }: { query: string }) => {
   return Promise.resolve({ data: { startTestRun: null } });
 };
 
-/** The sets', versions' and profile's names, and the English default context saved with the run. */
+/** The sets', versions' and profile's names. */
 const ALLOWED = [
   'invoices',
   '*.pdf',
   'first pass',
   'reviewed',
   'lending',
-  'Test set: invoices (*.pdf) using version (lending) with 4 files',
   // Cloudscape's own French built-ins: a select's selected-option label, the error alert's icon
   // and its dismiss button.
   'Sélectionné',
@@ -94,6 +92,9 @@ describe('the Run Test Set form under fr-CA', () => {
     expect(container.textContent).toContain('⟦v⟧3');
     expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
     act(() => versionSelect.closeDropdown());
+
+    // The default context is the catalog's, with the set, its pattern, the version and the count filled in.
+    expect(wrapper.findTextarea()?.getTextareaValue()).toBe('⟦Test set: ⟧invoices (*.pdf)⟦ using version (⟧lending⟦) with ⟧4⟦ files⟧');
 
     // Start the run: the server answers with no run.
     const run = wrapper.findAllButtons().find((b) => b.getElement().textContent?.includes('⟦Run Test⟧'));

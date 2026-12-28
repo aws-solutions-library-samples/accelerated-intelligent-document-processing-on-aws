@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 89,
-    "findings": 2153
+    "files": 88,
+    "findings": 2152
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -36,8 +36,7 @@
     "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md",
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts: a configuration profile as the Test Studio CSV and JSON downloads and the document list's Excel export write it (the profile with its revision, N/A when there is none, (deleted) when it is gone), English by design; the screens show it through formatConfigVersionLink's messages (#2267)",
     "src/ui/src/components/test-studio/TestResultsList.export.ts: the Test Studio run list's CSV download (its column headers and the quoting of its rows), English by design; the list itself shows every text through messages (#2267)",
-    "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)",
-    "src/ui/src/components/test-studio/TestRunner.export.ts: the default context the Run Test Set form fills in, which is saved with the run and shown to every user of the run list, English by design like the run's other stored data (#2267)"
+    "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)"
   ],
   "stringDebt": {
     "src/ui/src/api/presign-batch.ts": 1,
@@ -110,7 +109,6 @@
     "src/ui/src/components/test-studio/AddProcessedDocumentsModal.tsx": 33,
     "src/ui/src/components/test-studio/TestComparison.export.ts": 37,
     "src/ui/src/components/test-studio/TestResultsList.export.ts": 8,
-    "src/ui/src/components/test-studio/TestRunner.export.ts": 1,
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts": 1,
     "src/ui/src/components/upload-document/UploadDocumentPanel.tsx": 2,
     "src/ui/src/components/user-management/UserManagementLayout.tsx": 8,

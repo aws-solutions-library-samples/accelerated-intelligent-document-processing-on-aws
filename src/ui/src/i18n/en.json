@@ -25411,6 +25411,10 @@
     "defaultMessage": "RUNNING",
     "description": "Status of a Test Studio test run, in a badge or the Status column: its documents are being processed."
   },
+  "testStudio.runner.context.default": {
+    "defaultMessage": "Test set: {testSetName} using version ({versionName}) with {files, plural, one {# file} other {# files}}",
+    "description": "Text the Run Test Set form puts in its Context field once a test set and a configuration version are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the configuration version name; {files} is how many documents the run processes."
+  },
   "testStudio.runner.context.description": {
     "defaultMessage": "Optional context information for this test run",
     "description": "Help text under the Context label of the Run Test Set form."
