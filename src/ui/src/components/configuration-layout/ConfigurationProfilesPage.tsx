@@ -41,6 +41,7 @@ import {
 } from '../../utils/classification-config';
 import { configurationProfilePath } from '../../routes/constants';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
 import ConfigurationComparison from './ConfigurationComparison';
@@ -760,7 +761,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         if (config && typeof config === 'object') acceptImported(config, file.name.replace(/\.(json|yaml|yml)$/, ''));
         else setImportError(intl.formatMessage(messages.invalidFile));
       } catch (err) {
-        setImportError(intl.formatMessage(messages.importFailed, { message: (err as Error).message }));
+        setImportError(intl.formatMessage(messages.importFailed, { message: getErrorMessage(err, intl) }));
       }
     };
     reader.readAsText(file);
@@ -794,7 +795,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       setShowImportSourceModal(false);
       setShowLibraryBrowserModal(true);
     } catch (err) {
-      setImportError(intl.formatMessage(messages.libraryLoadFailed, { message: (err as Error).message }));
+      setImportError(intl.formatMessage(messages.libraryLoadFailed, { message: getErrorMessage(err, intl) }));
     } finally {
       setLibraryLoading(false);
     }
@@ -818,7 +819,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       const parsed = fileName.endsWith('.json') ? JSON.parse(file.content) : yaml.load(file.content);
       acceptImported(parsed, config.name.split('/').pop() ?? config.name);
     } catch (err) {
-      setImportError(intl.formatMessage(messages.importFailed, { message: (err as Error).message }));
+      setImportError(intl.formatMessage(messages.importFailed, { message: getErrorMessage(err, intl) }));
     }
   };
 

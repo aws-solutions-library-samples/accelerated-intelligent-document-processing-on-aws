@@ -1,0 +1,120 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The Configuration Profiles list under fr-CA: the text of a failed library listing that is not an `Error`
+ * (an Amplify `{ errors }` rejection) is read through PR 1's helpers, so a coded text reads in French
+ * and the line never shows "undefined".
+ */
+
+import { act } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { markedCatalog } from '../../../test-utils/markedCatalog';
+import { renderWithIntl } from '../../../test-utils/renderWithIntl';
+
+vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
+
+const state = vi.hoisted(() => ({
+  graphql: vi.fn(),
+  listConfigurations: vi.fn(),
+  fetchVersion: vi.fn(),
+  table: {} as Record<string, (...args: unknown[]) => unknown>,
+  onCreated: null as null | ((name: string, warnings: string[]) => Promise<void>),
+  setSuccessMessage: vi.fn(),
+}));
+
+vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: state.graphql }) }));
+vi.mock('../../../hooks/use-configuration-versions', () => ({
+  default: () => ({
+    versions: [{ versionName: 'default', isActive: true }],
+    loading: false,
+    loaded: true,
+    error: null,
+    fetchVersions: vi.fn(),
+    fetchVersion: state.fetchVersion,
+    setActiveVersion: vi.fn(),
+    deleteVersion: vi.fn(),
+    saveAsNewVersion: vi.fn(),
+  }),
+}));
+vi.mock('../../../hooks/use-user-role', () => ({
+  default: () => ({ isAdmin: true, canWrite: true, allowedConfigVersions: null, loading: false }),
+}));
+vi.mock('../../../hooks/use-configuration-library', () => ({
+  default: () => ({ listConfigurations: state.listConfigurations, getFile: vi.fn() }),
+}));
+vi.mock('../../../contexts/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../contexts/settings')>()),
+  default: () => ({ settings: { IDPPattern: 'unified' } }),
+}));
+vi.mock('../../../contexts/app', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../contexts/app')>()),
+  default: () => ({ setSuccessMessage: state.setSuccessMessage }),
+}));
+vi.mock('../ConfigurationVersionsTable', () => ({
+  default: (props: Record<string, (...args: unknown[]) => unknown>) => {
+    state.table = props;
+    return null;
+  },
+}));
+vi.mock('../ConfigRevisionHistoryPanel', () => ({ default: () => null }));
+vi.mock('../ConfigurationComparison', () => ({ default: () => null }));
+vi.mock('../../common/CreateConfigProfileModal', () => ({
+  default: ({ onCreated }: { onCreated: (name: string, warnings: string[]) => Promise<void> }) => {
+    state.onCreated = onCreated;
+    return null;
+  },
+}));
+
+import ConfigurationProfilesPage from '../ConfigurationProfilesPage';
+
+const flush = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+const renderPage = () =>
+  renderWithIntl(
+    <MemoryRouter initialEntries={['/documents/config']}>
+      <Routes>
+        <Route path="/documents/config" element={<ConfigurationProfilesPage />} />
+        <Route path="/documents/config/:profile" element={null} />
+      </Routes>
+    </MemoryRouter>,
+    { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() },
+  );
+
+beforeEach(() => {
+  state.graphql.mockReset();
+  state.listConfigurations.mockReset();
+  state.fetchVersion.mockReset();
+  state.setSuccessMessage.mockReset();
+  state.onCreated = null;
+});
+
+describe('the Configuration Profiles list under fr-CA', () => {
+  it('words a library listing refused with a coded text that is not an Error', async () => {
+    state.listConfigurations.mockRejectedValue({ errors: [{ message: 'BAD_ARGUMENT: the folder is missing' }] });
+    renderPage();
+    await act(async () => {
+      state.table.onImportAsNewVersion();
+    });
+    await flush();
+    const fromLibrary = createWrapper(document.body)
+      .findAllButtons()
+      .find((b) => /library/i.test(b.getElement().textContent ?? ''))!;
+    await act(async () => {
+      fromLibrary.click();
+    });
+    await flush();
+
+    const alert = createWrapper(document.body)
+      .findAllAlerts()
+      .find((a) => (a.getElement().textContent ?? '').includes('the folder is missing'))!;
+    const text = alert.getElement().textContent ?? '';
+    expect(text).not.toContain('undefined');
+    expect(text).toContain('⟦BAD_ARGUMENT: ⟧the folder is missing');
+  });
+});

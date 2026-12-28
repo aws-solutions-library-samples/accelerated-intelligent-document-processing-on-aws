@@ -1695,7 +1695,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       return errors;
     } catch (e) {
-      return [{ message: intl.formatMessage(validationMessages.invalidYaml, { message: (e as Error).message }) }];
+      return [{ message: intl.formatMessage(validationMessages.invalidYaml, { message: getErrorMessage(e, intl) }) }];
     }
   };
 
@@ -1759,7 +1759,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidJson, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidJson, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
@@ -1786,7 +1786,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         setValidationErrors([]);
       }
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidYaml, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidYaml, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
@@ -1810,7 +1810,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       return [
         {
           message: intl.formatMessage(validationMessages[viewMode === 'json' ? 'invalidJson' : 'invalidYaml'], {
-            message: (e as Error).message,
+            message: getErrorMessage(e, intl),
           }),
         },
       ];
@@ -2270,7 +2270,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.formToJson, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.formToJson, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
