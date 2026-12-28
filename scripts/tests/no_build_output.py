@@ -19,9 +19,9 @@ mode when it finds any — phantom LOCAL-ONLY findings, and, because `sam packag
 re-serializes YAML and drops the `# checkov:skip=` comments that keep the source
 templates clean, a checkov crash on the largest templates. So a test that leaves build
 output makes the security gate depend on whether the test suite ran first; it stops
-being the scan CI runs. That shipped once: issue #1491, where
-`lib/idp_sdk/tests/unit/test_multi_doc_discovery_source_zip.py` ran the real packaging
-step with the cwd at the repository root.
+being the scan CI runs. That shipped once: issue #1491, where a test of the publisher's
+multi-doc discovery source zip (a step the publisher no longer has) ran the real
+packaging step with the cwd at the repository root.
 
 ## Two properties worth stating, because getting either wrong makes this useless
 

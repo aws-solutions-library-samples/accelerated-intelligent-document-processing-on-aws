@@ -144,6 +144,9 @@ _bedrock_mod.GROK_EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh")
 # (which Grok rejects) and rejects "minimal" (which GPT-5.x accepts).
 _bedrock_mod.ASTRA_EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
 _bedrock_mod.default_client = MagicMock()
+# Read by idp_common.chat_models.invoke_chat_lambda_hook (loaded for real above);
+# a MagicMock here would send the hook turn with a mock as its model id.
+_bedrock_mod.LAMBDA_HOOK_MODEL_ID = "LambdaHook"
 # The idp_common.bedrock facade exposes stream_responses_api (OpenAI GPT-5.x
 # streaming chat path). Tests patch this generator.
 _bedrock_facade = MagicMock()

@@ -7,7 +7,6 @@ a deleted function. The gateway is the same model-validated fake the
 
 import importlib.util
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,6 +16,8 @@ from botocore.exceptions import ParamValidationError
 from botocore.validate import ParamValidator
 
 from idp_common import mcp_gateway
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
 
 pytestmark = pytest.mark.unit
 
@@ -68,36 +69,55 @@ class FakeGateway:
         return {}
 
 
+class _Sent(list):
+    """``(status, physical id, reason)`` of every response, from the harness."""
+
+    def __init__(self, harness):
+        super().__init__()
+        self.harness = harness
+
+    def _rows(self):
+        return [(r.status, r.physical_id, r.reason) for r in self.harness.responses]
+
+    def __getitem__(self, index):
+        return self._rows()[index]
+
+    def __eq__(self, other):
+        return self._rows() == other
+
+    def __len__(self):
+        return len(self.harness.responses)
+
+
 @pytest.fixture
 def attach(monkeypatch):
-    sent = []
-    cfn = SimpleNamespace(
-        SUCCESS="SUCCESS",
-        FAILED="FAILED",
-        send=lambda event, context, status, data, physical, reason=None: sent.append(
-            (status, physical, reason)
-        ),
-    )
-    monkeypatch.setitem(sys.modules, "cfnresponse", cfn)
     spec = importlib.util.spec_from_file_location("mcp_attach_index", ATTACH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     gw = FakeGateway()
     monkeypatch.setattr(module, "_control", lambda _props: gw)
-    return SimpleNamespace(module=module, gw=gw, sent=sent)
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+    return SimpleNamespace(module=module, gw=gw, sent=_Sent(harness), harness=harness)
 
 
-def event(kind, gateway_id="gw-1", arn=ARN):
-    return {
-        "RequestType": kind,
-        "ResourceProperties": {"GatewayId": gateway_id, "InterceptorArn": arn},
-    }
+def event(
+    kind, gateway_id="gw-1", arn=ARN, physical_id=None, stack_id=testing.STACK_ID
+):
+    if physical_id is None and kind != "Create":
+        physical_id = f"{gateway_id}|interceptor"
+    return testing.event(
+        kind,
+        {"GatewayId": gateway_id, "InterceptorArn": arn},
+        physical_id=physical_id,
+        stack_id=stack_id,
+    )
 
 
 @pytest.mark.parametrize("kind", ["Create", "Update"])
 def test_create_and_update_attach(attach, kind):
     attach.module.handler(event(kind), None)
-    assert attach.sent == [("SUCCESS", "gw-1|interceptor", None)]
+    assert attach.sent[0][0] == "SUCCESS"
+    assert cr.split_physical_id(attach.sent[0][1])[0] == "gw-1|interceptor"
     assert attach.gw.state[
         "interceptorConfigurations"
     ] == mcp_gateway.desired_interceptors(ARN)
@@ -137,8 +157,7 @@ def test_delete_detaches_from_the_gateway_its_physical_id_names(attach):
     """Not the one its properties name: after a gateway replacement the properties
     name the new gateway, and detaching there would strip the live one."""
     attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
-    e = event("Delete", gateway_id="gw-new")
-    e["PhysicalResourceId"] = "gw-old|interceptor"
+    e = event("Delete", gateway_id="gw-new", physical_id="gw-old|interceptor")
     attach.module.handler(e, None)
     assert set(attach.gw.seen) == {"gw-old"}
     assert attach.sent[0][:2] == ("SUCCESS", "gw-old|interceptor")
@@ -159,3 +178,122 @@ def test_attaching_from_an_unsuccessful_update_is_attempted(attach):
     attach.gw.get_gateway = get
     attach.module.handler(event("Update"), None)
     assert attach.sent[0][0] == "SUCCESS" and attach.gw.updates
+
+
+# --- the custom-resource contract: adoption, the previous list, the Delete table ---
+
+OLD_ARN = "arn:aws:lambda:us-east-1:111122223333:function:old-interceptor"
+
+
+def test_create_adopts_a_gateway_already_carrying_the_interceptor(attach):
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    attach.module.handler(event("Create"), None)
+    assert attach.sent[0][1] == testing.adopted_id("gw-1|interceptor")
+    assert attach.gw.updates == []
+
+
+def test_create_records_the_previous_interceptor_list(attach):
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(
+        OLD_ARN
+    )
+    attach.module.handler(event("Create"), None)
+    base, record = cr.split_physical_id(attach.sent[0][1])
+    assert base == "gw-1|interceptor" and record == {"previous": [OLD_ARN]}
+
+
+def test_an_update_to_another_gateway_reports_a_replacement(attach):
+    attach.module.handler(
+        event("Update", gateway_id="gw-2", physical_id="gw-1|interceptor"), None
+    )
+    assert attach.sent[0][1] == "gw-2|interceptor"
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(attach, row, adopted):
+    status, stack_id, kind = row
+    attach.harness.status = status
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    pid = cr.physical_id_with(
+        "gw-1|interceptor",
+        adopted=adopted,
+        companion=None if adopted else {"previous": [OLD_ARN]},
+    )
+    attach.module.handler(event("Delete", physical_id=pid, stack_id=stack_id), None)
+    assert attach.sent[0][0] == "SUCCESS"
+    action = testing.expected_action(kind, adopted)
+    current = attach.gw.state.get("interceptorConfigurations")
+    expected = {
+        cr.DeleteAction.DESTROY: None,
+        cr.DeleteAction.REMOVE_CREATED: mcp_gateway.desired_interceptors(OLD_ARN),
+        cr.DeleteAction.KEEP: mcp_gateway.desired_interceptors(ARN),
+    }[action]
+    assert current == expected, (kind, adopted, action)
+
+
+def test_the_rollback_delete_restores_the_previous_interceptor(attach):
+    """emptying the list would leave the rolled-back release, whose own
+    attachment is not re-run, with no interceptor at all."""
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    pid = cr.physical_id_with("gw-1|interceptor", companion={"previous": [OLD_ARN]})
+    attach.module.handler(event("Delete", physical_id=pid), None)
+    assert attach.gw.state[
+        "interceptorConfigurations"
+    ] == mcp_gateway.desired_interceptors(OLD_ARN)
+
+
+def test_a_rollback_with_an_empty_previous_list_detaches(attach):
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    pid = cr.physical_id_with("gw-1|interceptor", companion={"previous": []})
+    attach.module.handler(event("Delete", physical_id=pid), None)
+    assert "interceptorConfigurations" not in attach.gw.state
+
+
+def test_the_control_client_is_made_in_the_property_region(monkeypatch):
+    spec = importlib.util.spec_from_file_location("mcp_attach_index_region", ATTACH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    made = []
+    monkeypatch.setattr(
+        module.boto3,
+        "client",
+        lambda service, region_name=None, **k: made.append((service, region_name)),
+    )
+    module._control({"Region": "eu-central-1"})
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    module._control({})
+    assert made == [
+        ("bedrock-agentcore-control", "eu-central-1"),
+        ("bedrock-agentcore-control", "us-west-2"),
+    ]
+
+
+@pytest.mark.parametrize("physical_id", ["unrelated-id", "N/A|interceptor"])
+def test_a_delete_with_no_gateway_in_its_id_detaches_nothing(attach, physical_id):
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    attach.module.handler(event("Delete", physical_id=physical_id), None)
+    assert attach.sent[0][0] == "SUCCESS"
+    assert attach.gw.updates == []
+
+
+def test_a_rollback_with_no_recorded_list_restores_nothing(attach):
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    attach.module.handler(event("Delete", physical_id="gw-1|interceptor"), None)
+    assert "nothing restored" in attach.sent[0][2]
+    assert attach.gw.updates == []
+
+
+def test_a_restore_that_fails_still_lets_the_rollback_finish(attach, monkeypatch):
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+
+    def broken(*_a, **_k):
+        raise RuntimeError("gateway gone")
+
+    monkeypatch.setattr(attach.module.mcp_gateway, "wait_until_ready", broken)
+    pid = cr.physical_id_with("gw-1|interceptor", companion={"previous": [OLD_ARN]})
+    attach.module.handler(event("Delete", physical_id=pid), None)
+    status, _pid, reason = attach.sent[0]
+    assert status == "SUCCESS" and "could not restore" in reason

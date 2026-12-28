@@ -160,6 +160,11 @@ setup: lock-constraints ## Install all packages into current Python environment 
 	@# visible warning otherwise. Deploy-only users need no Node, so this never fails
 	@# the target. `make setup-node` is the strict form.
 	@scripts/setup_node.sh auto
+	@# The publish toolchain (Docker, buildx, the idp-publish builder, Node, uv):
+	@# installs the user-level buildx plugin and creates the builder, and otherwise
+	@# prints the install command. Deploy-only users need none of it, so this never
+	@# fails the target either. `make setup-build-tools` is the strict form.
+	@scripts/setup_build_tools.sh auto
 
 setup-venv: lock-constraints ## Create .venv and install all packages into it, constrained to uv.lock
 	@echo "Creating virtual environment in $(VENV_DIR)..."
@@ -213,8 +218,10 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 	@# document a setup sequence that fails with `ruff: No such file or directory`.
 	@# The Node step runs before the activation reminder, so the reminder is the
 	@# last thing printed: printed first, it scrolled away under the npm output.
-	@# setup_node.sh exits 0 in auto mode even when the install fails.
+	@# setup_node.sh and setup_build_tools.sh exit 0 in auto mode even when
+	@# something is missing.
 	@scripts/setup_node.sh auto
+	@scripts/setup_build_tools.sh auto
 	@echo ""
 	@echo -e "$(YELLOW)   'make' targets that go through \$$(PYTHON)/\$$(PIP) will use $(VENV_DIR)/bin automatically.$(NC)"
 	@echo -e "$(YELLOW)   The lint gates call 'ruff' and 'cfn-lint' as bare commands, so they need$(NC)"
@@ -223,6 +230,12 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 
 setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 26+; fails on any error)
 	@scripts/setup_node.sh required
+
+setup-build-tools: ## Check the publish toolchain (Docker, buildx, BuildKit 0.13+, Node 26+, uv), install the buildx plugin for this user and create the idp-publish builder; fails if anything is missing
+	@scripts/setup_build_tools.sh required
+
+check-build-tools: ## Report the publish toolchain and its versions without installing or creating anything; fails if anything is missing
+	@scripts/setup_build_tools.sh check
 
 ##@ Code Quality
 lint: ruff-lint format check-lint-debt check-arn-partitions check-account-ids check-filtered-scans check-data-plane-tags check-retired-services check-threat-model-currency check-markdown-links solution-profile-check validate-buildspec cfn-lint ui-lint check-ui-i18n-catalog check-ui-string-debt codegen-check ## Run all linting (ruff, format, ARN checks, account-id scan, filtered scans, retired-service docs, threat-model currency, Markdown links, buildspec, UI, then the UI message catalog and string debt, codegen). Use FORCE=1 to force UI lint re-run despite checksum match.
@@ -426,10 +439,12 @@ coverage-all: ## Measure EVERY tree the registry names and print each one's figu
 #   --skip   by default leaves out the one tree an earlier CI step already measured
 #            (idp_common). The ratchet step below still requires it BY NAME, so
 #            dropping the wrong tree here turns the gate red rather than quietly
-#            narrowing it. GitHub's unit_tests also skips `scripts`, which its
-#            scripts_coverage job measures and ratchets instead; the ratchet there passes
-#            --measured-elsewhere scripts, and test_coverage_debt.py's cross-job
-#            closure test asserts the other job requires it.
+#            narrowing it. In both CIs that earlier step is the unit_tests job, and
+#            coverage_trees, which runs this target for the remaining trees, passes
+#            --measured-elsewhere idp_common to its ratchet.
+#            GitHub's coverage_trees also skips `scripts`, which its
+#            scripts_coverage job measures and ratchets instead. test_coverage_debt.py's
+#            cross-job closure test asserts every tree has exactly one ratchet.
 COVERAGE_CICD_JOBS ?= 4
 COVERAGE_CICD_SKIP ?= --skip idp_common
 coverage-all-cicd: ## Produce a coverage report for every tree except those an earlier step measured, trees run concurrently
@@ -442,11 +457,12 @@ coverage-summary: ## Print the recorded per-tree figures, without measuring anyt
 # report that `make test-cicd -C lib/idp_common_pkg` writes, and the lint targets
 # never build one. Wired there it would find no report and refuse (exit 2), red-lining
 # every lint run for a condition the lint targets themselves cause.
-# Both CI configurations invoke it immediately after the test step instead. GitLab
-# passes no arguments; GitHub, which splits the coverage trees across two jobs, passes
-# --measured-elsewhere in one and reaches this bare target with --require-tree in the
-# other (see test_every_tree_is_measured_and_ratcheted_by_some_github_job). Neither
-# needs more than that: with no usable report the gate refuses rather than reporting
+# Both CI configurations invoke it after the steps that write the reports instead,
+# in each job that measures coverage: the bare target with --require-tree in a job
+# that measures one tree, and check-coverage-debt-cicd with --measured-elsewhere in
+# the job that measures the rest (see
+# test_every_tree_is_measured_and_ratcheted_by_exactly_one_job). Neither needs more
+# than that: with no usable report the gate refuses rather than reporting
 # success, for every caller (#1190). CHECK_COVERAGE_DEBT_ARGS is how a caller that knows
 # which tree it just measured adds `--require-tree=<name>` and gets a failure that names
 # the tree instead of one that says only that nothing was checked.
@@ -551,8 +567,8 @@ solution-profile-check: ## Validate solution-profile/ against its contract and c
 # Discovered from `git ls-files` rather than listed. The previous
 # `patterns/*/buildspec.yml` glob read ONE of the four buildspec files in the tree,
 # and of the three it skipped, two (`buildspec-bda.yml`, `buildspec-pipeline.yml`)
-# carried the #1310 defect while `feature-platform/idp-data-generator/buildspec.yml`
-# has no loop at all. Note the glob DID read the file #1310 was filed against, so
+# carried the #1310 defect while the data generator's former in-account buildspec
+# had no loop at all. Note the glob DID read the file #1310 was filed against, so
 # widening discovery is not the diagnosis for #1310 -- the absence of a rule was.
 # What it buys is that the next buildspec is covered without being listed.
 #
@@ -571,13 +587,18 @@ BUILDSPEC_FILES = $(shell git ls-files | grep -E '(^|/)buildspec[^/]*\.ya?ml$$')
 
 validate-buildspec: ## Validate AWS CodeBuild buildspec files (all of them, discovered)
 	@echo "Validating buildspec files..."
+	@# Every CodeBuild build is gone (images and the web UI are built at publish
+	@# time), so the tree may track no buildspec at all. An empty set is reported
+	@# rather than refused; scripts/sdlc/tests/test_validate_buildspec_fail_fast.py
+	@# still fails if any tracked file is a buildspec by content and this glob
+	@# misses it, which is the discovery failure the refusal guarded against.
 	@if [ -z "$(BUILDSPEC_FILES)" ]; then \
-		echo -e "$(RED)ERROR: buildspec discovery found no files — the gate would pass vacuously$(NC)"; \
-		exit 1; \
+		echo "No buildspec file is tracked; nothing to validate."; \
+	else \
+		$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
+			(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1); \
+		echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"; \
 	fi
-	@$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
-		(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1)
-	@echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"
 
 # Lines the ARN-partition gate does NOT flag, each with its reason. Entries are
 # `<path>:<line-pattern>`, the same shape scripts/sdlc/retired_services.json uses,
@@ -801,21 +822,36 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # Terraform offline gate: translate template.yaml with terraform/translator, then
 # `init -backend=false` and `validate` the generated module under each binary in
 # TERRAFORM_CHECK_BINARIES. It proves the generated HCL loads and type-checks
-# against the provider schemas. Nothing it runs reaches AWS, so AWS-side
-# rejections are out of its reach: the generated module is never planned or
-# applied, and the one step that plans and applies, terraform-binary-tests, does
-# so offline on fixtures with local state holding only terraform_data resources
-# and the module's own variables and rules. See scripts/terraform_check.py.
+# against the provider schemas. With each Terraform (not OpenTofu) binary it then
+# plans every variant offline: `terraform test`, `command = plan` runs and
+# mock_provider blocks, under the defaults, every true/false parameter inverted,
+# and a probe a template rule must refuse. That evaluates what validate leaves
+# unknown: count/for_each, parameter-keyed lookups, variable validations and the
+# template's rules (rules.tf). A real `terraform plan` cannot run offline, because
+# the module's aws_caller_identity data source calls AWS
+# even with -refresh=false and every skip_* provider setting; a
+# mock plan does not run the real provider's own plan logic. OpenTofu is not
+# planned because its mocks fill computed attributes with random strings at plan
+# time, which the provider's validators reject. Nothing it runs reaches AWS, so
+# AWS-side rejections are out of its reach: the generated module is never applied,
+# and the plan runs with no credentials and a proxy on a closed local port.
+# terraform-binary-tests plans and applies offline on fixtures with local state
+# holding only terraform_data resources and the module's own variables and rules.
+# See scripts/terraform_check.py for the reasoning and the measurements.
 #
-# Pinned for the reason CFN_LINT_VERSION is. The floor is the oldest release the
-# generated versions.tf admits (`required_version = ">= 1.7.0"`), the other is the
-# latest stable when last bumped; both CI configs pass the same four versions and
+# Pinned for the reason CFN_LINT_VERSION is. Each floor is the oldest release the
+# module supports: for Terraform what the generated versions.tf admits
+# (`required_version = ">= 1.7.0"`); for OpenTofu 1.10, the first release that
+# parses `removed { lifecycle { destroy = false } }` (a renamed custom resource's
+# block), which idp-cli enforces (OPENTOFU_MIN_VERSION in
+# lib/idp_sdk/idp_sdk/_core/terraform_deploy.py). The other pin is the latest
+# stable when last bumped; both CI configs pass the same four versions and
 # scripts/tests/test_ci_gate_parity.py fails if any of them drift. A new version
 # also needs its archive hashes in scripts/terraform_binaries.lock.json:
 #   python3 scripts/terraform_check.py --update-lock terraform@<v>
 TERRAFORM_FLOOR_VERSION := 1.7.5
 TERRAFORM_LATEST_VERSION := 1.17.1
-OPENTOFU_FLOOR_VERSION := 1.7.10
+OPENTOFU_FLOOR_VERSION := 1.10.10
 OPENTOFU_LATEST_VERSION := 1.13.9
 TERRAFORM_CHECK_BINARIES ?= terraform@$(TERRAFORM_FLOOR_VERSION) terraform@$(TERRAFORM_LATEST_VERSION) tofu@$(OPENTOFU_FLOOR_VERSION) tofu@$(OPENTOFU_LATEST_VERSION)
 # Provider versions are pinned in scripts/terraform_binaries.lock.json, beside the
@@ -825,7 +861,7 @@ TERRAFORM_CHECK_BINARIES ?= terraform@$(TERRAFORM_FLOOR_VERSION) terraform@$(TER
 # CI points it at a cached directory.
 TERRAFORM_CHECK_CACHE ?= $(HOME)/.cache/idp-terraform-check
 
-terraform-check: ## Translate template.yaml to Terraform offline, then init + validate it with each pinned Terraform/OpenTofu, then diff a static scan of both (needs network for binaries, providers and checkov)
+terraform-check: ## Translate template.yaml to Terraform offline, init + validate it with each pinned Terraform/OpenTofu, mock-plan it with each Terraform, then diff a static scan of both (needs network for binaries, providers and checkov)
 	@$(PYTHON) scripts/terraform_check.py \
 		--binaries "$(TERRAFORM_CHECK_BINARIES)" \
 		--cache-dir "$(TERRAFORM_CHECK_CACHE)"
@@ -842,10 +878,16 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 # quietly emptying the suite. Whole files rather than selected tests, so a new
 # binary test added to one of them is covered without being listed. The cache path
 # is passed absolute because the translator suite runs from its own directory.
+# tests/test_forget_old.py applies a translated custom-resource rename with every
+# binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
-	tests/test_offline_templates.py tests/test_upgrade_safety.py
-TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
+	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
+	tests/test_forget_old.py tests/test_aws_mappers_storage.py
+TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
+    scripts/tests/test_terraform_stale_dependency_cycle.py \
+    scripts/tests/test_terraform_plan_check.py
 TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
+	TERRAFORM_CHECK_BINARIES="$(TERRAFORM_CHECK_BINARIES)" \
 	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
 	IDP_TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))"
 
@@ -964,55 +1006,33 @@ typecheck-pr: ## Fast local type check of only the files changed vs TARGET_BRANC
 #   3. Stack tests (deploy/validate a   → the "Stack tests" group below
 #      full IDP stack; heavy, manual)     (`stacktest-*`, `api-test`).
 #
-# The repo's Python tests live in ~30 separate roots (packages + per-Lambda
+# The repo's Python tests live in many separate roots (packages + per-Lambda
 # dirs), each with its own conftest/mini-environment — a single `pytest` from
 # the repo root fails because the many `tests/conftest.py` files collide. So
-# `scripts/run_all_tests.py` DISCOVERS every test directory and runs each as an
-# isolated pytest invocation. It also fails if it finds a test dir that isn't
-# registered (RUN or QUARANTINE), so new tests can never be silently skipped —
-# the gap that let the old hand-maintained list here miss ~200 Lambda tests.
+# `scripts/run_all_tests.py` DISCOVERS every test directory and runs each in its
+# own pytest process, several at once. It also fails if it finds a test dir that
+# isn't registered (RUN or QUARANTINE), so new tests can never be silently
+# skipped.
 #
 # `test` itself is NOT a CI target: neither .gitlab-ci.yml nor any workflow in
-# .github/workflows/ invokes it. CI runs `test-packages-cicd` below and
-# `test-cicd -C lib/idp_common_pkg`, and registering a root above buys nothing on
-# a pull request until it is named in one of those two. That is what
-# scripts/tests/test_src_lambda_tests_in_ci.py enforces, over the whole tree.
-
-# Distribute the LARGE suites in `test-packages-cicd` across cores. Same default
-# as lib/idp_common_pkg/Makefile's `PYTEST_PARALLEL`, and for the same reason —
-# `pytest-xdist` is a declared `[test]` dependency and nothing here passed `-n`,
-# so every invocation below ran serial on a 16-vCPU runner.
+# .github/workflows/ invokes it. CI runs the same roots in three parts:
+# `coverage-all-cicd` runs those a coverage tree measures, `test-cicd -C
+# lib/idp_common_pkg` runs that package's, and `test-packages-cicd` below runs the
+# rest. scripts/tests/test_src_lambda_tests_in_ci.py fails if a test directory is in
+# none of the three.
 #
-# ⚠️ The variable NAME differs, and only the default is shared: this file reads
-# `PYTEST_XDIST` and lib/idp_common_pkg/Makefile reads `PYTEST_PARALLEL`. So one
-# override does not cap both, and `PYTEST_PARALLEL=-n 4` on a root target is
-# silently ignored — the target keeps `-n auto` and takes every core, which is the
-# failure you get precisely when you were trying to bound it. Capping a whole run
-# means passing both:
+# Both targets keep the running suites within `TEST_CPUS` CPUs, by default every CPU
+# of the machine. To leave some for other work, or to debug one suite at a time with
+# its output shown live:
 #
-#     make test-packages-cicd PYTEST_XDIST="-n 4"
-#     make test-cicd -C lib/idp_common_pkg PYTEST_PARALLEL="-n 4"
+#     make test TEST_CPUS=8
+#     make test TEST_CPUS=1
 #
-# The two suites that once dominated this target, `scripts/tests` and `lib/idp_sdk`,
-# no longer run in it: `coverage-all-cicd` is their one CI run, and its worker share
-# comes from `coverage_all.worker_share`, never from this variable.
+# `TEST_CPUS` does not cap `test-cicd -C lib/idp_common_pkg`, which reads
+# `PYTEST_PARALLEL`, or `terraform-binary-tests`, which reads `PYTEST_XDIST`. A run of
+# every gate needs all three:
 #
-# ⚠️ Applied PER-SUITE rather than to every invocation, because xdist is not free:
-# spinning up N workers costs a second or two before the first test runs, which is
-# longer than most of these invocations take — a majority finish in under a second.
-# The rule is **above 20s measured in CI**; grep the recipe for $(PYTEST_XDIST) to
-# see which invocations carry it today. Re-derive it by TIMING, not by counting tests: the test
-# count is a poor proxy here, `benchmarks/tests` runs 454 tests in 5s while
-# `src/lambda/complete_section_review` takes 7x longer for 115.
-#
-# ⚠️ Count the `$(PYTEST_HERMETIC)` lines, not the `@echo` headers, if you need to
-# know how many invocations this recipe has. There are far more invocations than
-# echoes — most echoes introduce a GROUP, because suites that each define a module
-# named `index` need one invocation apiece — and a count taken off the echoes is
-# wrong by more than a factor of two.
-#
-# `PYTEST_XDIST=` restores serial execution everywhere, for a debugging run where
-# interleaved worker output breaks `-s`, `--pdb` and live logging.
+#     make premerge TEST_CPUS=4 PYTEST_XDIST="-n 4" PYTEST_PARALLEL="-n 4"
 PYTEST_XDIST ?= -n auto
 
 test: ## Run every non-integration test suite (auto-discovered; see scripts/run_all_tests.py)
@@ -1024,219 +1044,8 @@ test-integration-all: ## Run every integration-marked suite across all roots (re
 test-list: ## List the discovered test roots (run vs quarantined) without running them
 	$(PYTHON) scripts/run_all_tests.py --list
 
-test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_common_pkg test-cicd nor coverage-all-cicd runs (all green headless, no AWS)
-	@# The suites a coverage tree measures are NOT run here: `make coverage-all-cicd`
-	@# runs each of them, under coverage, in both CIs, and running them a second time
-	@# without coverage cost about 20 minutes of every pull request's longest job for
-	@# no added check. Those are the `scripts` gate suites, idp_sdk, idp_cli,
-	@# idp_feature_sdk, main-stack-extensions, seller-entitlement-service and the
-	@# pii-anonymizer hook, tokenizer and feature API -- every non-fan-out tree in
-	@# scripts/check_coverage_debt.py TREES. scripts/tests/test_src_lambda_tests_in_ci.py
-	@# credits those trees as run, so a suite dropped from here that no tree measures
-	@# fails there. The Lambda and resolver directories a fan-out tree measures are
-	@# still listed below: their runs are seconds each, and several are scoped
-	@# differently from the fan-out's invocation. `make test` runs every root locally.
-	@echo "Running Terraform translator and bridge tests..."
-	cd terraform/translator && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
-	cd terraform/bridge && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
-	@echo "Running the solution profile's build-starter tests..."
-	cd solution-profile/skills/idp-build/starter && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
-	cd feature-platform/feature-template/feature-api && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running pii-anonymizer UI deployer tests..."
-	@# These three ran in NO CI gate until #974. The feature API and hook suites are
-	@# now measured by their coverage trees (see the note at the top of this recipe). `make test` picked them up via
-	@# scripts/run_all_tests.py, but nothing on a PR did — which is how an
-	@# order-dependent failure in the feature API sat unnoticed long enough to be
-	@# written into the docs as a standing failure. All offline (moto), ~2.5s total.
-	cd feature-platform/pii-anonymizer/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running capacity planning Lambda tests..."
-	cd src/lambda/calculate_capacity && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	@echo "Running circuit breaker + queue processor + workflow tracker Lambda tests (slot ownership, counter reconcile + negative repair, decrement floor/idempotency #915 #916, config pin, idempotent start #904)..."
-	$(PYTEST_HERMETIC) -q -p no:cacheprovider \
-	    src/lambda/circuit_breaker_manager \
-	    src/lambda/queue_processor \
-	    src/lambda/workflow_tracker
-	@echo "Running queue_sender Lambda tests (folder-skip, #719 re-upload cleanup, config prefix mappings)..."
-	@# Each Lambda suite imports its own ``index`` module; run each in its own
-	@# directory to prevent the sys.path collision that fails a combined pytest
-	@# invocation across directories. Within one directory that collision does not
-	@# arise, so this names the DIRECTORY rather than ``test_index.py``: a named
-	@# file covers only itself, so a second test module added beside it would reach
-	@# neither CI, and test_src_lambda_tests_in_ci.py cannot see that gap because it
-	@# records a file target as its parent directory.
-	cd src/lambda/queue_sender && $(PYTEST_HERMETIC) . -q -p no:cacheprovider
-	@# reprocess_document_resolver's suite is run below with the other five
-	@# config-version-scope resolvers, as a whole directory rather than one named
-	@# file — a named file covers only itself, which is how a second test module
-	@# added beside it would silently reach no CI.
-	@echo "Running the remaining src/lambda Lambda suites (157 tests that reached NEITHER CI)..."
-	@# Every directory in the repository holding a test_*.py must appear in this
-	@# recipe or in lib/idp_common_pkg's test-unit-cicd — asserted by
-	@# scripts/tests/test_src_lambda_tests_in_ci.py, which derives both sides
-	@# (git ls-files vs these two recipes) rather than listing them.
-	@# Each gets its own invocation for the same reason as queue_sender above:
-	@# they all define a module named ``index``, so a combined pytest run fails
-	@# collection on the basename collision.
-	@#
-	@# Three of them -- external_idp_group_mapping, save_reporting_data and
-	@# test_file_copier -- used to be run with AWS_DEFAULT_REGION pinned on the
-	@# recipe line, because the handler each one imports builds a boto3 client at
-	@# module scope and botocore raises NoRegionError with no region to resolve.
-	@# The pins are gone: each suite now supplies its own region from its own
-	@# conftest.py (save_reporting_data needed no conftest in the end -- its
-	@# region dependency came from idp_common.utils.settings_helper, which was
-	@# building an SSM client at import and now does so lazily). Running them
-	@# through $(PYTEST_HERMETIC) like everything else is what proves that, since
-	@# the wrapper takes the region away rather than handing one over. See #988.
-	cd src/lambda/api_handler && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/batch_pre_processor && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/complete_section_review && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	cd src/lambda/external_idp_group_mapping && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider
-	cd src/lambda/finetuning_deployment_handler && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/job_tracker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# DockerBuildRun's ECR image verification: the bounded scan wait (#1336) and
-	@# the presence poll (#1310). `crhelper` is a Lambda-layer dependency and not a
-	@# test dependency here, so the suite stubs it in sys.modules before importing
-	@# index.py -- which also means this needs no region pin, as every boto3 client
-	@# is a MagicMock.
-	cd src/lambda/start_codebuild && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# AgentCore gateway custom resource: no toolkit observability on create, and
-	@# Delete removes the log group and delivery resources older versions left
-	@# (#1731). The toolkit is stubbed in sys.modules; the logs client is a real
-	@# botocore client behind a Stubber with an explicit region.
-	cd src/lambda/agentcore_gateway_manager && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# CustomerManagedKmsKeyArn check (#2016): a change on update is refused in either
-	@# direction, a supplied key is checked on create. Real botocore clients behind
-	@# Stubbers with an explicit region.
-	cd src/lambda/customer_managed_kms_key_check && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# MCP caller interceptor (token -> role and scope, signed caller block, listing
-	@# filters) and the custom resource that attaches it to the gateway. moto for
-	@# Cognito, DynamoDB and Secrets Manager; the gateway is a model-validated fake.
-	cd src/lambda/mcp_identity_interceptor && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/mcp_interceptor_attach && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# MCP credential manager: Admin-only routing, the scoped-Admin rule, the sweep.
-	cd src/lambda/mcp_credential_manager && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# Registers the stack-created MCP client as "Default (stack-created)".
-	cd src/lambda/mcp_default_credential && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/test_file_copier && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/update_configuration && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/user_management && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd src/lambda/version_check_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Test Studio runner tests (revision pinning + run-id collision #879)..."
-	cd nested/api-resolvers/src/lambda/test_runner && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Test Studio results tests (captured-config format on both storage shapes)..."
-	@# Its own invocation: this directory defines a module named ``index`` too, so a
-	@# combined run collides with test_runner above on the basename.
-	cd nested/api-resolvers/src/lambda/test_results_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the config-version scope suites for the six API resolvers that enforce it..."
-	@# The fail-closed UsersTable scope lookup: an absent `email` claim or a failed
-	@# Query must DENY, an empty page must stay unrestricted. Each resolver gets its
-	@# own invocation because they all define a module named ``index``, so a combined
-	@# pytest run fails collection on the basename collision (same reason as
-	@# queue_sender above). Four of these directories reached NEITHER CI before,
-	@# which is the omission scripts/tests/test_src_lambda_tests_in_ci.py now detects
-	@# over the whole tree rather than just src/lambda (#980).
-	cd nested/api-resolvers/src/lambda/configuration_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/value_protection_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_documents_gsi_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_documents_range_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/reprocess_document_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/sync_bda_idp_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the Inbox and review-queue resolver dispatcher suites..."
-	cd nested/api-resolvers/src/lambda/notifications_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/review_queues_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/bulk_review_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/bulk_review_worker && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running Chat-with-Document Lambda tests..."
-	$(PYTEST_HERMETIC) -q -p no:cacheprovider \
-	    src/lambda/chat_with_document_processor/tests \
-	    nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests
-	@echo "Running Chat-stream processor tests (incl. vendored-in-sync guard)..."
-	cd src/lambda/chat_stream_processor && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running BDA OCR project custom-resource tests (incl. library drift guard)..."
-	cd src/lambda/bda_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running Textract Insights OCR project custom-resource tests (incl. library drift guard)..."
-	cd src/lambda/textract_insights_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running S3 Vectors custom-resource tests (handler behaviour + IAM scope)..."
-	@# The directory, not just its `tests` subdirectory: test_handler.py sits beside
-	@# handler.py and covers the custom resource's own behaviour, so naming `tests`
-	@# ran the IAM-scope suite and skipped the handler's.
-	cd nested/bedrockkb/src/s3_vectors_manager && $(PYTEST_HERMETIC) . -q -p no:cacheprovider
-	@echo "Running fine-tuning job creator tests (ARN partition passthrough)..."
-	cd src/lambda/finetuning_job_creator && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the remaining API resolver suites (download allow-list, upload target, filtered scans)..."
-	@# These eight directories held 105 tests that reached NEITHER CI. The recipe
-	@# below and scripts/run_all_tests.py were diffed to find them, and
-	@# scripts/tests/test_src_lambda_tests_in_ci.py now derives that diff on every
-	@# run over the WHOLE tree rather than just src/lambda/, which is what #980
-	@# asked for and what kept these eight invisible.
-	@#
-	@# Each gets its own invocation because they all define a module named ``index``,
-	@# so a combined pytest run fails collection on the basename collision.
-	cd nested/api-resolvers/src/lambda/get_file_contents_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/upload_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/finetuning_jobs_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/test_set_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_sample_document_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/discovery_upload_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/delete_agent_chat_session_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/get_agent_chat_messages_resolver && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the KB-ingestion custom-resource suite..."
-	@# It built a boto3 client at import time with no region, so it errored at
-	@# COLLECTION under $(PYTEST_HERMETIC) while passing on a developer machine. It
-	@# now supplies its own region from its own conftest.py, which is what makes
-	@# running it through the wrapper meaningful -- the wrapper takes the region
-	@# away rather than handing one over. See #988. (The multi-document-discovery
-	@# build-run handler that sat beside it is now src/lambda/start_codebuild,
-	@# tested above; #1824.)
-	cd nested/bedrockkb/src/start_ingestion_job_custom_resource && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running the feature-platform extension suites that reached neither CI..."
-	@# The three pii-anonymizer suites above were added by #974; these eight are the
-	@# rest of the same tree -- the ConfBench test-set extension, the data generator's
-	@# feature API, the two sample features, the health-insurance-review sample and the
-	@# feature template's UI deployer. confbench-testset's test_planner.py
-	@# self-skips unless huggingface_hub + pyarrow are installed, which they are not in
-	@# CI; the other modules in it run unconditionally.
-	cd feature-platform/confbench-testset && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/docker_build_lambda && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/decision-model-decider/image-build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/workflow_triggers && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/decision-model-decider/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/feature-template/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-feature/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-feature/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/hook && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/sample-health-insurance-review/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	@echo "Running the Lambda hook-inference sample suites..."
-	@# Own invocation each: all three define a module named ``index``.
-	cd samples/lambda-hook-inference/GENAIIDP-cohere-parse-hook && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd samples/lambda-hook-inference/GENAIIDP-mistral-ocr-hook && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	cd samples/lambda-hook-inference/GENAIIDP-w2-copy-consistency && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@echo "Running benchmark harness tests (what a release report claims, and which config a run executes)..."
-	@# A bug in this tree becomes a wrong published number rather than a visible
-	@# failure, which is what happened at v0.6.5. Pure dict/YAML logic, no AWS, and
-	@# the largest of the suites added here at a couple of seconds.
-	$(PYTEST_HERMETIC) benchmarks/tests -q -p no:cacheprovider
-	@echo "Running unified state-machine structure tests (hook fail-closed ordering, retry/timeout shape)..."
-	@# These parse patterns/unified/statemachine/workflow.asl.json only — no AWS.
-	@# They were registered in scripts/run_all_tests.py but in NEITHER CI, so the
-	@# ASL invariants they pin (e.g. the HookFatalError catcher that must precede
-	@# States.ALL, #919) were unguarded on every PR.
-	$(PYTEST_HERMETIC) patterns/unified/tests -q -p no:cacheprovider
-	@echo "Validating config library files..."
-	$(PYTEST_HERMETIC) config_library/test_config_library.py -q -p no:cacheprovider
-	@echo -e "$(GREEN)✅ All package/Lambda CI suites passed!$(NC)"
+test-packages-cicd: ## CI-safe: run the suites that neither idp_common_pkg test-cicd nor coverage-all-cicd runs (all green headless, no AWS)
+	$(PYTHON) scripts/run_all_tests.py --ci
 
 test-cli: ## Run only IDP CLI tests
 	@echo "Running IDP CLI tests..."
@@ -1275,8 +1084,10 @@ test-circuit-breaker: ## Run only circuit breaker tests
 # included) and build the jar, the same `mvn -B -q package` the workflows stack's
 # CodeBuild project runs during deployment. A failure here is a stack that rolls
 # back on create or update with EnableWorkflows=true, so both CIs run it on every
-# change, including Dependabot's Maven bumps. CI runs it in a JDK 21 Maven image;
-# without `mvn` on the PATH it falls back to the container form in
+# change, including Dependabot's Maven bumps. GitLab runs it in a JDK 21 Maven
+# image; GitHub runs it on the runner with Corretto 21 from actions/setup-java and
+# the runner's Maven, and checks for `mvn` first rather than reach the fallback
+# (#2939). Without `mvn` on the PATH it falls back to the container form in
 # nested/workflows/Makefile, which needs Docker. DMN_ENGINE_MAVEN_REPO points Maven
 # at a cached local repository (CI sets it).
 DMN_ENGINE_MAVEN_REPO ?=
@@ -1287,6 +1098,20 @@ dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or 
 	else \
 		$(MAKE) --no-print-directory -C nested/workflows dmn-engine; \
 	fi
+
+# The publish-time image build (idp_sdk/_core/images) with the real tools: Docker
+# and the idp-publish BuildKit builder, uv, a CPython 3.12 and the pinned Maven
+# container. It builds one image per recipe (python with and without the shared
+# idp_common layer, python-lwa, java) twice into different directories, the second
+# with every cache bypassed, and fails unless the two images.json files are
+# byte-identical, every Python image carries unchecked-hash bytecode for every .py,
+# no layer holds a path of this machine, every locked pin is installed, and no file
+# is left owned by another user. Needs network access for the base
+# images and the package index. Without Docker it prints SKIPPED and exits 0, unless
+# IMAGES_SMOKE_REQUIRE_DOCKER=1, which both CIs set. See scripts/images_smoke.py.
+.PHONY: images-smoke
+images-smoke: ## Build a handful of real arm64 Lambda images twice and compare them (needs Docker)
+	$(PYTHON) scripts/images_smoke.py
 
 # api-test-static is the OFFLINE half (tier 1, CI-safe) — it stays in this
 # pytest group. The full api-test (tier 3, needs a live stack) lives in the
@@ -1411,6 +1236,24 @@ ifeq ($(DRY_RUN)$(STACK_NAME)$(ENDPOINT),)
 	$(error Set STACK_NAME=<host stack>, ENDPOINT=<decider ARN> or DRY_RUN=1. Usage: make stacktest-decision-window STACK_NAME=<host> [INSTALL=1] [UNINSTALL=1])
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/decision_model_window_check.py $(if $(DRY_RUN),--dry-run,$(if $(ENDPOINT),--endpoint $(ENDPOINT),--stack-name $(STACK_NAME))) $(if $(REGION),--region $(REGION),) $(if $(filter 1 true yes,$(INSTALL)),--install,) $(if $(filter 1 true yes,$(UNINSTALL)),--uninstall,) $(if $(BUCKET_BASENAME),--bucket-basename $(BUCKET_BASENAME),)
+
+# Usage: make stacktest-pii-tokenize STACK_NAME=<host> [REGION=<region>] [INSTALL=1] [UNINSTALL=1] [BUCKET_BASENAME=<basename>]
+# PII Anonymization tokenize-and-restore live check against a DEPLOYED host stack:
+# one generated document with synthetic values goes through a temporary tokenize
+# profile (with detect_on_parsed_text and detect_on_confidence_text on), and the
+# check fails if a value survives in any text artifact in the Output bucket, if an
+# extracted field holds no token or a token of the wrong address component, or if
+# the restored result puts a value in the wrong field. It refuses to run when the
+# installed extension's version is not this checkout's feature.yaml version;
+# INSTALL=1 installs or updates it from the checkout, and UNINSTALL=1 removes an
+# extension this run installed, with the two buckets its template retains. The
+# profile and the document are always removed. Opt-in; in CI it is the weekly
+# variant probe `piitok`. Exit 0 = PASS, 1 = FAIL, 2 = could not run.
+stacktest-pii-tokenize: ## PII tokenize-and-restore live check: synthetic document through a temporary tokenize profile (STACK_NAME=... [INSTALL=1] [UNINSTALL=1])
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-pii-tokenize STACK_NAME=<host> [INSTALL=1] [UNINSTALL=1])
+endif
+	$(RUN_FIRST_PARTY) scripts/pii_tokenize_live_check.py --stack-name $(STACK_NAME) $(if $(REGION),--region $(REGION),) $(if $(filter 1 true yes,$(INSTALL)),--install,) $(if $(filter 1 true yes,$(UNINSTALL)),--uninstall,) $(if $(BUCKET_BASENAME),--bucket-basename $(BUCKET_BASENAME),)
 
 # Usage: make stacktest-review-routing STACK_NAME=<stack-name> [REGION=<region>] [STATE_FILE=<path>]
 # Review routing and run plan check against a DEPLOYED stack. Creates the review
@@ -1639,7 +1482,7 @@ stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchm
 stacktest-upgrade: ## Show how to run the in-place upgrade test (see test-upgrade skill)
 	@echo "Upgrade testing is documented in .claude/skills/test-upgrade/SKILL.md"
 	@echo "It deploys a FROM release, update-stacks to a TO release, and watches"
-	@echo "the UpdateDefaultConfig custom resource. Follow that skill's steps."
+	@echo "the UpdateDefaultConfigG2 custom resource. Follow that skill's steps."
 
 # In-place migration of an awslabs/genai-idp-terraform deployment onto this
 # repository's Terraform module: deploys the pinned upstream tag as OLD_NAME, seeds
@@ -1723,16 +1566,26 @@ endif
 # DEPLOY_ROLE_ARN (default: the role of your own session, which must trust itself)
 # with a session policy that denies cloudformation:*, after a probe proves the
 # deny bites; then re-plans under the same deny (must be empty), checks no label
-# stack exists, processes samples/lending_package.pdf, and fails if CloudTrail
-# recorded any CloudFormation or Cloud Control call by the deploy session or the
-# deployment's roles. A role-chained session lasts one hour, so the apply must
-# finish inside it. Needs cloudtrail:LookupEvents. Budget about an hour and three
-# quarters. STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
+# stack exists, processes samples/lending_package.pdf, installs, re-plans,
+# updates and uninstalls the sample extension with idp-feature-cli deploy
+# --terraform under the same deny, installs and uninstalls it with the extension
+# Terraform runner through the web UI's API, and fails if CloudTrail recorded any
+# CloudFormation or Cloud Control call by those sessions, the runner's roles or
+# the deployment's roles. A role-chained session lasts one hour, so the apply must
+# finish inside it. Needs cloudtrail:LookupEvents, a deploy role that may create
+# ECS clusters and task definitions, and a default VPC. Budget about two hours.
+# STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
+# A MODULE_URL naming the headless module (idp-terraform-headless-<version>.zip,
+# which every release publishes) tests that module the same way, without the
+# extension and runner phases: the headless module has no web UI, Cognito or
+# feature platform. That run is the headless module's apply test.
 #   make stacktest-terraform-no-cloudformation \
 #       MODULE_URL=https://.../idp-terraform-<version>.zip [STACK_NAME=nocfn1]
+#   make stacktest-terraform-no-cloudformation \
+#       MODULE_URL=https://.../idp-terraform-headless-<version>.zip
 _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
@@ -1745,11 +1598,48 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module (standard or headless) with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner (standard only), check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_no_cloudformation_test.py $(_TFNOCFN_ARGS)
+
+# The CloudFormation in-place upgrade with an extension installed: deploys the
+# newest published release's version-pinned idp-main_<version>.yaml (or
+# FROM_VERSION's), installs that release's published docs-by-status extension,
+# processes one document, creates an Admin and saves a profile, then checks that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension and rolls back, updates the
+# extension and then the main stack to TO_TEMPLATE_URL (the idp-main.yaml
+# `idp-cli publish` prints; the extension template beside it is used), runs the
+# integration suite's Step 3, and verifies the extension, the seed, the upgrade
+# shim and both neutralisers before deleting both stacks. ROLE_ARN and
+# PERMISSIONS_BOUNDARY_ARN are a CloudFormation service role and the boundary it
+# requires, for every stack. Budget about an hour and a half. Tears down
+# on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1 continues a stopped
+# or failed run from WORK_DIR. See docs/testing.md and
+# .claude/skills/release-validation/SKILL.md (tier N).
+#   make stacktest-cfn-upgrade STACK_NAME=cfnup1 \
+#       TO_TEMPLATE_URL=https://s3.<region>.amazonaws.com/<bucket>/<prefix>/idp-main.yaml
+_CFNUP_ARGS = --stack-name $(STACK_NAME) --to-template-url $(TO_TEMPLATE_URL) \
+	$(if $(FROM_VERSION),--from-version $(FROM_VERSION),) \
+	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	$(if $(REGION),--region $(REGION),) \
+	$(if $(WORK_DIR),--work-dir $(WORK_DIR),) \
+	$(if $(ROLE_ARN),--role-arn $(ROLE_ARN),) \
+	$(if $(PERMISSIONS_BOUNDARY_ARN),--permissions-boundary-arn $(PERMISSIONS_BOUNDARY_ARN),) \
+	$(if $(EXPECTED_ACCOUNT),--expected-account $(EXPECTED_ACCOUNT),) \
+	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
+
+stacktest-cfn-upgrade: ## Upgrade a live CloudFormation stack of the newest release, with an extension installed, to a build in the documented order, verify nothing was lost, tear it down (STACK_NAME= TO_TEMPLATE_URL= [FROM_VERSION=] [ROLE_ARN=])
+ifndef TO_TEMPLATE_URL
+	$(error TO_TEMPLATE_URL is not set: the idp-main.yaml to upgrade TO, which `idp-cli publish` prints. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/cfn_upgrade_test.py $(_CFNUP_ARGS)
 
 ##@ UI Development
 
@@ -1898,7 +1788,7 @@ ui-build: ## Build UI for production (runs lint + typecheck + vite build)
 
 ui-build-only: ## Vite production build ONLY (no lint/typecheck) — for CI, where ui-lint already ran them
 	@echo "Building UI (vite only; lint+typecheck already done by ui-lint)"
-	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:only'
+	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:checked'
 
 # $(NPM_CI), not a hardcoded `npm ci`. The literal here was not a decision: this
 # target landed ten days before NPM_CI existed, and the commit that introduced the
@@ -1920,6 +1810,14 @@ ui-i18n-extract: ## Re-extract the UI's English message catalog into src/ui/src/
 	@echo "Extracting UI messages into src/ui/src/i18n/en.json..."
 	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run i18n:extract'
 	@echo -e "$(GREEN)✅ src/ui/src/i18n/en.json re-extracted. Commit it if it changed.$(NC)"
+
+# The configuration editor's labels, help text and option names come from the
+# configuration schema in patterns/unified/template.yaml, not from the UI's source, so
+# they are written into a generated messages module that the extraction above reads
+# (issue #3061). The UI test suite fails when that module is out of date.
+ui-i18n-config-schema: ## Re-write the configuration editor's schema text as UI messages (src/ui/src/components/configuration-layout/config-schema-messages.generated.ts), then run make ui-i18n-extract (issue #3061)
+	@echo "Writing the configuration schema's text as UI messages..."
+	$(UI_DEPS_LOCK) '$(NPM_CI) && node scripts/i18n/config-schema-messages.mjs'
 
 # ADVISORY BY DESIGN (decision D17 of #1770): this target never fails, so it is
 # not a prerequisite of `lint` or `fastlint`, is not in the `lint-cicd` recipe, and
@@ -2102,6 +2000,25 @@ PREMERGE_ARGS ?=
 premerge: ## Run the full CI gate set (SHARED_GATES) locally, before merging
 	@python3 scripts/premerge.py $(PREMERGE_ARGS)
 
+# The same gates, or one target, on the remote gate runner (a CodeBuild project in
+# a development account) instead of this machine: the working tree is uploaded, the
+# log streams here, result files land in test-reports/remote/<run id>/, and the exit
+# code is the gate's. A developer tool, not a CI gate. Configure once with
+# `python3 scripts/remote_gate.py configure --account <id> --region <region>`; see
+# scripts/sdlc/docs/REMOTE_GATE_RUNNER.md. REMOTE_GATE_ARGS passes client options
+# (--compute-type, --timeout-minutes, --env KEY=VALUE).
+REMOTE_GATE_ARGS ?=
+.PHONY: premerge-remote remote-gate
+premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
+
+# TARGET reaches the client through the environment rather than the command line,
+# so a value holding quotes (COVERAGE_ARGS='--only scripts') arrives intact.
+remote-gate: export REMOTE_GATE_TARGET = $(TARGET)
+remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
+	@test -n "$$REMOTE_GATE_TARGET" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS)
+
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."
 	@git add . && \
@@ -2123,7 +2040,7 @@ fastcommit: fastlint ## Fast lint only, auto-generate commit message, commit, an
 # See scripts/release.py and .claude/skills/release/SKILL.md. PHASE=publish needs
 # the publishing account's credentials in the environment (RELEASE_ACCOUNT_ID optional).
 .PHONY: release
-release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z)
+release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z; IDP_SKIP_DOCKERFILE_IMAGES=1 in the environment leaves out the decider and generator images)
 	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
 
 ##@ Version Management
@@ -2208,6 +2125,9 @@ docs-build: docs-setup ## Build documentation site (no serve)
 	cd docs-site && npm run build
 	@echo -e "$(GREEN)✅ Docs site built! $(NC)"
 	@echo "Preview at: http://localhost:4321"
+
+docs-index: ## Regenerate docs/README.md from the docs site's sidebar (checked by scripts/tests/test_docs_index.py)
+	@$(PYTHON) scripts/generate_docs_index.py
 
 docs-deploy: docs-build ## Deploy docs to GitHub Pages (from local build)
 	@echo "Deploying documentation site to GitHub Pages..."
@@ -2332,7 +2252,9 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 # edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
 # one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
 # every edge. The -plan form runs no model and needs no credential; the other
-# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI, and spends
+# on them up to the script's dollar cap: 12 USD by default, 500 USD with SCOPE=all
+# (pass EXTRA_ARGS="--max-usd N" or "--full-max-usd N" to lower it).
 .PHONY: ai-edge-sweep ai-edge-sweep-plan
 
 ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
@@ -2434,18 +2356,19 @@ ai-ux-test-stories-report: ## Write report.html, a story run as one page to open
 
 # The screen review of the translated web UI (scripts/sdlc/ai_ux_translation_review.py)
 # in the Docker runner (scripts/ux_runner/run_in_docker.py translation): fr-CA, then the
-# pseudo-locale en-XA, each in its own confined browser, with a model that may only
+# pseudo-locale en-XA, and ko when LOCALE=ko names it, each in its own confined browser, with a model that may only
 # look (no click, no typing) under a spending cap (MAX_USD, default 40). STACK names
 # the stack; the UI is its web URL, or WEB_URL=, or BUILD_DIR=, and must hold the
 # locales (src/ui/src/i18n/README.md, "Reviewing translated screens"). GLOSSARY is the
-# fr-CA CSV (default src/ui/src/i18n/glossary.fr-CA.csv); LOCALE= reviews one locale.
+# one translated locale's CSV (default src/ui/src/i18n/glossary.fr-CA.csv; the others are read
+# from glossary.<locale>.csv beside it); LOCALE= reviews one locale.
 # BUILD_DIR and GLOSSARY reach the recipe through the environment, so a path with a
 # space arrives whole. Writes test-reports/ux-translation-review/<time>-review/ and
 # posts nothing. Needs host AWS credentials, UX_TEST_PERSONAS and
 # UX_TEST_AWS_ACCOUNT_ID, as ai-ux-test-local.
 .PHONY: ai-ux-translation-review
 
-ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
+ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale (LOCALE=ko for Korean) in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
 	@$(if $(STACK),,$(error set STACK=<stack name>, e.g. make ai-ux-translation-review STACK=idp-fr-test))
 	@$(PYTHON) scripts/ux_runner/run_in_docker.py translation --stack $(STACK) \
 		$(if $(WEB_URL),--web-url $(WEB_URL)) $(if $(BUILD_DIR),--build-dir "$$BUILD_DIR") \
@@ -2584,6 +2507,41 @@ seller-entitlement-service-activations: ## Show which buyer accounts activated /
 
 
 ##@ Benchmarking
+
+.PHONY: guidance-benchmarks
+# Re-measure the Benchmarks by Problem Set pages (docs/benchmark-guidance/) on a
+# deployed stack: every measured benchmark of benchmarks/matrices/guidance_ablations.yaml
+# (or GUIDANCE_ONLY, comma-separated IDs and page slugs) is run again on the release,
+# its results collected, the pages rendered, and a report printed of each Finding
+# against its re-measured results. The report informs the release validation report;
+# it is not a gate. Live Bedrock and Textract spend: estimate it first (see the
+# run-benchmarks skill).
+#
+# Usage:
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027"
+#   make guidance-benchmarks STACK=my-stack REGION=us-west-2 RELEASE=0.7.1 MEASURED="January 2027" GUIDANCE_ONLY=EX-02,digitization
+#   Without GUIDANCE_CONFIRM=1 it prints the estimated spend per benchmark, from the
+#   committed results, and runs nothing; with it, it prints the estimate and runs.
+#   GUIDANCE_PARALLEL=2 runs two benchmarks at once (each with four Test Studio runs);
+#   a benchmark whose registry entry sets `concurrency: 1` (TU-06) runs alone afterwards.
+guidance-benchmarks: ## Re-measure the Benchmarks by Problem Set pages on a stack (Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY" [GUIDANCE_ONLY=...])
+ifndef STACK
+	$(error STACK is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef REGION
+	$(error REGION is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef RELEASE
+	$(error RELEASE is not set. Usage: make guidance-benchmarks STACK=... REGION=... RELEASE=... MEASURED="Month YYYY")
+endif
+ifndef MEASURED
+	$(error MEASURED is not set, for example MEASURED="January 2027")
+endif
+	$(PYTHON) benchmarks/harness/guidance_release.py run --stack "$(STACK)" --region "$(REGION)" \
+		--release "$(RELEASE)" --measured "$(MEASURED)" --checkout "$(CURDIR)" \
+		$(if $(GUIDANCE_ONLY),--only "$(GUIDANCE_ONLY)") \
+		$(if $(GUIDANCE_PARALLEL),--parallel $(GUIDANCE_PARALLEL)) \
+		$(if $(filter 1 yes true,$(GUIDANCE_CONFIRM)),--confirm-spend)
 
 .PHONY: benchmark-release
 # The release-cycle benchmark is skill-driven (it needs judgment: cross-version config

@@ -1,0 +1,1294 @@
+{
+  "comment": "Shared by src/ui/src/utils/__tests__/agent-response-json.test.ts and scripts/tests/test_agent_response_json_mirror.py. Each case is an agent reply (inline, or replyFile relative to the repository root) and the result object both find_agent_response_json and findAgentResponseJson must return, or null. Add cases here, never to one suite alone.",
+  "cases": [
+    {
+      "name": "recorded French reply with a sentence before the fence",
+      "replyFile": "lib/idp_common_pkg/tests/unit/agents/common/data/analytics_reply_prose_before_fence_fr.txt",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_status",
+            "label": "Statut du document",
+            "sortable": true
+          },
+          {
+            "id": "document_count",
+            "label": "Nombre de documents",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_status": "Invoice",
+              "document_count": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_status": "BANK_CHECK",
+              "document_count": 608
+            }
+          },
+          {
+            "id": "row-2",
+            "data": {
+              "document_status": "REAL_ESTATE",
+              "document_count": 289
+            }
+          },
+          {
+            "id": "row-3",
+            "data": {
+              "document_status": "COMMERCIAL_LEASE_AGREEMENT",
+              "document_count": 261
+            }
+          },
+          {
+            "id": "row-4",
+            "data": {
+              "document_status": "PETITION_FORM",
+              "document_count": 255
+            }
+          },
+          {
+            "id": "row-5",
+            "data": {
+              "document_status": "GLOSSARY",
+              "document_count": 155
+            }
+          },
+          {
+            "id": "row-6",
+            "data": {
+              "document_status": "SHIFT_SCHEDULE",
+              "document_count": 90
+            }
+          },
+          {
+            "id": "row-7",
+            "data": {
+              "document_status": "unknown",
+              "document_count": 66
+            }
+          },
+          {
+            "id": "row-8",
+            "data": {
+              "document_status": "EQUIPMENT_INSPECTION",
+              "document_count": 55
+            }
+          },
+          {
+            "id": "row-9",
+            "data": {
+              "document_status": "DELIVERY_NOTE",
+              "document_count": 40
+            }
+          },
+          {
+            "id": "row-10",
+            "data": {
+              "document_status": "CREDIT_CARD_STATEMENT",
+              "document_count": 36
+            }
+          },
+          {
+            "id": "row-11",
+            "data": {
+              "document_status": "Bank-checks",
+              "document_count": 31
+            }
+          },
+          {
+            "id": "row-12",
+            "data": {
+              "document_status": "grant_award_form_01",
+              "document_count": 7
+            }
+          },
+          {
+            "id": "row-13",
+            "data": {
+              "document_status": "Bank Statement",
+              "document_count": 6
+            }
+          },
+          {
+            "id": "row-14",
+            "data": {
+              "document_status": "contractor_dispute_binder_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-15",
+            "data": {
+              "document_status": "demand_response_settlement_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-16",
+            "data": {
+              "document_status": "payroll_audit_packet_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-17",
+            "data": {
+              "document_status": "care_home_census_review_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-18",
+            "data": {
+              "document_status": "parking_variance_hearing_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-19",
+            "data": {
+              "document_status": "drilling_report_bundle_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-20",
+            "data": {
+              "document_status": "rezoning_notice_packet_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-21",
+            "data": {
+              "document_status": "insurance_schedule_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-22",
+            "data": {
+              "document_status": "eligibility_appeals_file_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-23",
+            "data": {
+              "document_status": "fund_structure_file_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-24",
+            "data": {
+              "document_status": "med_gas_shutdown_notice_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-25",
+            "data": {
+              "document_status": "mortgage_servicing_report_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-26",
+            "data": {
+              "document_status": "container_demurrage_claim_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-27",
+            "data": {
+              "document_status": "customs_entry_7501_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-28",
+            "data": {
+              "document_status": "one_line_commissioning_binder_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-29",
+            "data": {
+              "document_status": "insurance_programme_file_02",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-30",
+            "data": {
+              "document_status": "show_entry_check_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-31",
+            "data": {
+              "document_status": "wireline_log_03",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-32",
+            "data": {
+              "document_status": "time_location_chart_02",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-33",
+            "data": {
+              "document_status": "tournament_results_pack_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-34",
+            "data": {
+              "document_status": "water_loss_audit_02",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-35",
+            "data": {
+              "document_status": "transit_ridership_review_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-36",
+            "data": {
+              "document_status": "payment_remittance_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-37",
+            "data": {
+              "document_status": "engine_utilisation_return_01",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-38",
+            "data": {
+              "document_status": "utility_invoice_02",
+              "document_count": 5
+            }
+          },
+          {
+            "id": "row-39",
+            "data": {
+              "document_status": "mixed",
+              "document_count": 4
+            }
+          },
+          {
+            "id": "row-40",
+            "data": {
+              "document_status": "clinical_listing_01",
+              "document_count": 2
+            }
+          },
+          {
+            "id": "row-41",
+            "data": {
+              "document_status": "water_loss_audit_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-42",
+            "data": {
+              "document_status": "hvac_balancing_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-43",
+            "data": {
+              "document_status": "Payslip",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-44",
+            "data": {
+              "document_status": "right_of_way_acquisition_packet_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-45",
+            "data": {
+              "document_status": "qt_audit_bulletin_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-46",
+            "data": {
+              "document_status": "wireline_log_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-47",
+            "data": {
+              "document_status": "lab_safety_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-48",
+            "data": {
+              "document_status": "insurance_programme_file_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-49",
+            "data": {
+              "document_status": "regulations_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-50",
+            "data": {
+              "document_status": "purchase_contract_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-51",
+            "data": {
+              "document_status": "assessment_billing_run_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-52",
+            "data": {
+              "document_status": "vendor_statement_reconciliation_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-53",
+            "data": {
+              "document_status": "pipeline_inspection_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-54",
+            "data": {
+              "document_status": "ucc_search_form_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-55",
+            "data": {
+              "document_status": "network_change_request_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-56",
+            "data": {
+              "document_status": "joint_interest_billing_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-57",
+            "data": {
+              "document_status": "hotel_room_block_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-58",
+            "data": {
+              "document_status": "network_change_request_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-59",
+            "data": {
+              "document_status": "track_chart_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-60",
+            "data": {
+              "document_status": "subscription_seat_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-61",
+            "data": {
+              "document_status": "stock_declaration_file_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-62",
+            "data": {
+              "document_status": "mortgage_application_1003_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-63",
+            "data": {
+              "document_status": "college_cohort_file_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-64",
+            "data": {
+              "document_status": "tower_coverage_credit_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-65",
+            "data": {
+              "document_status": "probate_court_file_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-66",
+            "data": {
+              "document_status": "premium_audit_worksheet_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-67",
+            "data": {
+              "document_status": "franchise_royalty_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-68",
+            "data": {
+              "document_status": "borehole_core_log_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-69",
+            "data": {
+              "document_status": "spread_betting_account_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-70",
+            "data": {
+              "document_status": "fibre_splice_record_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-71",
+            "data": {
+              "document_status": "investor_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-72",
+            "data": {
+              "document_status": "circulation_audit_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-73",
+            "data": {
+              "document_status": "loss_run_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-74",
+            "data": {
+              "document_status": "claims_triage_bundle_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-75",
+            "data": {
+              "document_status": "capacity_change_pack_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-76",
+            "data": {
+              "document_status": "ub04_claim_form_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-77",
+            "data": {
+              "document_status": "one_line_commissioning_binder_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-78",
+            "data": {
+              "document_status": "loss_run_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-79",
+            "data": {
+              "document_status": "credit_facility_binder_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-80",
+            "data": {
+              "document_status": "hvac_balancing_report_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-81",
+            "data": {
+              "document_status": "export_credit_policy_results_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-82",
+            "data": {
+              "document_status": "patient_record_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-83",
+            "data": {
+              "document_status": "earthwork_quantity_packet_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-84",
+            "data": {
+              "document_status": "dam_operations_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-85",
+            "data": {
+              "document_status": "election_canvass_binder_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-86",
+            "data": {
+              "document_status": "regulations_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-87",
+            "data": {
+              "document_status": "landfill_diversion_return_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-88",
+            "data": {
+              "document_status": "capital_call_notice_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-89",
+            "data": {
+              "document_status": "utility_invoice_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-90",
+            "data": {
+              "document_status": "time_location_chart_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-91",
+            "data": {
+              "document_status": "import_duty_reconciliation_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-92",
+            "data": {
+              "document_status": "chemo_verification_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-93",
+            "data": {
+              "document_status": "gl_trial_balance_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-94",
+            "data": {
+              "document_status": "tv_post_buy_affidavit_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-95",
+            "data": {
+              "document_status": "property_bulletin_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-96",
+            "data": {
+              "document_status": "pump_station_calculation_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-97",
+            "data": {
+              "document_status": "site_plan_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-98",
+            "data": {
+              "document_status": "titration_packet_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-99",
+            "data": {
+              "document_status": "agency_staffing_invoice_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-100",
+            "data": {
+              "document_status": "procurement_audit_pack_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-101",
+            "data": {
+              "document_status": "sec_13f_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-102",
+            "data": {
+              "document_status": "credit_facility_binder_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-103",
+            "data": {
+              "document_status": "fund_structure_file_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-104",
+            "data": {
+              "document_status": "integrity_filing_annex_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-105",
+            "data": {
+              "document_status": "wireline_log_02",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-106",
+            "data": {
+              "document_status": "gl_trial_balance_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-107",
+            "data": {
+              "document_status": "aggregate_qc_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-108",
+            "data": {
+              "document_status": "well_completion_filing_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-109",
+            "data": {
+              "document_status": "school_enrollment_review_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-110",
+            "data": {
+              "document_status": "audit_findings_report_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-111",
+            "data": {
+              "document_status": "library_aid_claim_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-112",
+            "data": {
+              "document_status": "gantt_schedule_board_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-113",
+            "data": {
+              "document_status": "benefits_census_01",
+              "document_count": 1
+            }
+          },
+          {
+            "id": "row-114",
+            "data": {
+              "document_status": "travel_expense_binder_01",
+              "document_count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "English reply with a sentence before the fence",
+      "reply": "Perfect! Let me extract just the JSON output:\n\n```json\n{\n  \"responseType\": \"table\",\n  \"headers\": [\n    {\n      \"id\": \"document_class\",\n      \"label\": \"Document Class\",\n      \"sortable\": true\n    },\n    {\n      \"id\": \"total_runs\",\n      \"label\": \"Total Runs\",\n      \"sortable\": true\n    }\n  ],\n  \"rows\": [\n    {\n      \"id\": \"row-0\",\n      \"data\": {\n        \"document_class\": \"Invoice\",\n        \"total_runs\": 750\n      }\n    },\n    {\n      \"id\": \"row-1\",\n      \"data\": {\n        \"document_class\": \"BANK_CHECK\",\n        \"total_runs\": 608\n      }\n    }\n  ]\n}\n```",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_class",
+            "label": "Document Class",
+            "sortable": true
+          },
+          {
+            "id": "total_runs",
+            "label": "Total Runs",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_class": "Invoice",
+              "total_runs": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_class": "BANK_CHECK",
+              "total_runs": 608
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "unfenced object after a sentence",
+      "reply": "Here you go: {\n  \"responseType\": \"table\",\n  \"headers\": [\n    {\n      \"id\": \"document_class\",\n      \"label\": \"Document Class\",\n      \"sortable\": true\n    },\n    {\n      \"id\": \"total_runs\",\n      \"label\": \"Total Runs\",\n      \"sortable\": true\n    }\n  ],\n  \"rows\": [\n    {\n      \"id\": \"row-0\",\n      \"data\": {\n        \"document_class\": \"Invoice\",\n        \"total_runs\": 750\n      }\n    },\n    {\n      \"id\": \"row-1\",\n      \"data\": {\n        \"document_class\": \"BANK_CHECK\",\n        \"total_runs\": 608\n      }\n    }\n  ]\n}",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_class",
+            "label": "Document Class",
+            "sortable": true
+          },
+          {
+            "id": "total_runs",
+            "label": "Total Runs",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_class": "Invoice",
+              "total_runs": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_class": "BANK_CHECK",
+              "total_runs": 608
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "prose after the object",
+      "reply": "{\n  \"responseType\": \"table\",\n  \"headers\": [\n    {\n      \"id\": \"document_class\",\n      \"label\": \"Document Class\",\n      \"sortable\": true\n    },\n    {\n      \"id\": \"total_runs\",\n      \"label\": \"Total Runs\",\n      \"sortable\": true\n    }\n  ],\n  \"rows\": [\n    {\n      \"id\": \"row-0\",\n      \"data\": {\n        \"document_class\": \"Invoice\",\n        \"total_runs\": 750\n      }\n    },\n    {\n      \"id\": \"row-1\",\n      \"data\": {\n        \"document_class\": \"BANK_CHECK\",\n        \"total_runs\": 608\n      }\n    }\n  ]\n}\n\nThe table lists every class.",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_class",
+            "label": "Document Class",
+            "sortable": true
+          },
+          {
+            "id": "total_runs",
+            "label": "Total Runs",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_class": "Invoice",
+              "total_runs": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_class": "BANK_CHECK",
+              "total_runs": 608
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "braces and escaped quotes inside table strings",
+      "reply": "Here is the table:\n```json\n{\"responseType\": \"table\", \"headers\": [{\"id\": \"template\", \"label\": \"Template {name}\", \"sortable\": true}], \"rows\": [{\"id\": \"row-0\", \"data\": {\"template\": \"Dear {customer},\"}}, {\"id\": \"row-1\", \"data\": {\"template\": \"closing } brace and \\\"quoted }\\\"\"}}]}\n```",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "template",
+            "label": "Template {name}",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "template": "Dear {customer},"
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "template": "closing } brace and \"quoted }\""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "braces inside chart strings",
+      "reply": "Chart: {\"responseType\": \"plotData\", \"data\": {\"datasets\": [{\"data\": [3, 5], \"label\": \"Count of {status}\"}], \"labels\": [\"COMPLETED }}\", \"FAILED\"]}, \"options\": {\"responsive\": true}, \"type\": \"bar\"}",
+      "expected": {
+        "responseType": "plotData",
+        "data": {
+          "datasets": [
+            {
+              "data": [
+                3,
+                5
+              ],
+              "label": "Count of {status}"
+            }
+          ],
+          "labels": [
+            "COMPLETED }}",
+            "FAILED"
+          ]
+        },
+        "options": {
+          "responsive": true
+        },
+        "type": "bar"
+      }
+    },
+    {
+      "name": "braces inside text content",
+      "reply": "{\"responseType\": \"text\", \"content\": \"Use {placeholder} syntax; a lone } is fine.\"}",
+      "expected": {
+        "responseType": "text",
+        "content": "Use {placeholder} syntax; a lone } is fine."
+      }
+    },
+    {
+      "name": "responseType named in prose before the object",
+      "reply": "The \"responseType\" field says what follows. {\"responseType\": \"table\", \"headers\": [{\"id\": \"document_class\", \"label\": \"Document Class\", \"sortable\": true}, {\"id\": \"total_runs\", \"label\": \"Total Runs\", \"sortable\": true}], \"rows\": [{\"id\": \"row-0\", \"data\": {\"document_class\": \"Invoice\", \"total_runs\": 750}}, {\"id\": \"row-1\", \"data\": {\"document_class\": \"BANK_CHECK\", \"total_runs\": 608}}]}",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_class",
+            "label": "Document Class",
+            "sortable": true
+          },
+          {
+            "id": "total_runs",
+            "label": "Total Runs",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_class": "Invoice",
+              "total_runs": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_class": "BANK_CHECK",
+              "total_runs": 608
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the last valid object wins over an earlier draft",
+      "reply": "Draft: {\"responseType\": \"text\", \"content\": \"draft\"}\nA row {not json} and an event {\"responseType\": \"table\", \"headers\": \"wrong\"}\nFinal:\n```json\n{\n  \"responseType\": \"table\",\n  \"headers\": [\n    {\n      \"id\": \"document_class\",\n      \"label\": \"Document Class\",\n      \"sortable\": true\n    },\n    {\n      \"id\": \"total_runs\",\n      \"label\": \"Total Runs\",\n      \"sortable\": true\n    }\n  ],\n  \"rows\": [\n    {\n      \"id\": \"row-0\",\n      \"data\": {\n        \"document_class\": \"Invoice\",\n        \"total_runs\": 750\n      }\n    },\n    {\n      \"id\": \"row-1\",\n      \"data\": {\n        \"document_class\": \"BANK_CHECK\",\n        \"total_runs\": 608\n      }\n    }\n  ]\n}\n```\nUnrelated: {\"requestId\": \"abc\"}",
+      "expected": {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "document_class",
+            "label": "Document Class",
+            "sortable": true
+          },
+          {
+            "id": "total_runs",
+            "label": "Total Runs",
+            "sortable": true
+          }
+        ],
+        "rows": [
+          {
+            "id": "row-0",
+            "data": {
+              "document_class": "Invoice",
+              "total_runs": 750
+            }
+          },
+          {
+            "id": "row-1",
+            "data": {
+              "document_class": "BANK_CHECK",
+              "total_runs": 608
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a table inside tableData",
+      "reply": "{\"responseType\": \"table\", \"tableData\": {\"headers\": [{\"id\": \"document_class\", \"label\": \"Document Class\", \"sortable\": true}, {\"id\": \"total_runs\", \"label\": \"Total Runs\", \"sortable\": true}], \"rows\": [{\"id\": \"row-0\", \"data\": {\"document_class\": \"Invoice\", \"total_runs\": 750}}, {\"id\": \"row-1\", \"data\": {\"document_class\": \"BANK_CHECK\", \"total_runs\": 608}}]}}",
+      "expected": {
+        "responseType": "table",
+        "tableData": {
+          "headers": [
+            {
+              "id": "document_class",
+              "label": "Document Class",
+              "sortable": true
+            },
+            {
+              "id": "total_runs",
+              "label": "Total Runs",
+              "sortable": true
+            }
+          ],
+          "rows": [
+            {
+              "id": "row-0",
+              "data": {
+                "document_class": "Invoice",
+                "total_runs": 750
+              }
+            },
+            {
+              "id": "row-1",
+              "data": {
+                "document_class": "BANK_CHECK",
+                "total_runs": 608
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a result nested in another object is not a candidate",
+      "reply": "{\"result\": {\"responseType\": \"table\", \"headers\": [{\"id\": \"document_class\", \"label\": \"Document Class\", \"sortable\": true}, {\"id\": \"total_runs\", \"label\": \"Total Runs\", \"sortable\": true}], \"rows\": [{\"id\": \"row-0\", \"data\": {\"document_class\": \"Invoice\", \"total_runs\": 750}}, {\"id\": \"row-1\", \"data\": {\"document_class\": \"BANK_CHECK\", \"total_runs\": 608}}]}}",
+      "expected": null
+    },
+    {
+      "name": "a quoted log event is not a result",
+      "reply": "## Root cause\n\nThe Lambda logged `{\"level\": \"ERROR\", \"message\": \"TaskTimedOut\"}` three times.",
+      "expected": null
+    },
+    {
+      "name": "a chart missing its closing brace",
+      "reply": "```json\n{\"responseType\": \"plotData\", \"data\": {\"datasets\": [{\"data\": [0.17, 0.25], \"label\": \"Daily Cost (USD)\"}], \"labels\": [\"2026-12-14\", \"2026-12-15\"]}, \"options\": {\"scales\": {\"y\": {\"beginAtZero\": true}}, \"title\": {\"display\": true, \"text\": \"Total Processing Cost per Day\"}}, \"type\": \"bar\"\n```",
+      "expected": null
+    },
+    {
+      "name": "nothing in the reply is evaluated",
+      "reply": "{__import__('os').system('false')} then {'responseType': 'text'}",
+      "expected": null
+    },
+    {
+      "name": "an empty chart skeleton is not a result",
+      "reply": "{\"responseType\": \"plotData\", \"data\": {\"datasets\": []}}",
+      "expected": null
+    },
+    {
+      "name": "plain prose",
+      "reply": "There are 5 documents.",
+      "expected": null
+    }
+  ],
+  "validity": [
+    [
+      {
+        "responseType": "text",
+        "content": "x"
+      },
+      true
+    ],
+    [
+      {
+        "responseType": "text"
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "text",
+        "content": 5
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "a"
+          }
+        ],
+        "rows": []
+      },
+      true
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": [],
+        "rows": []
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": [],
+        "rows": "x"
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": [
+          "a"
+        ],
+        "rows": []
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": "wrong",
+        "rows": []
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "table",
+        "headers": [
+          {
+            "id": "a"
+          }
+        ],
+        "rows": [
+          1
+        ]
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "plotData",
+        "data": {
+          "datasets": [
+            {
+              "data": [
+                1
+              ]
+            }
+          ]
+        }
+      },
+      true
+    ],
+    [
+      {
+        "responseType": "plotData",
+        "data": []
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "plotData",
+        "data": {
+          "labels": []
+        }
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "plotData",
+        "data": {
+          "datasets": []
+        }
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "plotData",
+        "plotData": {
+          "data": {
+            "datasets": [
+              {
+                "data": [
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      false
+    ],
+    [
+      {
+        "responseType": "markdown",
+        "content": "x"
+      },
+      false
+    ],
+    [
+      {
+        "content": "x"
+      },
+      false
+    ],
+    [
+      [
+        "responseType",
+        "text"
+      ],
+      false
+    ]
+  ]
+}

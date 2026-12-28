@@ -109,8 +109,19 @@ def no_bda_calls(monkeypatch):
     # A profile an Author may write; which profiles are Admin-only is
     # test_profile_write_rules.py's subject.
     manager.profile_write_refusal.return_value = None
+    # The profile exists (a MagicMock configuration) and is linked to a project, so
+    # an allowed caller reaches the doubled service rather than a refusal the
+    # resolver gives before it (a missing profile, or no configuration table).
+    manager.get_bda_project_arn.return_value = (
+        "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+    )
     monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: manager)
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "IDP-ConfigurationTable")
+    monkeypatch.setattr(
+        index, "configured_backend_for_version", lambda *a, **k: index.BACKEND_BDA
+    )
+    service.create_blueprints_from_custom_configuration.return_value = []
+    service.orphaned_blueprint_arns = []
     return service
 
 
@@ -151,7 +162,7 @@ class TestScopeFailsClosed:
 
         assert _is_unauthorized(result)
 
-    def test_an_empty_page_is_still_unrestricted(self, users_table):
+    def test_an_empty_page_is_still_unrestricted(self, users_table, no_bda_calls):
         """Most users have no scope row; the sync must still run for them."""
         table = users_table(items=[])
 
@@ -159,8 +170,9 @@ class TestScopeFailsClosed:
 
         assert not _is_unauthorized(result)
         table.query.assert_called_once()
+        no_bda_calls.create_blueprints_from_custom_configuration.assert_called_once()
 
-    def test_an_admin_is_never_looked_up(self, users_table):
+    def test_an_admin_is_never_looked_up(self, users_table, no_bda_calls):
         table = users_table(items=[{"allowedConfigVersions": ["tenant-a"]}])
 
         result = index.handler(
@@ -170,6 +182,7 @@ class TestScopeFailsClosed:
         )
 
         assert not _is_unauthorized(result)
+        no_bda_calls.create_blueprints_from_custom_configuration.assert_called_once()
         table.query.assert_not_called()
 
 
@@ -206,7 +219,10 @@ class TestProfilesOnlyAnAdminWrites:
         no_bda_calls.cleanup_orphaned_blueprints.assert_not_called()
         no_bda_calls.get_or_create_project_for_version.assert_not_called()
 
-    def test_an_admin_is_not_asked(self, refusing):
+    def test_an_admin_is_not_asked(self, refusing, no_bda_calls):
+        refusing.get_bda_project_arn.return_value = (
+            "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/p1"
+        )
         result = index.handler(
             _event({"cognito:groups": ["Admin"], "email": "admin@example.com"}),
             None,
@@ -214,6 +230,7 @@ class TestProfilesOnlyAnAdminWrites:
 
         assert not _is_unauthorized(result)
         refusing.profile_write_refusal.assert_not_called()
+        no_bda_calls.create_blueprints_from_custom_configuration.assert_called_once()
 
 
 @pytest.mark.unit

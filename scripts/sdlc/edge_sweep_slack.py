@@ -12,15 +12,17 @@ What is posted
 A Slack Workflow Builder webhook takes four Text variables, and the workflow's own
 message lays them out, so the post is plain text with no markup:
 
-* ``status``: ``⚠️ 4 high findings``, ``✅ no high findings``, or, when the run
-  stopped before it reviewed every edge it planned, ``⚠️ stopped after 5 of 8:``
-  and the reason, ahead of the high count;
+* ``status``: one header line, ``🔎 EDGE SWEEP · `` then ``⚠️ 4 high findings``,
+  ``✅ no high findings`` or, when the run stopped before it reviewed every edge it
+  planned, ``⚠️ stopped after 5 of 8:`` and the reason ahead of the high count,
+  then how long the run took;
 * ``commit``: develop's head, eight characters;
 * ``job_url``: the job's own ``CI_JOB_URL``, the only link in the post;
-* ``summary``: the range, one sentence on what a review checks, each high finding
-  as its connection and the first sentence of the finding, whether it was found
-  tonight or is still open from an earlier night, the medium and low findings
-  counted, what the night covered and how long it took, and its spend.
+* ``summary``: the range, each high finding as its connection and the first
+  sentence of the finding, whether it was found tonight or is still open from an
+  earlier night, the medium and low findings counted, what the night covered, and
+  its spend, one line each with no blank lines between them. What a review
+  checks is in the report the job link leads to.
 
 A finding is read from its tag line, ``**<kind> · <severity>**``, which
 ``.claude/skills/edge-sweep/SKILL.md`` tells each review to write. A connection is
@@ -84,11 +86,8 @@ URL_CHARS = 500
 
 NO_HEADLINE = "a finding with no one-line statement, see the report"
 
-EXPLAINER = (
-    "Each review checks one place where one feature integrates with, overlaps or "
-    "reuses another: does the other side still match, is anything stale, do the "
-    "screens agree."
-)
+#: Heads the status line, so the post says what ran.
+STATUS_LABEL = "🔎 EDGE SWEEP"
 
 #: ``edge_sweep``'s outcome vocabulary, which this module reads but does not
 #: import, because ``edge_sweep`` imports this module.
@@ -389,7 +388,7 @@ def _rest_line(counts: Mapping[str, int], tonight: int, highs: int) -> str:
 
 
 def _duration(minutes: float) -> str:
-    return "in under a minute" if minutes < 1 else f"in {round(minutes)} min"
+    return "under a minute" if minutes < 1 else f"{round(minutes)} min"
 
 
 def _coverage_line(night: Night, untagged: int) -> str:
@@ -432,7 +431,7 @@ def _coverage_line(night: Night, untagged: int) -> str:
         )
     lines = [f"Coverage: {reach}; {', '.join(done)}."]
     verdict = "Complete" if night.covered and not night.gap else "Incomplete"
-    lines[0] += f" {verdict}, {_duration(night.minutes)}."
+    lines[0] += f" {verdict}."
     if night.gap:
         lines.append(f"Not swept: {plain(night.gap, REASON_CHARS)}")
     if night.memory_note:
@@ -447,8 +446,7 @@ def _fit(head: Sequence[str], highs: Sequence[str], foot: Sequence[str]) -> str:
         listed = list(highs[:shown])
         if len(highs) > shown:
             listed.append(f"+{len(highs) - shown} more in the report.")
-        block = ["", "🔴 High", *listed] if highs else []
-        text = "\n".join([*head, *block, "", *foot])
+        text = "\n".join([*head, *listed, *foot])
         if len(text) <= SUMMARY_CHARS or shown == 0:
             return text if len(text) <= SUMMARY_CHARS else _cut(text)
         shown -= 1
@@ -494,8 +492,7 @@ def payload(night: Night, *, job_url: str, names: Mapping[str, str]) -> dict[str
     url = section.flatten(job_url) if isinstance(job_url, str) else ""
     summary = _fit(
         [
-            f"{POSTING_BRANCH} {head or 'unknown'} · range {base or 'unknown'}..{head or 'unknown'}",
-            EXPLAINER,
+            f"range {base or 'unknown'}..{head or 'unknown'}",
         ],
         high_lines,
         [
@@ -505,7 +502,10 @@ def payload(night: Night, *, job_url: str, names: Mapping[str, str]) -> dict[str
         ],
     )
     return {
-        "status": _status(night, len(high_lines)),
+        "status": (
+            f"{STATUS_LABEL} · {_status(night, len(high_lines))} · "
+            f"{_duration(night.minutes)}"
+        ),
         "commit": head,
         "job_url": url[:URL_CHARS] if url.startswith("https://") else "",
         "summary": summary,

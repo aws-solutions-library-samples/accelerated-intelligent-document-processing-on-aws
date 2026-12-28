@@ -105,11 +105,22 @@ def tracker(monkeypatch):
         module.document_service = DocumentDynamoDBService(dynamodb_client=ddb_client)
         module.cloudwatch = MagicMock()
         module.lambda_client = MagicMock()
+        # The synchronous reporting call has its own client (#2979).
+        module._reporting_lambda_client = lambda _timeout: module.lambda_client
         module.lambda_client.invoke.return_value = {
             "Payload": io.BytesIO(json.dumps({"statusCode": 200}).encode())
         }
         monkeypatch.setattr(module, "REPORTING_BUCKET", "test-reporting")
         monkeypatch.setattr(module, "SAVE_REPORTING_FUNCTION_NAME", "save-reporting")
+        # The status events published, as (status, workflow_status).
+        announced = []
+        monkeypatch.setattr(
+            module.status_event,
+            "publish",
+            lambda _client, detail, **_: announced.append(
+                (detail["status"], detail["workflow_status"])
+            ),
+        )
         sender = _Sender(events)
         mocks = {
             "record_document_run": MagicMock(return_value=None),
@@ -132,6 +143,7 @@ def tracker(monkeypatch):
             "ddb": ddb_client,
             "row": row,
             "events": events,
+            "announced": announced,
             "sender": sender,
             **mocks,
         }
@@ -204,6 +216,8 @@ class TestTheRunThatFollows:
         tracker["module"].handler(_event(_output()), None)
 
         assert _written_status(tracker) == "QUEUED"
+        # QUEUED is not a final status: the run that follows announces its own.
+        assert tracker["announced"] == []
         # Written only while the row is not ABORTED and names no other run.
         write = tracker["ddb"].update_item.call_args_list[0].kwargs
         assert write["expression_attribute_values"][":UnlessObjectStatus"] == (
@@ -227,6 +241,45 @@ class TestTheRunThatFollows:
         )
         assert "sections" in payload["data_to_save"]
         tracker["put_latency_metrics"].assert_called_once()
+        assert tracker["announced"] == [("COMPLETED", "SUCCEEDED")]
+
+    def test_a_row_with_no_room_is_written_its_status_alone_under_the_same_conditions(
+        self, tracker
+    ):
+        """The last-resort write of #2499 must not overwrite an abort, nor the row
+        of a run that has started since."""
+        from idp_common.dynamodb.client import DynamoDBError
+
+        write = tracker["ddb"].update_item.side_effect
+
+        def refuse_the_document(**kwargs):
+            if ":Metering" in kwargs["expression_attribute_values"]:
+                raise DynamoDBError(
+                    "Item size to update has exceeded the maximum allowed size",
+                    "ValidationException",
+                )
+            return write(**kwargs)
+
+        tracker["ddb"].update_item.side_effect = refuse_the_document
+
+        tracker["module"].handler(_event(_output()), None)
+
+        (alone,) = [
+            c.kwargs
+            for c in tracker["ddb"].update_item.call_args_list
+            if ":Metering" not in c.kwargs["expression_attribute_values"]
+        ]
+        values = alone["expression_attribute_values"]
+        assert values[":ObjectStatus"] == "QUEUED"
+        assert values[":UnlessObjectStatus"] == "ABORTED"
+        assert values[":WorkflowExecutionArn"] == EXEC_ARN
+        assert alone["condition_expression"] == (
+            "(attribute_not_exists(#ObjectStatus) "
+            "OR #ObjectStatus <> :UnlessObjectStatus) AND "
+            "(attribute_not_exists(#WorkflowExecutionArn) "
+            "OR #WorkflowExecutionArn = :WorkflowExecutionArn)"
+        )
+        assert len(tracker["sender"].calls) == 1
 
     @pytest.mark.parametrize("status", ["FAILED", "ABORTED", "TIMED_OUT"])
     def test_a_run_that_did_not_succeed_queues_nothing(self, tracker, status):
@@ -305,6 +358,8 @@ class TestWhenTheRunCannotBeQueued:
             for value in values.values()
         )
         tracker["_emit_event_metric"].assert_called_once_with("RoutingRerunRefused")
+        # The document's final status, once it is written.
+        assert tracker["announced"] == [("FAILED", "SUCCEEDED")]
         assert tracker["events"][-1] == "decrement"
 
     def test_a_send_that_fails_is_raised_after_the_slot_is_released(self, tracker):

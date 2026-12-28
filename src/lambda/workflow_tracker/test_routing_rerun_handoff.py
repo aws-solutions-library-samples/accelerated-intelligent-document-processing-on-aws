@@ -107,6 +107,15 @@ def env(monkeypatch):
             sys.modules[_MODULE_NAME] = module
             spec.loader.exec_module(module)
             metrics = []
+            # The status events published, as (document_id, status).
+            announced = []
+            monkeypatch.setattr(
+                module.status_event,
+                "publish",
+                lambda _client, detail, **_: announced.append(
+                    (detail["document_id"], detail["status"])
+                ),
+            )
             monkeypatch.setattr(module, "decrement_counter", MagicMock(return_value=0))
             monkeypatch.setattr(module, "put_latency_metrics", MagicMock())
             monkeypatch.setattr(module, "notify_circuit_breaker_success", MagicMock())
@@ -118,6 +127,7 @@ def env(monkeypatch):
                 queue=_Queue(),
                 manager=_Manager(),
                 metrics=metrics,
+                announced=announced,
             )
 
             def sender():
@@ -239,6 +249,8 @@ class TestAnAbortAfterTheRunEnded:
         assert history["rerun_by_routing_not_run"]["Details"]["reason"] == "aborted"
         assert "rerun_by_routing" not in history
         assert history["run_finished"]["Details"]["document_status"] == "ABORTED"
+        # The run ended SUCCEEDED, so this is the one event that says it.
+        assert env.announced == [(KEY, "ABORTED")]
 
     def test_a_job_file_ends_aborted(self, env):
         _stored(env, JOB_KEY)
@@ -271,6 +283,7 @@ class TestARedeliveredEvent:
 
         assert len(env.queue.sent) == 1
         assert _row(env) == after_first
+        assert env.announced == []
 
 
 @pytest.mark.unit
@@ -299,6 +312,7 @@ class TestARunThatFollowsThatIsNotQueued:
             "unreadable"
         )
         assert "RoutingRerunUnreadable" in env.metrics
+        assert env.announced == [(KEY, "FAILED")]
 
     def test_a_refused_job_file_ends_failed(self, env):
         """C5: the job tracker waits for a run that is not coming."""

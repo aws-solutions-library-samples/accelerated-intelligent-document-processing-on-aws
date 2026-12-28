@@ -151,22 +151,33 @@ jobs:
       - name: Run type checking
         run: make typecheck
 
-  # The idp_common_pkg suite — the largest in the repo, and the critical path of
-  # this workflow.
+  # The idp_common_pkg suite, the largest in the repo. It runs `-n auto` via
+  # PYTEST_PARALLEL, which the job's PYTEST_XDIST_AUTO_NUM_WORKERS makes one worker
+  # per CPU. To see where its time goes, read the slowest tests from a run
+  # rather than trusting a figure here: `make test-cicd -C lib/idp_common_pkg
+  # PYTEST_ARGS=--durations=50`, or the `time` attribute of each case in the
+  # test-results.xml this job uploads.
   #
-  # ⚠️ Its runtime is not a parallelism problem, so do not reach for more workers:
-  # profiled over the whole suite the slowest single test is 2.2s and the top 20
-  # together are ~35s of a 10-minute run, so the cost is ~10,000 x per-test fixture
-  # setup spread flat. It already runs `-n auto` via PYTEST_PARALLEL.
-  #
-  # The coverage ratchet, the artifact upload and the Test Results check all live
-  # here because they read the report this job writes. Splitting them into a
-  # dependent job would mean passing that report between jobs as an artifact for no
-  # gain.
+  # The other coverage trees run in `coverage_trees` and `scripts_coverage`, beside
+  # this job rather than after it, because none reads another's report (#3077). Each
+  # job ratchets exactly the trees it measured, and
+  # scripts/tests/test_coverage_debt.py asserts that every tree is required by
+  # exactly one job. The ratchet, the artifact upload and the Test Results check for
+  # idp_common stay here because they read the report this job writes.
   unit_tests:
     name: Unit Tests (idp_common)
     runs-on: ubuntu-latest
     timeout-minutes: 90
+
+    # One pytest-xdist worker per CPU for this job's `-n auto` (#3075). With psutil
+    # installed, which idp_common's test extra pulls in, xdist's `auto` counts PHYSICAL
+    # cores, and a 4-vCPU hosted runner has 2, so `-n auto` started 2 workers. xdist
+    # reads this variable before that count. Set only on the two jobs that run
+    # `-n auto` (this one and terraform_checks): the coverage trees pass an explicit
+    # share and the package suites a TEST_CPUS budget. Measure a change with
+    # `created: N/N workers` in the job log, comparing runs that ran at the same time.
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
 
     permissions:
       contents: read
@@ -186,32 +197,12 @@ jobs:
       - name: Set up Git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # ⚠️ The `scripts` tree no longer runs in this job (scripts_coverage measures it),
-      # so the node and ui-deps reasons below now apply to scripts_coverage; this job
-      # keeps them until it is measured that no remaining tree here needs them. The
-      # pinned cfn-lint is still load-bearing here, for the idp_sdk tree.
-      # The reasons, as written for the suites they were added for: the coverage
-      # producer two steps down was the one CI run of the `scripts` and `idp_sdk`
-      # suites, which drags their toolchain requirements into this job wholesale —
-      # `scripts/tests/test_ux_recorder.py` runs the recorder's cursor-overlay
-      # JavaScript under node and FAILS rather than skipping without it, and
-      # `scripts/tests/test_pyright_config.py` runs basedpyright live. cfn-lint is
-      # about PINNING rather than availability, for the cfn-lint-gated assertions
-      # in `lib/idp_sdk/tests/unit/` — see `package_tests` below, which carries the
-      # same three inputs for the same three reasons. Read the suites, not the steps.
-      # `ui-deps: true` is the third and the least visible: the same coverage step
-      # brings in `test_ui_test_discovery.py`, which checks its hand-written copies
-      # of Vitest's file-naming convention against the installed Vitest. Those three
-      # assertions used to SKIP wherever the UI's npm dependencies were absent,
-      # which was every job but `ui_tests`, and a skip leaves the job exiting 0
-      # (#1390) — so the literals that are the input to that module's gate
-      # assertions were calibrated on developer machines and in neither CI.
+      # A plain Python environment: no idp_common test needs node, the UI's npm
+      # dependencies or the pinned cfn-lint. Those three moved with the trees that do
+      # to `coverage_trees` below. Compare the skipped-test count in the summary line
+      # with an earlier run before adding or removing an input here.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
-        with:
-          node: "true"
-          cfn-lint: "true"
-          ui-deps: "true"
 
       # SKIP_INSTALL=1, as on GitLab: the action above already installed
       # idp_common[all,dev,test] constrained to uv.lock, and the target's own
@@ -220,25 +211,11 @@ jobs:
         id: run-tests
         run: make test-cicd -C lib/idp_common_pkg SKIP_INSTALL=1
 
-      # The step above writes ONE of the ratchet's trees. Without this step the
-      # others resolve to no report at all, so the ratchet named them as
-      # "not checked" and exited 0 — advisory-but-passing over exactly the trees
-      # where coverage had actually been lost, including this repository's own hook
-      # guards (issue #1256). Trees are measured concurrently and `idp_common` is
-      # skipped because the step above already produced its report; the ratchet below
-      # still requires it by name.
-      #
-      # ⚠️ The `scripts` tree is NOT measured here: it is the longest tree (about 17
-      # minutes of this job at 2 workers on 2026-11-13) and scripts_coverage below
-      # measures and ratchets it with all four CPUs. `--measured-elsewhere scripts`
-      # is the only tree this job's ratchet does not require, and
-      # scripts/tests/test_coverage_debt.py asserts that scripts_coverage requires it.
-      - name: Coverage reports for every other measurable tree (concurrent)
-        run: make coverage-all-cicd COVERAGE_CICD_SKIP="--skip idp_common --skip scripts"
-        continue-on-error: false
-
-      - name: Coverage ratchet (per-file, every registry tree required by name)
-        run: make check-coverage-debt-cicd CHECK_COVERAGE_DEBT_ARGS="--measured-elsewhere scripts"
+      # The ratchet for the one tree this job measured. `--require-tree` fails when
+      # its report is missing; the other trees have no report on this runner, and
+      # `coverage_trees` and `scripts_coverage` ratchet them.
+      - name: Coverage ratchet for the idp_common tree
+        run: make check-coverage-debt CHECK_COVERAGE_DEBT_ARGS="--require-tree idp_common"
         continue-on-error: false
 
       - name: Upload coverage reports
@@ -294,13 +271,62 @@ jobs:
       # 2. Job summary (automatically generated by CodeCoverageSummary)
       # 3. GitHub checks tab
 
-  # The package / Lambda suites `test-cicd -C lib/idp_common_pkg` does not cover:
-  # idp_cli, idp_sdk, idp_feature_sdk, the feature-platform resolvers, the seller
-  # entitlement service (including its template-security assertions and
-  # payload-robustness fuzz corpus), and the repo's own gate suites under
-  # `scripts/` (deployment-variant probes, the API security cases, and the IAM
-  # trust-policy partition guards that keep a GovCloud-only principal out of a
-  # commercial trust policy — see issue #632). All offline — no AWS, no credentials.
+  # Every coverage tree but `idp_common` (unit_tests) and `scripts` (scripts_coverage),
+  # measured concurrently and then ratcheted. It ran after the idp_common suite inside
+  # unit_tests, and nothing it does reads that suite's output, so it runs beside it
+  # (#3077). `--require-all-trees`, inside the -cicd target, still fails on any tree
+  # with no report by name; the two `--measured-elsewhere` names are the trees the
+  # other two jobs require, which scripts/tests/test_coverage_debt.py asserts.
+  coverage_trees:
+    name: Coverage (package and Lambda trees)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+
+    container:
+      image: python:3.13-bookworm
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The pinned cfn-lint is load-bearing, for the cfn-lint-gated assertions in
+      # `lib/idp_sdk/tests/unit/`: cfn-lint arrives through moto either way, and
+      # those assertions would otherwise run against whatever version that open range
+      # resolves to. Node and the UI's npm dependencies came from the `scripts` tree,
+      # which scripts_coverage now measures; they are kept until a run without them
+      # shows the same skipped-test counts.
+      - name: Set up the Python environment
+        uses: ./.github/actions/python-env
+        with:
+          node: "true"
+          cfn-lint: "true"
+          ui-deps: "true"
+
+      # Without this step the ratchet below has no report for these trees, and a tree
+      # with no report is "not checked" and passes (#1256). `--require-all-trees`
+      # in the -cicd target is what turns that into a failure by name.
+      - name: Coverage reports for the package and Lambda trees (concurrent)
+        run: make coverage-all-cicd COVERAGE_CICD_SKIP="--skip idp_common --skip scripts"
+        continue-on-error: false
+
+      - name: Coverage ratchet (per-file, every tree not measured elsewhere)
+        run: make check-coverage-debt-cicd CHECK_COVERAGE_DEBT_ARGS="--measured-elsewhere idp_common --measured-elsewhere scripts"
+        continue-on-error: false
+
+  # The suites that no coverage tree measures and `test-cicd -C lib/idp_common_pkg`
+  # does not run, such as the Terraform translator, benchmarks and config_library.
+  # Every suite a coverage tree measures (the lib/ packages, most Lambda and resolver
+  # handlers, the gate suites under `scripts/`) runs once, under coverage, in
+  # `unit_tests`, `coverage_trees` or `scripts_coverage`. All offline — no AWS, no
+  # credentials.
   package_tests:
     name: Package and Lambda Test Suites
     runs-on: ubuntu-latest
@@ -316,15 +342,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
         with:
-          # Full history: `scripts/tests` includes test_no_skip_ci_markers.py,
-          # which scans the commits after a pinned start point.
+          # Full history was added for test_no_skip_ci_markers.py, which now runs in
+          # `scripts_coverage`. It is kept until it is measured that no suite left in
+          # this job needs it.
           fetch-depth: 0
 
       - name: Set up Git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # ⚠️ `node: true` is load-bearing here and is NOT obvious from the step
-      # below. `scripts/tests` is one of the suites this target runs, and
+      # ⚠️ The three inputs below were added for `scripts/tests` and `lib/idp_sdk`, which
+      # now run in `coverage_trees` and `scripts_coverage`. They are kept until it is measured
+      # that no suite left in this job needs them. The reasons that follow describe the
+      # suites they were added for.
+      # ⚠️ `node: true` is load-bearing for `scripts/tests`:
       # test_pyright_config.py RUNS basedpyright — a live probe confirming that
       # pyrightconfig.json's `extraPaths` really resolve the first-party packages
       # rather than merely looking right. Omitting it on the GitLab side cost a red
@@ -359,6 +389,8 @@ jobs:
           cfn-lint: "true"
           ui-deps: "true"
 
+      # No TEST_CPUS here, unlike GitLab's package_tests: a hosted runner sees only its
+      # own CPUs, so the default is right. A GitLab pod sees every CPU of its node.
       - name: Run package and Lambda test suites
         id: run-package-tests
         run: make test-packages-cicd
@@ -369,7 +401,7 @@ jobs:
   # with more workers: 1,006 s at two workers inside unit_tests and 941 s at four
   # inside package_tests (2026-11-13), so the only way to take it off the critical
   # path is to run it beside the other jobs rather than after one of them.
-  # unit_tests' ratchet passes `--measured-elsewhere scripts`, and
+  # coverage_trees' ratchet passes `--measured-elsewhere scripts`, and
   # scripts/tests/test_coverage_debt.py asserts this job requires the tree.
   scripts_coverage:
     name: Scripts Coverage (gate suites)
@@ -395,8 +427,9 @@ jobs:
 
       # The scripts suites need node (test_ux_recorder.py, and basedpyright for
       # test_pyright_config.py), the UI's npm dependencies (test_ui_test_discovery.py)
-      # and the pinned cfn-lint -- the same three inputs, for the same reasons, that
-      # the unit_tests comment above records.
+      # and the pinned cfn-lint. The three were added to this workflow for the
+      # `scripts` suites, and coverage_trees above keeps them for the reasons its
+      # comment records.
       - name: Set up the Python environment
         uses: ./.github/actions/python-env
         with:
@@ -460,10 +493,22 @@ jobs:
 
   # The Terraform offline gate: translate template.yaml with terraform/translator,
   # then `init -backend=false` and `validate` the generated module with every pinned
-  # Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-  # it does need network access, for the binaries (verified against the published
-  # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-  # the providers. See scripts/terraform_check.py for what it does and does not prove.
+  # Terraform and OpenTofu release, then plan it offline with each Terraform release
+  # (`terraform test` against mock providers). It deploys nothing and needs no AWS
+  # credentials; it does need network access, for the binaries (verified against the
+  # published SHA256SUMS and the hashes committed in
+  # scripts/terraform_binaries.lock.json) and the providers. See
+  # scripts/terraform_check.py for what it does and does not prove. The job's name
+  # does not mention the plan step because it is a status-check context name,
+  # listed among the contexts the branch-protection checker expects; renaming it
+  # means changing that list and any branch protection that requires the context.
+  #
+  # The timeout leaves room for the offline plan, which runs one plan per pinned
+  # Terraform release and template variant, four at a time; the gate prints the
+  # plan step's wall time on its "== offline plan:" line. It is 60 minutes because
+  # the job's longest run had reached 35.9 minutes by December 2026, against the
+  # 40 it had, which left a slow runner or a slow registry no margin. GitLab's
+  # terraform_checks sets no timeout of its own and takes the project's default.
   #
   # This is also the only job with those binaries, so `make terraform-check` runs the
   # tests that need a real Terraform here (`make terraform-binary-tests`), with a
@@ -475,7 +520,7 @@ jobs:
   terraform_checks:
     name: Terraform Checks (offline translate + validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     permissions:
       contents: read
@@ -484,10 +529,13 @@ jobs:
       image: python:3.13-bookworm
 
     env:
+      # One pytest-xdist worker per CPU for the Terraform binary tests' `-n auto`
+      # (PYTEST_XDIST), as in unit_tests, whose comment says why (#3075).
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
       # Keep in step with TERRAFORM_*_VERSION / OPENTOFU_*_VERSION in the Makefile;
       # scripts/tests/test_ci_gate_parity.py fails if this, .gitlab-ci.yml and the
       # Makefile disagree.
-      TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.7.10 tofu@1.13.9"
+      TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.10.10 tofu@1.13.9"
       TERRAFORM_CHECK_CACHE: .cache/idp-terraform-check
 
     steps:
@@ -518,7 +566,7 @@ jobs:
           path: .cache/idp-terraform-check
           key: terraform-check-${{ runner.arch }}-${{ hashFiles('scripts/terraform_binaries.lock.json', 'terraform/translator/schemas/awscc.json') }}
 
-      - name: Translate offline, then init and validate with each binary
+      - name: Translate offline, then init, validate and mock-plan with each binary
         run: make terraform-check
 
   # The workflows DMN engine (Java): compile, run its JUnit suite and build the jar,
@@ -528,6 +576,14 @@ jobs:
   # (one Jackson module moved without the others) merged green. No path filter, so
   # Dependabot's Maven pull requests run it and the context is always produced.
   # Mirrors GitLab's `dmn_engine_checks`.
+  #
+  # It runs on the runner with Amazon Corretto 21 from actions/setup-java and the
+  # runner's own Maven, not in the `maven:3-amazoncorretto-21` container GitLab
+  # uses. That container came from Amazon ECR Public, which allows an
+  # unauthenticated client 500 GB a month, and the shared GitHub-hosted runner
+  # addresses run out of it, so the job failed before its first step with
+  # "Data limit exceeded" (#2939). The JDK is the same distribution and major
+  # version; setup-java downloads it from Corretto's own download site.
   dmn_engine_checks:
     name: DMN Engine Build and Tests
     runs-on: ubuntu-latest
@@ -536,17 +592,21 @@ jobs:
     permissions:
       contents: read
 
-    container:
-      image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
-
     steps:
-      # First: the Amazon Linux image ships neither make nor git, and
-      # actions/checkout needs git for a real clone.
-      - name: Install make and git
-        run: dnf install -y make git
-
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Set up Amazon Corretto 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: corretto
+          java-version: "21"
+
+      # `make dmn-engine-test` falls back to building in a Maven container when no
+      # `mvn` is on the path, which would bring the ECR Public pull back. Fail here
+      # instead if the runner image ever stops shipping Maven.
+      - name: Check that Maven is on the path
+        run: mvn -B -v
 
       - name: Cache the Maven repository
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -556,3 +616,49 @@ jobs:
 
       - name: Build and test the DMN engine
         run: make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$GITHUB_WORKSPACE/.cache/m2"
+
+  # The publish-time image build with real tools (`make images-smoke`): one arm64
+  # image per recipe, built twice into different directories with the second build's
+  # caches bypassed, then compared byte for byte, with the bytecode of every Python
+  # image read back and checked to be unchecked-hash. No AWS. It runs on the runner
+  # itself, not in a `container:`, because it needs the runner's Docker daemon; a
+  # COPY-only Dockerfile builds for arm64 on this x86_64 runner without emulation.
+  # IMAGES_SMOKE_REQUIRE_DOCKER makes an unreachable daemon a failure rather than a
+  # skip. The BuildKit image is pinned in images/base-images.lock.json and lives on
+  # Docker Hub; the repository variables BUILDKIT_IMAGE (a mirror copy, as
+  # <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS (PREFIX=REPLACEMENT, comma-
+  # separated) point the build at a mirror instead, to stay clear of Docker Hub's
+  # anonymous pull limits. Unset, they are empty and the pins apply.
+  # The arm64 Lambda base images come from Amazon ECR Public, which refuses an
+  # anonymous runner address that has used its monthly allowance with "Data
+  # limit exceeded", or a busy one with "Rate exceeded";
+  # rerun-registry-limited-jobs.yml reruns the job on a new runner when one of
+  # those is the run's only failure (#2939, #3039).
+  # Mirrors GitLab's `images_smoke`.
+  images_smoke:
+    name: Image Build Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      # CPython 3.12 is the Lambda runtime's version, and the bytecode in the images
+      # must be written by it. Nothing is installed into it: the image build imports
+      # only the standard library, and scripts/images_smoke.py loads it by path.
+      - name: Set up Python 3.12
+        run: uv venv --python 3.12 .venv
+
+      - name: Build images twice and compare them
+        env:
+          IMAGES_SMOKE_REQUIRE_DOCKER: "1"
+          BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE }}
+          IDP_REGISTRY_MIRRORS: ${{ vars.IDP_REGISTRY_MIRRORS }}
+        run: make images-smoke PYTHON=.venv/bin/python

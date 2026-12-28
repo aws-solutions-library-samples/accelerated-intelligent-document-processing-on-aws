@@ -171,11 +171,22 @@ def _stack_parameters(stack_name):
 # meaningless.
 CORE_RESOURCES = ("InputBucket", "OutputBucket", "TrackingTable", "PATTERNSTACK")
 
+# Both transforms must keep these too: the bootstrap copies the release's images
+# into the stack's repository before any function runs one, and the neutraliser
+# keeps an upgrade from a zip-packaged release from destroying state.
+IMAGE_RELEASE_RESOURCES = ("ImageBootstrap", "UpgradeNeutraliser")
+
 
 def _assert_core_present(resources, failures):
     for logical_id in CORE_RESOURCES:
         if logical_id not in resources:
             failures.append(f"processing core missing: {logical_id}")
+
+
+def _assert_image_release_present(resources, failures):
+    for logical_id in IMAGE_RELEASE_RESOURCES:
+        if logical_id not in resources:
+            failures.append(f"image release resource missing: {logical_id}")
 
 
 def _run_sample_document_test(stack_name, sample_file, sample_dir):
@@ -253,16 +264,20 @@ def validate_headless_deploy(
         "IdentityPool",
         "CloudFrontDistribution",
         "WebUIBucket",
+        "WebUIDeployment",
+        "WebUIDeployerFunction",
         "APIRESOLVERSTACK",
     ):
         if logical_id in resources:
             failures.append(f"headless stack still has UI resource: {logical_id}")
     if "ApplicationWebURL" in outputs:
         failures.append("headless stack still exports ApplicationWebURL")
-    checks.append("UI/Cognito/CloudFront absent")
+    checks.append("UI/Cognito/CloudFront/UI deployer absent")
 
     _assert_core_present(resources, failures)
     checks.append("processing core present")
+    _assert_image_release_present(resources, failures)
+    checks.append("image bootstrap and upgrade neutraliser present")
 
     if not failures and not skip_doc_test:
         outcome = _run_sample_document_test(stack_name, sample, sample_dir)
@@ -305,7 +320,7 @@ def validate_govcloud_deploy(
             failures.append(f"Lambda Function URL survived: {logical_id}")
     checks.append("no AWS::CloudFront::* / AWS::Lambda::Url")
 
-    # Issue #677: the Function URL's LWA-dependent handler must go with it.
+    # Issue #677: the Function URL's handler (the python-lwa image) goes with it.
     for logical_id in resources:
         if logical_id.startswith("ChatStreamProcessor"):
             failures.append(f"LWA chat-stream resource survived: {logical_id}")
@@ -322,6 +337,8 @@ def validate_govcloud_deploy(
 
     _assert_core_present(resources, failures)
     checks.append("processing core present")
+    _assert_image_release_present(resources, failures)
+    checks.append("image bootstrap and upgrade neutraliser present")
 
     if not failures and not skip_doc_test:
         outcome = _run_sample_document_test(stack_name, sample, sample_dir)
@@ -487,7 +504,12 @@ def run_variant(
         # the transform, so publish → transform → deploy is all under test. The
         # CLI itself handles the per-variant parameter differences (notably
         # dropping AdminEmail for --headless, which the template does not define).
+        # The dockerfile-recipe images are left out, as in the CI publish
+        # (codebuild_deployment.build_publish_command): no extension is deployed
+        # here, and the publish would otherwise build them in AWS CodeBuild on
+        # every run. The release builds them (scripts/aws-release.sh); CI does not.
         cmd = (
+            "IDP_SKIP_DOCKERFILE_IMAGES=1 "
             f"idp-cli deploy --stack-name {stack_name} {variant.cli_flag} "
             f"--from-code . --region {region} --wait --role-arn {role_arn} "
             f'--parameters "{params}"'
@@ -573,7 +595,9 @@ def run_variant(
                 f"Delete it yourself:  idp-cli delete --stack-name {stack_name}"
             )
         else:
-            cbd.cleanup_stack({"stack_name": stack_name})
+            # A stack delete that did not complete fails the variant (#2753).
+            teardown = cbd.cleanup_stack({"stack_name": stack_name})
+            cbd._fold_stack_delete_failure(result, teardown)
 
 
 # ---------------------------------------------------------------------------
@@ -713,6 +737,11 @@ def _print_report(results):
 
 
 def main(argv=None):
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
+
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

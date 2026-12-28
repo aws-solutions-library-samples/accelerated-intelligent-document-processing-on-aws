@@ -28,7 +28,8 @@ const OPS = join(HERE, '..', '..', 'graphql', 'operations');
 
 describe('the run form', () => {
   it('offers a test set version picker that defaults to current labels', () => {
-    expect(RUNNER).toMatch(/label="Test set version"/);
+    expect(RUNNER).toMatch(/defaultMessage: 'Test set version'/);
+    expect(RUNNER).toMatch(/label=\{intl\.formatMessage\(messages\.versionLabel\)\}/);
     // The option itself is built in testSetVersionOptions.ts and asserted there, against
     // real inputs rather than the component's text.
     expect(testSetVersionOptions([])[0].label).toBe('Current labels');
@@ -115,7 +116,8 @@ describe('the version picker rule', () => {
 describe('the results table', () => {
   it('shows what each run scored against beside the set', () => {
     expect(RESULTS).toMatch(/<Badge color="grey">v\{item\.testSetVersion\}<\/Badge>/);
-    expect(RESULTS).toMatch(/current &rarr; v\{item\.testSetDraftVersion\}/);
+    expect(RESULTS).toMatch(/defaultMessage: 'current → v\{version\}'/);
+    expect(RESULTS).toMatch(/messages\.draftVersion, \{ version: item\.testSetDraftVersion \}/);
   });
 
   it('and the queries actually fetch those fields', () => {

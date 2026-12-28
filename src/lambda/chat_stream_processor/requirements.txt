@@ -1,6 +1,6 @@
-# Thin ASGI web stack for the Lambda Web Adapter streaming endpoint.
-# idp_common (bedrock client, appsync client, agents, config) is provided by the
-# attached Lambda layers (base + agents), matching the two processor functions.
+../../../lib/idp_common_pkg[agents,dmn,docs_service,image]
+# Thin ASGI web stack for the Lambda Web Adapter streaming endpoint. idp_common
+# carries the extras of both processor functions (agents for the agent chat).
 fastapi>=0.115.0
 uvicorn>=0.30.0
 

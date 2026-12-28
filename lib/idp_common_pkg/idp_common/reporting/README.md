@@ -62,6 +62,9 @@ which crawls the same tables: it is configured to merge new columns
 (`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
 existing columns and their comments alone. A crawler that replaced the column list
 would wipe the comments and the writer would refill them on every crawl.
+The crawler names the tables it creates after the prefix directories itself; the
+table-ownership rule under "File Naming Convention" governs only the tables this writer
+creates and updates.
 `scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
 
 ### SaveReportingData Class
@@ -126,6 +129,28 @@ cost.unpriced_row_count   # rows left out of the figure
 `unit_cost(pricing, service_api, unit, value)` documents the resolution rules: an
 exact pricing key with a longest-suffix walk, no substring matching, and `None`
 rather than $0.00 for a unit nothing declares non-chargeable.
+
+### Deleting documents' reporting objects (`document_objects.py`)
+
+`delete_document_objects(s3_client, bucket, document_ids, since=, until=)` deletes
+the Parquet objects that hold the rows of the given documents, which is what the
+Delete Tests resolver calls for a deleted Test Studio run's documents. A file name
+the writer builds is the document id encoded by `object_names.encode_name_component`
+followed by `_` or `.parquet`; the encoding is injective and never contains `_`, so
+the part before the first `_` names exactly one document, and a name that merely
+starts with the same characters (another run's, or a longer key's) is never
+selected. A name from an earlier release (`/` written as `_`) is ambiguous, so such
+an object is deleted only after its owner metadata or its `document_id` column shows
+it holds these documents' rows only; one that cannot be read is left and reported in
+`CleanupResult.unverified`. The bucket is listed folder by folder, `date=` partitions
+outside `[since, until]` are not listed, and the Athena query-result folders are
+never listed.
+
+`delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
+`idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under
+a folder with the run-id shape (`TEST_RUN_ID_FOLDER_PATTERN`, which the Analytics
+agent's query filter imports from here) whose run `run_exists` reports gone, and
+defaults to a dry run.
 
 ## Features
 
@@ -643,6 +668,55 @@ All files use a unique timestamp-based naming convention to prevent overwrites:
 
 This ensures that if the same document is processed multiple times in the same day, each processing attempt creates a separate file, preserving all data for analysis and debugging.
 
+`{escaped_doc_id}` and every other name part come from `object_names.py`, and each
+mapping there is injective, so no two documents share an object:
+
+- `encode_name_component` keeps `A-Z a-z 0-9 . -` and writes every other UTF-8 byte,
+  and a leading `.`, as `~XX`. It never emits `_`, which is why `_` can separate the
+  parts of a name (`<doc>_section_<id>.parquet`, `<doc>_<timestamp>_results.parquet`,
+  `<doc>_exec_<execution name>_results.parquet`). A key of kept characters only keeps
+  the name earlier releases gave it; they wrote `/` and `\` as `_`, which made
+  `a/b.pdf` and `a_b.pdf` one object.
+- `section_type_prefix` lowercases the class and writes `/ \ : * ? " < > | ~` as
+  `~XX`, so classes that differ other than by case get distinct prefixes. Other
+  classes keep their earlier prefix.
+- `legacy_section_table_name` is the earlier table name and cannot be injective,
+  because Athena table names hold only `a-z 0-9 _`.
+  `_create_or_update_named_section_table` treats a table as the class's own only when
+  its location's key path is the class's prefix (the bucket may differ, and a trailing
+  `/` is ignored) and returns None otherwise; `_create_or_update_glue_table` then tries
+  `alternate_section_table_name` (the legacy name plus 12 hex digits of a SHA-256 of
+  the lowercased class). Neither ever repoints another class's table. A class whose
+  name holds one of the escaped characters therefore moves to the alternate table at
+  upgrade, and its earlier rows stay in the earlier one.
+- `resolve_section_table_name(section_type, table_locations)` answers which table holds a class's rows, from a mapping of the section tables that exist to their locations: a candidate (`section_table_candidates`, in the writer's order) that already holds the class's data (`table_belongs_to_class`), otherwise the first that does not exist, which is the one the writer will create, and None when both hold other classes' data. With no mapping it returns the legacy name. The writer and the analytics agent's schema prompt (`agents/analytics/schema_provider.py`) both use these helpers, so the agent names the tables the writer creates.
+- An encoded name longer than `MAX_ENCODED_NAME` (600) characters is replaced by `~h`
+  plus the SHA-256 of the value, which keeps the key under S3's 1,024-byte limit; each
+  non-ASCII byte takes three characters, so a long key in Korean reaches it. No escape
+  starts `~h`, so the two forms cannot meet.
+
+`_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
+the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
+replace an object that holds another document's rows. An object written by an earlier
+release has no such metadata, so its `document_id` column is read instead. When
+`legacy_key` (the name an earlier release used) differs from the new key and holds only
+this document's rows, it is deleted, so a reprocessed document is not counted twice
+(within one `date=` partition: a run with a new event time writes a new partition, as
+before). An object that exists but cannot be read (a `ClientError` on `GetObject`) is treated
+as another document's, so that one write is refused and an error is logged. A failed
+`HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
+missing object when the caller may not list the bucket, any other failure has outlasted
+botocore's retries, and the names are injective, so losing the rows would be the worse
+outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409` and logs
+an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
+several data sets in one call, and the workflow tracker records the execution's metering
+as reported only on a 200, so passing one writer's 409 on would leave metering that was
+written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. The sections,
+document-review and rule-validation
+writers pass a `legacy_key`, and so does the metering writer for an execution-named
+object, because a redelivery in the same hour replaces it; the evaluation writers and
+the time-named metering objects do not, because each run writes a new object there.
+
 This structure is designed to be compatible with AWS Glue and Amazon Athena for analytics. The document sections are partitioned by `section_type` (classification) as the first partition level, followed by a single date-based partition using the format `YYYY-MM-DD`. Each file is uniquely named with the document ID and section ID to avoid conflicts, and the document ID is included as a column in the Parquet data for filtering and analysis.
 
 ### Partition Structure Benefits
@@ -780,6 +854,19 @@ def handler(event, context):
         'statusCode': 200,
         'body': "Successfully saved data to reporting bucket"
     }
+```
+
+That is the shape of the success response. When a writer declines or fails a data
+set (a result whose `statusCode` is not 2xx), the deployed Lambda
+(`src/lambda/save_reporting_data/index.py`) still answers 200, names the data sets in
+`notSaved` and changes the body:
+
+```python
+{
+    'statusCode': 200,
+    'body': "Saved data to reporting bucket, except: sections",
+    'notSaved': ['sections'],
+}
 ```
 
 ## Dependencies

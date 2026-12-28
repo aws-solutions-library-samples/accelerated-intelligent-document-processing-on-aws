@@ -1,6 +1,7 @@
 import React from 'react';
 import { Header, FormField, Input, Select } from '@cloudscape-design/components';
 import { FORMAT_OPTIONS } from '../../../constants/schemaConstants';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -17,6 +18,7 @@ interface StringConstraintsProps {
 }
 
 const StringConstraints = ({ attribute, onUpdate }: StringConstraintsProps): React.JSX.Element | null => {
+  const readOnly = useSchemaBuilderReadOnly();
   if (attribute.type !== 'string') return null;
 
   return (
@@ -25,6 +27,7 @@ const StringConstraints = ({ attribute, onUpdate }: StringConstraintsProps): Rea
 
       <FormField label="Pattern (regex)" description="Regular expression pattern to validate the extracted string format">
         <Input
+          readOnly={readOnly}
           value={attribute.pattern || ''}
           onChange={({ detail }) => onUpdate({ pattern: detail.value || undefined })}
           placeholder="e.g., ^\d{3}-\d{2}-\d{4}$ for SSN format"
@@ -37,6 +40,7 @@ const StringConstraints = ({ attribute, onUpdate }: StringConstraintsProps): Rea
         constraintText="Select a format to enforce validation on extracted values"
       >
         <Select
+          readOnly={readOnly}
           selectedOption={FORMAT_OPTIONS.find((opt) => opt.value === (attribute.format || '')) || FORMAT_OPTIONS[0]}
           onChange={({ detail }) => onUpdate({ format: detail.selectedOption.value || undefined })}
           options={FORMAT_OPTIONS}
@@ -45,6 +49,7 @@ const StringConstraints = ({ attribute, onUpdate }: StringConstraintsProps): Rea
 
       <FormField label="Min Length" description="Minimum number of characters required">
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.minLength?.toString() || ''}
           onChange={({ detail }) => onUpdate({ minLength: detail.value ? parseInt(detail.value, 10) : undefined })}
@@ -54,6 +59,7 @@ const StringConstraints = ({ attribute, onUpdate }: StringConstraintsProps): Rea
 
       <FormField label="Max Length" description="Maximum number of characters allowed">
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.maxLength?.toString() || ''}
           onChange={({ detail }) => onUpdate({ maxLength: detail.value ? parseInt(detail.value, 10) : undefined })}

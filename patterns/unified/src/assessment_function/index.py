@@ -1,10 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
+import concurrent.futures
+import contextvars
 import copy
 import json
 import logging
 import os
+import threading
 import time
 
 from aws_xray_sdk.core import patch_all, xray_recorder
@@ -17,6 +20,7 @@ from idp_common import assessment, get_config, s3
 # in one module so the alarm on AssessmentConfidenceUnavailable cannot see one
 # cause and miss the other.
 from idp_common.assessment.degradation import (
+    AssessmentTimedOut,
     degrade_section_to_no_confidence,
     record_no_confidence_in_result,
 )
@@ -64,6 +68,125 @@ THROTTLING_EXCEPTIONS = [
     "TooManyRequestsException",
     "RequestLimitExceeded",
 ]
+
+#: Seconds of the invocation the handler keeps back from the confidence pass
+#: (#2568). The pass is given ``deadline - _HARD_STOP_RESERVE_SECONDS`` as its
+#: deadline, and the handler stops waiting for it at that same moment and degrades
+#: the section instead. The pass's dispatch guard (``idp_common.assessment.batching``)
+#: only decides whether a model call may START; a call or a wave already in flight
+#: can run past it, and a Lambda killed on its timeout raises nothing, so neither
+#: the #901 degrade below nor the pass's partial scores survive it. This reserve is
+#: what the handler keeps for the degrade itself: rewriting the section's extraction
+#: result, the DynamoDB section write and the response.
+#:
+#: Giving the pass the shortened deadline, rather than the function's, is what
+#: keeps partial scores in the common case: a pass that stops on its own guard
+#: finishes, with its reserve, before the hard stop. And once the hard stop has
+#: passed, the deadline the pass and the Bedrock retry ladders read is in the past,
+#: so in this invocation the abandoned pass refuses every further dispatch and
+#: every retry. What it can still do is finish calls already in flight, and start
+#: a decision-model request already queued in that path's pool, whose first
+#: attempt is not deadline-checked.
+_HARD_STOP_RESERVE_SECONDS = 45.0
+
+
+def _run_pass_with_hard_stop(assessment_service, document, section_id, pass_deadline):
+    """Run the confidence pass, but stop waiting for it at ``pass_deadline``.
+
+    ``pass_deadline`` is the function's deadline less ``_HARD_STOP_RESERVE_SECONDS``,
+    and it is also the deadline the pass itself is given. With no known deadline (a
+    local run) the pass runs inline, as it always did. Otherwise it runs on one
+    worker thread and the handler waits until ``pass_deadline``. A pass still running then
+    is abandoned: ``abandon_event`` is set, which stops it rewriting the extraction
+    result if it does finish later, and :class:`AssessmentTimedOut` is raised for
+    the caller to degrade the section.
+
+    An error raised BY the pass is re-raised unchanged, including a builtin
+    ``TimeoutError`` (a socket timeout is one), which is why completion is read from
+    ``wait`` rather than from catching a timeout around ``result()``:
+    ``concurrent.futures.TimeoutError`` is that same builtin since Python 3.11, so
+    catching it would mistake the pass's own read timeout for the hard stop.
+
+    ⚠️ What an abandoned pass does after the invocation ends is NOT bounded here.
+    The Lambda freezes the container when the handler returns, and a pass thread
+    still blocked on a model call resumes in the next warm invocation. Its own
+    thread was started in a copy of this context, so it keeps this invocation's
+    (expired) deadline; but the worker threads it starts (the fan-out's waves, the
+    decision model's request pool) read the process-wide value, which the next
+    invocation overwrites with its own. A call failing there can be retried
+    against the next invocation's budget. Nothing it produces is written: the
+    ``abandon_event`` check stops the extraction result being rewritten.
+    """
+    if pass_deadline is None:
+        return assessment_service.process_document_section(
+            document, section_id, deadline_epoch=None
+        )
+    abandon_event = threading.Event()
+    pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="assessment-pass"
+    )
+    try:
+        future = pool.submit(
+            contextvars.copy_context().run,
+            assessment_service.process_document_section,
+            document,
+            section_id,
+            deadline_epoch=pass_deadline,
+            abandon_event=abandon_event,
+        )
+        wait_seconds = max(0.0, pass_deadline - time.time())
+        done, _ = concurrent.futures.wait([future], timeout=wait_seconds)
+        if not done:
+            abandon_event.set()
+            raise AssessmentTimedOut(
+                f"The confidence pass for section {section_id} was still running "
+                f"{_HARD_STOP_RESERVE_SECONDS:.0f}s before the Assessment "
+                "function's timeout, so the handler stopped waiting for it."
+            )
+        return future.result()
+    finally:
+        # Never wait here: a worker still running must not hold the invocation.
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _degrade(document, section_id, error):
+    """#901: keep the extraction, record the section as having no confidence."""
+    # A call that failed after Bedrock billed it (a reply withheld by stop
+    # reason) carries that usage on the exception.
+    document.metering = merge_metering_data(document.metering, failure_metering(error))
+    issue = degrade_section_to_no_confidence(document, section_id, error)
+    logger.warning(f"Recorded assessment ProcessingIssue: {issue.code}")
+    # And in the section's extraction result, which the Processing Report
+    # reads: extraction wrote it before this pass, so it still shows a
+    # Confidence stage as if the pass had scored the section. Best effort.
+    degraded = next(
+        (s for s in document.sections if s.section_id == section_id),
+        None,
+    )
+    record_no_confidence_in_result(
+        degraded.extraction_result_uri if degraded else None, issue
+    )
+    return document
+
+
+def _timeout_error_from_state(event):
+    """The ``AssessmentTimedOut`` for a RecordAssessmentTimeoutStep invocation.
+
+    The state passes the error AssessmentStep's Catch filed, ``{Error, Cause}``.
+    The cause is truncated: it is Step Functions' text and is recorded on the
+    section as part of the issue's root cause.
+    """
+    caught = event.get("timeout_error") or {}
+    name = str(caught.get("Error") or "an unknown error")
+    cause = str(caught.get("Cause") or "")[:300]
+    return AssessmentTimedOut(
+        (
+            "The previous Assessment function invocation for this section ended "
+            f"with {name} before its confidence pass finished, and is not "
+            f"retried. {cause}"
+        ).strip()
+    )
+
 
 # Configuration will be loaded in handler function
 
@@ -216,6 +339,11 @@ def _handle(event, context):
     # definition before it did sends none.
     run_plan = (event.get("execution_input") or {}).get("runPlan") or {}
     assess_again = run_plan.get("startStep") == "assessment"
+    # RecordAssessmentTimeoutStep: the state machine's Catch after AssessmentStep
+    # timed out or crashed (#2568). No pass is run; the section is degraded below,
+    # after the same skip check, so a section whose scores were already written
+    # by the invocation that was killed keeps them.
+    timed_out = bool(event.get("assessment_timed_out"))
 
     # Intelligent Assessment Skip: Check if extraction results already contain explainability_info
     if (
@@ -307,6 +435,27 @@ def _handle(event, context):
             )
             # Continue with normal assessment if check fails
 
+    if timed_out:
+        logger.error(
+            f"Assessment of section {section_id} timed out in a previous "
+            "invocation; keeping the extraction and recording the section as "
+            "having no confidence scores instead of failing the document."
+        )
+        updated_document = _degrade(
+            document, section_id, _timeout_error_from_state(event)
+        )
+        document_service = create_document_service()
+        return _finish(
+            context,
+            start_time,
+            assessment_context,
+            document.input_key,
+            updated_document,
+            section_id,
+            document_service,
+            working_bucket,
+        )
+
     # Normal assessment processing
     document.status = Status.ASSESSING
 
@@ -351,11 +500,23 @@ def _handle(event, context):
     # ``bedrock/client.py`` from beginning a 300-second request with less than that
     # left, which is the exposure the extraction handlers already close. No-op when
     # the deadline is unknown.
+    #
+    # #2568: what the pass and the ladders are given is the function's deadline
+    # less the handler's own reserve, so the pass stops itself (and keeps its
+    # partial scores) before the handler would stop waiting for it. See
+    # ``_HARD_STOP_RESERVE_SECONDS``.
+    if deadline_epoch is not None:
+        deadline_epoch -= _HARD_STOP_RESERVE_SECONDS
     set_lambda_deadline_epoch(deadline_epoch)
 
+    # What the section looked like before the pass. The hard stop degrades THIS,
+    # not ``document``: an abandoned pass keeps running on ``document`` in its
+    # worker thread and mutates it in place.
+    pristine = copy.deepcopy(document) if deadline_epoch is not None else document
+
     try:
-        updated_document = assessment_service.process_document_section(
-            document, section_id, deadline_epoch=deadline_epoch
+        updated_document = _run_pass_with_hard_stop(
+            assessment_service, document, section_id, deadline_epoch
         )
         t1 = time.time()
         logger.info(f"Total assessment time: {t1 - t0:.2f} seconds")
@@ -377,8 +538,17 @@ def _handle(event, context):
         t1 = time.time()
         logger.error(f"Assessment failed after {t1 - t0:.2f} seconds: {str(e)}")
 
+        if isinstance(e, AssessmentTimedOut):
+            # #2568: the hard stop. Same outcome as a deterministic failure, for
+            # the same reason: a retry takes as long, and the extraction is saved.
+            logger.error(
+                f"Assessment of section {section_id} did not finish in time; "
+                "keeping the extraction and recording the section as having no "
+                "confidence scores instead of failing the document."
+            )
+            updated_document = _degrade(pristine, section_id, e)
         # Check if this is a throttling exception that should trigger retry
-        if is_throttling_exception(e):
+        elif is_throttling_exception(e):
             logger.error(
                 f"Throttling exception detected: {type(e).__name__}. This will trigger state machine retry."
             )
@@ -408,25 +578,31 @@ def _handle(event, context):
                 f"section {section_id} as having no confidence scores instead of "
                 f"failing the document."
             )
-            updated_document = document
-            # A call that failed after Bedrock billed it (a reply withheld by stop
-            # reason) carries that usage on the exception.
-            updated_document.metering = merge_metering_data(
-                updated_document.metering, failure_metering(e)
-            )
-            issue = degrade_section_to_no_confidence(updated_document, section_id, e)
-            logger.warning(f"Recorded assessment ProcessingIssue: {issue.code}")
-            # And in the section's extraction result, which the Processing Report
-            # reads: extraction wrote it before this pass, so it still shows a
-            # Confidence stage as if the pass had scored the section. Best effort.
-            degraded = next(
-                (s for s in updated_document.sections if s.section_id == section_id),
-                None,
-            )
-            record_no_confidence_in_result(
-                degraded.extraction_result_uri if degraded else None, issue
-            )
+            updated_document = _degrade(document, section_id, e)
 
+    return _finish(
+        context,
+        start_time,
+        assessment_context,
+        document.input_key,
+        updated_document,
+        section_id,
+        document_service,
+        working_bucket,
+    )
+
+
+def _finish(
+    context,
+    start_time,
+    assessment_context,
+    original_input_key,
+    updated_document,
+    section_id,
+    document_service,
+    working_bucket,
+):
+    """Meter, persist the section to DynamoDB, and build the response."""
     # (The optional post-assessment validation checks — previously gated behind
     # the removed `confidence.validation_enabled` toggle — are no longer run
     # automatically. The AssessmentValidator class remains available for
@@ -449,7 +625,6 @@ def _handle(event, context):
         updated_section = next(
             s for s in updated_document.sections if s.section_id == section_id
         )
-        original_input_key = document.input_key
         logger.info(
             f"Persisting assessment results for section {section_id} to DynamoDB for document {original_input_key}"
         )

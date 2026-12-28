@@ -35,6 +35,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from idp_common.cognito_groups import groups_from_claim
+
 from .calibration import (
     CalibrationConflict,
     CalibrationError,
@@ -199,11 +201,7 @@ def principal_from_claims(claims: Mapping[str, Any]) -> Principal:
     Only :func:`principal_from_id_token` should call this on the Cognito route: the
     claims an invocation event carries are whatever its invoker wrote.
     """
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [
-            g.strip() for g in groups.strip("[]").replace(",", " ").split() if g.strip()
-        ]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     sub = str(claims.get("sub") or "")
     if not sub:
         raise Unauthorized("Unauthorized: the request has no verified user")

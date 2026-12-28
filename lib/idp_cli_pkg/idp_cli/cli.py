@@ -64,6 +64,10 @@ try:
     from rich.table import Table
 
     from idp_common.models import DOCUMENT_STATUS_VALUES
+
+    # Needs only rich, imported above. Every printed `idp-cli` command is built
+    # by hints.command, which names the --region and --profile the user ran with.
+    from . import hints
 except ImportError as exc:
     print(_SETUP_HELP, file=sys.stderr)
     print(f"Underlying import error: {exc}", file=sys.stderr)
@@ -186,8 +190,8 @@ def _build_terraform_module_from_local_code(
     console.print(
         "[bold cyan]Building project and Terraform module from source...[/bold cyan]"
     )
-    console.print(f"[dim]Source: {from_code_dir}[/dim]")
-    console.print(f"[dim]Region: {region}[/dim]")
+    console.print(f"[dim]Source: {escape(str(from_code_dir))}[/dim]")
+    console.print(f"[dim]Region: {escape(str(region))}[/dim]")
     console.print()
     client = IDPClient(region=region)
     result = client.publish.build(
@@ -204,7 +208,7 @@ def _build_terraform_module_from_local_code(
         terraform=True,
     )
     if not result.success:
-        console.print(f"[red]✗ Build failed: {result.error}[/red]")
+        console.print(f"[red]✗ Build failed: {escape(str(result.error))}[/red]")
         sys.exit(1)
     variant = "govcloud" if govcloud else ("headless" if headless else None)
     if variant:
@@ -216,10 +220,10 @@ def _build_terraform_module_from_local_code(
     if not module_url:
         label = f"{variant} " if variant else ""
         console.print(
-            f"[red]✗ Error: the build published no {label}Terraform module.[/red]"
+            f"[red]✗ Error: the build published no {escape(str(label))}Terraform module.[/red]"
         )
         sys.exit(1)
-    console.print(f"[green]✓ Terraform module: {module_url}[/green]")
+    console.print(f"[green]✓ Terraform module: {escape(str(module_url))}[/green]")
     console.print()
     return module_url
 
@@ -272,14 +276,14 @@ def _build_from_local_code(
             than done silently.
     """
     console.print("[bold cyan]Building project from source...[/bold cyan]")
-    console.print(f"[dim]Source: {from_code_dir}[/dim]")
-    console.print(f"[dim]Region: {region}[/dim]")
+    console.print(f"[dim]Source: {escape(str(from_code_dir))}[/dim]")
+    console.print(f"[dim]Region: {escape(str(region))}[/dim]")
     if headless:
         console.print("[dim]Mode: headless[/dim]")
     if bucket_basename:
-        console.print(f"[dim]Bucket: {bucket_basename}[/dim]")
+        console.print(f"[dim]Bucket: {escape(str(bucket_basename))}[/dim]")
     if prefix:
-        console.print(f"[dim]Prefix: {prefix}[/dim]")
+        console.print(f"[dim]Prefix: {escape(str(prefix))}[/dim]")
     console.print()
 
     try:
@@ -300,7 +304,7 @@ def _build_from_local_code(
         )
 
         if not result.success:
-            console.print(f"[red]✗ Build failed: {result.error}[/red]")
+            console.print(f"[red]✗ Build failed: {escape(str(result.error))}[/red]")
             sys.exit(1)
 
         console.print()
@@ -321,45 +325,50 @@ def _build_from_local_code(
                 expected = os.path.join(from_code_dir, ".aws-sam", "idp-govcloud.yaml")
                 console.print(
                     "[red]✗ Error: --govcloud was requested but the build did not "
-                    f"produce a GovCloud template variant ({expected}).[/red]"
+                    f"produce a GovCloud template variant ({escape(str(expected))}).[/red]"
                 )
                 console.print(
                     "  Refusing to deploy the commercial template instead: its "
                     "CloudFront resources do not exist in a GovCloud partition."
                 )
                 console.print("  To produce the GovCloud template, run:")
-                console.print(
-                    f"    [cyan]idp-cli publish --source-dir {from_code_dir} "
-                    f"--region {region} --govcloud[/cyan]"
+                publish_command = hints.command(
+                    "publish",
+                    "--source-dir",
+                    from_code_dir,
+                    "--govcloud",
+                    region=region,
                 )
+                console.print(f"    [cyan]{publish_command}[/cyan]", soft_wrap=True)
                 console.print(
                     "  which reports why the transform produced nothing. To deploy "
                     "a transformed template you already have, pass it explicitly:"
                 )
-                console.print(
-                    f"    [cyan]idp-cli deploy --template-file {expected} ...[/cyan]"
+                deploy_command = hints.command(
+                    "deploy", "--template-file", expected, "...", region=region
                 )
+                console.print(f"    [cyan]{deploy_command}[/cyan]", soft_wrap=True)
                 sys.exit(1)
             console.print(
-                f"[green]✓ Build complete (GovCloud). Template: {result.govcloud_template_path}[/green]"
+                f"[green]✓ Build complete (GovCloud). Template: {escape(str(result.govcloud_template_path))}[/green]"
             )
             return result.govcloud_template_path, result.govcloud_template_url
 
         # Return headless template if headless mode
         if headless and result.headless_template_path:
             console.print(
-                f"[green]✓ Build complete (headless). Template: {result.headless_template_path}[/green]"
+                f"[green]✓ Build complete (headless). Template: {escape(str(result.headless_template_path))}[/green]"
             )
             return result.headless_template_path, result.headless_template_url
 
         console.print(
-            f"[green]✓ Build complete. Template: {result.template_path}[/green]"
+            f"[green]✓ Build complete. Template: {escape(str(result.template_path))}[/green]"
         )
         console.print()
         return result.template_path, result.template_url
 
     except Exception as e:
-        console.print(f"[red]✗ Error during build: {e}[/red]")
+        console.print(f"[red]✗ Error during build: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -385,8 +394,8 @@ def _display_deployment_failure(client, stack_name: str, result):
     )
     error = result.error if hasattr(result, "error") else result.get("error", "Unknown")
 
-    console.print(f"\n[red]✗ Stack {operation} failed![/red]")
-    console.print(f"Status: {status}")
+    console.print(f"\n[red]✗ Stack {escape(str(operation))} failed![/red]")
+    console.print(f"Status: {escape(str(status))}")
     console.print()
 
     # Get detailed failure analysis
@@ -416,8 +425,10 @@ def _display_deployment_failure(client, stack_name: str, result):
                 # Add resource type if available
                 type_hint = f" ({cause.resource_type})" if cause.resource_type else ""
 
-                console.print(f"  [red]✗[/red] {location}{type_hint}")
-                console.print(f"    [yellow]{cause.reason}[/yellow]")
+                console.print(
+                    f"  [red]✗[/red] {escape(str(location))}{escape(str(type_hint))}"
+                )
+                console.print(f"    [yellow]{escape(str(cause.reason))}[/yellow]")
                 if i < len(analysis.root_causes):
                     console.print()
 
@@ -426,19 +437,19 @@ def _display_deployment_failure(client, stack_name: str, result):
             # Show count of cascade/other failures for context
             if analysis.cascade_count > 0:
                 console.print(
-                    f"[dim]  ({analysis.cascade_count} additional resource(s) cancelled due to the above failure(s))[/dim]"
+                    f"[dim]  ({escape(str(analysis.cascade_count))} additional resource(s) cancelled due to the above failure(s))[/dim]"
                 )
 
             console.print()
         else:
             # No root causes found - fall back to simple error
-            console.print(f"Error: {error or 'Unknown'}")
+            console.print(f"Error: {escape(str(error or 'Unknown'))}")
             console.print()
 
     except Exception as e:
         # If analysis fails, fall back to simple error message
         logger.debug(f"Failure analysis error: {e}")
-        console.print(f"Error: {error or 'Unknown'}")
+        console.print(f"Error: {escape(str(error or 'Unknown'))}")
         console.print()
 
 
@@ -481,7 +492,7 @@ def _region_or_exit(region: Optional[str]) -> str:
     try:
         return _resolve_region(region)
     except ValueError as e:
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -503,19 +514,26 @@ def _deploy_terraform(
     tags: Optional[Dict[str, str]] = None,
     terraform_state: Optional[str] = None,
     terraform_label: Optional[bool] = None,
-) -> None:
+    allow_stale_extensions: bool = False,
+    plan_only: bool = False,
+) -> bool:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
     the CloudFormation deploy resolves its default template, and prints.
 
     `--headless` / `--govcloud` select that variant's latest module (its own
-    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one."""
+    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one.
+
+    With `plan_only` it plans and stops (`idp-cli deploy --terraform
+    --terraform-plan-only`, and `idp-cli upgrade check --terraform-dir`), and
+    returns False when the plan was refused instead of exiting, so the caller
+    decides. Otherwise it returns True or exits 1."""
     from idp_sdk import default_terraform_pointer_url
 
     if unsupported:
         console.print(
             "[red]✗ Error: "
-            + ", ".join(unsupported)
+            + escape(", ".join(unsupported))
             + " cannot be used with --terraform. Pass stack parameters with "
             "--parameters.[/red]"
         )
@@ -529,7 +547,7 @@ def _deploy_terraform(
     variant = "headless" if headless else "govcloud" if govcloud else None
     if variant and module_url:
         console.print(
-            f"[red]✗ Error: --{variant} selects the latest {variant} module, and "
+            f"[red]✗ Error: --{escape(str(variant))} selects the latest {escape(str(variant))} module, and "
             "--terraform-module-url names a module itself; pass one of them.[/red]"
         )
         sys.exit(1)
@@ -556,15 +574,18 @@ def _deploy_terraform(
                 f"version {module_version} of the" if module_version else "the latest"
             )
             console.print(
-                f"[bold]Using {which} {kind}Terraform module for {region}[/bold]"
+                f"[bold]Using {escape(str(which))} {escape(str(kind))}Terraform module for {escape(str(region))}[/bold]"
             )
         additional = parse_parameters(
             parameters,
-            on_warning=lambda message: console.print(f"[yellow]⚠ {message}[/yellow]"),
+            on_warning=lambda message: console.print(
+                f"[yellow]⚠ {escape(str(message))}[/yellow]"
+            ),
         )
         client = IDPClient(stack_name=stack_name, region=region)
         console.print(
-            f"[bold blue]Deploying {stack_name} with {terraform_bin}[/bold blue]"
+            f"[bold blue]{'Planning' if plan_only else 'Deploying'} {escape(str(stack_name))} "
+            f"with {escape(str(terraform_bin))}[/bold blue]"
         )
         result = client.stack.deploy_terraform(
             stack_name=stack_name,
@@ -578,25 +599,77 @@ def _deploy_terraform(
             assume_role_arn=assume_role_arn,
             allow_replace_retained=allow_replace_retained,
             tags=tags,
-            terraform_state=terraform_state or "local",
+            terraform_state=terraform_state,
             cfn_stack_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
+            plan_only=plan_only,
         )
-        console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
+        from .upgrade import print_lines, print_reapply_results
+
+        if plan_only:
+            _print_terraform_plan(result)
+            return True
+        console.print(
+            f"\n[green]✓ Terraform {escape(str(result.operation))} complete![/green]\n"
+        )
+        for note in result.notes:
+            console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+
+        if result.host_value_lines:
+            console.print("[bold]Host values for extensions[/bold]")
+            print_lines(result.host_value_lines, console.print)
+        if result.extension_reapply is not None:
+            console.print(
+                "[bold]Re-applying extensions whose host values changed[/bold]"
+            )
+            if not print_reapply_results(
+                result.extension_reapply, stack_name, console.print, region=region
+            ):
+                sys.exit(1)
+        if result.extension_reapply_error:
+            console.print(f"[red]✗ {escape(result.extension_reapply_error)}[/red]")
+            sys.exit(1)
         outputs = result.outputs
         if outputs:
             console.print("[bold]Important Outputs:[/bold]")
             console.print(
-                f"  Application URL: [cyan]{outputs.get('ApplicationWebURL', 'N/A')}[/cyan]"
+                f"  Application URL: [cyan]{escape(str(outputs.get('ApplicationWebURL', 'N/A')))}[/cyan]"
             )
-            console.print(f"  Input Bucket: {outputs.get('S3InputBucketName', 'N/A')}")
             console.print(
-                f"  Output Bucket: {outputs.get('S3OutputBucketName', 'N/A')}"
+                f"  Input Bucket: {escape(str(outputs.get('S3InputBucketName', 'N/A')))}"
+            )
+            console.print(
+                f"  Output Bucket: {escape(str(outputs.get('S3OutputBucketName', 'N/A')))}"
             )
             console.print()
     except Exception as e:
         logger.error(f"Error deploying with Terraform: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
+        if plan_only:
+            return False
         sys.exit(1)
+    return True
+
+
+def _print_terraform_plan(result: Any) -> None:
+    """Print a plan-only deploy's result."""
+    from .upgrade import print_lines
+
+    counts = result.plan_summary or {}
+    shown = (
+        ", ".join(f"{counts[k]} to {k}" for k in counts if counts[k]) or "no changes"
+    )
+    console.print(
+        f"\n[green]✓ Terraform plan ({escape(str(result.planned_operation))}): "
+        f"{escape(shown)}. Nothing was applied.[/green]"
+    )
+    if result.plan_file:
+        console.print(f"  The plan is in {escape(result.plan_file)}")
+    for note in result.notes:
+        console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+    if result.host_value_lines:
+        console.print("[bold]Host values for extensions[/bold]")
+        print_lines(result.host_value_lines, console.print)
 
 
 _KMS_KEY_TYPES = ("AWS::KMS::Key", "aws_kms_key", "awscc_kms_key")
@@ -620,7 +693,7 @@ def _print_retained_kms_keys(
             "did not delete it, and whatever data the stack wrote that still "
             "exists stays encrypted with it:"
         )
-        console.print(f"    - {supplied_key_arn}")
+        console.print(f"    - {escape(str(supplied_key_arn))}")
         console.print(
             "    Keep it while any of that data is needed; managing it is up to you."
         )
@@ -632,7 +705,7 @@ def _print_retained_kms_keys(
     )
     if key_ids:
         for key_id in key_ids:
-            console.print(f"    - {key_id}")
+            console.print(f"    - {escape(str(key_id))}")
     else:
         console.print(
             "    Its id is the KMSMasterKeyID of a retained bucket's default "
@@ -646,7 +719,7 @@ def _print_retained_kms_keys(
             console.print("    or the CustomerManagedEncryptionKey row of:")
             console.print(
                 f"  [cyan]aws cloudformation list-stack-resources --stack-name "
-                f"{stack_id}[/cyan]"
+                f"{escape(str(stack_id))}[/cyan]"
             )
     console.print(
         "    Once no retained data encrypted with it is needed, delete those "
@@ -655,7 +728,7 @@ def _print_retained_kms_keys(
     )
     for key_id in key_ids or ["<key-id>"]:
         console.print(
-            f"  [cyan]aws kms schedule-key-deletion --key-id {key_id} "
+            f"  [cyan]aws kms schedule-key-deletion --key-id {escape(str(key_id))} "
             "--pending-window-in-days 7[/cyan]"
         )
 
@@ -677,10 +750,10 @@ def _print_retained(retained: Optional[Dict[str, Any]]) -> None:
         )
         for key, label in labels.items():
             if entries[key]:
-                console.print(f"  • {label}: {len(entries[key])}")
+                console.print(f"  • {escape(str(label))}: {len(entries[key])}")
                 for r in entries[key]:
                     name = r.get("physical_id") or r.get("logical_id")
-                    console.print(f"    - {r.get('display_name') or name}")
+                    console.print(f"    - {escape(str(r.get('display_name') or name))}")
     if service_groups:
         console.print(
             "[bold]Log groups AWS services created for the deployment's resources, "
@@ -690,12 +763,12 @@ def _print_retained(retained: Optional[Dict[str, Any]]) -> None:
             if g.get("shared"):
                 streams = ", ".join(g.get("log_streams") or [])
                 console.print(
-                    f"    - {g['physical_id']} (shared by every Glue crawler in "
+                    f"    - {escape(str(g['physical_id']))} (shared by every Glue crawler in "
                     f"the Region; delete only this deployment's log streams: "
-                    f"{streams})"
+                    f"{escape(str(streams))})"
                 )
             else:
-                console.print(f"    - {g['physical_id']}")
+                console.print(f"    - {escape(str(g['physical_id']))}")
         console.print(
             "    Each exists only if its resource ran at least once; the service "
             "creates it with no retention, so it is kept until deleted."
@@ -725,8 +798,8 @@ def _delete_terraform(
         region = _resolve_region(region)
         console.print("[bold red]⚠️  WARNING: Terraform Deployment Deletion[/bold red]")
         console.print("━" * 60)
-        console.print(f"Deployment: [cyan]{stack_name}[/cyan]")
-        console.print(f"Region: {region}")
+        console.print(f"Deployment: [cyan]{escape(str(stack_name))}[/cyan]")
+        console.print(f"Region: {escape(str(region))}")
         console.print(
             "Every bucket that will be destroyed is emptied first, except the "
             "custom-resource bridge buckets, which `destroy` empties after the "
@@ -747,12 +820,14 @@ def _delete_terraform(
             assume_role_arn=assume_role_arn,
         )
         console.print("\n[green]✓ Deployment destroyed![/green]")
-        console.print(f"Deployment: {stack_name}")
+        console.print(f"Deployment: {escape(str(stack_name))}")
         console.print()
         _print_retained(result.retained_resources)
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
     except Exception as e:
         logger.error(f"Error deleting with Terraform: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -819,21 +894,27 @@ def _parse_tags(tags: Optional[str]) -> Dict[str, str]:
 
 
 def _print_unsent_classes(classes) -> None:
-    """Name the classes a BDA sync did not send, because none of their fields can
-    be represented in a blueprint (issue #1755). Prints nothing when there are none."""
+    """Name the classes a blueprint sync did not send, because none of their fields
+    can be represented in a blueprint (issue #1755). Prints nothing when there are none.
+    Worded for either blueprint service, since the result does not say which."""
     classes = list(classes or [])
     if not classes:
         return
     console.print(
-        f"[yellow]⚠ {len(classes)} class(es) not sent to BDA: none of their fields "
-        f"can be represented in a BDA blueprint, and BDA rejects a blueprint with "
-        f"no fields[/yellow]"
+        f"[yellow]⚠ {len(classes)} class(es) not sent to the blueprint service: "
+        f"none of their fields can be represented in a blueprint, and a blueprint "
+        f"with no fields is rejected[/yellow]"
     )
     for cls_name in classes:
-        console.print(f"    • {cls_name}")
+        console.print(f"    • {escape(str(cls_name))}")
 
 
-def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
+def _print_orphaned_blueprints(
+    arns: Optional[List[str]],
+    stack_name: Optional[str] = None,
+    region: Optional[str] = None,
+    config_profile: Optional[str] = None,
+) -> None:
     """Report blueprints a BDA sync disassociated but could not delete.
 
     A replace-mode sync rewrites the project's blueprint list before deleting, because
@@ -850,18 +931,27 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
         f"could not be deleted, so they remain in the account:[/yellow]"
     )
     for arn in arns:
-        console.print(f"    • {arn}")
+        console.print(f"    • {escape(str(arn))}")
+    cleanup = hints.command(
+        "config-sync-blueprints",
+        "--direction",
+        "cleanup-orphaned",
+        *(("--config-profile", config_profile) if config_profile else ()),
+        stack_name=stack_name or "<stack>",
+        region=region,
+    )
     console.print(
-        "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
-        "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
+        "  [yellow]When this stack created the profile's project, they are removed "
+        "by the orphaned-blueprint cleanup (otherwise delete them yourself): run "
+        f"`{cleanup}` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
-        "cleanup is account-wide and deletes every prefixed blueprint the profile "
-        "does not account for, so pass the same --config-profile.[/yellow]"
+        "cleanup deletes every blueprint this stack owns that the profile does "
+        "not account for, so pass the same --config-profile.[/yellow]"
     )
 
 
 @click.group()
-@click.version_option(version="0.6.19.dev2")
+@click.version_option(version="0.7.1")
 def cli():
     """
     IDP CLI - Batch document processing for IDP Accelerator
@@ -874,7 +964,9 @@ def cli():
 
     Global Options:
       --profile PROFILE    AWS profile name to use for credentials.
-                          Can be placed anywhere in the command.
+                          Can be placed anywhere in the command, as
+                          --profile NAME or --profile=NAME. Two different
+                          names on one command line are refused.
                           Example: idp-cli --profile my-profile run-inference ...
                           Example: idp-cli run-inference --profile my-profile ...
     """
@@ -935,6 +1027,15 @@ def cli():
     help="Path to local config file or S3 URI (e.g., ./config.yaml or s3://bucket/config.yaml)",
 )
 @click.option("--parameters", help="Additional parameters as key=value,key2=value2")
+@click.option(
+    "--ecr-repository",
+    help=(
+        "An existing ECR repository in the stack's Region that holds this release's "
+        "images, filled with 'idp-cli publish --ecr-repository'. Sets "
+        "ExternalImageRepositoryUri: the stack creates no repository of its own and "
+        "checks that every image is there. Pass an empty value to switch back."
+    ),
+)
 @click.option(
     "--tags",
     help=(
@@ -1071,8 +1172,9 @@ def cli():
         "Whether the Terraform deployment creates its read-only CloudFormation "
         "label stack (used with --terraform). --terraform-no-label creates none, "
         "so the deployment makes no CloudFormation call, for an account that "
-        "denies cloudformation: actions; idp-cli and the SDK then cannot address "
-        "it by --stack-name. Without either, a later deploy keeps the choice the "
+        "denies cloudformation: actions; idp-cli and the SDK then address it by "
+        "--stack-name through its Parameter Store values only, so the document "
+        "commands work and those that read CloudFormation do not. Without either, a later deploy keeps the choice the "
         "directory's main.tf records (a new deployment gets the label)"
     ),
 )
@@ -1082,10 +1184,31 @@ def cli():
     default=None,
     help=(
         "Where Terraform keeps the deployment's state (used with --terraform). "
-        "local (the default): terraform.tfstate in --terraform-dir. s3: an "
-        "encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
+        "s3: an encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
         "created if missing and kept on delete, locked with the DynamoDB table "
-        "idp-tf-lock-<stack-name>; a directory with a local state is refused"
+        "idp-tf-lock-<stack-name>; a directory with a local terraform.tfstate has "
+        "that state moved into it first. local: terraform.tfstate in "
+        "--terraform-dir. Without it, a new directory gets s3 and an existing one "
+        "keeps the backend it has"
+    ),
+)
+@click.option(
+    "--terraform-plan-only",
+    is_flag=True,
+    help=(
+        "Make and check the plan, write it to idp-cli-plan.txt in --terraform-dir, "
+        "and stop: nothing is applied and the state is put back as it was (used "
+        "with --terraform)"
+    ),
+)
+@click.option(
+    "--allow-stale-extensions",
+    is_flag=True,
+    help=(
+        "Update even when an installed extension that reads a host value the "
+        "update changes cannot be applied again afterwards. The extensions and "
+        "values left stale are printed. Without it such an update is refused "
+        "and nothing is changed"
     ),
 )
 def deploy(
@@ -1099,6 +1222,7 @@ def deploy(
     enable_hitl: str,
     custom_config: Optional[str],
     parameters: Optional[str],
+    ecr_repository: Optional[str],
     tags: Optional[str],
     wait: bool,
     no_rollback: bool,
@@ -1121,6 +1245,8 @@ def deploy(
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
     terraform_label: Optional[bool],
+    terraform_plan_only: bool,
+    allow_stale_extensions: bool,
 ):
     """
     Deploy or update IDP stack from command line
@@ -1211,6 +1337,7 @@ def deploy(
             "--no-rollback": no_rollback,
             "--log-level": log_level,
             "--max-concurrent": max_concurrent != 100,
+            "--ecr-repository": ecr_repository is not None,
         }
         _deploy_terraform(
             stack_name=stack_name,
@@ -1231,8 +1358,23 @@ def deploy(
             tags=_parse_tags(tags) or None,
             terraform_state=terraform_state,
             terraform_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
+            plan_only=terraform_plan_only,
         )
         return
+    if terraform_plan_only:
+        upgrade_check = hints.command(
+            "upgrade check",
+            "--template-url <url>",
+            stack_name=stack_name,
+            region=region,
+        )
+        console.print(
+            "[red]✗ Error: --terraform-plan-only is used with --terraform; for a "
+            f"CloudFormation stack, `{upgrade_check}` creates a "
+            "change set without executing it.[/red]"
+        )
+        sys.exit(1)
     if terraform_module_version:
         console.print(
             "[red]✗ Error: --terraform-module-version is used with --terraform.[/red]"
@@ -1290,6 +1432,15 @@ def deploy(
         # `--region`, else boto3's Region, else `AWS_REGION`; refuses when none.
         region = _resolve_region(region)
 
+        if ecr_repository is not None:
+            # Checked before any build: the stack would otherwise refuse it only
+            # after a publish and an upload.
+            try:
+                IDPClient(region=region).stack.validate_ecr_repository(ecr_repository)
+            except ValueError as error:
+                console.print(f"[red]✗ Error: {escape(str(error))}[/red]")
+                sys.exit(1)
+
         # Handle deployment from local code
         template_path = None
         if from_code:
@@ -1310,7 +1461,9 @@ def deploy(
         # Handle local template file (from a previous publish)
         elif template_file:
             template_path = os.path.abspath(template_file)
-            console.print(f"[bold]Using local template: {template_path}[/bold]")
+            console.print(
+                f"[bold]Using local template: {escape(str(template_path))}[/bold]"
+            )
 
         # Handle govcloud mode for pre-built templates (no --from-code).
         # Download the default template, strip CloudFront + force API Gateway
@@ -1335,7 +1488,9 @@ def deploy(
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 local_template = os.path.join(tmpdir, "idp-main.yaml")
-                console.print(f"[dim]Downloading template from {source_url}...[/dim]")
+                console.print(
+                    f"[dim]Downloading template from {escape(str(source_url))}...[/dim]"
+                )
                 resp = requests.get(source_url, timeout=60)
                 resp.raise_for_status()
                 with open(local_template, "wb") as f:
@@ -1357,7 +1512,7 @@ def deploy(
                 )
                 if not transform_result.success:
                     console.print(
-                        f"[red]✗ GovCloud transformation failed: {transform_result.error}[/red]"
+                        f"[red]✗ GovCloud transformation failed: {escape(str(transform_result.error))}[/red]"
                     )
                     sys.exit(1)
 
@@ -1367,7 +1522,7 @@ def deploy(
                     govcloud_template, "govcloud", region=region
                 )
                 console.print(
-                    f"[green]✓ GovCloud template uploaded: {template_url}[/green]"
+                    f"[green]✓ GovCloud template uploaded: {escape(str(template_url))}[/green]"
                 )
 
         # Handle headless mode for pre-built templates (no --from-code)
@@ -1393,7 +1548,9 @@ def deploy(
             with tempfile.TemporaryDirectory() as tmpdir:
                 # Download
                 local_template = os.path.join(tmpdir, "idp-main.yaml")
-                console.print(f"[dim]Downloading template from {source_url}...[/dim]")
+                console.print(
+                    f"[dim]Downloading template from {escape(str(source_url))}...[/dim]"
+                )
                 resp = requests.get(source_url, timeout=60)
                 resp.raise_for_status()
                 with open(local_template, "wb") as f:
@@ -1410,7 +1567,7 @@ def deploy(
                 )
                 if not transform_result.success:
                     console.print(
-                        f"[red]✗ Headless transformation failed: {transform_result.error}[/red]"
+                        f"[red]✗ Headless transformation failed: {escape(str(transform_result.error))}[/red]"
                     )
                     sys.exit(1)
 
@@ -1422,14 +1579,16 @@ def deploy(
                 # Note: template_path left as None — the temp file will be deleted
                 # when this `with` block exits. Deploy will use template_url instead.
                 console.print(
-                    f"[green]✓ Headless template uploaded: {template_url}[/green]"
+                    f"[green]✓ Headless template uploaded: {escape(str(template_url))}[/green]"
                 )
 
         # Determine template URL (user-provided takes precedence)
         elif not template_url:
             if region in TEMPLATE_URLS:
                 template_url = TEMPLATE_URLS[region]
-                console.print(f"[bold]Using template for region: {region}[/bold]")
+                console.print(
+                    f"[bold]Using template for region: {escape(str(region))}[/bold]"
+                )
             else:
                 supported_regions = ", ".join(TEMPLATE_URLS.keys())
                 raise ValueError(
@@ -1449,21 +1608,26 @@ def deploy(
             status = in_progress.status
 
             console.print(
-                f"[bold yellow]Stack '{stack_name}' has an operation in progress[/bold yellow]"
+                f"[bold yellow]Stack '{escape(str(stack_name))}' has an operation in progress[/bold yellow]"
             )
-            console.print(f"Current status: [cyan]{status}[/cyan]")
+            console.print(f"Current status: [cyan]{escape(str(status))}[/cyan]")
             console.print()
             console.print("[bold]Switching to monitoring mode...[/bold]")
             console.print()
 
             # Monitor the existing operation
-            with console.status(f"[bold cyan]Monitoring {operation}...[/bold cyan]"):
+            with console.status(
+                f"[bold cyan]Monitoring {escape(str(operation))}...[/bold cyan]"
+            ):
                 result = client.stack.monitor(operation=operation)
 
+            # After a DELETE: what its cleanup has to say (#3135).
+            for warning in result.warnings or []:
+                console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
             # Show results
             if result.success:
                 console.print(
-                    f"\n[green]✓ Stack {result.operation} completed successfully![/green]\n"
+                    f"\n[green]✓ Stack {escape(str(result.operation))} completed successfully![/green]\n"
                 )
 
                 # Show outputs for non-delete operations
@@ -1472,13 +1636,13 @@ def deploy(
                     if outputs:
                         console.print("[bold]Important Outputs:[/bold]")
                         console.print(
-                            f"  Application URL: [cyan]{outputs.get('ApplicationWebURL', 'N/A')}[/cyan]"
+                            f"  Application URL: [cyan]{escape(str(outputs.get('ApplicationWebURL', 'N/A')))}[/cyan]"
                         )
                         console.print(
-                            f"  Input Bucket: {outputs.get('S3InputBucketName', 'N/A')}"
+                            f"  Input Bucket: {escape(str(outputs.get('S3InputBucketName', 'N/A')))}"
                         )
                         console.print(
-                            f"  Output Bucket: {outputs.get('S3OutputBucketName', 'N/A')}"
+                            f"  Output Bucket: {escape(str(outputs.get('S3OutputBucketName', 'N/A')))}"
                         )
                         console.print()
 
@@ -1486,8 +1650,15 @@ def deploy(
                 console.print("1. Check your email for temporary admin password")
                 console.print("2. Enable Bedrock model access (see README)")
                 console.print("3. Process documents:")
+                run_inference_command = hints.command(
+                    "run-inference",
+                    "--manifest",
+                    "docs.csv",
+                    stack_name=stack_name,
+                    region=region,
+                )
                 console.print(
-                    f"   [cyan]idp-cli run-inference --stack-name {stack_name} --manifest docs.csv[/cyan]"
+                    f"   [cyan]{run_inference_command}[/cyan]", soft_wrap=True
                 )
                 console.print()
             else:
@@ -1498,20 +1669,71 @@ def deploy(
 
         # Check if stack exists
         stack_exists = client.stack.exists()
+        upgrade_plan = None
+        host_value_plan = None
 
         if stack_exists:
             # Stack exists - updating (all parameters are optional)
             console.print(
-                f"[bold blue]Updating existing IDP stack: {stack_name}[/bold blue]"
+                f"[bold blue]Updating existing IDP stack: {escape(str(stack_name))}[/bold blue]"
             )
             if admin_email:
-                console.print(f"Admin Email: {admin_email}")
+                console.print(f"Admin Email: {escape(str(admin_email))}")
+            # Refuse here what the update would refuse later (an importer of an
+            # export this release changes, a function still carrying the upgrade
+            # shim, a release older than the supported one), and say what the
+            # update will do to the previous release's functions.
+            from .upgrade import preflight as _upgrade_preflight
+
+            upgrade_plan = _upgrade_preflight(
+                client, stack_name, template_path, template_url, console.print
+            )
+            if upgrade_plan is not None and not upgrade_plan.ok:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
+            # Name the installed extensions that read a host value this update
+            # changes, and refuse when one cannot be applied again afterwards.
+            from .upgrade import host_value_preflight as _host_value_preflight
+
+            # The values this deploy submits, apart from the custom configuration
+            # and the image repository, which change no host value.
+            submitted = {
+                key: value
+                for key, value in (
+                    ("AdminEmail", admin_email),
+                    (
+                        "MaxConcurrentWorkflows",
+                        str(max_concurrent) if max_concurrent != 100 else None,
+                    ),
+                    ("LogLevel", log_level),
+                )
+                if value is not None
+            }
+            submitted.update(parse_parameters(parameters))
+            host_value_plan, proceed = _host_value_preflight(
+                client,
+                stack_name,
+                template_path,
+                template_url,
+                console.print,
+                parameters=submitted,
+                allow_stale=allow_stale_extensions,
+                will_reapply=wait,
+                region=region,
+            )
+            if not proceed:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
         else:
             # New stack - require admin_email unless --headless (headless template
             # strips Cognito and has no AdminEmail parameter, so the value is
             # unused and would cause a CFN ValidationError if passed through).
             console.print(
-                f"[bold blue]Creating new IDP stack: {stack_name}[/bold blue]"
+                f"[bold blue]Creating new IDP stack: {escape(str(stack_name))}[/bold blue]"
             )
 
             if headless:
@@ -1529,7 +1751,7 @@ def deploy(
                     )
                     sys.exit(1)
 
-                console.print(f"Admin Email: {admin_email}")
+                console.print(f"Admin Email: {escape(str(admin_email))}")
 
         console.print()
 
@@ -1540,7 +1762,9 @@ def deploy(
         # indistinguishable afterwards from one submitted at its default.
         additional_params = parse_parameters(
             parameters,
-            on_warning=lambda message: console.print(f"[yellow]⚠ {message}[/yellow]"),
+            on_warning=lambda message: console.print(
+                f"[yellow]⚠ {escape(str(message))}[/yellow]"
+            ),
         )
 
         if _default_email_mutable_for_new_federated_stack(
@@ -1566,9 +1790,8 @@ def deploy(
         # explicitly.
 
         # Deploy stack via SDK (build_parameters is called internally by client.stack.deploy)
-        # Debug: show custom config path hint before deploy
         if custom_config:
-            console.print(f"[yellow]DEBUG: CustomConfig = {custom_config}[/yellow]")
+            logger.debug("CustomConfig = %s", custom_config)
 
         # Deploy stack
         with console.status("[bold green]Deploying stack..."):
@@ -1587,7 +1810,32 @@ def deploy(
                 wait=wait,
                 no_rollback=no_rollback,
                 role_arn=role_arn,
+                ecr_repository=ecr_repository,
             )
+
+        # An upgrade that finished (or rolled back) leaves no function carrying the
+        # upgrade shim unless the neutraliser's undo failed; say which.
+        if (
+            stack_exists
+            and wait
+            and upgrade_plan is not None
+            and upgrade_plan.is_upgrade
+        ):
+            from .upgrade import after_update as _upgrade_after_update
+
+            _upgrade_after_update(client, stack_name, console.print, region=region)
+
+        # Apply again every extension that reads a host value the update changed,
+        # with the template it runs now, so that it stops holding the old value.
+        reapplied_ok = True
+        if stack_exists and wait and result.success and host_value_plan is not None:
+            from .upgrade import reapply_after_update as _reapply_after_update
+
+            reapplied_ok = _reapply_after_update(
+                client, stack_name, host_value_plan, console.print, region=region
+            )
+            for line in host_value_plan.stale_lines():
+                console.print(f"[yellow]⚠ Still stale: {escape(line)}[/yellow]")
 
         # Show results
         # Success if operation completed successfully OR was successfully initiated
@@ -1597,7 +1845,7 @@ def deploy(
             if result.success:
                 # Completed (with --wait)
                 console.print(
-                    f"\n[green]✓ Stack {result.operation} completed successfully![/green]\n"
+                    f"\n[green]✓ Stack {escape(str(result.operation))} completed successfully![/green]\n"
                 )
 
                 # Show outputs
@@ -1605,13 +1853,13 @@ def deploy(
                 if outputs:
                     console.print("[bold]Important Outputs:[/bold]")
                     console.print(
-                        f"  Application URL: [cyan]{outputs.get('ApplicationWebURL', 'N/A')}[/cyan]"
+                        f"  Application URL: [cyan]{escape(str(outputs.get('ApplicationWebURL', 'N/A')))}[/cyan]"
                     )
                     console.print(
-                        f"  Input Bucket: {outputs.get('S3InputBucketName', 'N/A')}"
+                        f"  Input Bucket: {escape(str(outputs.get('S3InputBucketName', 'N/A')))}"
                     )
                     console.print(
-                        f"  Output Bucket: {outputs.get('S3OutputBucketName', 'N/A')}"
+                        f"  Output Bucket: {escape(str(outputs.get('S3OutputBucketName', 'N/A')))}"
                     )
                     console.print()
 
@@ -1619,33 +1867,45 @@ def deploy(
                 console.print("1. Check your email for temporary admin password")
                 console.print("2. Enable Bedrock model access (see README)")
                 console.print("3. Process documents:")
+                run_inference_command = hints.command(
+                    "run-inference",
+                    "--manifest",
+                    "docs.csv",
+                    stack_name=stack_name,
+                    region=region,
+                )
                 console.print(
-                    f"   [cyan]idp-cli run-inference --stack-name {stack_name} --manifest docs.csv[/cyan]"
+                    f"   [cyan]{run_inference_command}[/cyan]", soft_wrap=True
                 )
                 console.print()
             else:
                 # Initiated (without --wait)
                 console.print(
-                    f"\n[green]✓ Stack {result.operation} initiated successfully![/green]\n"
+                    f"\n[green]✓ Stack {escape(str(result.operation))} initiated successfully![/green]\n"
                 )
                 console.print("[bold]Monitor progress:[/bold]")
-                console.print(f"  AWS Console: CloudFormation → Stacks → {stack_name}")
-                console.print()
-                console.print("[bold]Or use --wait flag to monitor in CLI:[/bold]")
                 console.print(
-                    f"  [cyan]idp-cli deploy --stack-name {stack_name} --wait[/cyan]"
+                    f"  AWS Console: CloudFormation → Stacks → {escape(str(stack_name))}"
                 )
                 console.print()
+                console.print("[bold]Or use --wait flag to monitor in CLI:[/bold]")
+                deploy_wait = hints.command(
+                    "deploy", "--wait", stack_name=stack_name, region=region
+                )
+                console.print(f"  [cyan]{deploy_wait}[/cyan]", soft_wrap=True)
+                console.print()
+            if not reapplied_ok:
+                sys.exit(1)
         else:
             _display_deployment_failure(client, stack_name, result)
             sys.exit(1)
 
     except FileNotFoundError as e:
-        console.print(f"[red]✗ {e}[/red]")
+        console.print(f"[red]✗ {escape(str(e))}[/red]")
         sys.exit(1)
     except Exception as e:
         logger.error(f"Error deploying stack: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -1772,9 +2032,9 @@ def delete(
             if operation == "DELETE":
                 # Delete already in progress - monitor it
                 console.print(
-                    f"[bold yellow]Stack '{stack_name}' is already being deleted[/bold yellow]"
+                    f"[bold yellow]Stack '{escape(str(stack_name))}' is already being deleted[/bold yellow]"
                 )
-                console.print(f"Current status: [cyan]{status}[/cyan]")
+                console.print(f"Current status: [cyan]{escape(str(status))}[/cyan]")
                 console.print()
                 console.print("[bold]Switching to monitoring mode...[/bold]")
                 console.print()
@@ -1783,31 +2043,36 @@ def delete(
                 with console.status("[bold cyan]Monitoring DELETE...[/bold cyan]"):
                     result = client.stack.monitor(operation="DELETE")
 
+                # What the cleanup after the delete has to say, such as a
+                # retained role it kept (#3135), as a delete this command started
+                # prints it.
+                for warning in result.warnings or []:
+                    console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
                 if result.success:
                     console.print("\n[green]✓ Stack deleted successfully![/green]")
-                    console.print(f"Stack: {stack_name}")
-                    console.print(f"Status: {result.status}")
+                    console.print(f"Stack: {escape(str(stack_name))}")
+                    console.print(f"Status: {escape(str(result.status))}")
                 else:
                     console.print("\n[red]✗ Stack deletion failed![/red]")
-                    console.print(f"Status: {result.status}")
-                    console.print(f"Error: {result.error or 'Unknown'}")
+                    console.print(f"Status: {escape(str(result.status))}")
+                    console.print(f"Error: {escape(str(result.error or 'Unknown'))}")
                     sys.exit(1)
 
                 return  # Exit after monitoring
             else:
                 # Non-delete operation in progress (CREATE/UPDATE) - offer to cancel and delete
                 console.print(
-                    f"[bold yellow]Stack '{stack_name}' has an operation in progress: {status}[/bold yellow]"
+                    f"[bold yellow]Stack '{escape(str(stack_name))}' has an operation in progress: {escape(str(status))}[/bold yellow]"
                 )
                 console.print()
 
                 if not force:
                     console.print("[bold]Options:[/bold]")
                     console.print(
-                        f"  \\[Y] Cancel the {operation} and proceed with deletion (default)"
+                        f"  \\[Y] Cancel the {escape(str(operation))} and proceed with deletion (default)"
                     )
                     console.print(
-                        f"  \\[w] Wait for {operation} to complete first, then delete"
+                        f"  \\[w] Wait for {escape(str(operation))} to complete first, then delete"
                     )
                     console.print("  \\[n] Abort - do not delete")
                     console.print()
@@ -1822,22 +2087,28 @@ def delete(
                     elif response in ["w", "wait"]:
                         console.print()
                         console.print(
-                            f"[bold]Waiting for {operation} to complete...[/bold]"
+                            f"[bold]Waiting for {escape(str(operation))} to complete...[/bold]"
                         )
                         console.print()
 
                         # Monitor the current operation
                         with console.status(
-                            f"[bold cyan]Monitoring {operation}...[/bold cyan]"
+                            f"[bold cyan]Monitoring {escape(str(operation))}...[/bold cyan]"
                         ):
                             monitor_result = client.stack.monitor(operation=operation)
 
                         if not monitor_result.success:
-                            console.print(f"\n[red]✗ {operation} failed![/red]")
-                            console.print(f"Status: {monitor_result.status}")
+                            console.print(
+                                f"\n[red]✗ {escape(str(operation))} failed![/red]"
+                            )
+                            console.print(
+                                f"Status: {escape(str(monitor_result.status))}"
+                            )
                             # Continue to deletion - user may still want to delete failed stack
                         else:
-                            console.print(f"\n[green]✓ {operation} completed![/green]")
+                            console.print(
+                                f"\n[green]✓ {escape(str(operation))} completed![/green]"
+                            )
 
                         # Now proceed with deletion (fall through to normal deletion flow)
                         console.print()
@@ -1848,7 +2119,7 @@ def delete(
                         # CloudFormation allows deleting a stack even during CREATE_IN_PROGRESS
                         # It will stop creating resources and start deleting what was created
                         console.print(
-                            f"[bold yellow]Deleting stack (will cancel {operation} in progress)...[/bold yellow]"
+                            f"[bold yellow]Deleting stack (will cancel {escape(str(operation))} in progress)...[/bold yellow]"
                         )
                 else:
                     # Force mode - automatically cancel and delete
@@ -1861,7 +2132,7 @@ def delete(
                         cancel_result = client.stack.cancel_update()
                         if not cancel_result.success:
                             console.print(
-                                f"[yellow]Warning: Could not cancel update: {cancel_result.error}[/yellow]"
+                                f"[yellow]Warning: Could not cancel update: {escape(str(cancel_result.error))}[/yellow]"
                             )
 
                     # Wait for stable state
@@ -1874,22 +2145,26 @@ def delete(
 
                     if not stable_result.success:
                         console.print(
-                            f"[red]✗ Timeout waiting for stable state: {stable_result.message}[/red]"
+                            f"[red]✗ Timeout waiting for stable state: {escape(str(stable_result.message))}[/red]"
                         )
                         sys.exit(1)
 
                     console.print(
-                        f"[green]✓ Stack reached stable state: {stable_result.status}[/green]"
+                        f"[green]✓ Stack reached stable state: {escape(str(stable_result.status))}[/green]"
                     )
                     console.print()
 
         # Check if stack exists
         if not client.stack.exists():
-            console.print(f"[red]✗ Stack '{stack_name}' does not exist[/red]")
+            console.print(
+                f"[red]✗ Stack '{escape(str(stack_name))}' does not exist[/red]"
+            )
             sys.exit(1)
 
         # Get bucket information
-        console.print(f"[bold blue]Analyzing stack: {stack_name}[/bold blue]")
+        console.print(
+            f"[bold blue]Analyzing stack: {escape(str(stack_name))}[/bold blue]"
+        )
         bucket_info = client.stack.get_bucket_info()
         # Read before the stack is gone: a supplied key is reported as the
         # customer's, never as one to schedule for deletion.
@@ -1908,8 +2183,8 @@ def delete(
         else:
             console.print("[bold red]⚠️  WARNING: Stack Deletion[/bold red]")
         console.print("━" * 60)
-        console.print(f"Stack: [cyan]{stack_name}[/cyan]")
-        console.print(f"Region: {region or 'default'}")
+        console.print(f"Stack: [cyan]{escape(str(stack_name))}[/cyan]")
+        console.print(f"Region: {escape(str(region or 'default'))}")
 
         if bucket_info:
             console.print()
@@ -1923,10 +2198,12 @@ def delete(
                 if obj_count > 0:
                     has_data = True
                     console.print(
-                        f"  • {logical_id}: [yellow]{obj_count} objects ({size})[/yellow]"
+                        f"  • {escape(str(logical_id))}: [yellow]{escape(str(obj_count))} objects ({escape(str(size))})[/yellow]"
                     )
                 else:
-                    console.print(f"  • {logical_id}: [green]empty[/green]")
+                    console.print(
+                        f"  • {escape(str(logical_id))}: [green]empty[/green]"
+                    )
 
             if has_data and not empty_buckets and not force_delete_all:
                 console.print()
@@ -2007,30 +2284,36 @@ def delete(
         # CloudFormation was still deleting, with "Status: INITIATED" as the only
         # hint, and never saw the console path or the `--force --wait` command below.
         initiated_only = result.status == "INITIATED"
+        # What the delete could not clean up once the stack was gone, such as a
+        # Lambda network interface still attached after the wait (#3071). Before
+        # the status block, whose failure branch exits.
+        for warning in result.warnings or []:
+            console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
         # Set when --force-delete-all suppresses the early exit so the cleanup phase
         # can run; exited on at the end of the command.
         deletion_failed = False
 
         if result.success and not initiated_only:
             console.print("\n[green]✓ Stack deleted successfully![/green]")
-            console.print(f"Stack: {stack_name}")
-            console.print(f"Status: {result.status}")
+            console.print(f"Stack: {escape(str(stack_name))}")
+            console.print(f"Status: {escape(str(result.status))}")
         elif initiated_only:
             console.print("\n[green]✓ Stack deletion initiated![/green]")
-            console.print(f"Stack: {stack_name}")
-            console.print(f"Region: {region or 'default'}")
+            console.print(f"Stack: {escape(str(stack_name))}")
+            console.print(f"Region: {escape(str(region or 'default'))}")
             console.print()
             console.print("[bold]Monitor progress in the AWS Console:[/bold]")
-            console.print(f"  CloudFormation → Stacks → {stack_name}")
+            console.print(f"  CloudFormation → Stacks → {escape(str(stack_name))}")
             console.print()
             console.print("[bold]Or wait for it with:[/bold]")
-            console.print(
-                f"  [cyan]idp-cli delete --stack-name {stack_name} --force --wait[/cyan]"
+            delete_wait = hints.command(
+                "delete", "--force", "--wait", stack_name=stack_name, region=region
             )
+            console.print(f"  [cyan]{delete_wait}[/cyan]", soft_wrap=True)
         else:
             console.print("\n[red]✗ Stack deletion failed![/red]")
-            console.print(f"Status: {result.status}")
-            console.print(f"Error: {result.error or 'Unknown'}")
+            console.print(f"Status: {escape(str(result.status))}")
+            console.print(f"Error: {escape(str(result.error or 'Unknown'))}")
 
             if result.error and "bucket" in result.error.lower():
                 console.print()
@@ -2084,22 +2367,22 @@ def delete(
                         console.print(
                             f"  • DynamoDB Tables: {len(cleanup_result['dynamodb_deleted'])}"
                         )
-                        for table in cleanup_result["dynamodb_deleted"]:
-                            console.print(f"    - {table}")
+                        for table_name in cleanup_result["dynamodb_deleted"]:
+                            console.print(f"    - {escape(str(table_name))}")
 
                     if cleanup_result.get("logs_deleted"):
                         console.print(
                             f"  • CloudWatch Log Groups: {len(cleanup_result['logs_deleted'])}"
                         )
                         for log_group in cleanup_result["logs_deleted"]:
-                            console.print(f"    - {log_group}")
+                            console.print(f"    - {escape(str(log_group))}")
 
                     if cleanup_result.get("buckets_deleted"):
                         console.print(
                             f"  • S3 Buckets: {len(cleanup_result['buckets_deleted'])}"
                         )
                         for bucket in cleanup_result["buckets_deleted"]:
-                            console.print(f"    - {bucket}")
+                            console.print(f"    - {escape(str(bucket))}")
 
                 if cleanup_result.get("errors"):
                     console.print()
@@ -2107,8 +2390,10 @@ def delete(
                         "[bold yellow]⚠️  Some resources could not be deleted:[/bold yellow]"
                     )
                     for error in cleanup_result["errors"]:
-                        console.print(f"  • {error['type']}: {error['resource']}")
-                        console.print(f"    Error: {error['error']}")
+                        console.print(
+                            f"  • {escape(str(error['type']))}: {escape(str(error['resource']))}"
+                        )
+                        console.print(f"    Error: {escape(str(error['error']))}")
 
                 if cleanup_result.get("kms_keys_retained") or supplied_key_arn:
                     console.print()
@@ -2121,7 +2406,7 @@ def delete(
 
             except Exception as e:
                 logger.error(f"Error during cleanup: {e}", exc_info=True)
-                console.print(f"\n[red]✗ Cleanup phase error: {e}[/red]")
+                console.print(f"\n[red]✗ Cleanup phase error: {escape(str(e))}[/red]")
                 console.print(
                     "[yellow]Some resources may remain - check AWS Console[/yellow]"
                 )
@@ -2151,7 +2436,7 @@ def delete(
 
     except Exception as e:
         logger.error(f"Error deleting stack: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -2260,7 +2545,9 @@ def delete_documents_cmd(
             sys.exit(1)
 
         # Get stack resources
-        console.print(f"[bold blue]Connecting to stack: {stack_name}[/bold blue]")
+        console.print(
+            f"[bold blue]Connecting to stack: {escape(str(stack_name))}[/bold blue]"
+        )
         client = IDPClient(stack_name=stack_name, region=region)
         resources = client.stack.get_resources()
 
@@ -2270,9 +2557,9 @@ def delete_documents_cmd(
 
         if not all([input_bucket, output_bucket, tracking_table_name]):
             console.print("[red]✗ Error: Could not find required stack resources[/red]")
-            console.print(f"  InputBucket: {input_bucket}")
-            console.print(f"  OutputBucket: {output_bucket}")
-            console.print(f"  DocumentsTable: {tracking_table_name}")
+            console.print(f"  InputBucket: {escape(str(input_bucket))}")
+            console.print(f"  OutputBucket: {escape(str(output_bucket))}")
+            console.print(f"  DocumentsTable: {escape(str(tracking_table_name))}")
             sys.exit(1)
 
         # Initialize AWS clients
@@ -2288,6 +2575,14 @@ def delete_documents_cmd(
 
             review_store = ReviewStore(hitl_table, region=region)
 
+        # The section vector index (#2176). None means the host was resolved
+        # through its Parameter Store contract, which does not carry it, so the
+        # stack's outputs are asked; "" means the stack has none.
+        section_vector_index = getattr(resources, "section_vector_index", None)
+        if section_vector_index is None:
+            section_vector_index = client.stack.section_vector_index()
+        section_vector_index = section_vector_index or None
+
         # Get document list
         if document_ids:
             doc_list = _comma_separated_values(document_ids)
@@ -2300,7 +2595,7 @@ def delete_documents_cmd(
             console.print(f"Selected {len(doc_list)} document(s) for deletion")
         elif pattern:
             console.print(
-                f"[bold blue]Finding documents matching pattern: {pattern}[/bold blue]"
+                f"[bold blue]Finding documents matching pattern: {escape(str(pattern))}[/bold blue]"
             )
             doc_list = get_documents_by_pattern(
                 tracking_table=tracking_table,
@@ -2309,19 +2604,19 @@ def delete_documents_cmd(
             )
             if not doc_list:
                 console.print(
-                    f"[yellow]No documents found matching pattern: {pattern}[/yellow]"
+                    f"[yellow]No documents found matching pattern: {escape(str(pattern))}[/yellow]"
                 )
                 if status_filter:
                     console.print(
-                        f"[yellow]  (with status filter: {status_filter})[/yellow]"
+                        f"[yellow]  (with status filter: {escape(str(status_filter))})[/yellow]"
                     )
                 sys.exit(0)
             console.print(f"Found {len(doc_list)} document(s) matching pattern")
             if status_filter:
-                console.print(f"  (filtered by status: {status_filter})")
+                console.print(f"  (filtered by status: {escape(str(status_filter))})")
         else:
             console.print(
-                f"[bold blue]Getting documents for batch: {batch_id}[/bold blue]"
+                f"[bold blue]Getting documents for batch: {escape(str(batch_id))}[/bold blue]"
             )
             doc_list = get_documents_by_batch(
                 tracking_table=tracking_table,
@@ -2330,16 +2625,16 @@ def delete_documents_cmd(
             )
             if not doc_list:
                 console.print(
-                    f"[yellow]No documents found for batch: {batch_id}[/yellow]"
+                    f"[yellow]No documents found for batch: {escape(str(batch_id))}[/yellow]"
                 )
                 if status_filter:
                     console.print(
-                        f"[yellow]  (with status filter: {status_filter})[/yellow]"
+                        f"[yellow]  (with status filter: {escape(str(status_filter))})[/yellow]"
                     )
                 sys.exit(0)
             console.print(f"Found {len(doc_list)} document(s) in batch")
             if status_filter:
-                console.print(f"  (filtered by status: {status_filter})")
+                console.print(f"  (filtered by status: {escape(str(status_filter))})")
 
         # Show what will be deleted
         console.print()
@@ -2350,7 +2645,7 @@ def delete_documents_cmd(
         console.print("[bold red]⚠️  Documents to be deleted:[/bold red]")
         console.print("━" * 60)
         for doc in doc_list[:10]:  # Show first 10
-            console.print(f"  • {doc}")
+            console.print(f"  • {escape(str(doc))}")
         if len(doc_list) > 10:
             console.print(f"  ... and {len(doc_list) - 10} more")
         console.print("━" * 60)
@@ -2378,22 +2673,25 @@ def delete_documents_cmd(
                 dry_run=dry_run,
                 continue_on_error=True,
                 review_store=review_store,
+                section_vector_index_arn=section_vector_index,
             )
 
         # Show results
         console.print()
         if dry_run:
             console.print("[bold yellow]DRY RUN COMPLETE[/bold yellow]")
-            console.print(f"Would delete {result['total_count']} document(s)")
+            console.print(
+                f"Would delete {escape(str(result['total_count']))} document(s)"
+            )
         elif result["success"]:
             console.print(
-                f"[green]✓ Successfully deleted {result['deleted_count']} document(s)[/green]"
+                f"[green]✓ Successfully deleted {escape(str(result['deleted_count']))} document(s)[/green]"
             )
         else:
             console.print(
-                f"[yellow]⚠ Deleted {result['deleted_count']}/{result['total_count']} document(s)[/yellow]"
+                f"[yellow]⚠ Deleted {escape(str(result['deleted_count']))}/{escape(str(result['total_count']))} document(s)[/yellow]"
             )
-            console.print(f"[red]  {result['failed_count']} failed[/red]")
+            console.print(f"[red]  {escape(str(result['failed_count']))} failed[/red]")
 
         # Show details for failures
         if result.get("results"):
@@ -2402,9 +2700,9 @@ def delete_documents_cmd(
                 console.print()
                 console.print("[bold red]Failed deletions:[/bold red]")
                 for f in failures[:5]:
-                    console.print(f"  • {f['object_key']}")
+                    console.print(f"  • {escape(str(f['object_key']))}")
                     for err in f.get("errors", []):
-                        console.print(f"    [red]{err}[/red]")
+                        console.print(f"    [red]{escape(str(err))}[/red]")
                 if len(failures) > 5:
                     console.print(f"  ... and {len(failures) - 5} more failures")
 
@@ -2423,7 +2721,7 @@ def delete_documents_cmd(
 
     except Exception as e:
         logger.error(f"Error deleting documents: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -2475,9 +2773,20 @@ def _process_impl(
     config_revision: Optional[int] = None,
     attribute_pairs: Tuple[str, ...] = (),
     attributes_file: Optional[str] = None,
+    test_set_version: Optional[int] = None,
 ):
     """Implementation for process and run_inference commands"""
     try:
+        # A test set version pins the labels a test set run is scored against, so
+        # it means nothing for any other source. Refused rather than ignored, or a
+        # caller who meant to pin would believe the batch was scored against it.
+        if test_set_version is not None and not test_set:
+            console.print(
+                "[red]✗ Error: --test-set-version can only be used with "
+                "--test-set[/red]"
+            )
+            sys.exit(1)
+
         # Caller-supplied document attributes (#1851): `--attributes-file`, then
         # each `--attribute key=value` on top. Only the input syntax is checked
         # here; the SDK validates the set against the attribute rules and refuses
@@ -2543,15 +2852,23 @@ def _process_impl(
                 "[yellow]Upload the file as a configuration profile, then process "
                 "under that profile:[/yellow]"
             )
-            console.print(
-                f"   [cyan]idp-cli config-upload --stack-name {escape(stack_name)}"
-                f" --config-file {escape(str(config))}"
-                " --config-profile <name>[/cyan]"
+            upload = hints.command(
+                "config-upload",
+                "--config-file",
+                config,
+                "--config-profile <name>",
+                stack_name=stack_name,
+                region=region,
             )
-            console.print(
-                f"   [cyan]idp-cli process --stack-name {escape(stack_name)} ..."
-                " --config-profile <name>[/cyan]"
+            process_again = hints.command(
+                "process",
+                "...",
+                "--config-profile <name>",
+                stack_name=stack_name,
+                region=region,
             )
+            console.print(f"   [cyan]{upload}[/cyan]", soft_wrap=True)
+            console.print(f"   [cyan]{process_again}[/cyan]", soft_wrap=True)
             sys.exit(1)
 
         from idp_sdk import IDPClient
@@ -2560,28 +2877,27 @@ def _process_impl(
 
         # Handle test set processing
         if test_set:
-            batch_result = _process_test_set(
-                stack_name=stack_name,
-                test_set_name=test_set,
+            # The SDK starts the run; this command prints what it reports.
+            # `--config-revision` is forwarded too, or `--test-set --config-profile v2
+            # --config-revision 7` would run under whatever v2 currently holds while
+            # the run is recorded, and later compared, as r7.
+            if test_set_version is not None:
+                console.print(
+                    f"[blue]Scoring against test set version {escape(str(test_set_version))}[/blue]"
+                )
+            result = client.batch.process_test_set(
+                test_set,
                 context=context,
-                region=region,
-                client=client,
                 number_of_files=number_of_files,
                 config_version=config_version,
-                # Pin the revision on this path too. `_process_test_set` has always
-                # forwarded it into the test-runner payload; only this call site
-                # dropped it, so `--test-set --config-profile v2 --config-revision 7`
-                # ran under whatever v2 currently held while the run was recorded,
-                # and later compared, as r7.
                 config_revision=config_revision,
+                test_set_version=test_set_version,
+                progress=_print_test_set_progress,
             )
-            # test_set path returns legacy dict — extract fields
-            result_batch_id = batch_result["batch_id"]
-            result_queued = batch_result.get(
-                "queued", batch_result.get("documents_queued", 0)
-            )
-            result_uploaded = batch_result.get("uploaded", 0)
-            result_failed = batch_result.get("failed", 0)
+            result_batch_id = result.batch_id
+            result_queued = result.documents_queued
+            result_uploaded = result.documents_uploaded
+            result_failed = result.documents_failed
         else:
             # Handle manifest/directory/S3 processing via IDPClient
             if manifest:
@@ -2628,13 +2944,15 @@ def _process_impl(
 
         # Show results
         console.print()
-        console.print(f"[bold blue]Batch ID: {result_batch_id}[/bold blue]")
-        console.print(f"Documents queued: {result_queued}")
+        console.print(
+            f"[bold blue]Batch ID: {escape(str(result_batch_id))}[/bold blue]"
+        )
+        console.print(f"Documents queued: {escape(str(result_queued))}")
 
         if result_uploaded > 0:
-            console.print(f"Files uploaded: {result_uploaded}")
+            console.print(f"Files uploaded: {escape(str(result_uploaded))}")
         if result_failed > 0:
-            console.print(f"[red]Files failed: {result_failed}[/red]")
+            console.print(f"[red]Files failed: {escape(str(result_failed))}[/red]")
 
         console.print()
 
@@ -2651,11 +2969,17 @@ def _process_impl(
                 client=client,
                 batch_id=result_batch_id,
                 refresh_interval=refresh_interval,
+                region=region,
             )
+
+        # A test run is scored once its documents finish, and its scores are read
+        # by its id with `test-result`, which `status` does not show.
+        if test_set:
+            display.show_test_result_instructions(stack_name, result_batch_id, region)
 
     except Exception as e:
         logger.error(f"Error processing batch: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -2736,6 +3060,15 @@ def _process_impl(
     ),
 )
 @click.option(
+    "--test-set-version",
+    type=click.IntRange(min=1),
+    help=(
+        "Published version of --test-set to score the run against (e.g. 3). Omit "
+        "to score the set's current labels, including corrections still in "
+        "progress."
+    ),
+)
+@click.option(
     "--attribute",
     "attribute_pairs",
     multiple=True,
@@ -2770,6 +3103,7 @@ def process(
     number_of_files: Optional[int],
     config_version: Optional[str],
     config_revision: Optional[int],
+    test_set_version: Optional[int],
     attribute_pairs: Tuple[str, ...],
     attributes_file: Optional[str],
 ):
@@ -2816,6 +3150,9 @@ def process(
       # Process test set with limited files for quick testing
       idp-cli process --stack-name my-stack --test-set fcc-example-test --number-of-files 5 --monitor
 
+      # Score a test set run against its published version 3, not its current labels
+      idp-cli process --stack-name my-stack --test-set fcc-example-test --test-set-version 3 --monitor
+
       # Process with specific configuration profile
       idp-cli process --stack-name my-stack --dir ./documents/ --config-profile v2 --monitor
 
@@ -2842,6 +3179,7 @@ def process(
         config_revision,
         attribute_pairs,
         attributes_file,
+        test_set_version=test_set_version,
     )
 
 
@@ -2906,7 +3244,9 @@ def _reprocess_options(command):
         ),
         click.option("--force", is_flag=True, help="Skip confirmation prompt"),
         click.option(
-            "--monitor", is_flag=True, help="Monitor progress until completion"
+            "--monitor",
+            is_flag=True,
+            help="Monitor the documents this reprocess queued until they finish",
         ),
         click.option(
             "--refresh-interval",
@@ -3074,6 +3414,15 @@ def reprocess(
     ),
 )
 @click.option(
+    "--test-set-version",
+    type=click.IntRange(min=1),
+    help=(
+        "Published version of --test-set to score the run against (e.g. 3). Omit "
+        "to score the set's current labels, including corrections still in "
+        "progress."
+    ),
+)
+@click.option(
     "--attribute",
     "attribute_pairs",
     multiple=True,
@@ -3108,6 +3457,7 @@ def run_inference(
     number_of_files: Optional[int],
     config_version: Optional[str],
     config_revision: Optional[int],
+    test_set_version: Optional[int],
     attribute_pairs: Tuple[str, ...],
     attributes_file: Optional[str],
 ):
@@ -3140,6 +3490,7 @@ def run_inference(
         config_revision,
         attribute_pairs,
         attributes_file,
+        test_set_version=test_set_version,
     )
 
 
@@ -3187,13 +3538,13 @@ def _print_cleared_and_kept(
     """One mode's inventory: what the run produces again, and what it reads."""
     console.print("[bold]What will be cleared and produced again:[/bold]")
     for name in cleared:
-        console.print(f"  • {name}")
+        console.print(f"  • {escape(str(name))}")
     console.print()
     console.print("[bold]What will be kept:[/bold]")
     for name in kept:
-        console.print(f"  • {name}")
+        console.print(f"  • {escape(str(name))}")
     for name in left_out:
-        console.print(f"  • {name} (skipped)")
+        console.print(f"  • {escape(str(name))} (skipped)")
     if not kept and not left_out:
         console.print("  • Nothing: the run starts at the beginning")
 
@@ -3208,7 +3559,7 @@ def _describe_reprocess(step: str, skip: tuple) -> None:
     """
     from idp_common.run_plan.planned import describe_start
 
-    console.print(f"[bold yellow]⚠️  Rerun Step: {step}[/bold yellow]")
+    console.print(f"[bold yellow]⚠️  Rerun Step: {escape(str(step))}[/bold yellow]")
     console.print("━" * 60)
     if step == run_steps.RESUME:
         console.print(
@@ -3216,7 +3567,7 @@ def _describe_reprocess(step: str, skip: tuple) -> None:
             "What it already has is kept; that step and the later ones run."
         )
         if skip:
-            console.print(f"Left out of the run: {', '.join(skip)}")
+            console.print(f"Left out of the run: {escape(str(', '.join(skip)))}")
         console.print("━" * 60)
         console.print()
         return
@@ -3224,12 +3575,12 @@ def _describe_reprocess(step: str, skip: tuple) -> None:
     for index, mode in enumerate(run_steps.MODES):
         if index:
             console.print()
-        console.print(f"[bold cyan]{_mode_name(mode)}[/bold cyan]")
+        console.print(f"[bold cyan]{escape(str(_mode_name(mode)))}[/bold cyan]")
         try:
             description = describe_start(step, mode, skip=skip)
         except run_steps.StepNotInMode:
             console.print(
-                f"  The step '{step}' does not exist in {_mode_name(mode)}: "
+                f"  The step '{escape(str(step))}' does not exist in {escape(str(_mode_name(mode)))}: "
                 "such a document is refused"
             )
             continue
@@ -3277,7 +3628,7 @@ def _rerun_inference_impl(
         from idp_sdk import IDPClient
 
         console.print(
-            f"[bold blue]Initializing reprocess for stack: {stack_name}[/bold blue]"
+            f"[bold blue]Initializing reprocess for stack: {escape(str(stack_name))}[/bold blue]"
         )
         client = IDPClient(stack_name=stack_name, region=region)
 
@@ -3294,7 +3645,7 @@ def _rerun_inference_impl(
             reprocess_doc_ids = doc_id_list
             reprocess_batch_id = None
         else:
-            console.print(f"Getting document IDs from batch: {batch_id}")
+            console.print(f"Getting document IDs from batch: {escape(str(batch_id))}")
             # Pre-fetch IDs for count display (SDK will re-fetch internally if batch_id passed)
             doc_id_list = client.batch.get_document_ids(batch_id)
             console.print(f"Found {len(doc_id_list)} documents in batch")
@@ -3332,18 +3683,18 @@ def _rerun_inference_impl(
         console.print()
         if result.documents_queued > 0:
             console.print(
-                f"[green]✓ Queued {result.documents_queued} documents for {step} reprocessing[/green]"
+                f"[green]✓ Queued {escape(str(result.documents_queued))} documents for {escape(str(step))} reprocessing[/green]"
             )
             for queued in result.results:
                 if queued.queued:
                     console.print(
                         f"  • {escape(queued.document_id)}: starts at "
-                        f"{queued.start_step or step}"
+                        f"{escape(str(queued.start_step or step))}"
                     )
 
         if result.documents_failed > 0:
             console.print(
-                f"[red]✗ Failed to queue {result.documents_failed} documents[/red]"
+                f"[red]✗ Failed to queue {escape(str(result.documents_failed))} documents[/red]"
             )
             for failed in result.failed_documents:
                 reason = failed.get("reason")
@@ -3358,17 +3709,24 @@ def _rerun_inference_impl(
 
         console.print()
 
-        if monitor and result.documents_queued > 0:
+        # The documents this reprocess queued, and only those: one the server
+        # refused keeps the status of its previous run, which is not this
+        # reprocess's outcome. They are read as documents, so a `--document-ids`
+        # reprocess, which has no batch, is not looked up as one (#3008).
+        queued_ids = [queued.document_id for queued in result.results if queued.queued]
+        if monitor and queued_ids:
             # Not propagated, for the reason given at the `process --monitor` call.
             _monitor_progress(
                 client=client,
-                batch_id=batch_id or "rerun",
+                batch_id=batch_id,
                 refresh_interval=refresh_interval,
+                document_ids=queued_ids,
+                region=region,
             )
 
     except Exception as e:
         logger.error(f"Error rerunning documents: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3497,27 +3855,31 @@ def status(
             # out of --wait.
             if not object_status:
                 err_console.print(
-                    f"[yellow]Searching for documents with PK containing '{batch_id}'...[/yellow]"
+                    f"[yellow]Searching for documents with PK containing '{escape(str(batch_id))}'...[/yellow]"
                 )
             search_results = searcher.search_by_pk_and_status(
                 pk=batch_id, object_status=object_status or None
             )
             if not object_status and search_results.get("success"):
                 err_console.print(
-                    f"[green]✓ Found {search_results.get('count', 0)} matching documents[/green]"
+                    f"[green]✓ Found {escape(str(search_results.get('count', 0)))} matching documents[/green]"
                 )
 
             if not search_results.get("success"):
                 err_console.print(
-                    f"[red]✗ Search failed: {search_results.get('error')}[/red]"
+                    f"[red]✗ Search failed: {escape(str(search_results.get('error')))}[/red]"
                 )
                 sys.exit(1)
 
-            if search_results.get("count", 0) == 0:
+            if search_results.get("count", 0) == 0 and not (
+                not object_status
+                and not get_time
+                and _batch_is_known(stack_name, region, batch_id)
+            ):
                 msg = f"No documents found matching batch-id '{batch_id}'"
                 if object_status:
                     msg += f" with status '{object_status}'"
-                err_console.print(f"[yellow]{msg}[/yellow]")
+                err_console.print(f"[yellow]{escape(str(msg))}[/yellow]")
                 sys.exit(1)
 
             # Extract document IDs from search results
@@ -3534,10 +3896,12 @@ def status(
             if not wait and not get_time:
                 err_console.print()
                 err_console.print(
-                    f"[bold blue]Search Results for: {batch_id}[/bold blue]"
+                    f"[bold blue]Search Results for: {escape(str(batch_id))}[/bold blue]"
                 )
                 if object_status:
-                    err_console.print(f"[dim]Status filter: {object_status}[/dim]")
+                    err_console.print(
+                        f"[dim]Status filter: {escape(str(object_status))}[/dim]"
+                    )
                 err_console.print(f"[dim]Documents found: {len(document_ids)}[/dim]")
                 err_console.print()
 
@@ -3593,8 +3957,12 @@ def status(
             sys.exit(
                 _monitor_progress(
                     client=_client,
-                    batch_id=identifier,
+                    # A document id is not a batch id: the hints would name
+                    # `--batch-id <document id>`, which is not found.
+                    batch_id=None if document_id else identifier,
                     refresh_interval=refresh_interval,
+                    document_id=document_id,
+                    region=region,
                 )
             )
         else:
@@ -3602,7 +3970,13 @@ def status(
             from idp_sdk import IDPClient as _IDPClient
 
             _client = _IDPClient(stack_name=stack_name, region=region)
-            batch_status = _client.batch.get_status(identifier)
+            # A document id is read as one, never as a batch id: the batch lookup
+            # answers "Batch not found" for it (#2961).
+            batch_status = (
+                _client.batch.get_documents_status([document_id])
+                if document_id
+                else _client.batch.get_status(identifier)
+            )
             if document_id:
                 batch_status = _with_single_document_review(
                     _client, batch_status, document_id
@@ -3623,9 +3997,13 @@ def status(
                 # Table output for human viewing
                 console.print()
                 if batch_id:
-                    console.print(f"[bold blue]Batch: {batch_id}[/bold blue]")
+                    console.print(
+                        f"[bold blue]Batch: {escape(str(batch_id))}[/bold blue]"
+                    )
                 else:
-                    console.print(f"[bold blue]Document: {document_id}[/bold blue]")
+                    console.print(
+                        f"[bold blue]Document: {escape(str(document_id))}[/bold blue]"
+                    )
 
                 display.display_status_table(status_data)
 
@@ -3638,7 +4016,7 @@ def status(
 
     except Exception as e:
         logger.error(f"Error checking status: {e}", exc_info=True)
-        err_console.print(f"[red]✗ Error: {e}[/red]")
+        err_console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3665,7 +4043,9 @@ def list_batches(stack_name: str, limit: int, region: Optional[str]):
             return
 
         # Create table
-        table = Table(title=f"Recent Batches (Last {limit})", show_header=True)
+        table = Table(
+            title=f"Recent Batches (Last {escape(str(limit))})", show_header=True
+        )
         table.add_column("Batch ID", style="cyan")
         table.add_column("Documents", justify="right")
         table.add_column("Queued", justify="right")
@@ -3674,11 +4054,11 @@ def list_batches(stack_name: str, limit: int, region: Optional[str]):
 
         for batch in result.batches:
             table.add_row(
-                batch.batch_id,
+                escape(str(batch.batch_id)),
                 str(len(batch.document_ids)),
-                str(batch.queued),
-                str(batch.failed),
-                batch.timestamp[:19],  # Trim timestamp
+                escape(str(batch.queued)),
+                escape(str(batch.failed)),
+                escape(str(batch.timestamp[:19])),  # Trim timestamp
             )
 
         console.print()
@@ -3687,7 +4067,7 @@ def list_batches(stack_name: str, limit: int, region: Optional[str]):
 
     except Exception as e:
         logger.error(f"Error listing batches: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3753,14 +4133,14 @@ def download_results(
                 console.print("[red]✗ --run-id requires --document-id[/red]")
                 sys.exit(1)
             console.print(
-                f"[bold blue]Downloading version {run_id} of {document_id}[/bold blue]"
+                f"[bold blue]Downloading version {escape(str(run_id))} of {escape(str(document_id))}[/bold blue]"
             )
             result = client.batch.download_version(
                 document_id=document_id, run_id=run_id, output_dir=output_dir
             )
             console.print(
-                f"\n[green]✓ Downloaded {result.files_downloaded} files to "
-                f"{result.output_dir}[/green]"
+                f"\n[green]✓ Downloaded {escape(str(result.files_downloaded))} files to "
+                f"{escape(str(result.output_dir))}[/green]"
             )
             console.print()
             return
@@ -3772,7 +4152,7 @@ def download_results(
             sys.exit(1)
 
         console.print(
-            f"[bold blue]Downloading results for batch: {batch_id}[/bold blue]"
+            f"[bold blue]Downloading results for batch: {escape(str(batch_id))}[/bold blue]"
         )
 
         # Parse file types
@@ -3794,15 +4174,15 @@ def download_results(
         )
 
         console.print(
-            f"\n[green]✓ Downloaded {result.files_downloaded} files to {output_dir}[/green]"
+            f"\n[green]✓ Downloaded {escape(str(result.files_downloaded))} files to {escape(str(output_dir))}[/green]"
         )
-        console.print(f"  Documents: {result.documents_downloaded}")
-        console.print(f"  Output: {output_dir}/{batch_id}/")
+        console.print(f"  Documents: {escape(str(result.documents_downloaded))}")
+        console.print(f"  Output: {escape(str(output_dir))}/{escape(str(batch_id))}/")
         console.print()
 
     except Exception as e:
         logger.error(f"Error downloading results: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3837,19 +4217,21 @@ def use_as_baseline(
         client = IDPClient(stack_name=stack_name, region=region)
 
         console.print(
-            f"[bold blue]Copying '{document_id}' to evaluation baseline...[/bold blue]"
+            f"[bold blue]Copying '{escape(str(document_id))}' to evaluation baseline...[/bold blue]"
         )
 
         result = client.evaluation.use_as_baseline(document_id=document_id)
 
-        console.print(f"\n[green]✓ Baseline created for {result.document_id}[/green]")
-        console.print(f"  Files copied: {result.files_copied}")
-        console.print(f"  Evaluation status: {result.evaluation_status}")
+        console.print(
+            f"\n[green]✓ Baseline created for {escape(str(result.document_id))}[/green]"
+        )
+        console.print(f"  Files copied: {escape(str(result.files_copied))}")
+        console.print(f"  Evaluation status: {escape(str(result.evaluation_status))}")
         console.print()
 
     except Exception as e:
         logger.error(f"Error using document as baseline: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3880,10 +4262,12 @@ def list_versions(stack_name: str, document_id: str, region: Optional[str]):
         versions = client.batch.list_versions(document_id=document_id)
 
         if not versions:
-            console.print(f"[yellow]No versions found for {document_id}[/yellow]")
+            console.print(
+                f"[yellow]No versions found for {escape(str(document_id))}[/yellow]"
+            )
             return
 
-        table = Table(title=f"Versions for {document_id}")
+        table = Table(title=f"Versions for {escape(str(document_id))}")
         table.add_column("Run ID")
         table.add_column("Completed")
         table.add_column("Config Profile")
@@ -3892,11 +4276,11 @@ def list_versions(stack_name: str, document_id: str, region: Optional[str]):
 
         for v in versions:
             table.add_row(
-                str(v.get("RunId", "")),
-                str(v.get("CompletionTime", ""))[:19],
-                str(v.get("ConfigVersion", "N/A")),
-                str(v.get("PageCount", "-")),
-                str(v.get("FileCount", "-")),
+                escape(str(v.get("RunId", ""))),
+                escape(str(v.get("CompletionTime", ""))[:19]),
+                escape(str(v.get("ConfigVersion", "N/A"))),
+                escape(str(v.get("PageCount", "-"))),
+                escape(str(v.get("FileCount", "-"))),
             )
 
         console.print()
@@ -3905,7 +4289,7 @@ def list_versions(stack_name: str, document_id: str, region: Optional[str]):
 
     except Exception as e:
         logger.error(f"Error listing versions: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -3967,8 +4351,8 @@ def _uploading_marker(s3_client, bucket: str, test_set_prefix: str):
         except Exception as cleanup_error:
             console.print(
                 f"[yellow]Warning: the upload failed and the "
-                f"s3://{bucket}/{marker_key} marker could not be removed either "
-                f"({cleanup_error}); delete that object before retrying, or the "
+                f"s3://{escape(str(bucket))}/{escape(str(marker_key))} marker could not be removed either "
+                f"({escape(str(cleanup_error))}); delete that object before retrying, or the "
                 f"test set stays hidden from the backend.[/yellow]"
             )
         raise
@@ -4183,7 +4567,7 @@ def generate_manifest(
         if any(separator in file_pattern for separator in path_separators):
             console.print(
                 "[red]✗ Error: --file-pattern matches a file name, not a path, so "
-                f"'{file_pattern}' selects nothing. Point --dir or --s3-uri at the "
+                f"'{escape(str(file_pattern))}' selects nothing. Point --dir or --s3-uri at the "
                 "directory and use --recursive/--no-recursive to choose the "
                 "depth.[/red]"
             )
@@ -4209,10 +4593,14 @@ def generate_manifest(
                 sys.exit(1)
 
             s3_client = boto3.client("s3", region_name=region)
-            console.print(f"[bold blue]Test set bucket: {test_set_bucket}[/bold blue]")
+            console.print(
+                f"[bold blue]Test set bucket: {escape(str(test_set_bucket))}[/bold blue]"
+            )
 
         if directory:
-            console.print(f"[bold blue]Scanning directory: {directory}[/bold blue]")
+            console.print(
+                f"[bold blue]Scanning directory: {escape(str(directory))}[/bold blue]"
+            )
 
             # Import scan method directly
             import glob as glob_module
@@ -4250,7 +4638,9 @@ def generate_manifest(
                         continue
                     documents.append({"document_path": file_path})
         else:  # s3_uri
-            console.print(f"[bold blue]Scanning S3 URI: {s3_uri}[/bold blue]")
+            console.print(
+                f"[bold blue]Scanning S3 URI: {escape(str(s3_uri))}[/bold blue]"
+            )
 
             # Parse S3 URI
             if not s3_uri.startswith("s3://"):
@@ -4326,7 +4716,7 @@ def generate_manifest(
                 )
             else:
                 console.print(
-                    f"[bold blue]Matching baselines from: {baseline_dir}[/bold blue]"
+                    f"[bold blue]Matching baselines from: {escape(str(baseline_dir))}[/bold blue]"
                 )
 
                 import os
@@ -4347,7 +4737,7 @@ def generate_manifest(
                         # arbitrary. Refuse before anything is uploaded or cleared.
                         console.print(
                             f"[red]✗ Error: baseline directories "
-                            f"'{baseline_dirs[index_key][0]}' and '{item}' differ only "
+                            f"'{escape(str(baseline_dirs[index_key][0]))}' and '{escape(str(item))}' differ only "
                             "in case, so which one a document should be scored against "
                             "is ambiguous. Rename one, or pass --case-sensitive to "
                             "match baselines exactly as named.[/red]"
@@ -4366,7 +4756,7 @@ def generate_manifest(
 
                 matched = len(baseline_map)
                 console.print(
-                    f"Matched {matched}/{len(documents)} documents to baselines"
+                    f"Matched {escape(str(matched))}/{len(documents)} documents to baselines"
                 )
 
                 # A baseline directory matching no document cannot be scored against
@@ -4383,7 +4773,7 @@ def generate_manifest(
                         f"[yellow]Warning: {len(unmatched_dirs)} baseline director"
                         f"{'y' if len(unmatched_dirs) == 1 else 'ies'} matched no "
                         f"document and will not be uploaded: "
-                        f"{', '.join(unmatched_dirs)}[/yellow]"
+                        f"{escape(str(', '.join(unmatched_dirs)))}[/yellow]"
                     )
 
                 if baseline_dirs and not baseline_map:
@@ -4403,9 +4793,9 @@ def generate_manifest(
                         f"(for example '{os.path.basename(documents[0]['document_path'])}')."
                     )
                     if test_set:
-                        console.print(f"[red]✗ Error: {message}[/red]")
+                        console.print(f"[red]✗ Error: {escape(str(message))}[/red]")
                         sys.exit(1)
-                    console.print(f"[yellow]Warning: {message}[/yellow]")
+                    console.print(f"[yellow]Warning: {escape(str(message))}[/yellow]")
 
                 console.print()
 
@@ -4425,12 +4815,12 @@ def generate_manifest(
                 test_set_exists = bool(response.get("Contents"))
             except Exception as e:
                 console.print(
-                    f"[yellow]Warning: Could not check existing test set: {e}[/yellow]"
+                    f"[yellow]Warning: Could not check existing test set: {escape(str(e))}[/yellow]"
                 )
 
             if test_set_exists and not force:
                 console.print(
-                    f"[yellow]Warning: Test set '{test_set}' already exists in bucket[/yellow]"
+                    f"[yellow]Warning: Test set '{escape(str(test_set))}' already exists in bucket[/yellow]"
                 )
                 console.print(
                     "[yellow]Files will be overwritten. Continue? \\[y/N][/yellow]",
@@ -4446,7 +4836,7 @@ def generate_manifest(
                     console.print()
                     console.print(
                         "[red]✗ Aborted: no answer read from stdin, so the existing "
-                        f"test set '{test_set}' was left untouched. Re-run with "
+                        f"test set '{escape(str(test_set))}' was left untouched. Re-run with "
                         "--force to overwrite it non-interactively.[/red]"
                     )
                     sys.exit(1)
@@ -4456,18 +4846,18 @@ def generate_manifest(
                     sys.exit(1)
 
             console.print(
-                f"[bold blue]Uploading files to test set: {test_set}[/bold blue]"
+                f"[bold blue]Uploading files to test set: {escape(str(test_set))}[/bold blue]"
             )
 
             # Clear existing test set folder if it exists
             try:
                 cleared = _clear_s3_prefix(s3_client, test_set_bucket, f"{test_set}/")
                 if cleared:
-                    console.print(f"  Cleared {cleared} existing files")
+                    console.print(f"  Cleared {escape(str(cleared))} existing files")
 
             except Exception as e:
                 console.print(
-                    f"[yellow]Warning: Could not clear existing files: {e}[/yellow]"
+                    f"[yellow]Warning: Could not clear existing files: {escape(str(e))}[/yellow]"
                 )
 
             # The `.uploading` marker stops the test set resolver's auto-detection
@@ -4493,7 +4883,7 @@ def generate_manifest(
                     s3_client.upload_file(doc_path, test_set_bucket, s3_key)
                     doc["document_path"] = f"s3://{test_set_bucket}/{s3_key}"
                     console.print(
-                        f"  Uploaded input {i + 1}/{len(documents)}: {filename}"
+                        f"  Uploaded input {i + 1}/{len(documents)}: {escape(str(filename))}"
                     )
 
                 # Upload baseline files
@@ -4530,12 +4920,12 @@ def generate_manifest(
                     # described as ready.
                     if uploaded:
                         console.print(
-                            f"  Uploaded baseline: {filename} ({uploaded} files)"
+                            f"  Uploaded baseline: {escape(str(filename))} ({escape(str(uploaded))} files)"
                         )
                     else:
                         console.print(
-                            f"[yellow]  Warning: no baseline files found for {filename} "
-                            f"in {baseline_path} - its baseline_source will name an "
+                            f"[yellow]  Warning: no baseline files found for {escape(str(filename))} "
+                            f"in {escape(str(baseline_path))} - its baseline_source will name an "
                             f"empty prefix[/yellow]"
                         )
 
@@ -4558,40 +4948,44 @@ def generate_manifest(
                         }
                     )
 
-            console.print(f"[green]✓ Generated manifest: {output}[/green]")
+            console.print(f"[green]✓ Generated manifest: {escape(str(output))}[/green]")
             console.print()
 
         if test_set:
             # Auto-register test set in tracking table
-            _client2 = IDPClient(stack_name=stack_name, region=region)
-            resources = _client2._get_stack_resources(stack_name)
-            _invoke_test_set_resolver(stack_name, test_set, region, resources)
+            _invoke_test_set_resolver(stack_name, test_set, region)
 
             console.print(
-                f"[green]✓ Test set '{test_set}' created successfully[/green]"
+                f"[green]✓ Test set '{escape(str(test_set))}' created successfully[/green]"
             )
             console.print(
-                f"  Input files: s3://{test_set_bucket}/{test_set}/input/ "
+                f"  Input files: s3://{escape(str(test_set_bucket))}/{escape(str(test_set))}/input/ "
                 f"({len(documents)} documents)"
             )
             console.print(
-                f"  Baseline files: s3://{test_set_bucket}/{test_set}/baseline/ "
-                f"({baseline_objects} objects)"
+                f"  Baseline files: s3://{escape(str(test_set_bucket))}/{escape(str(test_set))}/baseline/ "
+                f"({escape(str(baseline_objects))} objects)"
             )
             console.print()
             console.print("[bold]Next Steps: Run inference[/bold]")
-            console.print(
-                f"  - Using test set: [cyan]idp-cli process --test-set {test_set} --stack-name {stack_name} --monitor[/cyan]"
-            )
-            console.print(
-                f"  - With limited files: [cyan]idp-cli process --test-set {test_set} --stack-name {stack_name} --number-of-files {{N}} --monitor[/cyan]"
-            )
+
+            limit = ("--number-of-files", "{N}", "--monitor")
+            choices = [
+                ("Using test set", ("--test-set", test_set, "--monitor")),
+                ("With limited files", ("--test-set", test_set, *limit)),
+            ]
             if output:
-                console.print(
-                    f"  - Using manifest: [cyan]idp-cli process --stack-name {stack_name} --manifest {output} --monitor[/cyan]"
+                choices += [
+                    ("Using manifest", ("--manifest", output, "--monitor")),
+                    ("With limited files", ("--manifest", output, *limit)),
+                ]
+            for label, args in choices:
+                process_command = hints.command(
+                    "process", *args, stack_name=stack_name, region=region
                 )
                 console.print(
-                    f"  - With limited files: [cyan]idp-cli process --stack-name {stack_name} --manifest {output} --number-of-files {{N}} --monitor[/cyan]"
+                    f"  - {escape(label)}: [cyan]{process_command}[/cyan]",
+                    soft_wrap=True,
                 )
         elif baseline_map:
             console.print("[bold]Baseline matching complete[/bold]")
@@ -4602,14 +4996,21 @@ def generate_manifest(
                 "  1. Edit manifest to add baseline_source or customize document_id"
             )
             if output:
+                process_manifest = hints.command(
+                    "process",
+                    "--manifest",
+                    output,
+                    stack_name=stack_name or "<stack>",
+                    region=region,
+                )
                 console.print(
-                    f"  2. Process: [cyan]idp-cli process --stack-name <stack> --manifest {output}[/cyan]"
+                    f"  2. Process: [cyan]{process_manifest}[/cyan]", soft_wrap=True
                 )
         console.print()
 
     except Exception as e:
         logger.error(f"Error generating manifest: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -4635,15 +5036,17 @@ def validate_manifest_cmd(manifest: str):
         error = result.error
 
         if is_valid:
-            console.print(f"[green]✓ Manifest is valid: {manifest}[/green]")
+            console.print(
+                f"[green]✓ Manifest is valid: {escape(str(manifest))}[/green]"
+            )
         else:
             console.print("[red]✗ Manifest validation failed:[/red]")
-            console.print(f"  {error}")
+            console.print(f"  {escape(str(error))}")
             sys.exit(1)
 
     except Exception as e:
         logger.error(f"Error validating manifest: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -4744,6 +5147,39 @@ def _with_single_document_review(client, batch_status, document_id: str):
         for doc in batch_status.documents
     ]
     return batch_status.model_copy(update={"documents": documents})
+
+
+def _batch_is_known(stack_name: str, region: Optional[str], batch_id: str) -> bool:
+    """Whether the SDK knows ``batch_id`` as a batch or a test run.
+
+    ``status --batch-id`` first searches the tracking table for document rows, and a
+    batch has none until its documents are queued: a test run whose file copier has
+    not copied them yet, or a batch submitted moments ago. Such a batch is still
+    reported, as queued, through ``batch.get_status``, rather than as "No documents
+    found". An id the SDK does not know, or cannot read, keeps that answer.
+
+    The caller does not ask this for ``--object-status`` or ``--get-time``: with a
+    status filter no match is a correct answer, and the timing statistics are
+    computed from the search's own rows, of which there are none.
+    """
+    from idp_sdk import IDPClient as _IDPClient
+    from idp_sdk.exceptions import IDPResourceNotFoundError
+
+    try:
+        _IDPClient(stack_name=stack_name, region=region).batch.get_document_ids(
+            batch_id
+        )
+    except IDPResourceNotFoundError:
+        return False
+    except Exception as e:
+        # Any other failure also keeps the search's answer, but is said, so that a
+        # table the caller cannot read does not look like a mistyped id.
+        err_console.print(
+            f"[yellow]Could not check whether '{escape(batch_id)}' is a batch or "
+            f"a test run: {escape(str(e))}[/yellow]"
+        )
+        return False
+    return True
 
 
 def _batch_status_to_display_dicts(batch_status):
@@ -4881,25 +5317,36 @@ def _batch_status_to_display_dicts(batch_status):
 
 def _monitor_progress(
     client,
-    batch_id: str,
+    batch_id: Optional[str],
     refresh_interval: int,
-    # Legacy keyword arguments kept for backward-compat callers not yet migrated
+    # stack_name and resources are legacy, kept for callers not yet
+    # migrated; document_ids and document_id say which documents to watch.
     stack_name: Optional[str] = None,
     document_ids: Optional[list] = None,
     region: Optional[str] = None,
     resources: Optional[dict] = None,
+    document_id: Optional[str] = None,
 ) -> int:
     """
     Monitor batch progress with live updates using IDPClient.
 
     Args:
         client: IDPClient instance (preferred) OR pass stack_name+region for legacy callers
-        batch_id: Batch identifier
+        batch_id: Batch identifier. ``None`` when the documents watched belong to
+            no batch the caller knows of, such as ``reprocess --document-ids``;
+            the hints then name each document instead of a batch.
         refresh_interval: Seconds between status checks
         stack_name: (legacy) CloudFormation stack name
-        document_ids: (legacy, unused) kept for signature compatibility
-        region: (legacy) AWS region
+        document_ids: Watch these documents instead of the whole batch, read with
+            ``batch.get_documents_status``. A document id is never passed to
+            ``batch.get_status``, which reads it as a batch id and answers
+            "Batch not found" (#2961, #3008).
+        region: The Region the command was given. The hints printed when the
+            watch stops name it, so they read the same stack; a legacy caller
+            passing ``stack_name`` instead of a client also builds the client in it
         resources: (legacy, unused) kept for signature compatibility
+        document_id: Watch this one document (``status --document-id --wait``);
+            the same as ``document_ids=[document_id]``
 
     Returns:
         The exit code the batch's outcome implies, on the same scale
@@ -4930,7 +5377,31 @@ def _monitor_progress(
     else:
         idp_client = client
 
-    display.show_monitoring_header(batch_id)
+    watched = [str(d) for d in (document_ids or []) if d]
+    if document_id and document_id not in watched:
+        watched.append(document_id)
+    if not watched and not batch_id:
+        raise ValueError("_monitor_progress needs a batch id or document ids")
+    # One document is named; several are counted, since the label is a heading.
+    label = batch_id or (
+        watched[0] if len(watched) == 1 else f"{len(watched)} documents"
+    )
+    kind = "Batch" if batch_id else "Documents"
+
+    def show_hints() -> None:
+        if batch_id:
+            display.show_monitoring_instructions(hint_stack_name, batch_id, region)
+        else:
+            display.show_document_monitoring_instructions(
+                hint_stack_name, watched, region
+            )
+
+    display.show_monitoring_header(label, kind=kind)
+    # The stack the hints below name. Every current caller passes a client and no
+    # `stack_name`, so the client's stack is the one the command ran against.
+    # A visible placeholder when there is none, so the hint reads as incomplete
+    # rather than as a command whose --stack-name swallows the next flag.
+    hint_stack_name = stack_name or idp_client.stack_name or "<stack-name>"
 
     start_time = time.time()
     status_data = {}
@@ -4940,13 +5411,18 @@ def _monitor_progress(
         with Live(console=console, refresh_per_second=1) as live:
             while True:
                 # Get current status via SDK
-                batch_status = idp_client.batch.get_status(batch_id)
+                batch_status = (
+                    idp_client.batch.get_documents_status(watched)
+                    if watched
+                    else idp_client.batch.get_status(batch_id)
+                )
                 status_data, stats = _batch_status_to_display_dicts(batch_status)
                 elapsed_time = time.time() - start_time
 
                 # Update display (display.py receives legacy dict format)
                 layout = display.create_live_display(
-                    batch_id=batch_id,
+                    batch_id=label,
+                    kind=kind,
                     status_data=status_data,
                     stats=stats,
                     elapsed_time=elapsed_time,
@@ -4987,20 +5463,14 @@ def _monitor_progress(
         console.print(
             "[yellow]Monitoring stopped. Processing continues in background.[/yellow]"
         )
-        _sn = stack_name or (
-            client
-            if not isinstance(client, _IDPClient)
-            else getattr(idp_client, "_stack_name", batch_id)
-        )
-        display.show_monitoring_instructions(_sn or batch_id, batch_id)
+        show_hints()
         return 2
     except Exception as e:
         logger.error(f"Monitoring error: {e}", exc_info=True)
         console.print()
-        console.print(f"[red]Monitoring error: {e}[/red]")
+        console.print(f"[red]Monitoring error: {escape(str(e))}[/red]")
         console.print("[yellow]You can check status later with:[/yellow]")
-        _sn = stack_name or batch_id
-        display.show_monitoring_instructions(_sn, batch_id)
+        show_hints()
         return 2
 
     # Show final summary
@@ -5019,228 +5489,81 @@ def _monitor_progress(
     return display.derive_exit_code(status_data, stats)
 
 
-def _process_test_set(
-    stack_name: str,
-    test_set_name: str,
-    context: Optional[str],
-    region: Optional[str],
-    client,
-    number_of_files: Optional[int] = None,
-    config_version: Optional[str] = None,
-    config_revision: Optional[int] = None,
-):
-    """Common function to process test sets"""
-    # Resolve resources dict from IDPClient for Lambda helper functions
-    _resources_obj = client.stack.get_resources()
-    resources = {
-        "InputBucket": _resources_obj.input_bucket,
-        "OutputBucket": _resources_obj.output_bucket,
-        "DocumentsTable": _resources_obj.documents_table,
-        "TestSetBucket": getattr(_resources_obj, "test_set_bucket", None),
-        "StateMachineArn": getattr(_resources_obj, "state_machine_arn", None),
-        "DocumentQueue": getattr(_resources_obj, "document_queue", None),
-    }
-
-    # Auto-detect test set using test_set_resolver lambda
-    _invoke_test_set_resolver(stack_name, test_set_name, region, resources)
-
-    # Invoke test runner lambda
-    test_run_result = _invoke_test_runner(
-        stack_name,
-        test_set_name,
-        context,
-        region,
-        resources,
-        number_of_files,
-        config_version,
-        config_revision,
-    )
-    batch_id = test_run_result["testRunId"]
-
-    # Get document IDs from test set for monitoring
-    document_ids = _get_test_set_document_ids(
-        stack_name, test_set_name, batch_id, region, resources
-    )
-
-    # If numberOfFiles was specified, limit document_ids to match actual queued count
-    if (
-        number_of_files is not None
-        and len(document_ids) > test_run_result["filesCount"]
-    ):
-        document_ids = document_ids[: test_run_result["filesCount"]]
-
-    # Create mock batch_result for monitoring
-    batch_result = {
-        "batch_id": batch_id,
-        "documents_queued": test_run_result["filesCount"],
-        "documents": [],  # Test runner handles document tracking
-        "document_ids": document_ids,
-        "uploaded": 0,  # No files uploaded by CLI for test sets
-        "skipped": 0,
-        "failed": 0,
-        "queued": test_run_result["filesCount"],  # Files queued by test runner
-    }
-
-    return batch_result
-
-
-def _invoke_test_set_resolver(
-    stack_name: str, test_set_name: str, region: Optional[str], resources: dict
-):
-    """Invoke test set resolver lambda for auto-detection"""
-    import json
-
-    lambda_client = boto3.client("lambda", region_name=region)
-
-    # Handle pagination to get all functions - EXACT same logic as test runner
-    all_functions = []
-    paginator = lambda_client.get_paginator("list_functions")
-    for page in paginator.paginate():
-        all_functions.extend(page["Functions"])
-
-    # Match by the stack-name prefix + the unique function fragment. We do NOT
-    # match the full "-APIRESOLVERSTACK-" nested-stack segment because
-    # CloudFormation truncates long logical ids in physical names (e.g.
-    # "<stack>-APIRESOLVE-TestSetResolverFunction-xxxx"), which a fixed prefix
-    # would miss.
-    test_set_resolver_function = next(
-        (
-            f["FunctionName"]
-            for f in all_functions
-            if f["FunctionName"].startswith(f"{stack_name}-APIRESOLVE")
-            and "TestSetResolverFunction" in f["FunctionName"]
-        ),
-        None,
-    )
-
-    if not test_set_resolver_function:
+def _print_test_set_progress(event: str, details: dict) -> None:
+    """Print what `client.batch.process_test_set` reports while it starts a run."""
+    if event == "resolver_lookup_failed":
+        console.print(
+            f"[yellow]Warning: Could not look up TestSetResolverFunction "
+            f"({escape(str(details['error']))}), skipping auto-detection[/yellow]"
+        )
+    elif event == "resolver_not_found":
         console.print(
             "[yellow]Warning: TestSetResolverFunction not found, skipping auto-detection[/yellow]"
         )
-        return
+    elif event == "resolver_started":
+        if details.get("test_set"):
+            console.print(
+                f"[bold blue]Auto-detecting test set: {escape(str(details['test_set']))}[/bold blue]"
+            )
+        else:
+            console.print("[bold blue]Auto-detecting test sets[/bold blue]")
+    elif event == "resolver_completed":
+        console.print("[green]✓ Test set auto-detection completed[/green]")
+    elif event == "resolver_failed":
+        console.print(
+            f"[yellow]Warning: Test set resolver failed ({escape(str(details['error_type']))}): "
+            f"{escape(str(details['error_message']))}[/yellow]"
+        )
+    elif event == "resolver_status":
+        console.print(
+            f"[yellow]Warning: Test set resolver invocation failed with status "
+            f"{escape(str(details['status_code']))}[/yellow]"
+        )
+    elif event == "resolver_error":
+        console.print(
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(details['error']))}[/yellow]"
+        )
+    elif event == "run_starting":
+        console.print(
+            f"[bold blue]Starting test run for test set: {escape(str(details['test_set']))}[/bold blue]"
+        )
+        if details.get("number_of_files"):
+            console.print(
+                f"[blue]Limiting to {escape(str(details['number_of_files']))} files[/blue]"
+            )
+    elif event == "run_started":
+        console.print(
+            f"[green]✓ Test run started: {escape(str(details['test_run_id']))}[/green]"
+        )
+    elif event == "document_ids_failed":
+        console.print(
+            f"[yellow]Warning: Could not get document IDs from test set: "
+            f"{escape(str(details['error']))}[/yellow]"
+        )
+    elif event == "no_stored_labels":
+        # A pinned version with no stored labels is scored against the current
+        # labels while the run records the version (#2951).
+        console.print(f"[yellow]⚠ {escape(str(details['message']))}[/yellow]")
 
-    # Call getTestSets to trigger auto-detection and registration
-    payload = {"info": {"fieldName": "getTestSets"}, "arguments": {}}
 
-    console.print(f"[bold blue]Auto-detecting test set: {test_set_name}[/bold blue]")
+def _invoke_test_set_resolver(
+    stack_name: str, test_set_name: str, region: Optional[str]
+) -> None:
+    """Have the stack register a newly uploaded test set (SDK `batch.detect_test_sets`).
+
+    Best-effort: every failure is printed as a warning and nothing is raised, because
+    it runs after `generate-manifest --test-set` has already uploaded the files.
+    """
+    from idp_sdk import IDPClient
 
     try:
-        response = lambda_client.invoke(
-            FunctionName=test_set_resolver_function, Payload=json.dumps(payload)
+        IDPClient(stack_name=stack_name, region=region).batch.detect_test_sets(
+            test_set_name, progress=_print_test_set_progress
         )
-
-        result = json.loads(response["Payload"].read())
-
-        # Check for Lambda function errors (AWS returns StatusCode=200 for invocation success,
-        # but function errors are indicated by errorMessage in the payload)
-        if "errorMessage" in result:
-            error_type = result.get("errorType", "Unknown")
-            error_msg = result["errorMessage"]
-            console.print(
-                f"[yellow]Warning: Test set resolver failed ({error_type}): {error_msg}[/yellow]"
-            )
-            return
-
-        if response["StatusCode"] == 200:
-            console.print("[green]✓ Test set auto-detection completed[/green]")
-        else:
-            console.print(
-                f"[yellow]Warning: Test set resolver invocation failed with status {response['StatusCode']}[/yellow]"
-            )
-
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not auto-detect test set: {e}[/yellow]")
-
-
-def _invoke_test_runner(
-    stack_name: str,
-    test_set: str,
-    context: Optional[str],
-    region: Optional[str],
-    resources: dict,
-    number_of_files: Optional[int] = None,
-    config_version: Optional[str] = None,
-    config_revision: Optional[int] = None,
-):
-    """Invoke test runner lambda to start test set processing"""
-    import json
-
-    # Find test runner function by name pattern
-    # Match: <stack_name>-APIRESOLVE*-TestRunnerFunction-* (logical id is truncated)
-    lambda_client = boto3.client("lambda", region_name=region)
-
-    # Handle pagination to get all functions
-    all_functions = []
-    paginator = lambda_client.get_paginator("list_functions")
-    for page in paginator.paginate():
-        all_functions.extend(page["Functions"])
-
-    # Stack prefix + function fragment (not the full "-APIRESOLVERSTACK-" segment,
-    # which CloudFormation truncates in physical names).
-    test_runner_function = next(
-        (
-            f["FunctionName"]
-            for f in all_functions
-            if f["FunctionName"].startswith(f"{stack_name}-APIRESOLVE")
-            and "TestRunnerFunction" in f["FunctionName"]
-        ),
-        None,
-    )
-
-    if not test_runner_function:
-        raise ValueError(f"TestRunnerFunction not found for stack {stack_name}")
-
-    # Prepare payload
-    payload = {
-        "arguments": {
-            "input": {
-                "testSetId": test_set,
-            }
-        }
-    }
-
-    # Add context if provided
-    if context:
-        payload["arguments"]["input"]["context"] = context
-
-    # Add numberOfFiles if provided
-    if number_of_files is not None:
-        payload["arguments"]["input"]["numberOfFiles"] = number_of_files
-
-    # Add configVersion if provided
-    if config_version:
-        payload["arguments"]["input"]["configVersion"] = config_version
-    # Pin the revision too, or the run records a profile while actually using
-    # whatever that profile currently holds.
-    if config_revision is not None:
-        payload["arguments"]["input"]["configRevision"] = int(config_revision)
-
-    console.print(f"[bold blue]Starting test run for test set: {test_set}[/bold blue]")
-    if number_of_files:
-        console.print(f"[blue]Limiting to {number_of_files} files[/blue]")
-
-    # Invoke test runner lambda
-    response = lambda_client.invoke(
-        FunctionName=test_runner_function, Payload=json.dumps(payload)
-    )
-
-    # Parse response
-    result = json.loads(response["Payload"].read())
-
-    # Check for Lambda function errors (AWS returns StatusCode=200 for invocation success,
-    # but function errors are indicated by errorMessage in the payload)
-    if "errorMessage" in result:
-        error_type = result.get("errorType", "Unknown")
-        error_msg = result["errorMessage"]
-        raise ValueError(f"Test runner execution failed ({error_type}): {error_msg}")
-
-    if response["StatusCode"] != 200:
-        raise ValueError(
-            f"Test runner invocation failed with status {response['StatusCode']}"
+        console.print(
+            f"[yellow]Warning: Could not auto-detect test set: {escape(str(e))}[/yellow]"
         )
-
-    console.print(f"[green]✓ Test run started: {result['testRunId']}[/green]")
-    return result
 
 
 #: The most keys one `DeleteObjects` request may carry. A request over this limit is
@@ -5290,9 +5613,9 @@ def _clear_s3_prefix(s3_client, bucket: str, prefix: str) -> int:
     if failures:
         first = failures[0]
         console.print(
-            f"[yellow]Warning: {len(failures)} object(s) under {prefix} could not be "
-            f"deleted, so it is not empty (first: {first.get('Key')}: "
-            f"{first.get('Code')}). Files uploaded now will sit alongside them."
+            f"[yellow]Warning: {len(failures)} object(s) under {escape(str(prefix))} could not be "
+            f"deleted, so it is not empty (first: {escape(str(first.get('Key')))}: "
+            f"{escape(str(first.get('Code')))}). Files uploaded now will sit alongside them."
             "[/yellow]"
         )
 
@@ -5347,52 +5670,6 @@ def _copy_s3_baseline(
     return copied
 
 
-def _get_test_set_document_ids(
-    stack_name: str,
-    test_set: str,
-    batch_id: str,
-    region: Optional[str],
-    resources: dict,
-):
-    """Get document IDs from test set for monitoring"""
-
-    # Get test set bucket from resources
-    test_set_bucket = resources.get("TestSetBucket")
-    if not test_set_bucket:
-        raise ValueError("TestSetBucket not found in stack resources")
-
-    # List files in test set input directory
-    s3_client = boto3.client("s3", region_name=region)
-
-    try:
-        # Paginated: a single `list_objects_v2` response stops at 1000 keys, and these
-        # ids are what the monitor waits for — a short list makes the run look complete
-        # while the documents it omits are still being processed, and any evaluation
-        # computed from it is scored on a subset without saying so.
-        paginator = s3_client.get_paginator("list_objects_v2")
-
-        document_ids = []
-        for page in paginator.paginate(
-            Bucket=test_set_bucket, Prefix=f"{test_set}/input/"
-        ):
-            for obj in page.get("Contents", []):
-                key = obj["Key"]
-                if key.endswith("/"):  # Skip directories
-                    continue
-                # Create document_id as batch_id/filename
-                filename = key.split("/")[-1]
-                doc_id = f"{batch_id}/{filename}"
-                document_ids.append(doc_id)
-
-        return document_ids
-
-    except Exception as e:
-        console.print(
-            f"[yellow]Warning: Could not get document IDs from test set: {e}[/yellow]"
-        )
-        return []  # Return empty list if we can't get IDs
-
-
 def _manifest_has_baselines(manifest_path: str) -> bool:
     """Check if manifest has baseline_source column populated"""
     import pandas as pd
@@ -5436,17 +5713,19 @@ def _create_test_set_from_manifest(
         df = pd.read_csv(manifest_path)
 
     console.print(
-        f"[bold blue]Creating test set '{test_set_name}' from manifest...[/bold blue]"
+        f"[bold blue]Creating test set '{escape(str(test_set_name))}' from manifest...[/bold blue]"
     )
 
     # Clear existing test set folder if it exists
     try:
         cleared = _clear_s3_prefix(s3_client, test_set_bucket, f"{test_set_name}/")
         if cleared:
-            console.print(f"  Cleared {cleared} existing test set files")
+            console.print(f"  Cleared {escape(str(cleared))} existing test set files")
 
     except Exception as e:
-        console.print(f"[yellow]Warning: Could not clear existing files: {e}[/yellow]")
+        console.print(
+            f"[yellow]Warning: Could not clear existing files: {escape(str(e))}[/yellow]"
+        )
 
     baseline_sources = 0
     baseline_objects = 0
@@ -5518,19 +5797,19 @@ def _create_test_set_from_manifest(
                     # A test set whose baselines are missing cannot score anything, and
                     # the row count printed at the end cannot show it, so say so per row.
                     console.print(
-                        f"[yellow]Warning: no baseline files found for {filename} at "
-                        f"{baseline_path} - nothing was uploaded for it[/yellow]"
+                        f"[yellow]Warning: no baseline files found for {escape(str(filename))} at "
+                        f"{escape(str(baseline_path))} - nothing was uploaded for it[/yellow]"
                     )
 
     console.print(
-        f"[green]✓ Test set '{test_set_name}' created with {len(df)} files[/green]"
+        f"[green]✓ Test set '{escape(str(test_set_name))}' created with {len(df)} files[/green]"
     )
     if baseline_sources:
         # Objects uploaded, not manifest rows: the row count above cannot distinguish a
         # test set with baselines from one whose baseline step copied nothing.
         console.print(
-            f"  Baseline objects uploaded: {baseline_objects} "
-            f"(from {baseline_sources} baseline sources)"
+            f"  Baseline objects uploaded: {escape(str(baseline_objects))} "
+            f"(from {escape(str(baseline_sources))} baseline sources)"
         )
 
 
@@ -5574,7 +5853,7 @@ def stop_workflows(
         from idp_sdk import IDPClient
 
         console.print(
-            f"[bold blue]Stopping workflows for stack: {stack_name}[/bold blue]"
+            f"[bold blue]Stopping workflows for stack: {escape(str(stack_name))}[/bold blue]"
         )
         console.print()
 
@@ -5585,21 +5864,21 @@ def stop_workflows(
         if result.executions_stopped:
             exec_result = result.executions_stopped
             if exec_result.error:
-                console.print(f"[red]✗ Failed: {exec_result.error}[/red]")
+                console.print(f"[red]✗ Failed: {escape(str(exec_result.error))}[/red]")
                 sys.exit(1)
 
             console.print(
-                f"\n[green]✓ Stopped {exec_result.total_stopped} executions[/green]"
+                f"\n[green]✓ Stopped {escape(str(exec_result.total_stopped))} executions[/green]"
             )
             if exec_result.total_failed > 0:
                 console.print(
-                    f"[yellow]  {exec_result.total_failed} failed to stop[/yellow]"
+                    f"[yellow]  {escape(str(exec_result.total_failed))} failed to stop[/yellow]"
                 )
 
             # Show verification result
             if exec_result.remaining > 0:
                 console.print(
-                    f"[red]⚠ Warning: {exec_result.remaining} executions still running[/red]"
+                    f"[red]⚠ Warning: {escape(str(exec_result.remaining))} executions still running[/red]"
                 )
                 console.print(
                     "[yellow]  New executions may have started during stop operation[/yellow]"
@@ -5617,30 +5896,30 @@ def stop_workflows(
             abort_result = result.documents_aborted
             if abort_result.error:
                 console.print(
-                    f"[yellow]⚠ Could not abort waiting documents: {abort_result.error}[/yellow]"
+                    f"[yellow]⚠ Could not abort waiting documents: {escape(str(abort_result.error))}[/yellow]"
                 )
             else:
                 if abort_result.documents_aborted > 0:
                     console.print(
-                        f"\n[green]✓ Updated {abort_result.documents_aborted} waiting "
+                        f"\n[green]✓ Updated {escape(str(abort_result.documents_aborted))} waiting "
                         "documents (queued or held for a malware scan) to ABORTED "
                         "status[/green]"
                     )
                 if abort_result.documents_moved_on > 0:
                     console.print(
-                        f"  {abort_result.documents_moved_on} documents had already "
+                        f"  {escape(str(abort_result.documents_moved_on))} documents had already "
                         "moved on (admitted, started or re-uploaded) and were left "
                         "as they were"
                     )
                 if abort_result.documents_failed > 0:
                     console.print(
-                        f"[yellow]⚠ {abort_result.documents_failed} waiting documents "
+                        f"[yellow]⚠ {escape(str(abort_result.documents_failed))} waiting documents "
                         "could not be updated[/yellow]"
                     )
 
     except Exception as e:
         logger.error(f"Error stopping workflows: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -5733,12 +6012,12 @@ def load_test(
         )
 
         if not result.success:
-            console.print(f"[red]✗ Load test failed: {result.error}[/red]")
+            console.print(f"[red]✗ Load test failed: {escape(str(result.error))}[/red]")
             sys.exit(1)
 
     except Exception as e:
         logger.error(f"Error running load test: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -5763,15 +6042,15 @@ def load_test(
 )
 @click.option(
     "--check-stack-regions",
-    default="us-east-1,us-west-2,eu-central-1",
-    help="Comma-separated list of regions to check for IDP stacks (default: us-east-1,us-west-2,eu-central-1)",
+    default=None,
+    help="Comma-separated list of regions to check for IDP stacks (default: every region enabled for the account). Limiting it leaves the other regions unchecked, which the summary reports",
 )
 def remove_residual_resources_from_deleted_stacks(
     region: str,
     profile: Optional[str],
     dry_run: bool,
     auto_approve: bool,
-    check_stack_regions: str,
+    check_stack_regions: Optional[str],
 ):
     """
     Remove residual AWS resources left behind from deleted IDP stacks
@@ -5785,27 +6064,41 @@ def remove_residual_resources_from_deleted_stacks(
     safely identifies and removes ONLY those residual resources.
 
     HOW IT IDENTIFIES IDP RESOURCES:
-    1. Scans CloudFormation in multiple regions for IDP stacks
-    2. Identifies IDP stacks by their Description ("AWS GenAI IDP Accelerator")
-       or naming patterns (IDP-*, PATTERN1/2/3, etc.)
+    1. Scans CloudFormation for IDP stacks in every region enabled for the
+       account, or in the --check-stack-regions you name
+    2. Identifies IDP stacks only by a Description beginning with
+       "AWS GenAI IDP Accelerator", never by the stack's name
     3. Tracks both ACTIVE stacks (protected) and DELETED stacks (cleanup targets)
     4. Only targets resources that belong to stacks in DELETE_COMPLETE state
     5. Resources from active stacks are NEVER touched
-    6. Before deleting a global resource (CloudFront distribution, response
-       headers policy, IAM policy, S3 bucket), confirms in EVERY enabled
-       region that no stack of that name still exists. A region that cannot
-       be read leaves the resource in place and is reported as an error
-       (exit 1).
+    6. Deletes a global resource (CloudFront distribution, response headers
+       policy, IAM policy, S3 bucket) only when every enabled region's stacks
+       were listed in full, or when you limited the regions with
+       --check-stack-regions, and then confirms in EVERY enabled region that
+       no stack of that name still exists. A region that cannot be read leaves
+       the resource in place and is reported as an error (exit 1). With
+       --check-stack-regions, the regions left out are reported under STACK
+       DISCOVERY as not checked: a live stack there whose name differs only in
+       letter case does not protect its global resources.
 
     PERMISSIONS:
+    Discovery needs ec2:DescribeRegions and cloudformation:ListStacks in
+    every region it checks.
     Besides delete permissions for what it cleans, the region confirmation
     needs ec2:DescribeRegions and cloudformation:DescribeStacks in every
-    enabled region.
+    enabled region. The network interface cleanup needs
+    ec2:DescribeNetworkInterfaces, ec2:DeleteNetworkInterface,
+    lambda:GetFunction, cloudformation:ListStackResources and
+    cloudformation:DescribeStackEvents.
 
     SAFETY FEATURES:
-    - Multi-region stack discovery (customizable with --check-stack-regions)
+    - Stack discovery in every enabled region (limit with --check-stack-regions)
     - Resources from ACTIVE stacks are protected and skipped
     - Resources from UNKNOWN stacks (not verified as IDP) are skipped
+    - A live stack of any solution protects the resources named after it
+    - If a region's stack listing fails part-way, nothing whose owner
+      depends on that region is deleted; it is reported as an error (exit 1),
+      even when no deleted IDP stack was found
     - Interactive confirmation for each resource (unless --yes)
     - Options: y=yes, n=no, a=yes to all of type, s=skip all of type
     - --dry-run mode shows exactly what would be deleted
@@ -5817,6 +6110,12 @@ def remove_residual_resources_from_deleted_stacks(
     - AppSync APIs
     - IAM policies
     - CloudWatch Logs resource policy entries
+    - S3 buckets and DynamoDB tables
+    - Lambda network interfaces left in the VPC by a stack deployed with
+      DeployInVPC=true: only an available interface whose description names
+      exactly a function the deleted stack (or a nested stack) held, read from
+      CloudFormation, and whose function no longer exists. Never detached.
+      What cannot be resolved is listed under Warnings
 
     CLOUDFRONT TWO-PHASE CLEANUP:
     CloudFront requires distributions to be disabled before deletion:
@@ -5838,13 +6137,17 @@ def remove_residual_resources_from_deleted_stacks(
       # Auto-approve all deletions (USE WITH CAUTION)
       idp-cli remove-deleted-stack-resources --yes
 
-      # Check additional regions for stacks
-      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2,eu-central-1,eu-west-1
+      # Check only some regions for stacks (the others are reported as not checked)
+      idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2
     """
     try:
-        # Parse regions list
-        regions_list = _comma_separated_values(check_stack_regions)
-        if not regions_list:
+        # Parse regions list; None scans every region enabled for the account
+        regions_list = (
+            None
+            if check_stack_regions is None
+            else _comma_separated_values(check_stack_regions)
+        )
+        if regions_list is not None and not regions_list:
             console.print(
                 "[red]✗ Error: --check-stack-regions contains no regions. Give one or "
                 "more region names, comma-separated.[/red]"
@@ -5856,7 +6159,10 @@ def remove_residual_resources_from_deleted_stacks(
             dry_run=dry_run,
             auto_approve=auto_approve,
             regions=regions_list,
-            profile=profile,
+            # main() takes every --profile out of the arguments as the global
+            # option, so this command's own --profile is never set by Click;
+            # the profile main() recorded is the one it was given.
+            profile=profile or hints.invocation_profile(),
         )
         results = cleanup_result.results
 
@@ -5870,12 +6176,12 @@ def remove_residual_resources_from_deleted_stacks(
 
         for resource_type, result in results.items():
             resource_name = resource_type.upper().replace("_", " ")
-            console.print(f"\n[bold]{resource_name}:[/bold]")
+            console.print(f"\n[bold]{escape(str(resource_name))}:[/bold]")
 
             if result.get("deleted"):
                 console.print(f"  [green]Deleted ({len(result['deleted'])}):[/green]")
                 for item in result["deleted"]:
-                    console.print(f"    - {item}")
+                    console.print(f"    - {escape(str(item))}")
 
             if result.get("disabled"):
                 has_disabled = True
@@ -5883,18 +6189,18 @@ def remove_residual_resources_from_deleted_stacks(
                     f"  [yellow]Disabled ({len(result['disabled'])}):[/yellow]"
                 )
                 for item in result["disabled"]:
-                    console.print(f"    - {item}")
+                    console.print(f"    - {escape(str(item))}")
 
             if result.get("updated"):
                 console.print(f"  [cyan]Updated ({len(result['updated'])}):[/cyan]")
                 for item in result["updated"]:
-                    console.print(f"    - {item}")
+                    console.print(f"    - {escape(str(item))}")
 
             if result.get("errors"):
                 has_errors = True
                 console.print(f"  [red]Errors ({len(result['errors'])}):[/red]")
                 for error in result["errors"]:
-                    console.print(f"    - {error}")
+                    console.print(f"    - {escape(str(error))}")
 
             # Without this a resource left alone (its stack still exists, here or
             # in another Region, or the user declined) read as "No resources
@@ -5902,11 +6208,27 @@ def remove_residual_resources_from_deleted_stacks(
             if result.get("skipped"):
                 console.print(f"  [dim]Skipped ({len(result['skipped'])}):[/dim]")
                 for item in result["skipped"]:
-                    console.print(f"    - {item}")
+                    console.print(f"    - {escape(str(item))}")
+
+            # What could not be resolved, such as a deleted stack whose
+            # functions could not be read. Reported, and not a failure.
+            if result.get("warnings"):
+                console.print(
+                    f"  [yellow]Warnings ({len(result['warnings'])}):[/yellow]"
+                )
+                for item in result["warnings"]:
+                    console.print(f"    - {escape(str(item))}")
 
             if not any(
                 result.get(key)
-                for key in ["deleted", "disabled", "updated", "errors", "skipped"]
+                for key in [
+                    "deleted",
+                    "disabled",
+                    "updated",
+                    "errors",
+                    "skipped",
+                    "warnings",
+                ]
             ):
                 console.print("  No resources found")
 
@@ -5923,9 +6245,8 @@ def remove_residual_resources_from_deleted_stacks(
             console.print("  • Retry failed policy deletions")
             console.print()
             console.print("Re-run command:")
-            console.print(
-                f"  [cyan]idp-cli remove-deleted-stack-resources --region {region}[/cyan]"
-            )
+            rerun = hints.command("remove-deleted-stack-resources", region=region)
+            console.print(f"  [cyan]{rerun}[/cyan]", soft_wrap=True)
             console.print("=" * 60)
 
         if has_errors:
@@ -5933,7 +6254,7 @@ def remove_residual_resources_from_deleted_stacks(
 
     except Exception as e:
         logger.error(f"Error cleaning up orphaned resources: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6013,23 +6334,27 @@ def config_create(
                 include_comments=not no_comments,
             )
         except IDPValidationError as e:
-            err_console.print(f"[red]✗ Error (--features): {e}[/red]")
+            err_console.print(f"[red]✗ Error (--features): {escape(str(e))}[/red]")
             sys.exit(1)
         yaml_content = result.yaml_content
 
         if output:
             console.print(
-                f"[green]✓ Configuration template written to: {output}[/green]"
+                f"[green]✓ Configuration template written to: {escape(str(output))}[/green]"
             )
             console.print()
             console.print("[bold]Next steps:[/bold]")
-            console.print(f"  1. Edit {output} to add your document classes")
             console.print(
-                f"  2. Validate: [cyan]idp-cli config-validate --config-file {output}[/cyan]"
+                f"  1. Edit {escape(str(output))} to add your document classes"
+            )
+            validate_command = hints.command("config-validate", "--config-file", output)
+            deploy_with = hints.command(
+                "deploy", "--custom-config", output, stack_name="<name>"
             )
             console.print(
-                f"  3. Deploy: [cyan]idp-cli deploy --stack-name <name> --custom-config {output}[/cyan]"
+                f"  2. Validate: [cyan]{validate_command}[/cyan]", soft_wrap=True
             )
+            console.print(f"  3. Deploy: [cyan]{deploy_with}[/cyan]", soft_wrap=True)
         else:
             # Write to stdout — raw, since this is normally redirected to a file
             emit_raw(yaml_content)
@@ -6037,14 +6362,14 @@ def config_create(
     except FileNotFoundError as e:
         # stderr, like config-download: without --output this command's stdout is
         # the YAML, and a diagnostic does not belong in a redirected config file.
-        err_console.print(f"[red]✗ Error: {e}[/red]")
+        err_console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         err_console.print(
             "[yellow]Tip: Run from the project root directory or set IDP_PROJECT_ROOT[/yellow]"
         )
         sys.exit(1)
     except Exception as e:
         logger.error(f"Error creating config: {e}", exc_info=True)
-        err_console.print(f"[red]✗ Error: {e}[/red]")
+        err_console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6075,11 +6400,22 @@ def config_create(
         "path. Useful for pre-migrating a saved older config file before import."
     ),
 )
+@click.option(
+    "--region",
+    default=None,
+    help=(
+        "Region of the stack the config is for. When given, a model ID whose "
+        "cross-Region inference-profile prefix that Region cannot call (an eu. "
+        "profile for us-east-1) fails validation. config-upload checks this "
+        "against the stack's Region on its own."
+    ),
+)
 def config_validate(
     config_file: str,
     show_merged: bool,
     strict: bool,
     emit_migrated: Optional[str],
+    region: Optional[str],
 ):
     """
     Validate a configuration file against system defaults
@@ -6100,6 +6436,9 @@ def config_validate(
 
       # Strict mode - fail if unknown/deprecated fields are present
       idp-cli config-validate --config-file ./config.yaml --strict
+
+      # Also refuse model IDs a us-east-1 stack cannot call
+      idp-cli config-validate --config-file ./config.yaml --region us-east-1
     """
     try:
         import yaml
@@ -6110,17 +6449,21 @@ def config_validate(
         # so it and client.config.validate cannot read one file differently.
         client = IDPClient()
 
-        console.print(f"[bold blue]Validating: {config_file}[/bold blue]")
+        console.print(f"[bold blue]Validating: {escape(str(config_file))}[/bold blue]")
         console.print()
 
+        # No pattern: the SDK validates against the defaults the file's own
+        # processing mode selects, as config-upload does (#2905).
         result = client.config.validate(
-            config_file=config_file, pattern="pattern-2", show_merged=show_merged
+            config_file=config_file,
+            show_merged=show_merged,
+            region=region,
         )
         if not result.document_loaded:
             # A file that is not YAML, or cannot be read, or an installation that
             # cannot run the checks: each error says which.
             for error in result.errors:
-                console.print(f"[red]✗ {error}[/red]")
+                console.print(f"[red]✗ {escape(str(error))}[/red]")
             sys.exit(1)
         console.print("[green]✓ YAML syntax valid[/green]")
 
@@ -6131,7 +6474,7 @@ def config_validate(
         if emit_migrated:
             client.config.migrate(config_file=config_file, output=emit_migrated)
             console.print(
-                f"[green]✓ Migrated config written to: {emit_migrated}[/green]"
+                f"[green]✓ Migrated config written to: {escape(str(emit_migrated))}[/green]"
             )
 
         # --strict keeps its contract: top-level fields only. A nested finding is
@@ -6147,7 +6490,7 @@ def config_validate(
             console.print()
             console.print("[red]✗ Strict mode: config contains extra fields[/red]")
             console.print(
-                f"[yellow]Extra top-level fields: {top_level_extras}[/yellow]"
+                f"[yellow]Extra top-level fields: {escape(str(top_level_extras))}[/yellow]"
             )
             console.print(
                 "[yellow]Remove these fields or run without --strict[/yellow]"
@@ -6164,7 +6507,7 @@ def config_validate(
             # Check for document classes
             if result.class_count:
                 console.print(
-                    f"[green]✓ {result.class_count} document class(es) defined[/green]"
+                    f"[green]✓ {escape(str(result.class_count))} document class(es) defined[/green]"
                 )
             else:
                 console.print(
@@ -6184,13 +6527,15 @@ def config_validate(
                     sort_keys=False,
                     allow_unicode=True,
                 )
-                console.print(merged_yaml)
+                # Configuration text (prompts, rule text) holds brackets and long
+                # lines, which Rich would read as markup and re-wrap: written raw.
+                emit_raw(merged_yaml)
 
         else:
             console.print("[red]✗ Validation failed[/red]")
             console.print()
             for error in result.errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             # The unread-key findings belong on this branch too, not only on the
             # passing one. They are the likely explanation for the error above rather
             # than a separate observation: a key at the wrong depth is accepted in
@@ -6203,14 +6548,14 @@ def config_validate(
             sys.exit(1)
 
     except FileNotFoundError as e:
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         console.print(
             "[yellow]Tip: Run from the project root directory or set IDP_PROJECT_ROOT[/yellow]"
         )
         sys.exit(1)
     except Exception as e:
         logger.error(f"Error validating config: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6276,7 +6621,9 @@ def config_routing_export(config_file: str, output: str, dmn_version: str):
             emit_raw(xml)
             return
         Path(output).write_text(xml, encoding="utf-8")
-        console.print(f"[green]✓ Wrote the routing table as DMN to {output}[/green]")
+        console.print(
+            f"[green]✓ Wrote the routing table as DMN to {escape(str(output))}[/green]"
+        )
     except Exception as e:
         logger.error(f"Error exporting the routing table: {e}", exc_info=True)
         err_console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
@@ -6334,7 +6681,7 @@ def config_routing_import(dmn_file: str, output: str):
         Path(output).write_text(text, encoding="utf-8")
         rules = len(section["routing"]["tables"][0]["rules"])
         console.print(
-            f"[green]✓ Wrote the routing section ({rules} rule(s)) to {output}[/green]"
+            f"[green]✓ Wrote the routing section ({escape(str(rules))} rule(s)) to {escape(str(output))}[/green]"
         )
     except Exception as e:
         logger.error(f"Error importing the routing table: {e}", exc_info=True)
@@ -6361,7 +6708,7 @@ def config_routing_import(dmn_file: str, output: str):
     "--config-version",
     "config_version",
     required=True,
-    help="Configuration profile to update (e.g., default, lending). If the profile doesn't exist, it will be created. --config-version is the former name and still works.",
+    help="Configuration profile to update (e.g., default, lending). If the profile doesn't exist, it will be created from the default profile with the file applied over it; if the profile cannot be read, the upload is refused and nothing is written. --config-version is the former name and still works.",
 )
 @click.option(
     "--version-description",
@@ -6422,15 +6769,20 @@ def config_upload(
         # reported as "Configuration is now active!" with exit 0 (#1230). Refuse here,
         # before anything is written.
         if config_version is not None and not config_version.strip():
+            config_list_command = hints.command(
+                "config-list", stack_name=stack_name, region=region
+            )
             console.print(
                 "[red]✗ Error: --config-profile is empty. Name the profile to "
-                "update or create; `idp-cli config-list` shows the existing "
+                f"update or create; `{config_list_command}` shows the existing "
                 "ones.[/red]"
             )
             sys.exit(1)
 
-        console.print(f"[bold blue]Uploading config to stack: {stack_name}[/bold blue]")
-        console.print(f"Config file: {config_file}")
+        console.print(
+            f"[bold blue]Uploading config to stack: {escape(str(stack_name))}[/bold blue]"
+        )
+        console.print(f"Config file: {escape(str(config_file))}")
         console.print()
 
         client = IDPClient(stack_name=stack_name, region=region)
@@ -6452,7 +6804,7 @@ def config_upload(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to upload configuration: {result.error}[/red]"
+                f"[red]✗ Failed to upload configuration: {escape(str(result.error))}[/red]"
             )
             # Printed on a refusal too: an unread key is often why a value the
             # author set did not take, and the finding names the field it was meant
@@ -6473,15 +6825,15 @@ def config_upload(
         if config_version:
             action = "created" if result.version_created else "updated"
             console.print(
-                f"[bold]Configuration profile '{config_version}' {action}![/bold]"
+                f"[bold]Configuration profile '{escape(str(config_version))}' {escape(str(action))}![/bold]"
             )
             if result.revision is not None:
                 # Printed so a script can pin the run to exactly what it just
                 # uploaded instead of naming a new profile per iteration.
-                console.print(f"Revision: r{result.revision}")
+                console.print(f"Revision: r{escape(str(result.revision))}")
                 console.print(
-                    f"Process under it with: --config-profile {config_version} "
-                    f"--config-revision {result.revision}"
+                    f"Process under it with: --config-profile {escape(str(config_version))} "
+                    f"--config-revision {escape(str(result.revision))}"
                 )
             else:
                 console.print(
@@ -6496,7 +6848,7 @@ def config_upload(
 
     except Exception as e:
         logger.error(f"Error uploading config: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6574,11 +6926,11 @@ def config_download(
         # Progress goes to stderr: without --output the YAML goes to stdout, and
         # `config-download > config.yaml` must not put a progress line in the file.
         err_console.print(
-            f"[bold blue]Downloading config from stack: {stack_name}[/bold blue]"
+            f"[bold blue]Downloading config from stack: {escape(str(stack_name))}[/bold blue]"
         )
         if config_revision is not None:
             err_console.print(
-                f"Profile: {config_version} (revision r{config_revision})"
+                f"Profile: {escape(str(config_version))} (revision r{escape(str(config_revision))})"
             )
 
         client = IDPClient(stack_name=stack_name, region=region)
@@ -6590,14 +6942,16 @@ def config_download(
         )
 
         if output:
-            console.print(f"[green]✓ Configuration saved to: {output}[/green]")
+            console.print(
+                f"[green]✓ Configuration saved to: {escape(str(output))}[/green]"
+            )
         else:
             err_console.print()
             emit_raw(result.yaml_content)
 
     except Exception as e:
         logger.error(f"Error downloading config: {e}", exc_info=True)
-        err_console.print(f"[red]✗ Error: {e}[/red]")
+        err_console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6640,9 +6994,9 @@ def config_activate(
         from idp_sdk import IDPClient
 
         console.print(
-            f"[bold blue]Activating config profile in stack: {stack_name}[/bold blue]"
+            f"[bold blue]Activating config profile in stack: {escape(str(stack_name))}[/bold blue]"
         )
-        console.print(f"Version: {config_version}")
+        console.print(f"Version: {escape(str(config_version))}")
         console.print()
 
         client = IDPClient(stack_name=stack_name, region=region)
@@ -6650,11 +7004,15 @@ def config_activate(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to activate configuration profile '{config_version}': {result.error}[/red]"
+                f"[red]✗ Failed to activate configuration profile '{escape(str(config_version))}': {escape(str(result.error))}[/red]"
             )
             if result.error and "does not exist" in result.error:
+                config_list_command = hints.command(
+                    "config-list", stack_name=stack_name, region=region
+                )
                 console.print(
-                    f"Use 'idp-cli config-list --stack-name {stack_name}' to see available versions"
+                    f"Use '{config_list_command}' to see available versions",
+                    soft_wrap=True,
                 )
             # Before the exit, and not inside the `bda_synced` branch below. A failed
             # activation is the outcome most likely to have left a blueprint behind —
@@ -6662,31 +7020,40 @@ def config_activate(
             # where nothing else printed says so. `bda_synced` is False on every
             # failing path, so gating on it would have hidden exactly those.
             _print_unsent_classes(result.bda_unsent_classes)
-            _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.bda_orphaned_blueprint_arns,
+                stack_name,
+                region,
+                config_version,
+            )
             sys.exit(1)
 
         # Show BDA sync results if performed
         if result.bda_synced:
             if result.bda_classes_failed > 0:
                 console.print(
-                    f"[yellow]⚠ BDA sync partial: {result.bda_classes_synced} succeeded, "
-                    f"{result.bda_classes_failed} failed[/yellow]"
+                    f"[yellow]⚠ Blueprint sync partial: {escape(str(result.bda_classes_synced))} succeeded, "
+                    f"{escape(str(result.bda_classes_failed))} failed[/yellow]"
                 )
             else:
                 console.print(
-                    f"[green]✓ Successfully synced {result.bda_classes_synced} classes to BDA[/green]"
+                    f"[green]✓ Successfully synced {escape(str(result.bda_classes_synced))} classes to the blueprint project[/green]"
                 )
             _print_unsent_classes(result.bda_unsent_classes)
-        _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
+        _print_orphaned_blueprints(
+            result.bda_orphaned_blueprint_arns, stack_name, region, config_version
+        )
 
         console.print(
-            f"[green]✓ Successfully activated configuration profile: {config_version}[/green]"
+            f"[green]✓ Successfully activated configuration profile: {escape(str(config_version))}[/green]"
         )
         console.print("New documents will use this configuration immediately.")
 
     except Exception as e:
         logger.error(f"Error activating config: {e}", exc_info=True)
-        console.print(f"[red]✗ Failed to activate configuration: {e}[/red]")
+        console.print(
+            f"[red]✗ Failed to activate configuration: {escape(str(e))}[/red]"
+        )
         sys.exit(1)
 
 
@@ -6712,7 +7079,7 @@ def config_list(stack_name: str, region: str = None):
         from idp_sdk import IDPClient
 
         console.print(
-            f"[bold blue]Listing configuration profiles in stack: {stack_name}[/bold blue]"
+            f"[bold blue]Listing configuration profiles in stack: {escape(str(stack_name))}[/bold blue]"
         )
 
         client = IDPClient(stack_name=stack_name, region=region)
@@ -6723,7 +7090,7 @@ def config_list(stack_name: str, region: str = None):
             return
 
         console.print(
-            f"\n[bold]Found {result.count} configuration profile(s):[/bold]\n"
+            f"\n[bold]Found {escape(str(result.count))} configuration profile(s):[/bold]\n"
         )
 
         table = Table(show_header=True, header_style="bold blue")
@@ -6735,7 +7102,6 @@ def config_list(stack_name: str, region: str = None):
         table.add_column("Description", style="green")
 
         for version in sorted(result.versions, key=lambda v: v.version_name):
-            status = "[bold green]ACTIVE[/bold green]" if version.is_active else ""
             created = (
                 version.created_at.replace("T", " ").replace("Z", "")
                 if version.created_at
@@ -6754,24 +7120,30 @@ def config_list(stack_name: str, region: str = None):
                 else version.latest_revision
             )
             table.add_row(
-                version.version_name,
-                status,
-                f"r{current}" if current is not None else "",
-                created,
-                updated,
-                version.description or "",
+                escape(str(version.version_name)),
+                "[bold green]ACTIVE[/bold green]" if version.is_active else "",
+                f"r{escape(str(current))}" if current is not None else "",
+                escape(str(created)),
+                escape(str(updated)),
+                escape(str(version.description or "")),
             )
 
         console.print(table)
+        revisions = hints.command(
+            "config-revisions",
+            "--config-profile <name>",
+            stack_name=stack_name,
+            region=region,
+        )
         console.print(
             "\n[dim]Rev = the revision each profile's current configuration "
-            "reflects. See revision history with: idp-cli config-revisions "
-            "--config-profile <name>[/dim]"
+            f"reflects. See revision history with: {revisions}[/dim]",
+            soft_wrap=True,
         )
 
     except Exception as e:
         logger.error(f"Error listing configs: {e}", exc_info=True)
-        console.print(f"[red]✗ Failed to list configurations: {e}[/red]")
+        console.print(f"[red]✗ Failed to list configurations: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6834,7 +7206,7 @@ def config_revisions(
 
         console.print(
             f"[bold blue]Revision history of configuration profile "
-            f"'{result.profile}' in stack: {stack_name}[/bold blue]"
+            f"'{escape(str(result.profile))}' in stack: {escape(str(stack_name))}[/bold blue]"
         )
 
         if not result.revisions:
@@ -6847,7 +7219,9 @@ def config_revisions(
             )
             return
 
-        console.print(f"\n[bold]{result.count} revision(s) retained:[/bold]\n")
+        console.print(
+            f"\n[bold]{escape(str(result.count))} revision(s) retained:[/bold]\n"
+        )
 
         table = Table(show_header=True, header_style="bold blue")
         table.add_column("Rev", justify="right", style="cyan")
@@ -6872,24 +7246,29 @@ def config_revisions(
             if revision.pinned:
                 keep.append("test run")
             table.add_row(
-                f"r{revision.revision}",
+                f"r{escape(str(revision.revision))}",
                 "[bold green]←[/bold green]" if revision.published else "",
-                created,
-                revision.created_by or "",
-                revision.label or "",
-                revision.notes or "",
-                ", ".join(keep),
+                escape(str(created)),
+                escape(str(revision.created_by or "")),
+                escape(str(revision.label or "")),
+                escape(str(revision.notes or "")),
+                escape(str(", ".join(keep))),
             )
 
         console.print(table)
-        console.print(
-            f"\n[dim]Download one: idp-cli config-download --stack-name {stack_name} "
-            f"--config-profile {result.profile} --config-revision <n>[/dim]"
+        download = hints.command(
+            "config-download",
+            "--config-profile",
+            result.profile,
+            "--config-revision <n>",
+            stack_name=stack_name,
+            region=region,
         )
+        console.print(f"\n[dim]Download one: {download}[/dim]", soft_wrap=True)
 
     except Exception as e:
         logger.error(f"Error listing config revisions: {e}", exc_info=True)
-        console.print(f"[red]✗ Failed to list revisions: {e}[/red]")
+        console.print(f"[red]✗ Failed to list revisions: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -6941,6 +7320,16 @@ def config_delete(
     Removes the specified configuration profile, and its revision history, from
     the stack. Cannot delete the 'default' profile or the currently active one.
 
+    Cannot delete a profile that a configuration prefix mapping or an attribute
+    mapping names, enabled or disabled: delete or repoint the mapping first. A
+    profile whose mappings cannot be read is refused too. The refusal is the Web
+    UI's, and nothing is deleted when it applies.
+
+    A Bedrock Data Automation or Textract Insights project the profile links is
+    deleted with it, as the Web UI deletes it: only when this deployment created
+    it for the profile and no other profile links it. Its blueprints go with it
+    when this stack created them and no other project uses them.
+
     Unlike the Web UI, this can delete a **stack-managed** profile. That is
     deliberate: an extension that installed profiles and was then uninstalled can
     leave managed profiles behind, and the UI refuses them because normally the
@@ -6957,9 +7346,9 @@ def config_delete(
         from idp_sdk import IDPClient
 
         console.print(
-            f"[bold blue]Deleting config profile from stack: {stack_name}[/bold blue]"
+            f"[bold blue]Deleting config profile from stack: {escape(str(stack_name))}[/bold blue]"
         )
-        console.print(f"Profile: {config_version}")
+        console.print(f"Profile: {escape(str(config_version))}")
 
         client = IDPClient(stack_name=stack_name, region=region)
 
@@ -6971,7 +7360,7 @@ def config_delete(
             # than deleting a built-in preset the next stack update would restore.
             if _profile_is_managed(client, config_version):
                 console.print(
-                    f"[yellow]⚠ '{config_version}' is a stack-managed profile.[/yellow] "
+                    f"[yellow]⚠ '{escape(str(config_version))}' is a stack-managed profile.[/yellow] "
                     "If its owning stack (an extension, or this stack's built-in "
                     "presets) is still installed, it will be recreated on the next "
                     "update. Deleting is the right move only when that stack is gone."
@@ -6986,17 +7375,25 @@ def config_delete(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to delete configuration profile '{config_version}': {result.error}[/red]"
+                f"[red]✗ Failed to delete configuration profile '{escape(str(config_version))}': {escape(str(result.error))}[/red]"
             )
             sys.exit(1)
 
         console.print(
-            f"[green]✓ Successfully deleted configuration profile: {config_version}[/green]"
+            f"[green]✓ Successfully deleted configuration profile: {escape(str(config_version))}[/green]"
         )
+        # What happened to the profile's Blueprint mode project and its
+        # blueprints, worded as the web UI reports it.
+        message = getattr(result, "message", None)
+        if isinstance(message, str) and message:
+            if "Warning" in message:
+                console.print(f"[yellow]{escape(message)}[/yellow]")
+            else:
+                console.print(f"[green]{escape(message)}[/green]")
 
     except Exception as e:
         logger.error(f"Error deleting config profile: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -7014,8 +7411,8 @@ def config_delete(
     default="bidirectional",
     help=(
         "Sync direction (default: bidirectional). 'cleanup-orphaned' is not a sync: "
-        "it deletes every blueprint carrying the stack's prefix that the profile's "
-        "classes do not account for, account-wide"
+        "it deletes every blueprint this stack owns that the profile's classes do "
+        "not account for and no other project uses"
     ),
 )
 @click.option(
@@ -7035,7 +7432,7 @@ def config_delete(
     is_flag=True,
     help=(
         "Skip the confirmation prompt. Only --direction cleanup-orphaned prompts, "
-        "because only it deletes account-wide"
+        "because only it deletes blueprints outside a sync"
     ),
 )
 @click.option("--region", help="AWS region (optional)")
@@ -7072,14 +7469,14 @@ def config_sync_blueprints(
     Orphaned-blueprint cleanup:
       A replace-mode sync removes a blueprint from the BDA project before deleting
       it, so a delete that fails leaves one that no project-scoped read can see,
-      that still counts against the account's blueprint limit, and that a
-      name-prefix match can still pick up. --direction cleanup-orphaned is the only
-      thing that removes those.
-      It is DESTRUCTIVE and ACCOUNT-WIDE: it deletes every blueprint carrying the
-      stack's name prefix that the named profile's classes do not account for, not
-      just the ones a sync reported. So the profile decides what survives -- naming
-      the wrong one deletes live blueprints. It prompts for confirmation unless
-      --force is given, and --mode is not read.
+      that still counts against the account's blueprint limit. The sync records
+      those, and --direction cleanup-orphaned is the only thing that removes them.
+      It is DESTRUCTIVE: it deletes every blueprint this stack owns (its project
+      associates it, or a sync recorded it) that the named profile's classes do not
+      account for, not just the ones a sync reported, and keeps any blueprint
+      another project in the account uses. So the profile decides what survives --
+      naming the wrong one deletes live blueprints. It prompts for confirmation
+      unless --force is given, and --mode is not read.
 
     Examples:
 
@@ -7109,16 +7506,16 @@ def config_sync_blueprints(
         if is_cleanup:
             console.print(
                 f"[bold blue]Orphaned blueprint cleanup for stack: "
-                f"{stack_name}[/bold blue]"
+                f"{escape(str(stack_name))}[/bold blue]"
             )
             console.print(
-                "[bold red]⚠️  This deletes every BDA blueprint carrying this "
-                "stack's prefix that the configuration profile below does not "
-                "account for, account-wide.[/bold red]"
+                "[bold red]⚠️  This deletes every blueprint this stack owns that "
+                "the configuration profile below does not account for and no other "
+                "project uses.[/bold red]"
             )
             console.print(
                 f"Profile deciding what survives: "
-                f"{config_version or 'the active profile'}"
+                f"{escape(str(config_version or 'the active profile'))}"
             )
             console.print("[bold red]This action cannot be undone.[/bold red]")
             console.print()
@@ -7143,12 +7540,12 @@ def config_sync_blueprints(
                     sys.exit(1)
         else:
             console.print(
-                f"[bold blue]Blueprint sync for stack: {stack_name}[/bold blue]"
+                f"[bold blue]Blueprint sync for stack: {escape(str(stack_name))}[/bold blue]"
             )
-            console.print(f"Direction: {direction}")
-            console.print(f"Mode: {mode}")
+            console.print(f"Direction: {escape(str(direction))}")
+            console.print(f"Mode: {escape(str(mode))}")
             if config_version:
-                console.print(f"Config profile: {config_version}")
+                console.print(f"Config profile: {escape(str(config_version))}")
             console.print()
 
         client = IDPClient(stack_name=stack_name, region=region)
@@ -7166,47 +7563,75 @@ def config_sync_blueprints(
             )
 
         if is_cleanup:
+            if result.refused:
+                # Refused before it read anything: no count means "none found".
+                console.print(
+                    "[red]✗ Orphaned blueprint cleanup did not run; nothing was "
+                    "deleted[/red]"
+                )
+                console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+                sys.exit(1)
             deleted = result.cleanup_deleted_count or 0
             failed = result.cleanup_failed_count or 0
             if result.success:
                 console.print(
                     f"[green]✓ Orphaned blueprint cleanup completed: "
-                    f"{deleted} deleted[/green]"
+                    f"{escape(str(deleted))} deleted[/green]"
                 )
             else:
                 console.print(
                     "[yellow]⚠ Orphaned blueprint cleanup did not complete[/yellow]"
                 )
-                console.print(f"  Blueprints deleted: {deleted}")
-                console.print(f"  Blueprints failed:  {failed}")
+                console.print(f"  Blueprints deleted: {escape(str(deleted))}")
+                console.print(f"  Blueprints failed:  {escape(str(failed))}")
                 if result.error:
-                    console.print(f"  [red]Error: {result.error}[/red]")
-                _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+                    console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+                _print_orphaned_blueprints(
+                    result.orphaned_blueprint_arns,
+                    stack_name,
+                    region,
+                    config_version,
+                )
                 sys.exit(1)
             return
 
         if result.success:
             console.print("[green]✓ Blueprint sync completed successfully[/green]")
-            console.print(f"  Classes synced: {result.classes_synced}")
+            console.print(f"  Classes synced: {escape(str(result.classes_synced))}")
             if result.processed_classes:
                 for cls_name in result.processed_classes:
                     if cls_name not in result.unsent_classes:
-                        console.print(f"    • {cls_name}")
+                        console.print(f"    • {escape(str(cls_name))}")
             _print_unsent_classes(result.unsent_classes)
-            _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.orphaned_blueprint_arns, stack_name, region, config_version
+            )
+        elif result.refused:
+            # Refused before anything was read or written (a profile that does not
+            # exist, or none): nothing ran, so there are no counts to report, and
+            # "completed with issues" over two zeros read as a sync that had run. A
+            # sync that failed after it started keeps the branch below: it may have
+            # deleted blueprints by then, so "nothing was changed" would be wrong.
+            console.print(
+                "[red]✗ Blueprint sync did not run; nothing was changed[/red]"
+            )
+            console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
+            sys.exit(1)
         else:
             console.print("[yellow]⚠ Blueprint sync completed with issues[/yellow]")
-            console.print(f"  Classes synced: {result.classes_synced}")
-            console.print(f"  Classes failed: {result.classes_failed}")
+            console.print(f"  Classes synced: {escape(str(result.classes_synced))}")
+            console.print(f"  Classes failed: {escape(str(result.classes_failed))}")
             if result.error:
-                console.print(f"  [red]Error: {result.error}[/red]")
+                console.print(f"  [red]Error: {escape(str(result.error))}[/red]")
             _print_unsent_classes(result.unsent_classes)
-            _print_orphaned_blueprints(result.orphaned_blueprint_arns)
+            _print_orphaned_blueprints(
+                result.orphaned_blueprint_arns, stack_name, region, config_version
+            )
             sys.exit(1)
 
     except Exception as e:
         logger.error(f"Error syncing BDA: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -7405,7 +7830,7 @@ def discover(
             _unusable.append("--class-hint")
         if _unusable:
             console.print(
-                f"[red]✗ Error: --auto-detect cannot apply {' or '.join(_unusable)}."
+                f"[red]✗ Error: --auto-detect cannot apply {escape(str(' or '.join(_unusable)))}."
                 "[/red]"
             )
             console.print(
@@ -7420,14 +7845,19 @@ def discover(
             # non-auto-detect form the hint suggests accepts all of them, and a hint
             # that quietly narrows the user's work to one file is its own small
             # version of this issue.
-            _rerun = "idp-cli discover"
+            _rerun_args: List[str] = []
+            if config_version:
+                _rerun_args += ["--config-profile", config_version]
             for _doc_path in document:
-                _rerun += f" -d {escape(_doc_path)}"
+                _rerun_args += ["-d", _doc_path]
             for _gt_path in ground_truth:
-                _rerun += f" -g {escape(_gt_path)}"
+                _rerun_args += ["-g", _gt_path]
             if class_hint is not None:
-                _rerun += f' --class-hint "{escape(class_hint)}"'
-            console.print(f"   [cyan]{_rerun}[/cyan]")
+                _rerun_args.append(f'--class-hint "{class_hint}"')
+            _rerun = hints.command(
+                "discover", *_rerun_args, stack_name=stack_name, region=region
+            )
+            console.print(f"   [cyan]{_rerun}[/cyan]", soft_wrap=True)
             console.print(
                 "[yellow]Or name each section yourself with --page-range and "
                 "--page-label, whose labels are the per-section class names.[/yellow]"
@@ -7447,10 +7877,17 @@ def discover(
             "which costs more than the boundary detection you asked for."
         )
         console.print("[yellow]Detect boundaries only:[/yellow]")
-        console.print(
-            f"   [cyan]idp-cli discover -d {escape(document[0])}"
-            " --auto-detect --detect-only[/cyan]"
+        detect_only_command = hints.command(
+            "discover",
+            *(("--config-profile", config_version) if config_version else ()),
+            "-d",
+            document[0],
+            "--auto-detect",
+            "--detect-only",
+            stack_name=stack_name,
+            region=region,
         )
+        console.print(f"   [cyan]{detect_only_command}[/cyan]", soft_wrap=True)
         sys.exit(1)
 
     # `--auto-detect` and `--page-range` are two alternative answers to one question —
@@ -7530,10 +7967,10 @@ def discover(
             doc_path = document[0]
             console.print("[bold blue]IDP Discovery — Auto-Detect Sections[/bold blue]")
             if stack_name:
-                console.print(f"Stack: {stack_name}")
-            console.print(f"Document: {doc_path}")
+                console.print(f"Stack: {escape(str(stack_name))}")
+            console.print(f"Document: {escape(str(doc_path))}")
             if model_id:
-                console.print(f"Model ID override: {model_id}")
+                console.print(f"Model ID override: {escape(str(model_id))}")
             console.print()
 
             if detect_only:
@@ -7548,7 +7985,7 @@ def discover(
 
                 if detect_result.status != "SUCCESS":
                     console.print(
-                        f"[red]✗ Auto-detect failed: {detect_result.error}[/red]"
+                        f"[red]✗ Auto-detect failed: {escape(str(detect_result.error))}[/red]"
                     )
                     sys.exit(1)
 
@@ -7558,7 +7995,9 @@ def discover(
                 console.print()
                 for s in detect_result.sections:
                     label = s.type or "Unknown"
-                    console.print(f"  Pages {s.start}-{s.end}: [cyan]{label}[/cyan]")
+                    console.print(
+                        f"  Pages {escape(str(s.start))}-{escape(str(s.end))}: [cyan]{escape(str(label))}[/cyan]"
+                    )
 
                 # Print as JSON if output specified
                 if output:
@@ -7570,7 +8009,7 @@ def discover(
                         f.write(json.dumps(sections_json, indent=2))
                     console.print()
                     console.print(
-                        f"[green]✓ Section boundaries written to: {output}[/green]"
+                        f"[green]✓ Section boundaries written to: {escape(str(output))}[/green]"
                     )
                 return
 
@@ -7590,15 +8029,19 @@ def discover(
                 doc_class = r.document_class or "Unknown"
                 range_info = f" (pages {r.page_range})" if r.page_range else ""
                 if r.status == "SUCCESS":
-                    console.print(f"  [green]✓ {doc_class}{range_info}[/green]")
+                    console.print(
+                        f"  [green]✓ {escape(str(doc_class))}{escape(str(range_info))}[/green]"
+                    )
                     if r.json_schema:
                         all_schemas.append(r.json_schema)
                 else:
-                    console.print(f"  [red]✗ Failed{range_info}: {r.error}[/red]")
+                    console.print(
+                        f"  [red]✗ Failed{escape(str(range_info))}: {escape(str(r.error))}[/red]"
+                    )
 
             console.print()
             console.print(
-                f"[bold]Summary:[/bold] {batch_result.succeeded}/{batch_result.total} succeeded"
+                f"[bold]Summary:[/bold] {escape(str(batch_result.succeeded))}/{escape(str(batch_result.total))} succeeded"
             )
 
             # Write output
@@ -7607,7 +8050,7 @@ def discover(
             if stack_name and config_version and batch_result.succeeded > 0:
                 console.print(
                     f"[green]✓ Schema(s) saved to configuration"
-                    f" (version: {config_version})[/green]"
+                    f" (version: {escape(str(config_version))})[/green]"
                 )
 
             if batch_result.failed > 0:
@@ -7625,11 +8068,11 @@ def discover(
             doc_path = document[0]
             console.print("[bold blue]IDP Discovery — Multi-Section[/bold blue]")
             if stack_name:
-                console.print(f"Stack: {stack_name}")
-            console.print(f"Document: {doc_path}")
+                console.print(f"Stack: {escape(str(stack_name))}")
+            console.print(f"Document: {escape(str(doc_path))}")
             console.print(f"Page ranges: {len(page_range)}")
             if model_id:
-                console.print(f"Model ID override: {model_id}")
+                console.print(f"Model ID override: {escape(str(model_id))}")
             console.print()
 
             # Build page_ranges list
@@ -7642,7 +8085,9 @@ def discover(
                 end = int(parts[1]) if len(parts) > 1 else start
                 page_ranges_list.append({"start": start, "end": end, "label": label})
                 label_str = f" → {label}" if label else ""
-                console.print(f"  Range {idx + 1}: pages {start}-{end}{label_str}")
+                console.print(
+                    f"  Range {idx + 1}: pages {escape(str(start))}-{escape(str(end))}{escape(str(label_str))}"
+                )
 
             console.print()
 
@@ -7661,15 +8106,19 @@ def discover(
                 doc_class = r.document_class or "Unknown"
                 range_info = f" (pages {r.page_range})" if r.page_range else ""
                 if r.status == "SUCCESS":
-                    console.print(f"  [green]✓ {doc_class}{range_info}[/green]")
+                    console.print(
+                        f"  [green]✓ {escape(str(doc_class))}{escape(str(range_info))}[/green]"
+                    )
                     if r.json_schema:
                         all_schemas.append(r.json_schema)
                 else:
-                    console.print(f"  [red]✗ Failed{range_info}: {r.error}[/red]")
+                    console.print(
+                        f"  [red]✗ Failed{escape(str(range_info))}: {escape(str(r.error))}[/red]"
+                    )
 
             console.print()
             console.print(
-                f"[bold]Summary:[/bold] {batch_result.succeeded}/{batch_result.total} succeeded"
+                f"[bold]Summary:[/bold] {escape(str(batch_result.succeeded))}/{escape(str(batch_result.total))} succeeded"
             )
 
             _write_discover_output(output, all_schemas, console)
@@ -7677,7 +8126,7 @@ def discover(
             if stack_name and config_version and batch_result.succeeded > 0:
                 console.print(
                     f"[green]✓ Schema(s) saved to configuration"
-                    f" (version: {config_version})[/green]"
+                    f" (version: {escape(str(config_version))})[/green]"
                 )
 
             if batch_result.failed > 0:
@@ -7710,9 +8159,9 @@ def discover(
                     "Discover cannot determine which document each belongs to.[/red]"
                 )
                 for stem, paths in duplicate_stems.items():
-                    console.print(f"  stem '{stem}':")
+                    console.print(f"  stem '{escape(str(stem))}':")
                     for p in paths:
-                        console.print(f"    - {p}")
+                        console.print(f"    - {escape(str(p))}")
                 console.print(
                     "[yellow]Hint: rename ground truth files to uniquely match each document's "
                     "filename stem, or run discover separately for each document.[/yellow]"
@@ -7737,9 +8186,11 @@ def discover(
                     "any document by filename stem:[/red]"
                 )
                 for gt_stem, gt_path in gt_map.items():
-                    console.print(f"    - {gt_path} (stem: '{gt_stem}')")
+                    console.print(
+                        f"    - {escape(str(gt_path))} (stem: '{escape(str(gt_stem))}')"
+                    )
                 doc_stems = sorted({Path(p).stem for p in document})
-                console.print(f"  Document stems available: {doc_stems}")
+                console.print(f"  Document stems available: {escape(str(doc_stems))}")
                 console.print(
                     "[yellow]Hint: for a single document + single ground truth, "
                     "filenames don't need to match (they will be paired by position). "
@@ -7755,17 +8206,19 @@ def discover(
         else:
             console.print("[bold blue]IDP Discovery[/bold blue]")
         if stack_name:
-            console.print(f"Stack: {stack_name}")
+            console.print(f"Stack: {escape(str(stack_name))}")
         console.print(f"Documents: {len(document)}")
         gt_matched = sum(1 for _, gt in doc_gt_pairs if gt)
         if gt_matched:
-            console.print(f"Ground truth matched: {gt_matched}/{len(document)}")
+            console.print(
+                f"Ground truth matched: {escape(str(gt_matched))}/{len(document)}"
+            )
         if class_hint:
-            console.print(f"Class hint: {class_hint}")
+            console.print(f"Class hint: {escape(str(class_hint))}")
         if config_version:
-            console.print(f"Config profile: {config_version}")
+            console.print(f"Config profile: {escape(str(config_version))}")
         if model_id:
-            console.print(f"Model ID override: {model_id}")
+            console.print(f"Model ID override: {escape(str(model_id))}")
         console.print()
 
         # Process documents
@@ -7775,18 +8228,15 @@ def discover(
 
         for i, (doc_path, matched_gt) in enumerate(doc_gt_pairs, 1):
             if is_batch:
-                gt_info = (
-                    f" [dim](with GT: {Path(matched_gt).name})[/dim]"
-                    if matched_gt
-                    else ""
-                )
+                gt_info = f" (with GT: {Path(matched_gt).name})" if matched_gt else ""
                 console.print(
-                    f"[bold cyan]Processing {i}/{len(document)}: {doc_path}{gt_info}[/bold cyan]"
+                    f"[bold cyan]Processing {escape(str(i))}/{len(document)}: "
+                    f"{escape(str(doc_path))}[dim]{escape(gt_info)}[/dim][/bold cyan]"
                 )
             else:
-                console.print(f"Document: {doc_path}")
+                console.print(f"Document: {escape(str(doc_path))}")
                 if matched_gt:
-                    console.print(f"Ground Truth: {matched_gt}")
+                    console.print(f"Ground Truth: {escape(str(matched_gt))}")
                 console.print()
 
             with console.status("[cyan]Analyzing with Amazon Bedrock...[/cyan]"):
@@ -7801,13 +8251,15 @@ def discover(
             if result.status == "SUCCESS":
                 doc_class = result.document_class or "Unknown"
                 if is_batch:
-                    console.print(f"  [green]✓ Discovered class: {doc_class}[/green]")
+                    console.print(
+                        f"  [green]✓ Discovered class: {escape(str(doc_class))}[/green]"
+                    )
                 else:
                     console.print("[green]✓ Discovery completed successfully[/green]")
                     console.print()
                     if result.document_class:
                         console.print(
-                            f"[bold]Document Class:[/bold] {result.document_class}"
+                            f"[bold]Document Class:[/bold] {escape(str(result.document_class))}"
                         )
                     if result.json_schema:
                         properties = result.json_schema.get("properties", {})
@@ -7824,11 +8276,11 @@ def discover(
                 succeeded += 1
             else:
                 if is_batch:
-                    console.print(f"  [red]✗ Failed: {result.error}[/red]")
+                    console.print(f"  [red]✗ Failed: {escape(str(result.error))}[/red]")
                 else:
                     console.print("[red]✗ Discovery failed[/red]")
                     if result.error:
-                        console.print(f"[red]Error: {result.error}[/red]")
+                        console.print(f"[red]Error: {escape(str(result.error))}[/red]")
                 failed += 1
 
             if is_batch:
@@ -7841,24 +8293,24 @@ def discover(
         if is_batch:
             console.print("[bold]Summary:[/bold]")
             console.print(
-                f"  Total: {len(document)}, Succeeded: {succeeded}, Failed: {failed}"
+                f"  Total: {len(document)}, Succeeded: {escape(str(succeeded))}, Failed: {escape(str(failed))}"
             )
             console.print("[green]✓ Batch discovery complete[/green]")
 
         if stack_name and config_version and succeeded > 0:
             console.print(
                 f"[green]✓ Schema(s) saved to configuration"
-                f" (version: {config_version})[/green]"
+                f" (version: {escape(str(config_version))})[/green]"
             )
 
         if failed > 0:
             sys.exit(1)
 
     except FileNotFoundError as e:
-        console.print(f"[red]✗ File not found: {e}[/red]")
+        console.print(f"[red]✗ File not found: {escape(str(e))}[/red]")
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -7936,7 +8388,7 @@ def _write_discover_output(output, all_schemas, console, is_batch=True):
             # Single schema → write directly to file
             with open(output, "w", encoding="utf-8") as f:
                 f.write(json.dumps(all_schemas[0], indent=2))
-            console.print(f"[green]✓ Schema written to: {output}[/green]")
+            console.print(f"[green]✓ Schema written to: {escape(str(output))}[/green]")
         elif output_path.is_dir() or (is_batch and not output_path.suffix):
             # Directory mode → one file per schema
             output_path.mkdir(parents=True, exist_ok=True)
@@ -7949,18 +8401,20 @@ def _write_discover_output(output, all_schemas, console, is_batch=True):
                 file_path = _schema_output_path(output_path, class_name)
                 if file_path.stem != class_name:
                     console.print(
-                        f"[yellow]  ↳ Class id {class_name!r} is not a usable class "
-                        f"id; written as {file_path.name}[/yellow]"
+                        f"[yellow]  ↳ Class id {escape(repr(class_name))} is not a usable class "
+                        f"id; written as {escape(str(file_path.name))}[/yellow]"
                     )
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write(json.dumps(schema, indent=2))
-                console.print(f"[green]✓ Schema written to: {file_path}[/green]")
+                console.print(
+                    f"[green]✓ Schema written to: {escape(str(file_path))}[/green]"
+                )
         else:
             # File mode with multiple schemas → JSON array
             with open(output, "w", encoding="utf-8") as f:
                 f.write(json.dumps(all_schemas, indent=2))
             console.print(
-                f"[green]✓ {len(all_schemas)} schemas written to: {output}[/green]"
+                f"[green]✓ {len(all_schemas)} schemas written to: {escape(str(output))}[/green]"
             )
 
 
@@ -8083,9 +8537,10 @@ def multi_discover(
         # and the PyPI name is a third-party squat. Point at the local install.
         console.print(
             "[red]Error: idp-sdk is required. Install it from the local checkout "
-            "with 'make setup' (or: pip install -e lib/idp_sdk).[/red]"
+            "with 'make setup' (or: pip install -e lib/idp_common_pkg -e lib/idp_sdk, "
+            "both on one command).[/red]"
         )
-        console.print(f"[red]Underlying import error: {exc}[/red]")
+        console.print(f"[red]Underlying import error: {escape(str(exc))}[/red]")
         sys.exit(1)
 
     client = IDPClient(stack_name=stack_name, region=region)
@@ -8103,13 +8558,13 @@ def multi_discover(
             if step == "documents_found":
                 progress.update(
                     task,
-                    description=f"Found {data.get('count', '?')} documents",
+                    description=f"Found {escape(str(data.get('count', '?')))} documents",
                 )
             elif step == "generating_embeddings":
                 progress.update(
                     task,
                     description=(
-                        f"Generating embeddings for {data.get('total', '?')} documents..."
+                        f"Generating embeddings for {escape(str(data.get('total', '?')))} documents..."
                     ),
                 )
             elif step == "embedding_progress":
@@ -8117,25 +8572,27 @@ def multi_discover(
                 total = data.get("total", 0)
                 progress.update(
                     task,
-                    description=f"Embedding documents... {done}/{total}",
+                    description=f"Embedding documents... {escape(str(done))}/{escape(str(total))}",
                 )
             elif step == "clustering":
                 progress.update(
                     task,
                     description=(
-                        f"Clustering {data.get('num_documents', '?')} documents..."
+                        f"Clustering {escape(str(data.get('num_documents', '?')))} documents..."
                     ),
                 )
             elif step == "clustering_complete":
                 progress.update(
                     task,
-                    description=(f"Found {data.get('num_clusters', '?')} clusters"),
+                    description=(
+                        f"Found {escape(str(data.get('num_clusters', '?')))} clusters"
+                    ),
                 )
             elif step == "analyzing_clusters":
                 progress.update(
                     task,
                     description=(
-                        f"Analyzing {data.get('total', '?')} clusters with AI agent..."
+                        f"Analyzing {escape(str(data.get('total', '?')))} clusters with AI agent..."
                     ),
                 )
             elif step == "cluster_analysis_progress":
@@ -8145,7 +8602,7 @@ def multi_discover(
                 label = f" → {cls}" if cls else ""
                 progress.update(
                     task,
-                    description=f"Analyzing clusters... {done}/{total}{label}",
+                    description=f"Analyzing clusters... {escape(str(done))}/{escape(str(total))}{escape(str(label))}",
                 )
             elif step == "reflecting":
                 progress.update(task, description="Generating reflection report...")
@@ -8153,7 +8610,7 @@ def multi_discover(
                 progress.update(
                     task,
                     description=(
-                        f"Saving to config profile '{data.get('version', '?')}'..."
+                        f"Saving to config profile '{escape(str(data.get('version', '?')))}'..."
                     ),
                 )
             elif step == "pipeline_complete":
@@ -8175,7 +8632,7 @@ def multi_discover(
     console.print()
 
     if result.status == "FAILED":
-        console.print(f"[red]✗ Discovery failed: {result.error}[/red]")
+        console.print(f"[red]✗ Discovery failed: {escape(str(result.error))}[/red]")
         sys.exit(1)
 
     # Summary table
@@ -8189,9 +8646,9 @@ def multi_discover(
     for dc in result.discovered_classes:
         if dc.error:
             table.add_row(
-                str(dc.cluster_id),
+                escape(str(dc.cluster_id)),
                 "—",
-                str(dc.document_count),
+                escape(str(dc.document_count)),
                 "—",
                 "[red]✗ Error[/red]",
             )
@@ -8200,10 +8657,10 @@ def multi_discover(
                 len(dc.json_schema.get("properties", {})) if dc.json_schema else 0
             )
             table.add_row(
-                str(dc.cluster_id),
-                dc.classification or "Unknown",
-                str(dc.document_count),
-                str(num_fields),
+                escape(str(dc.cluster_id)),
+                escape(str(dc.classification or "Unknown")),
+                escape(str(dc.document_count)),
+                escape(str(num_fields)),
                 "[green]✓[/green]",
             )
 
@@ -8212,14 +8669,14 @@ def multi_discover(
 
     # Stats line
     console.print(
-        f"[bold]Summary:[/bold] {result.total_documents} documents → "
-        f"{result.total_clusters} clusters → "
+        f"[bold]Summary:[/bold] {escape(str(result.total_documents))} documents → "
+        f"{escape(str(result.total_clusters))} clusters → "
         f"{len([c for c in result.discovered_classes if not c.error])} schemas"
     )
 
     if result.noise_documents > 0:
         console.print(
-            f"[yellow]⚠ {result.noise_documents} documents were left in no class "
+            f"[yellow]⚠ {escape(str(result.noise_documents))} documents were left in no class "
             "(their cluster was too small and was dropped as noise)[/yellow]"
         )
         for key in result.noise_document_keys:
@@ -8227,7 +8684,7 @@ def multi_discover(
 
     if result.failed_embeddings > 0:
         console.print(
-            f"[yellow]⚠ {result.failed_embeddings} documents failed embedding "
+            f"[yellow]⚠ {escape(str(result.failed_embeddings))} documents failed embedding "
             "and were not clustered[/yellow]"
         )
         for key in result.failed_embedding_keys:
@@ -8235,11 +8692,11 @@ def multi_discover(
 
     if result.config_version:
         console.print(
-            f"[green]✓ Schemas saved to config profile: {result.config_version}[/green]"
+            f"[green]✓ Schemas saved to config profile: {escape(str(result.config_version))}[/green]"
         )
 
     if output:
-        console.print(f"[green]✓ Schemas written to: {output}[/green]")
+        console.print(f"[green]✓ Schemas written to: {escape(str(output))}[/green]")
 
     # Print schemas to stdout if no output specified
     if not output and not save_to_config:
@@ -8326,6 +8783,102 @@ def multi_discover(
         "upload it beside the templates"
     ),
 )
+@click.option(
+    "--ecr-repository",
+    default=None,
+    metavar="URI",
+    help=(
+        "After the publish, push every image it built to this ECR repository "
+        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), "
+        "byte-preserving, skipping blobs already there. Refused before anything is "
+        "built when the templates declare no image in the digest form"
+    ),
+)
+@click.option(
+    "--python-index-url",
+    default=None,
+    metavar="URL",
+    help="Python package index for every pip/uv the publish runs, the image build "
+    "included (default: UV_INDEX_URL, PIP_INDEX_URL, PyPI)",
+)
+@click.option(
+    "--python-extra-index-url",
+    multiple=True,
+    metavar="URL",
+    help="Extra Python index; repeatable (default: UV_EXTRA_INDEX_URL, "
+    "PIP_EXTRA_INDEX_URL)",
+)
+@click.option(
+    "--npm-registry",
+    default=None,
+    metavar="URL",
+    help="npm registry for every npm ci (default: npm_config_registry, "
+    "NPM_CONFIG_REGISTRY)",
+)
+@click.option(
+    "--node-mirror",
+    default=None,
+    metavar="URL",
+    help="Node.js download mirror for scripts/setup_node.sh (default: NODE_MIRROR, "
+    "N_NODE_MIRROR, NVM_NODEJS_ORG_MIRROR)",
+)
+@click.option(
+    "--maven-mirror-url",
+    default=None,
+    metavar="URL",
+    help="Maven repository mirror for the DMN engine build (default: MAVEN_MIRROR_URL)",
+)
+@click.option(
+    "--lambda-python-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Python base image (default: "
+    "IDP_LAMBDA_PYTHON_BASE_IMAGE, then images/base-images.lock.json)",
+)
+@click.option(
+    "--lambda-java-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda java21 base image (default: "
+    "IDP_LAMBDA_JAVA_BASE_IMAGE, then the lock file)",
+)
+@click.option(
+    "--maven-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Maven image (default: IDP_MAVEN_IMAGE, then the lock file)",
+)
+@click.option(
+    "--lambda-adapter-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Web Adapter image (default: "
+    "IDP_LAMBDA_ADAPTER_IMAGE, then the lock file)",
+)
+@click.option(
+    "--buildkit-image",
+    default=None,
+    metavar="REF",
+    help="BuildKit image for the idp-publish builder (default: BUILDKIT_IMAGE, then "
+    "the lock file)",
+)
+@click.option(
+    "--registry-mirror",
+    multiple=True,
+    metavar="PREFIX=REPLACEMENT",
+    help="Rewrite every image reference starting with PREFIX, keeping its digest; "
+    "repeatable (default: IDP_REGISTRY_MIRRORS, comma-separated)",
+)
+@click.option(
+    "--remote-arm64-builder",
+    type=click.Choice(["auto", "always", "never"]),
+    default=None,
+    help="Where an image whose build steps need native arm64 is built when this "
+    "host cannot run them: auto builds it in an AWS CodeBuild arm64 build in this "
+    "account, always does so even on an arm64 host, never refuses (default: "
+    "IDP_REMOTE_ARM64_BUILDER, then auto). IDP_SKIP_DOCKERFILE_IMAGES=1 leaves "
+    "those images out instead",
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8340,12 +8893,26 @@ def publish(
     verbose: bool,
     lint: bool,
     terraform: bool,
+    ecr_repository: Optional[str],
+    python_index_url: Optional[str],
+    python_extra_index_url: tuple,
+    npm_registry: Optional[str],
+    node_mirror: Optional[str],
+    maven_mirror_url: Optional[str],
+    lambda_python_base_image: Optional[str],
+    lambda_java_base_image: Optional[str],
+    maven_image: Optional[str],
+    lambda_adapter_image: Optional[str],
+    buildkit_image: Optional[str],
+    registry_mirror: tuple,
+    remote_arm64_builder: Optional[str],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
 
-    This command is the CLI equivalent of publish.py. It builds all Lambda
-    functions, Lambda layers, SAM templates, packages the UI, and uploads
+    This command is the CLI equivalent of publish.py. It builds every Lambda
+    function's container image and uploads the image layout, builds the SAM
+    templates with the image digests stamped in, packages the UI, and uploads
     everything to S3. Optionally generates a headless template variant.
 
     Examples:
@@ -8370,6 +8937,16 @@ def publish(
 
       # Also publish the Terraform module
       idp-cli publish --source-dir . --region us-east-1 --terraform
+
+      # Also push the images to your own ECR repository
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --ecr-repository 123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
+
+      # Build through mirrors (each flag also defaults from its environment variable)
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --python-index-url https://pypi.example.com/simple \\
+        --npm-registry https://npm.example.com/ \\
+        --registry-mirror public.ecr.aws=registry.example.com/ecr-public
     """
     try:
         client = IDPClient(region=region)
@@ -8387,11 +8964,53 @@ def publish(
             verbose=verbose,
             lint=lint,
             terraform=terraform,
+            ecr_repository=ecr_repository,
+            python_index_url=python_index_url,
+            python_extra_index_url=list(python_extra_index_url) or None,
+            npm_registry=npm_registry,
+            node_mirror=node_mirror,
+            maven_mirror_url=maven_mirror_url,
+            lambda_python_base_image=lambda_python_base_image,
+            lambda_java_base_image=lambda_java_base_image,
+            maven_image=maven_image,
+            lambda_adapter_image=lambda_adapter_image,
+            buildkit_image=buildkit_image,
+            registry_mirrors=list(registry_mirror) or None,
+            remote_arm64_builder=remote_arm64_builder,
         )
 
         if not result.success:
-            console.print(f"[red]✗ Publish failed: {result.error}[/red]")
+            push_failed = (result.error or "").startswith("Pushing images to")
+            if push_failed and result.template_url:
+                # Only the image push failed; everything else was published.
+                console.print()
+                client.publish.print_deployment_urls(
+                    template_url=result.template_url,
+                    region=region,
+                    headless_template_url=result.headless_template_url,
+                    govcloud_template_url=result.govcloud_template_url,
+                    terraform_module_url=result.terraform_module_url,
+                    terraform_pointer_url=result.terraform_pointer_url,
+                    terraform_variant_modules=result.terraform_variant_modules,
+                )
+            console.print(f"[red]✗ Publish failed: {escape(str(result.error))}[/red]")
             sys.exit(1)
+
+        if result.image_push:
+            push = result.image_push
+            console.print(
+                f"[green]✓ {escape(str(push.verified))} images verified in "
+                f"{escape(str(push.repository_uri))}[/green] ({escape(str(push.images_put))} new, "
+                f"{push.images_present + push.images_tagged} already present; "
+                f"{escape(str(push.blobs_uploaded))} of {escape(str(push.blobs_total))} blobs uploaded, "
+                f"{push.bytes_uploaded / 1e6:.1f} MB, {push.seconds:.0f} s)"
+            )
+            if push.untagged:
+                console.print(
+                    f"[yellow]⚠ {len(push.untagged)} images have no content tag, "
+                    "so a lifecycle rule expiring untagged images could remove "
+                    "them[/yellow]"
+                )
 
         # Print deployment URLs
         console.print()
@@ -8409,7 +9028,7 @@ def publish(
 
     except Exception as e:
         logger.error(f"Error during publish: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -8533,7 +9152,7 @@ def test_result(
 
         if wait:
             console.print(
-                f"[yellow]⏳ Waiting for test run to complete (up to {timeout}s)...[/yellow]"
+                f"[yellow]⏳ Waiting for test run to complete (up to {escape(str(timeout))}s)...[/yellow]"
             )
 
         test_result = client.testing.get_test_result(
@@ -8541,6 +9160,9 @@ def test_result(
             wait=wait,
             timeout=timeout,
             poll_interval=10,
+            # Only the saved file carries the captured configuration; the
+            # summary printed below does not use it.
+            include_config=bool(output_dir),
         )
 
         # Save to file if output-dir specified
@@ -8550,20 +9172,43 @@ def test_result(
             with open(output_file, "w") as f:
                 # Use raw_data for complete JSON export
                 json.dump(test_result.raw_data, f, indent=2, default=str)
-            console.print(f"[green]✓ Results saved to: {output_file}[/green]\n")
+            console.print(
+                f"[green]✓ Results saved to: {escape(str(output_file))}[/green]\n"
+            )
 
         # Display results using Rich formatting
         console.print("\n[bold green]✓ Test Results[/bold green]\n")
-        console.print(f"[bold]Test Run:[/bold] {test_result.test_run_id}")
-        console.print(f"[bold]Test Set:[/bold] {test_result.test_set_name}")
-        console.print(f"[bold]Status:[/bold] {test_result.status}")
+        console.print(f"[bold]Test Run:[/bold] {escape(str(test_result.test_run_id))}")
         console.print(
-            f"[bold]Files:[/bold] {test_result.completed_files}/{test_result.files_count} completed"
+            f"[bold]Test Set:[/bold] {escape(str(test_result.test_set_name))}"
+        )
+        # What the run was pinned to, so two runs can be checked for the same test
+        # set version and configuration revision before they are compared (#2951).
+        if test_result.raw_data is not None:
+            raw = test_result.raw_data
+            pinned_version = raw.get("testSetVersion")
+            draft_version = raw.get("testSetDraftVersion")
+            if pinned_version is not None:
+                labels = str(pinned_version)
+            elif draft_version is not None:
+                labels = f"current labels, draft toward version {draft_version}"
+            else:
+                labels = "current labels (not pinned)"
+            console.print(f"[bold]Test Set Version:[/bold] {escape(labels)}")
+            if raw.get("configVersion"):
+                revision = raw.get("configRevision")
+                profile = str(raw["configVersion"]) + (
+                    f" (revision {revision})" if revision is not None else ""
+                )
+                console.print(f"[bold]Configuration:[/bold] {escape(profile)}")
+        console.print(f"[bold]Status:[/bold] {escape(str(test_result.status))}")
+        console.print(
+            f"[bold]Files:[/bold] {escape(str(test_result.completed_files))}/{escape(str(test_result.files_count))} completed"
         )
 
         if test_result.failed_files > 0:
             console.print(
-                f"[bold red]Failed Files:[/bold red] {test_result.failed_files}"
+                f"[bold red]Failed Files:[/bold red] {escape(str(test_result.failed_files))}"
             )
 
         console.print()
@@ -8585,13 +9230,13 @@ def test_result(
                 return f"{v:.2%}" if isinstance(v, (int, float)) else "N/A"
 
             console.print(
-                f"[bold cyan]Precision:[/bold cyan] {_fmt_pct(breakdown.get('precision'))}"
+                f"[bold cyan]Precision:[/bold cyan] {escape(str(_fmt_pct(breakdown.get('precision'))))}"
             )
             console.print(
-                f"[bold cyan]Recall:[/bold cyan] {_fmt_pct(breakdown.get('recall'))}"
+                f"[bold cyan]Recall:[/bold cyan] {escape(str(_fmt_pct(breakdown.get('recall'))))}"
             )
             console.print(
-                f"[bold cyan]F1 Score:[/bold cyan] {_fmt_pct(breakdown.get('f1_score'))}"
+                f"[bold cyan]F1 Score:[/bold cyan] {escape(str(_fmt_pct(breakdown.get('f1_score'))))}"
             )
 
         if test_result.total_cost:
@@ -8602,9 +9247,11 @@ def test_result(
         console.print()
 
         if test_result.created_at:
-            console.print(f"[dim]Created: {test_result.created_at}[/dim]")
+            console.print(f"[dim]Created: {escape(str(test_result.created_at))}[/dim]")
         if test_result.completed_at:
-            console.print(f"[dim]Completed: {test_result.completed_at}[/dim]")
+            console.print(
+                f"[dim]Completed: {escape(str(test_result.completed_at))}[/dim]"
+            )
 
         # The run's outcome has to reach the shell. This command reported the status
         # and never let it influence the exit code, so a run with status="FAILED"
@@ -8619,15 +9266,15 @@ def test_result(
         # is what having an exit code is for.
         if str(test_result.status).upper() == "FAILED" or test_result.failed_files > 0:
             console.print(
-                f"[red]✗ Test run {test_result.test_run_id} did not pass: "
-                f"status {test_result.status}, "
-                f"{test_result.failed_files} failed file(s)[/red]"
+                f"[red]✗ Test run {escape(str(test_result.test_run_id))} did not pass: "
+                f"status {escape(str(test_result.status))}, "
+                f"{escape(str(test_result.failed_files))} failed file(s)[/red]"
             )
             sys.exit(1)
 
     except Exception as e:
         logger.error(f"Error getting test results: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -8718,7 +9365,9 @@ def test_compare(
             json_file = os.path.join(output_dir, f"{comparison_id}.json")
             with open(json_file, "w") as f:
                 json.dump(result_data, f, indent=2, default=str)
-            console.print(f"[green]✓ Comparison JSON saved to: {json_file}[/green]")
+            console.print(
+                f"[green]✓ Comparison JSON saved to: {escape(str(json_file))}[/green]"
+            )
 
             # Save CSV (metrics only)
             csv_file = os.path.join(output_dir, f"{comparison_id}.csv")
@@ -8761,7 +9410,9 @@ def test_compare(
 
                     writer.writerow(row)
 
-            console.print(f"[green]✓ Comparison CSV saved to: {csv_file}[/green]\n")
+            console.print(
+                f"[green]✓ Comparison CSV saved to: {escape(str(csv_file))}[/green]\n"
+            )
 
         # Display metrics comparison table
         console.print("[bold green]Metrics Comparison[/bold green]\n")
@@ -8770,7 +9421,7 @@ def test_compare(
         table.add_column("Metric", style="dim")
 
         for test_run_id in test_run_id_list:
-            table.add_column(test_run_id[:20], justify="right")
+            table.add_column(escape(str(test_run_id[:20])), justify="right")
 
         # Add rows for each metric
         metric_names = [
@@ -8816,7 +9467,7 @@ def test_compare(
             config_table.add_column("Setting", style="dim")
 
             for test_run_id in test_run_id_list:
-                config_table.add_column(test_run_id[:20])
+                config_table.add_column(escape(str(test_run_id[:20])))
 
             # Every cell here is user-authored configuration text, and Rich reads
             # `[...]` in a table cell as markup exactly as it does in a printed
@@ -8827,8 +9478,9 @@ def test_compare(
             # *differ* displays two identical cells; and a value containing
             # `[/INST]`, the Llama and Mistral instruction token, raises
             # `MarkupError`, which the broad handler below turns into `✗ Error:` and
-            # exit 1 after the metrics table has already printed. Escaped before the
-            # truncation, so the escape cannot itself be cut in half.
+            # exit 1 after the metrics table has already printed. Truncated before
+            # the escape, so the cut cannot fall inside an escape sequence such as
+            # `\[`.
             for diff in configs:
                 row = [escape(str(diff.get("setting", "")))]
                 values = diff.get("values", {})
@@ -8866,7 +9518,7 @@ def test_compare(
 
     except Exception as e:
         logger.error(f"Error comparing test runs: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -8928,11 +9580,11 @@ def abort_test_run(
             console.print()
             console.print("[bold yellow]⚠️  WARNING: Abort Test Runs[/bold yellow]")
             console.print("━" * 60)
-            console.print(f"Stack: [cyan]{stack_name}[/cyan]")
-            console.print(f"Region: {region}")
+            console.print(f"Stack: [cyan]{escape(str(stack_name))}[/cyan]")
+            console.print(f"Region: {escape(str(region))}")
             console.print(f"Test Runs: {len(test_run_id_list)}")
             for test_run_id in test_run_id_list:
-                console.print(f"  • {test_run_id}")
+                console.print(f"  • {escape(str(test_run_id))}")
             console.print()
             console.print(
                 "[yellow]This will stop all running document workflows and mark test runs as ABORTED.[/yellow]"
@@ -8958,38 +9610,177 @@ def abort_test_run(
             aborted_count = result.get("abortedCount", 0)
             failed_count = result.get("failedCount", 0)
 
-            console.print(f"[green]✓ {result.get('message')}[/green]")
+            console.print(f"[green]✓ {escape(str(result.get('message')))}[/green]")
 
             if aborted_count > 0:
                 console.print(
-                    f"[green]  Successfully aborted: {aborted_count} test run(s)[/green]"
+                    f"[green]  Successfully aborted: {escape(str(aborted_count))} test run(s)[/green]"
                 )
 
             if failed_count > 0:
                 console.print(
-                    f"[yellow]  Failed to abort: {failed_count} test run(s)[/yellow]"
+                    f"[yellow]  Failed to abort: {escape(str(failed_count))} test run(s)[/yellow]"
                 )
 
                 errors = result.get("errors", [])
                 if errors:
                     console.print("\n[bold red]Errors:[/bold red]")
                     for error in errors:
-                        console.print(f"  • {error}")
+                        console.print(f"  • {escape(str(error))}")
         else:
-            console.print(f"[red]✗ Failed: {result.get('message')}[/red]")
+            console.print(f"[red]✗ Failed: {escape(str(result.get('message')))}[/red]")
 
             errors = result.get("errors", [])
             if errors:
                 console.print("\n[bold red]Errors:[/bold red]")
                 for error in errors:
-                    console.print(f"  • {error}")
+                    console.print(f"  • {escape(str(error))}")
 
             sys.exit(1)
 
     except Exception as e:
         logger.error(f"Error aborting test runs: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
+
+
+def _date_option(value: Optional[str], name: str):
+    """A ``YYYY-MM-DD`` option as a date, or None; exits on a malformed one."""
+    if not value:
+        return None
+    import datetime as _datetime
+
+    try:
+        return _datetime.date.fromisoformat(value)
+    except ValueError:
+        console.print(f"[red]✗ {escape(name)} must be a date in YYYY-MM-DD form[/red]")
+        sys.exit(1)
+
+
+def _print_run_folders(runs) -> None:
+    """List the folders clean-test-run-reporting treats as deleted test runs."""
+    if not runs:
+        return
+    console.print(
+        f"Folders treated as deleted test runs ({len(runs)}), matched by the "
+        "run-id name shape and the absence of a run record:"
+    )
+    for run_id in runs[:50]:
+        console.print(f"  • {escape(str(run_id))}")
+    if len(runs) > 50:
+        console.print(f"  … and {len(runs) - 50} more")
+
+
+@cli.command(name="clean-test-run-reporting")
+@click.option("--stack-name", required=True, help="CloudFormation stack name")
+@click.option("--region", default=None, help="AWS region")
+@click.option(
+    "--since",
+    default=None,
+    help="Only look at reporting partitions on or after this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--until",
+    default=None,
+    help="Only look at reporting partitions on or before this date (YYYY-MM-DD)",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    help="Delete the objects found. Without it, only report them",
+)
+@click.option(
+    "--force",
+    "-y",
+    is_flag=True,
+    help="Skip confirmation prompt (with --apply)",
+)
+def clean_test_run_reporting(
+    stack_name: str,
+    region: Optional[str],
+    since: Optional[str],
+    until: Optional[str],
+    apply: bool,
+    force: bool,
+):
+    """Remove the reporting rows of Test Studio runs deleted earlier.
+
+    Deleting a test run deletes its rows from the reporting database. A run
+    deleted before that left its rows in place. This finds the reporting objects
+    whose documents all belong to runs that no longer exist, and with --apply
+    deletes them. Other runs' rows and every other document's are left alone.
+    It runs with your own AWS credentials.
+
+    \b
+    Examples:
+      # Report what would be removed
+      idp-cli clean-test-run-reporting --stack-name my-stack
+
+      # Remove them
+      idp-cli clean-test-run-reporting --stack-name my-stack --apply
+    """
+    region = _region_or_exit(region)
+    since_date = _date_option(since, "--since")
+    until_date = _date_option(until, "--until")
+
+    def run_cleanup(dry_run: bool):
+        with console.status("Listing the reporting bucket..."):
+            return client.testing.delete_deleted_runs_reporting_rows(
+                since=since_date, until=until_date, dry_run=dry_run
+            )
+
+    try:
+        from idp_sdk import IDPClient
+
+        client = IDPClient(stack_name=stack_name, region=region)
+        if apply and not force:
+            # Show what would go, and how it was chosen, before asking.
+            preview = run_cleanup(True)
+            _print_run_folders(preview.get("runs") or [])
+            if not preview["deletedCount"]:
+                console.print("Nothing to delete.")
+                sys.exit(0)
+            console.print(
+                f"[yellow]This deletes {escape(str(preview['deletedCount']))} "
+                "reporting object(s). Folders are recognised as test runs by their "
+                "name shape alone, so check that none of those listed is your own "
+                "upload folder.[/yellow]"
+            )
+            if not click.confirm("Do you want to proceed?"):
+                console.print("[yellow]Aborted by user[/yellow]")
+                sys.exit(0)
+        result = run_cleanup(not apply)
+    except Exception as e:
+        logger.error(f"Error cleaning test-run reporting rows: {e}", exc_info=True)
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
+        sys.exit(1)
+
+    verb = "Deleted" if apply else "Would delete"
+    console.print(
+        f"[green]✓ {verb} {escape(str(result['deletedCount']))} reporting object(s) "
+        f"of deleted test runs[/green] (listed {escape(str(result['listedCount']))} in "
+        f"{escape(str(result['reportingBucket']))})"
+    )
+    if result["unverifiedCount"]:
+        console.print(
+            f"[yellow]  {escape(str(result['unverifiedCount']))} object(s) matched a deleted "
+            "run's name but their rows could not be read to confirm it; they were "
+            "left in place.[/yellow]"
+        )
+        if result.get("readerMissing"):
+            install = escape("pip install -e 'lib/idp_common_pkg[reporting]'")
+            console.print(
+                "[yellow]  pyarrow is not installed, so no object's rows could be "
+                f"read. Install it from this checkout with {install} and run the "
+                "command again.[/yellow]"
+            )
+    if not (apply and not force):
+        _print_run_folders(result.get("runs") or [])
+    if not apply and result["deletedCount"]:
+        console.print(
+            "Check that none of those folders is your own upload folder, then run "
+            "again with --apply to delete them."
+        )
 
 
 @cli.command(name="bootstrap")
@@ -9034,6 +9825,15 @@ def abort_test_run(
     "--augment", is_flag=True, help="Apply image augmentation to generated docs"
 )
 @click.option("--model-id", help="Bedrock model id override for authoring/generation")
+@click.option(
+    "--model-lambda-hook-arn",
+    help=(
+        "Send every schema-authoring and catalog-matching model call to this "
+        "Lambda function (name must start with GENAIIDP-) instead of Bedrock. "
+        "Implies --model-id LambdaHook. The synthetic test set is skipped, because "
+        "the document generator calls Bedrock directly"
+    ),
+)
 @click.option("--region", help="AWS region (optional)")
 def bootstrap(
     prompt,
@@ -9046,6 +9846,7 @@ def bootstrap(
     threshold,
     augment,
     model_id,
+    model_lambda_hook_arn,
     region,
 ):
     """Bootstrap a config (and test set) from a prompt
@@ -9068,16 +9869,16 @@ def bootstrap(
     progress = console if stack_name else err_console
 
     progress.print("[bold blue]IDP Config Bootstrap[/bold blue]")
-    progress.print(f"Prompt: {prompt}")
+    progress.print(f"Prompt: {escape(str(prompt))}")
     if stack_name:
-        progress.print(f"Stack: {stack_name}")
+        progress.print(f"Stack: {escape(str(stack_name))}")
     else:
         progress.print("[yellow]Local mode — schema will not be saved[/yellow]")
 
     available, reason = synthesis_engine.generator_available()
     if not available:
         progress.print(
-            f"[yellow]Note: document generator unavailable ({reason}).[/yellow]"
+            f"[yellow]Note: document generator unavailable ({escape(str(reason))}).[/yellow]"
         )
         # `escape`, because INSTALL_HINT is shared text and Rich reads any `[...]` in
         # it (a pip extra, say) as a style tag and silently drops it. The constant is
@@ -9086,20 +9887,24 @@ def bootstrap(
         # rather than in the constant.
         progress.print(f"[yellow]{escape(synthesis_engine.INSTALL_HINT)}[/yellow]")
 
-    request = bootstrap_mod.BootstrapRequest(
-        prompt=prompt,
-        class_name=class_name,
-        field_hints=list(field_hint),
-        config_version=config_version,
-        target_version=target_version,
-        doc_count=count,
-        quality_threshold=threshold,
-        augment=augment,
-        model_id=model_id,
-    )
+    try:
+        request = bootstrap_mod.BootstrapRequest(
+            prompt=prompt,
+            class_name=class_name,
+            field_hints=list(field_hint),
+            config_version=config_version,
+            target_version=target_version,
+            doc_count=count,
+            quality_threshold=threshold,
+            augment=augment,
+            model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
+        )
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="--model-id") from e
 
     def _status(pct, msg):
-        progress.print(f"  [{pct:3.0f}%] {msg}")
+        progress.print(f"  [{pct:3.0f}%] {escape(str(msg))}")
 
     try:
         if not stack_name:
@@ -9110,9 +9915,11 @@ def bootstrap(
                 progress.print("[red]✗ Failed to author a schema[/red]")
                 sys.exit(1)
 
-            progress.print(f"[green]✓ Schema authored (tier: {tier})[/green]")
+            progress.print(
+                f"[green]✓ Schema authored (tier: {escape(str(tier))})[/green]"
+            )
             if matched:
-                progress.print(f"  Catalog match: {matched}")
+                progress.print(f"  Catalog match: {escape(str(matched))}")
             emit_json(schema)
             return
 
@@ -9120,16 +9927,19 @@ def bootstrap(
 
         client = IDPClient(stack_name=stack_name, region=region)
         # Table AND bucket: the bootstrap saves a configuration profile, and a
-        # save without CONFIGURATION_BUCKET cannot record the profile's revision
-        # (refused outright for a profile that already has history, #1778).
-        config_table = client.config._configure_config_env(stack_name)
-        _os.environ["CONFIGURATION_TABLE_NAME"] = config_table
+        # save without the bucket cannot record the profile's revision (refused
+        # outright for a profile that already has history, #1778). Both are bound
+        # for this command's context, with the Region, never written to
+        # os.environ, and the table is also passed to the manager explicitly.
+        config_table_name = client.config._configure_config_env(stack_name)
 
         from idp_common.config.configuration_manager import ConfigurationManager
 
         # The table name above was resolved in `region`; the manager must read
         # and write it there too (see ConfigurationManager's region docstring).
-        config_manager = ConfigurationManager(region=region)
+        config_manager = ConfigurationManager(
+            table_name=config_table_name, region=region
+        )
         test_set_bucket = _os.environ.get("TEST_SET_BUCKET")
 
         result = bootstrap_mod.run_bootstrap(
@@ -9140,17 +9950,19 @@ def bootstrap(
         )
 
         if not result.success:
-            console.print(f"[red]✗ Bootstrap failed: {result.error}[/red]")
+            console.print(f"[red]✗ Bootstrap failed: {escape(str(result.error))}[/red]")
             sys.exit(1)
 
-        console.print(f"[green]✓ Config profile: {result.config_version}[/green]")
-        console.print(f"  Resolution tier: {result.resolution_tier}")
+        console.print(
+            f"[green]✓ Config profile: {escape(str(result.config_version))}[/green]"
+        )
+        console.print(f"  Resolution tier: {escape(str(result.resolution_tier))}")
         if result.catalog_match:
-            console.print(f"  Catalog match: {result.catalog_match}")
+            console.print(f"  Catalog match: {escape(str(result.catalog_match))}")
         if result.test_set_id:
             console.print(
-                f"[green]✓ Test set: {result.test_set_id} "
-                f"({result.docs_generated} doc(s))[/green]"
+                f"[green]✓ Test set: {escape(str(result.test_set_id))} "
+                f"({escape(str(result.docs_generated))} doc(s))[/green]"
             )
         elif not result.generator_available:
             console.print(
@@ -9158,11 +9970,11 @@ def bootstrap(
                 "Config is ready; upload your own docs to build a test set.[/yellow]"
             )
         if result.error:
-            console.print(f"[yellow]Note: {result.error}[/yellow]")
+            console.print(f"[yellow]Note: {escape(str(result.error))}[/yellow]")
 
     except Exception as e:
         logger.error(f"Error in bootstrap: {e}", exc_info=True)
-        console.print(f"[red]✗ Error: {e}[/red]")
+        console.print(f"[red]✗ Error: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -9171,6 +9983,13 @@ def bootstrap(
 from .tenancy import tenancy as _tenancy_group  # noqa: E402
 
 cli.add_command(_tenancy_group)
+
+# `idp-cli upgrade ...`, likewise.
+from .upgrade import configure as _configure_upgrade  # noqa: E402
+from .upgrade import upgrade as _upgrade_group  # noqa: E402
+
+_configure_upgrade(_deploy_terraform)
+cli.add_command(_upgrade_group)
 
 # `idp-cli mcp credentials ...`, likewise.
 from .mcp import mcp as _mcp_group  # noqa: E402
@@ -9205,6 +10024,58 @@ _configure_terraform(TEMPLATE_URLS, _resolve_region)
 cli.add_command(_terraform_group)
 
 
+def _take_global_profile(args: List[str]) -> Tuple[Optional[str], List[str]]:
+    """Take the global ``--profile`` out of the command-line arguments.
+
+    Returns the profile (``None`` when none was given) and the arguments with
+    every ``--profile`` occurrence removed. Both spellings are accepted,
+    ``--profile NAME`` and ``--profile=NAME``, anywhere before a ``--``, which
+    ends option parsing as it does for Click, so a ``--profile`` after it is left
+    for the command as an argument.
+
+    Giving ``--profile`` more than once with the same name is accepted. Two
+    different names are refused rather than resolved by position: the profile
+    chooses the AWS account every call goes to, and a command line that names
+    two accounts is a mistake to report, not one to guess about. A ``--profile``
+    with no name, or followed by another option, is refused for the same reason,
+    since running under the default credentials instead would reach the wrong
+    account without saying so.
+    """
+    profiles: List[str] = []
+    remaining: List[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            remaining.extend(args[i:])
+            break
+        if arg == "--profile":
+            value = args[i + 1] if i + 1 < len(args) else ""
+            if not value or value.startswith("-"):
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 2
+            continue
+        if arg.startswith("--profile="):
+            value = arg[len("--profile=") :]
+            if not value:
+                raise click.UsageError("--profile needs an AWS profile name.")
+            profiles.append(value)
+            i += 1
+            continue
+        remaining.append(arg)
+        i += 1
+
+    distinct = list(dict.fromkeys(profiles))
+    if len(distinct) > 1:
+        raise click.UsageError(
+            "--profile is given more than once with different names ("
+            + ", ".join(distinct)
+            + "). Give it once, with the AWS profile to use."
+        )
+    return (distinct[0] if distinct else None), remaining
+
+
 def main():
     """Main entry point for the CLI"""
     # Pre-flight check: report the underlying ImportError rather than only
@@ -9219,24 +10090,26 @@ def main():
         print(f"Underlying import error: {_IMPORT_ERROR}", file=sys.stderr)
         sys.exit(1)
 
-    # Parse --profile from anywhere in sys.argv before Click processes arguments
-    args = sys.argv[1:]  # Skip script name
-    profile = None
+    # --profile may appear anywhere on the command line, so it is taken out of
+    # sys.argv here, before Click parses the arguments, rather than being a
+    # Click option of the group.
+    try:
+        profile, sys.argv[1:] = _take_global_profile(sys.argv[1:])
+    except click.UsageError as error:
+        console.print(f"[red]✗ Error: {escape(error.message)}[/red]")
+        sys.exit(2)
 
-    # Look for --profile in arguments
-    i = 0
-    while i < len(args):
-        if args[i] == "--profile" and i + 1 < len(args):
-            profile = args[i + 1]
-            # Remove --profile and its value from sys.argv
-            sys.argv.pop(i + 1)  # Remove profile value
-            sys.argv.pop(i + 1)  # Remove --profile (index shifts after first pop)
-            break
-        i += 1
-
+    # Recorded so the commands the CLI prints name the same profile: --profile is
+    # gone from the arguments by the time a command runs.
+    hints.set_invocation_profile(profile)
     if profile:
+        # Both variables: botocore reads AWS_DEFAULT_PROFILE first, while the AWS
+        # CLI, SAM and Terraform processes some commands start read AWS_PROFILE,
+        # so setting only one would leave an ambient value of the other in force
+        # for part of the run.
         os.environ["AWS_DEFAULT_PROFILE"] = profile
-        console.print(f"[green]Using AWS profile: {profile}[/green]")
+        os.environ["AWS_PROFILE"] = profile
+        console.print(f"[green]Using AWS profile: {escape(str(profile))}[/green]")
 
     cli()
 

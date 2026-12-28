@@ -3,9 +3,90 @@
 
 """Publish-related models."""
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
+
+
+class ImagePushResult(BaseModel):
+    """Result of pushing a publish's container images to an ECR repository."""
+
+    repository_uri: str = Field(description="The ECR repository the images went to")
+    images: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Image key -> digest-pinned image URI (<repository>@sha256:...)",
+    )
+    images_put: int = Field(default=0, description="Images newly stored with PutImage")
+    images_tagged: int = Field(
+        default=0,
+        description="Images already present that only gained their content tag",
+    )
+    images_present: int = Field(
+        default=0, description="Images already present with their content tag"
+    )
+    blobs_total: int = Field(default=0, description="Distinct config and layer blobs")
+    blobs_uploaded: int = Field(default=0, description="Blobs uploaded by this push")
+    bytes_uploaded: int = Field(default=0, description="Bytes uploaded by this push")
+    verified: int = Field(
+        default=0, description="Images DescribeImages found by digest after the push"
+    )
+    untagged: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Digests present after the push without their sha256-<hex> content "
+            "tag, which a lifecycle rule expiring untagged images could remove"
+        ),
+    )
+    seconds: float = Field(default=0.0, description="Wall time of the push")
+
+
+class ImageLayoutResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/images/`` of the artifacts bucket."""
+
+    manifest_key: str = Field(
+        description=(
+            "Content-addressed key of the published image list, "
+            "<prefix>/<version>/images/manifests/sha256-<hex>.json (the stack's "
+            "ManifestKey); a re-publish of the version never replaces it"
+        )
+    )
+    manifest_sha256: str = Field(
+        description="SHA-256 of images.json, which the stack's image bootstrap checks"
+    )
+    images_json_key: str = Field(
+        default="",
+        description=(
+            "Key of the plain images.json beside it, which a re-publish of the "
+            "version replaces"
+        ),
+    )
+    images: int = Field(default=0, description="Images the layout holds")
+    blobs_total: int = Field(
+        default=0,
+        description=(
+            "Blobs the S3 layout needs: every manifest, config and layer, or only "
+            "the manifests with --ecr-repository"
+        ),
+    )
+    blobs_uploaded: int = Field(
+        default=0, description="Blobs this publish uploaded (the others were present)"
+    )
+    bytes_total: int = Field(default=0, description="Bytes of those blobs")
+    bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
+    manifest_uploaded: bool = Field(
+        default=False, description="Whether images.json was written (it had changed)"
+    )
+    content_manifest_uploaded: bool = Field(
+        default=False,
+        description="Whether the content-addressed image list was written (it was absent)",
+    )
+    manifests_only: bool = Field(
+        default=False,
+        description=(
+            "True with --ecr-repository: the images went to that repository and "
+            "only images.json and the manifests to S3"
+        ),
+    )
 
 
 class PublishResult(BaseModel):
@@ -65,6 +146,21 @@ class PublishResult(BaseModel):
             "Terraform modules of the template variants (if --terraform with "
             "--headless/--govcloud): variant -> {moduleUrl, sha256, pointerUrl, "
             "versionsIndexUrl, version}"
+        ),
+    )
+    image_push: Optional[ImagePushResult] = Field(
+        default=None,
+        description="What --ecr-repository pushed (if given)",
+    )
+    image_layout: Optional[ImageLayoutResult] = Field(
+        default=None,
+        description="What the publish uploaded of the image layout (None with no images)",
+    )
+    extensions_left_out: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Bundled extensions not published, because an image of theirs was left "
+            "out (IDP_SKIP_DOCKERFILE_IMAGES)"
         ),
     )
     error: Optional[str] = Field(

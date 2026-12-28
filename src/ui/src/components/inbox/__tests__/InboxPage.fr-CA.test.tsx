@@ -215,6 +215,31 @@ describe('the Inbox under fr-CA', () => {
     );
   });
 
+  // French (Canada) compares accents from the end of the word, English from the start, so the
+  // two orders of these names differ; the Type column follows the UI's language, not the browser's.
+  it('sorts the Type column for French (Canada)', async () => {
+    const now = Date.now();
+    const types = [
+      { ...TYPES[0], id: 'platform.accent_on_e', displayName: 'coté' },
+      { ...TYPES[0], id: 'platform.accent_on_o', displayName: 'côte' },
+    ];
+    state.graphql.mockImplementation(({ query }: { query: string }) => {
+      if (isList(query)) {
+        const items = [msg('1', now, { type: 'platform.accent_on_e' }), msg('2', now - MINUTE, { type: 'platform.accent_on_o' })];
+        return Promise.resolve({ data: { listInboxMessages: { items, nextToken: null, unreadCount: 2 } } });
+      }
+      if (query.includes('getInboxPreferences'))
+        return Promise.resolve({ data: { getInboxPreferences: { types, mutedTypes: [], updatedAt: null } } });
+      return Promise.resolve({ data: {} });
+    });
+    renderWithIntl(<InboxPage />, { ...FR_CA, wrapper: Router });
+    expect(await screen.findByText('Boîte de réception')).toBeInTheDocument();
+    await waitFor(() => expect(cellText(2, TYPE)).toBe('côte'));
+
+    act(() => table().findColumnSortingArea(TYPE)!.click());
+    expect([cellText(1, TYPE), cellText(2, TYPE)]).toEqual(['côte', 'coté']);
+  });
+
   it('asks to confirm deleting one message, and three, in French', async () => {
     renderWithIntl(<InboxPage />, { ...FR_CA, wrapper: Router });
     expect(await screen.findByText('Boîte de réception')).toBeInTheDocument();

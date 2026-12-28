@@ -1,5 +1,6 @@
 ---
 title: "GovCloud Batch Jobs REST API"
+description: "API reference, authentication, and bastion tunnel setup"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

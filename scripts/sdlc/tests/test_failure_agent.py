@@ -536,11 +536,11 @@ def test_a_gating_job_in_each_ci_runs_the_session_scope_measurement():
     root = Path(__file__).resolve().parents[3]
     install = f'npm install -g "{fa.CLAUDE_CODE_NPM_SPEC}"'
 
-    gitlab = yaml.safe_load((root / ".gitlab-ci.yml").read_text())["unit_tests"]
-    assert not gitlab.get("allow_failure"), "unit_tests must stay blocking"
+    gitlab = yaml.safe_load((root / ".gitlab-ci.yml").read_text())["coverage_trees"]
+    assert not gitlab.get("allow_failure"), "coverage_trees must stay blocking"
     assert str(gitlab["variables"].get("FAILURE_AGENT_REQUIRE_CLI")) == "1"
     setup = list(_flat(gitlab["before_script"]))
-    assert install in setup, f"unit_tests does not run {install!r}"
+    assert install in setup, f"coverage_trees does not run {install!r}"
     assert "claude --version" in setup[setup.index(install) + 1 :]
     assert any("make coverage-all-cicd" in line for line in _flat(gitlab["script"]))
 

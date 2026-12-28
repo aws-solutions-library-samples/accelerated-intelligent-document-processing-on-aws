@@ -42,6 +42,13 @@ class TestIsClaudeEffortModel:
             "eu.anthropic.claude-sonnet-5-5",
             "au.anthropic.claude-sonnet-5-5",
             "global.anthropic.claude-sonnet-5-5",
+            # Sonnet 5.6 and Opus 5.6: all five levels accepted live (us-east-1,
+            # 2026-12-21). Explicit membership is pinned in
+            # tests/unit/bedrock/test_claude_5_6_capabilities.py.
+            "us.anthropic.claude-sonnet-5-6",
+            "global.anthropic.claude-sonnet-5-6",
+            "us.anthropic.claude-opus-5-6",
+            "global.anthropic.claude-opus-5-6",
             "us.anthropic.claude-sonnet-4-6",
             "us.anthropic.claude-opus-4-5-20251101-v1:0",
             "us.anthropic.claude-opus-4-6-v1",

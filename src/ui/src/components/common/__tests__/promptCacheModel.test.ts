@@ -83,6 +83,12 @@ describe('summarizeCacheUsage (mirrors idp_common.bedrock.prompt_cache)', () => 
     // Sonnet 5 cached nothing at 825 tokens and cached at 1,223.
     expect(minCacheablePrefixTokens('us.anthropic.claude-sonnet-5-5')).toBe(512);
     expect(minCacheablePrefixTokens('global.anthropic.claude-sonnet-5-5')).toBe(512);
+    // Sonnet 5.6 has the same substring shadowing, and Opus 5.6 relies on 'opus-5'.
+    // Both measured on Converse (us-east-1, 2026-12-21): a 513-token prefix cached
+    // and a 509-511 token prefix did not.
+    expect(minCacheablePrefixTokens('us.anthropic.claude-sonnet-5-6')).toBe(512);
+    expect(minCacheablePrefixTokens('global.anthropic.claude-sonnet-5-6')).toBe(512);
+    expect(minCacheablePrefixTokens('us.anthropic.claude-opus-5-6')).toBe(512);
     expect(minCacheablePrefixTokens('us.anthropic.claude-sonnet-5')).toBe(1024);
   });
 

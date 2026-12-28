@@ -1,5 +1,6 @@
 ---
 title: "Fit Check"
+description: "Run sample documents through a deployed stack with `idp-cli fit-check` and get a structured report of classes, field confidence, observed limitations, latency and estimated cost"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

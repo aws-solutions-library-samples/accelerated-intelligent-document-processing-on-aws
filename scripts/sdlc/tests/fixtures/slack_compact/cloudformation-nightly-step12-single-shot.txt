@@ -1,0 +1,82 @@
+========================================================================
+CONSOLIDATED TEST SUMMARY
+========================================================================
+
+🧹 Startup sweeps (resources leaked by PRIOR runs)
+  ✅ Stale BDA blueprint sweep (enumerated, swept)
+  ✅ Stale Textract Insights sweep (enumerated, swept)
+  ✅ Stale apigw test VPC sweep (enumerated, swept)
+  ✅ Dead-run Terraform deployment sweep (enumerated, swept)
+  ✅ Dead-run Terraform-migration sweep (enumerated, swept)
+  ✅ Stale idp- stack sweep (enumerated, swept)
+  ✅ Stale idp- bucket sweep (enumerated, swept)
+  ✅ Leaked idp- IAM role sweep (enumerated, swept)
+  ✅ Orphaned idp- IAM policy sweep (enumerated, swept)
+  ✅ Dead-run retained KMS key sweep (enumerated, swept)
+  ✅ CI diagnostics expiry (enumerated, swept)
+  ✅ Recorded Lambda ENI sweep (enumerated, swept)
+
+📦 Build & Publish
+  ✅ Publish templates to S3
+
+🧪 Primary suite (shared stack idp-1226-010718)
+  ✅ Step 3: Default config
+  ✅ Step 4: Blueprint mode
+  ✅ Step 18: Textract Insights Blueprint mode
+  ✅ Step 19: Textract Insights OCR
+  ✅ Step 5: Rule validation
+  ✅ Step 6: Multi-document batch
+  ✅ Step 7: Test Studio
+  ✅ Step 8: Agentic extraction
+  ✅ Step 9: Single-doc discovery
+  ✅ Step 10: Multi-doc discovery
+  ✅ Step 11: test-compare
+  ✅ Step 13: Permission boundaries
+  ✅ Step 15: Config prefix mappings
+  ✅ Step 14: Pipeline hooks
+  ✅ Step 16: Quick Start bootstrap
+  ❌ Step 12: API RBAC — API RBAC test failed (static scan or dynamic authorization matrix) — see /tmp/api-test-results output in build log
+  ✅ Step 17: Malware gate
+
+🧹 Teardown (IAM pre-stack, boundary policy, retained KMS key)
+  ⏭️ Retained for inspection — idp-1226-010718-iam and its boundary policy are reaped with the retention marker
+
+🔬 Deployment-variant probes
+  ⚪ None run
+
+🌙 UX review stack (idp-ux-nightly, updated in place — never part of the verdict)
+  ✅ Updated in place to tonight's template — UPDATE_COMPLETE in 8.8 min
+
+💥 OVERALL: FAIL
+========================================================================
+
+🚀 DEPLOYMENT RESULTS
+
+📋 Test Status: FAILED - Step 12: API RBAC authorization tests
+
+🔍 Root Cause Analysis:
+• Test error: "API RBAC test failed (static scan or
+  dynamic authorization matrix)"
+• Build log shows: "make: *** [Makefile:1415:
+  api-test] Error 1"
+• Step Functions failures list is EMPTY — no
+  workflow errored
+• Root cause not captured: the actual assertion
+  from /tmp/api-test-results is not in excerpts
+• failure-agent did not help: "exit 1 after 480s —
+  falling back to the single-shot summary"
+• Step 12 validates API role-based access control
+  (static scan + dynamic authorization matrix)
+
+💡 Fix Guidance:
+• Retrieve /tmp/api-test-results from the build log
+• That output names the failing static scan or
+  matrix cell
+• No Step Functions cause exists — this is a test
+  assertion, not a product workflow bug
+• Re-run with api-test output captured to identify
+  which RBAC check failed
+• Confirm whether static scan or dynamic matrix
+  stage produced the failure before fixing
+
+📦 Evidence bundle: s3://example-sdlc-bucket/ci-diagnostics/app-sdlc_<build-id>/idp-1226-010718/evidence.json

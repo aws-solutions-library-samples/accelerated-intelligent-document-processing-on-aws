@@ -1,5 +1,6 @@
 ---
 title: "v0.5 → v0.6 Migration (Assessment merged into Extraction)"
+description: "The standalone `assessment:` block folded into `extraction.confidence`, `extraction.geometry` and `hitl`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

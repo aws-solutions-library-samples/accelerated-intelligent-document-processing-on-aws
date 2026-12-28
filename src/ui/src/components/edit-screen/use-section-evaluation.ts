@@ -44,6 +44,8 @@ export interface UseSectionEvaluationOptions {
   outputUri: string | null;
   evaluationStatus?: string | null;
   reviewerOnly: boolean;
+  /** A Test Studio run submitted the document: its baseline is its test set's, edited in Test Studio. */
+  testRunDocument?: boolean;
 }
 
 /** `s3://bucket/key` → its key, or null when the URI isn't an S3 URI. */
@@ -62,6 +64,7 @@ const useSectionEvaluation = ({
   outputUri,
   evaluationStatus,
   reviewerOnly,
+  testRunDocument = false,
 }: UseSectionEvaluationOptions): SectionEvaluation => {
   const { settings } = useSettingsContext();
   const outputBucket = (settings as Record<string, unknown>)?.OutputBucket as string | undefined;
@@ -128,7 +131,8 @@ const useSectionEvaluation = ({
     markBaselineSaved,
     evaluationResults,
     classificationIndex,
-    canEditBaseline: !reviewerOnly,
+    // saveDocumentSectionEdits refuses a baseline for a Test Studio run's document.
+    canEditBaseline: !reviewerOnly && !testRunDocument,
   };
 };
 

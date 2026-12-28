@@ -172,8 +172,10 @@ IMPORTANT: If you have not previously done so, you must [request access](https:/
   context), Claude Opus 4.6 (1M context), Claude Sonnet 4.6 and Claude Haiku 4.5
 - Cohere: Embed v4 (multi-document discovery)
 
-These are the models the shipped configuration defaults call. Request access to any
-other model your own configuration names, in the Region you deploy to. The GovCloud,
+These are the models the shipped configuration defaults call. The stack-managed
+ExtractBench Pro profile also calls Claude Sonnet 5.5, so its test sets need access to
+that model too. Request access to any other model your own configuration names, in the
+Region you deploy to. The GovCloud,
 EU and Canada guides list the defaults and inference-profile mappings used there.
 
 ## Updating an Existing Deployment
@@ -217,6 +219,8 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Custom MCP Agent](./docs/custom-MCP-agent.md) - Integrating external MCP servers for custom tools and capabilities
 - [Configuration](./docs/configuration.md) - Configuration and customization options
 - [JSON Schema Migration](./docs/json-schema-migration.md) - JSON Schema format guide and legacy migration details
+- [v0.7.0 → v0.7.1 Migration](./docs/migration-v070-to-v071.md) - What to do when upgrading to v0.7.1: the tightened access controls and what each role can no longer do, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions
+- [v0.6.18 → v0.7.0 Migration](./docs/migration-v0618-to-v070.md) - What to do when upgrading to v0.7.0, where every function is a container image built at publish: the upgrade order with extensions, the pre-flight refusals, publishing from source, and Terraform
 - [v0.6.17 → v0.6.18 Migration](./docs/migration-v0617-to-v0618.md) - What to do when upgrading to v0.6.18, including the narrowed upload, discovery, label and Test Studio behaviour
 - [v0.6.16 → v0.6.17 Migration](./docs/migration-v0616-to-v0617.md) - What to do when upgrading to v0.6.17, including the renamed review operations
 - [v0.6.15 → v0.6.16 Migration](./docs/migration-v0615-to-v0616.md) - What changes when upgrading to v0.6.16, including review routing and run plans
@@ -267,7 +271,7 @@ From the first release after 0.6.15, each GitHub Release carries a **solution pr
 Security artifacts live under [`security/`](./security/README.md) so that coverage
 and results are auditable rather than asserted.
 
-- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 134 threats
+- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 141 threats
   across the architecture, pipeline, web UI and API, agent and chat
   features, extension points and analytics stack. Each entry records the controls
   that address it and, where they do not fully cover it, the residual risk. Threats

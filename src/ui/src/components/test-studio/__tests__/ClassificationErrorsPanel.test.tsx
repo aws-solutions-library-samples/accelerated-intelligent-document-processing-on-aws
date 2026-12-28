@@ -1,11 +1,20 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { render, screen } from '@testing-library/react';
+import { render as renderUnwrapped, screen } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import ClassificationErrorsPanel from '../ClassificationErrorsPanel';
+
+/** The panel's text comes from react-intl, so it renders inside a provider, in English. */
+const render = (ui: React.ReactElement) =>
+  renderUnwrapped(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 describe('ClassificationErrorsPanel', () => {
   it('renders nothing when the run classified everything correctly', () => {

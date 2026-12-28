@@ -40,6 +40,11 @@ from idp_common.ocr.document_converter import (
     UnsupportedLegacyFormatError,
 )
 from idp_common.ocr.file_types import routed_file_type
+from idp_common.ocr.metering import (
+    textract_api_name,
+    textract_feature_combo,
+    textract_metering_key,
+)
 from idp_common.utils.ocr_markup import (  # noqa: F401 - re-exported
     HANDWRITING_LEGEND,
     HANDWRITING_LEGEND_HEADER,
@@ -691,64 +696,18 @@ class OcrService:
         )
         return document
 
+    def _textract_features(self) -> Optional[List[str]]:
+        """The Textract features to request: a non-empty list, or ``None``."""
+        if isinstance(self.enhanced_features, list) and self.enhanced_features:
+            return self.enhanced_features
+        return None
+
     def _feature_combo(self):
-        """Return the pricing feature combination string based on enhanced_features.
+        """The pricing suffix for the configured features.
 
-        Returns one of: "Tables", "Forms", "Tables+Forms", "Signatures", "Layout", or ""
-
-        Note:
-        - Layout feature is included free with any combination of Forms, Tables
-        - Signatures feature is included free with Forms, Tables, and Layout
-
-        Both "free in combination" rules mean the returned key omits the free
-        feature, so it contributes nothing to metered cost. Per the Amazon Textract
-        pricing page (https://aws.amazon.com/textract/pricing/): "Signatures feature
-        is included free of cost with any combination of Forms, Tables, Queries, and
-        Layout", and correspondingly for Layout with Forms/Tables/Queries. AWS emits
-        no usage type at all for a feature that is free in combination, which is
-        what our bills show (long stretches of ``SyncTablesPagesProcessed`` with no
-        ``SyncLayoutPagesProcessed`` and no ``SyncSignaturesPagesProcessed`` despite
-        both features being enabled).
-
-        Signatures used ALONE is billed (~$0.0035/page), which is why the
-        ``-Signatures`` key exists. Revisit alongside
-        ``config_library/pricing.yaml`` if Textract's usage types or footnotes
-        change.
+        See ``idp_common.ocr.metering.textract_feature_combo``.
         """
-        # TODO: Uncomment this when needed
-        # Define valid Textract feature types
-        # VALID_FEATURES = ["TABLES", "FORMS", "SIGNATURES", "LAYOUT"]
-
-        # We assume features have already been validated in _analyze_document
-        # This is just a safety check
-        if not isinstance(self.enhanced_features, list) or not self.enhanced_features:
-            return ""
-
-        # All features should be valid at this point
-        features = set(self.enhanced_features)
-
-        # Check for feature combinations
-        has_tables = "TABLES" in features
-        has_forms = "FORMS" in features
-        has_layout = "LAYOUT" in features
-        has_signatures = "SIGNATURES" in features
-
-        # Tables + Forms
-        if has_tables and has_forms:
-            return "-Tables+Forms"
-        # Tables only
-        elif has_tables:
-            return "-Tables"
-        # Forms only
-        elif has_forms:
-            return "-Forms"
-        # Layout (only charged if not with Forms/Tables)
-        elif has_layout:
-            return "-Layout"
-        # Signatures (only charged if used alone)
-        elif has_signatures:
-            return "-Signatures"
-        return ""
+        return textract_feature_combo(self._textract_features())
 
     # Formats supported by Amazon Bedrock multimodal APIs
     BEDROCK_COMPATIBLE_FORMATS = {"jpeg", "jpg", "png", "gif", "webp"}
@@ -1083,9 +1042,8 @@ class OcrService:
                 )
 
             # Extract metering data
-            feature_combo = self._feature_combo()
             metering = {
-                f"OCR/textract/{self._get_api_name()}{feature_combo}": {
+                textract_metering_key(self._textract_features()): {
                     "pages": textract_result["DocumentMetadata"]["Pages"]
                 }
             }
@@ -1309,9 +1267,8 @@ class OcrService:
                     Document={"Bytes": ocr_img_bytes}
                 )
 
-            feature_combo = self._feature_combo()
             metering = {
-                f"OCR/textract/{self._get_api_name()}{feature_combo}": {
+                textract_metering_key(self._textract_features()): {
                     "pages": textract_result["DocumentMetadata"]["Pages"]
                 }
             }
@@ -1865,14 +1822,11 @@ class OcrService:
             raise
 
     def _get_api_name(self) -> str:
-        """Get the name of the Textract API being used."""
-        # If enhanced_features is a non-empty list, we're using analyze_document
-        # Otherwise, we're using detect_document_text
-        return (
-            "analyze_document"
-            if isinstance(self.enhanced_features, list) and self.enhanced_features
-            else "detect_document_text"
-        )
+        """The Textract API the configured features call.
+
+        See ``idp_common.ocr.metering.textract_api_name``.
+        """
+        return textract_api_name(self._textract_features())
 
     def _extract_bedrock_ocr_artifacts(
         self, response_payload: Dict[str, Any]

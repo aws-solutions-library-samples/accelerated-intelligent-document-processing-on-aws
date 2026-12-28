@@ -1,5 +1,6 @@
 ---
 title: "Post-Processing Lambda Hook"
+description: "Custom downstream processing integration"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

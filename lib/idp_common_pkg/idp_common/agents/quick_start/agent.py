@@ -10,6 +10,7 @@ import boto3
 import strands
 
 from ...regional_models import SONNET_4_6_MODEL_ID, regional_default
+from ...ui_language import language_instruction
 from ..common.config import stack_region
 from ..common.cost_metrics import with_cost_hook
 from ..common.strands_bedrock_model import create_strands_bedrock_model
@@ -132,6 +133,11 @@ Uploaded documents (highest-fidelity path):
   you will summarize the results when they arrive. NEVER say you don't see the
   files or ask the user to upload again - the upload succeeded and Discovery
   takes a few minutes. The results arrive as a separate message (below).
+- When a message says documents are attached but Discovery DID NOT START on
+  them, say so plainly in one or two sentences and give the reason it quotes; do
+  not say it is running or that results will arrive. If the message says sending
+  the documents again can succeed, tell the user they can send them again in a
+  moment; otherwise do not ask them to upload again.
 - When you receive such an upload-result message, summarize the discovered
   document types clearly, say they were saved as a new configuration profile
   (the message names it, and says whether it is active), and ask whether the
@@ -201,7 +207,7 @@ Processing options (how files become documents, and summaries):
 - set_processing_options refuses 'default' and stack-managed profiles (its result
   then carries "refused": true). Then say plainly that this profile's settings
   are on Configuration > View/Edit Configuration: section splitting under
-  Classification, in "Advanced — known document shape", "Extraction mode" under
+  Classification, in "Advanced - known document shape", "Extraction mode" under
   Extraction, and summaries under "Summarization (Optional)". Any other "error"
   from set_processing_options says what stopped it: tell the user, and retry only
   when it says to try again. Or offer to save their document class into a new
@@ -256,9 +262,16 @@ suggest the user attach one using the document-upload control in the chat.
 def create_quick_start_agent(
     session: Optional[boto3.Session] = None,
     model_id: Optional[str] = None,
+    ui_locale: Optional[str] = None,
     **kwargs,
 ) -> strands.Agent:
-    """Create the Quick Start Agent with bootstrap tools."""
+    """Create the Quick Start Agent with bootstrap tools.
+
+    ``ui_locale`` is the language the user's web UI is in, as the chat request sent
+    it. A translated language adds :func:`idp_common.ui_language.language_instruction`
+    to the prompt: reply in that language and name screens by the labels the user
+    sees. Any other value, English included, leaves the prompt as it is.
+    """
     if session is None:
         session = boto3.Session()
     model_id = model_id or default_model_id()
@@ -285,7 +298,7 @@ def create_quick_start_agent(
 
     return strands.Agent(
         tools=tools,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT + language_instruction(ui_locale),
         model=bedrock_model,
         hooks=with_cost_hook(kwargs.get("hooks"), "quick-start", model_id),
     )

@@ -1706,6 +1706,7 @@ class _FakeReviewApi:
             "tokens": {"A": "A", "B": "B", "C": "C"},
             "object_key": REVIEW_KEY,
             "cycle_id": REVIEW_CYCLE,
+            "scoped": bool(self.knobs.get("scoped")),
         }
 
     def cleanup(self, seeded):
@@ -1736,11 +1737,11 @@ class _FakeReviewApi:
         return _FORBIDDEN
 
 
-def _run_review(api, seed=True, call=True):
+def _run_review(api, seed=True, call=True, ctx=None):
     rec = _Recorder()
     results = []
     sec.run_review_queue_idor_suite(
-        CTX,
+        CTX if ctx is None else ctx,
         rec,
         results,
         seed_fn=api.seed if seed else None,
@@ -1757,7 +1758,7 @@ REVIEW_ROWS = [
     ("releaseReviewItem", "member-B(acts on A's claim)"),
     ("saveReviewDraft", "member-B(acts on A's claim)"),
     ("completeReviewItem", "member-B(acts on A's claim)"),
-    ("listMyReviewWork", "member-B(My Work)"),
+    ("listMyReviewWork", "member-B(Home > Tasks)"),
     ("getReviewItem", "non-member-C"),
     ("claimReviewItem", "non-member-C"),
 ]
@@ -1850,7 +1851,9 @@ class TestReviewQueueIdorSuite:
 
         rec, _ = _run_review(api)
 
-        assert _review_outcome(rec, "listMyReviewWork", "member-B(My Work)") == "FAIL"
+        assert (
+            _review_outcome(rec, "listMyReviewWork", "member-B(Home > Tasks)") == "FAIL"
+        )
 
     def test_a_non_member_served_the_item_is_a_fail(self):
         api = _FakeReviewApi(status={("getReviewItem", "C"): (200, "{}")})
@@ -1882,7 +1885,10 @@ class TestReviewQueueIdorSuite:
         acts = "member-B(acts on A's claim)"
         assert _review_outcome(rec, "renewReviewLease", acts) == "ERROR"
         assert _review_outcome(rec, "releaseReviewItem", acts) == "PASS"
-        assert _review_outcome(rec, "listMyReviewWork", "member-B(My Work)") == "ERROR"
+        assert (
+            _review_outcome(rec, "listMyReviewWork", "member-B(Home > Tasks)")
+            == "ERROR"
+        )
         assert _review_outcome(rec, "getReviewItem", "member-B(preview)") == "ERROR"
         assert harness.hard_failures(results)
 
@@ -1909,6 +1915,60 @@ class TestReviewQueueIdorSuite:
         assert not [c for c in api.calls if c[1] != "A"]
         assert harness.hard_failures(results) == rec.rows
         assert len(api.cleaned) == 1
+
+    def test_a_claimer_refused_under_strict_isolation_is_skipped(self):
+        """#3027: the seeded claimer is unscoped, so on a stack that refuses an
+        unscoped non-admin every profile it is refused its own item. That is
+        reported as skipped with the reason, and no leak check runs."""
+        api = _FakeReviewApi(status={("getReviewItem", "A"): _FORBIDDEN})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["SKIP"]
+        assert "skipped: Strict isolation" in rec.rows[0]["detail"]
+        assert not [c for c in api.calls if c[1] != "A"]
+        assert harness.hard_failures(results) == []
+        assert len(api.cleaned) == 1
+
+    def test_a_claimer_whose_work_omits_the_item_under_strict_isolation_is_skipped(
+        self,
+    ):
+        api = _FakeReviewApi(status={("listMyReviewWork", "A"): (200, '{"items": []}')})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["SKIP"]
+        assert harness.hard_failures(results) == []
+
+    def test_a_scoped_claimer_refused_under_strict_isolation_is_an_error(self):
+        """#3043: once the seed has scoped the Annotators, the scope check admits
+        the claimer, so a refusal of its own item is the finding it looks like."""
+        api = _FakeReviewApi(status={("getReviewItem", "A"): _FORBIDDEN}, scoped=True)
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, results = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["ERROR"]
+        assert harness.hard_failures(results) == rec.rows
+
+    def test_scoped_users_under_strict_isolation_run_every_leak_check(self):
+        api = _FakeReviewApi(scoped=True)
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, _ = _run_review(api, ctx=ctx)
+
+        assert [(r["op"], r["principal"]) for r in rec.rows] == REVIEW_ROWS
+        assert {r["outcome"] for r in rec.rows} == {"PASS"}
+
+    def test_a_timed_out_claimer_under_strict_isolation_is_still_an_error(self):
+        api = _FakeReviewApi(status={("getReviewItem", "A"): (0, "<request error: x>")})
+        ctx = {**CTX, "unscoped_denied": "Strict isolation"}
+
+        rec, _ = _run_review(api, ctx=ctx)
+
+        assert [r["outcome"] for r in rec.rows] == ["ERROR"]
 
     def test_a_missing_table_output_is_a_skip_and_cleans_nothing(self):
         api = _FakeReviewApi(no_table=True)

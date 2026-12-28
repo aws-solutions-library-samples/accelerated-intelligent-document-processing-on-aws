@@ -249,3 +249,154 @@ class TestGetDiffDict:
 
         # Result should match modified
         assert result == modified
+
+
+class TestGetMinimalConfig:
+    """``get_minimal_config``: the minimal download keeps its mode keys (#2905).
+
+    A minimal file is a diff against the system defaults of its processing mode,
+    and every reader that merges it (an upload, a deploy's custom configuration)
+    picks the defaults from the file's own ``use_aws_blueprints``. Blueprint
+    mode's defaults already hold ``use_aws_blueprints: true``, so a plain diff
+    dropped the flag and the file read back as Pipeline mode.
+    """
+
+    @staticmethod
+    def _blueprint_source(**overrides):
+        from idp_common.config.merge_utils import load_system_defaults
+
+        source = load_system_defaults("pattern-1")
+        source.update(overrides)
+        return source
+
+    def test_a_blueprint_config_at_its_defaults_still_names_its_mode(self):
+        from idp_common.config.merge_utils import get_minimal_config
+
+        minimal = get_minimal_config(self._blueprint_source())
+
+        assert minimal["use_aws_blueprints"] is True
+        assert minimal["blueprint_service"] == "bedrock-data-automation"
+
+    def test_a_pipeline_config_at_its_defaults_names_its_mode(self):
+        from idp_common.config.merge_utils import (
+            get_minimal_config,
+            load_system_defaults,
+        )
+
+        minimal = get_minimal_config(load_system_defaults("pattern-2"))
+
+        assert minimal["use_aws_blueprints"] is False
+        # A Pipeline-mode file does not need the Blueprint-mode service.
+        assert "blueprint_service" not in minimal
+
+    def test_the_legacy_use_bda_name_is_written_under_the_current_name(self):
+        from idp_common.config.merge_utils import get_minimal_config
+
+        source = self._blueprint_source()
+        del source["use_aws_blueprints"]
+        source["use_bda"] = True
+
+        minimal = get_minimal_config(source)
+
+        assert minimal["use_aws_blueprints"] is True
+        assert "use_bda" not in minimal
+        assert next(iter(minimal)) == "use_aws_blueprints"
+
+    def test_a_string_false_flag_is_pipeline_mode(self):
+        """``"false"`` is truthy; read as True it would diff against pattern-1."""
+        from idp_common.config.merge_utils import (
+            get_minimal_config,
+            load_system_defaults,
+        )
+
+        source = load_system_defaults("pattern-2")
+        source["use_aws_blueprints"] = "false"
+
+        minimal = get_minimal_config(source)
+
+        assert minimal["use_aws_blueprints"] is False
+        assert "ocr" not in minimal, "diffed against the Pipeline defaults"
+
+    def test_values_the_two_defaults_sets_disagree_on_are_kept(self):
+        """``notes`` differs between the sets, so it is kept although it is a
+        default: dropped, it would come back as the other mode's notes."""
+        from idp_common.config.merge_utils import get_minimal_config
+
+        source = self._blueprint_source()
+
+        assert get_minimal_config(source)["notes"] == source["notes"]
+
+    def test_merging_the_file_over_the_other_modes_defaults_restores_it(self):
+        """The property itself, without a stack: the file laid over the
+        Pipeline-mode defaults is the Blueprint configuration it came from, for
+        every key the Blueprint defaults hold."""
+        from copy import deepcopy
+
+        from idp_common.config.merge_utils import (
+            deep_update,
+            get_diff_dict,
+            get_minimal_config,
+            load_system_defaults,
+        )
+
+        source = self._blueprint_source(blueprint_service="textract-insights")
+        rebuilt = deepcopy(load_system_defaults("pattern-2"))
+        deep_update(rebuilt, get_minimal_config(source))
+
+        # Nothing the source holds differs in the rebuilt configuration; the
+        # Pipeline-only keys the Blueprint defaults lack stay as they were.
+        assert get_diff_dict(rebuilt, source) == {}
+
+    def test_an_explicit_pattern_is_diffed_against_but_the_mode_is_the_configs(
+        self,
+    ):
+        from idp_common.config.merge_utils import (
+            get_diff_dict,
+            get_minimal_config,
+            load_system_defaults,
+        )
+
+        source = self._blueprint_source()
+
+        minimal = get_minimal_config(source, pattern="pattern-2")
+
+        # The diff against the Pipeline defaults `pattern` names, plus the mode
+        # keys written from the configuration itself.
+        assert minimal == {
+            **get_diff_dict(load_system_defaults("pattern-2"), source),
+            "use_aws_blueprints": True,
+            "blueprint_service": source["blueprint_service"],
+            "notes": source["notes"],
+        }
+
+    def test_an_empty_config_is_empty(self):
+        from idp_common.config.merge_utils import get_minimal_config
+
+        assert get_minimal_config({}) == {}
+
+    def test_the_source_is_not_modified(self):
+        from copy import deepcopy
+
+        from idp_common.config.merge_utils import get_minimal_config
+
+        source = self._blueprint_source()
+        before = deepcopy(source)
+        get_minimal_config(source)
+
+        assert source == before
+
+
+def test_a_blueprint_mode_template_selects_blueprint_mode():
+    """``config.create(pattern="pattern-1")`` wrote no ``use_aws_blueprints``, so
+    the template uploaded or deployed as Pipeline mode (#2905)."""
+    import yaml
+
+    from idp_common.config.merge_utils import generate_config_template
+
+    blueprint = yaml.safe_load(generate_config_template(pattern="pattern-1"))
+    pipeline = yaml.safe_load(generate_config_template(pattern="pattern-2"))
+
+    assert blueprint["use_aws_blueprints"] is True
+    # Left out of a Pipeline-mode template, so uploading it over a Blueprint-mode
+    # profile keeps that profile's mode.
+    assert "use_aws_blueprints" not in pipeline

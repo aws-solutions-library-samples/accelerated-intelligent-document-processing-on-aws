@@ -20,12 +20,13 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../components/configuration-layout/ConfigurationProfilesPage', () => ({
   default: () => <div>profile list</div>,
 }));
-vi.mock('../../components/configuration-layout/ConfigurationLayout', () => ({
-  default: () => {
+vi.mock('../../components/configuration-layout/ConfigurationLayout', () => {
+  const ConfigurationLayoutMock = () => {
     const { profile } = useParams();
     return <div>{`profile page: ${profile}`}</div>;
-  },
-}));
+  };
+  return { default: ConfigurationLayoutMock };
+});
 
 import { ConfigurationProfileRoute, ConfigurationProfilesRoute } from '../ConfigurationRoutes';
 import { configurationProfileHref, configurationProfilePath, configurationProfilesHref, configurationRoutingHref } from '../constants';

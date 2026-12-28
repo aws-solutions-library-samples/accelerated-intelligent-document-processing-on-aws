@@ -1,5 +1,6 @@
 ---
 title: "Missing pages vs. blank fields"
+description: "Telling a legitimately omitted page apart from an empty field on sparsely populated forms"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Amazon Textract Insights"
+description: "the other Blueprint mode service, chosen with `blueprint_service: textract-insights`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -17,6 +18,12 @@ write the results to S3. The rest of Blueprint mode is the same for both:
 classes, review routing, rule validation, summarization, evaluation and the Web
 UI work as they do with Bedrock Data Automation, and the document's details show
 which service processed it.
+
+The demo below turns it on in a profile, shows a document it processed, and uses
+Test Studio to compare it with Bedrock Data Automation and Pipeline mode on cost
+and accuracy.
+
+https://github.com/user-attachments/assets/2e118262-aea6-40e3-81a3-3be6988700a1
 
 ## When to use it
 
@@ -41,7 +48,10 @@ optimization during discovery, which uses a Bedrock Data Automation API.
    creates one blueprint per document class, and links the project to the
    profile.
 3. Upload documents as usual. Each document runs on the service its linked
-   project belongs to.
+   project belongs to. A document of a profile with no linked project fails before
+   OCR with a message naming the profile and this step, unless the profile also
+   carries Pipeline-mode classification prompts; see
+   [Configuration profiles](configuration-profiles.md).
 
 If a profile was linked to a Bedrock Data Automation project before you changed
 the setting, the next sync to the service creates a Textract Insights project and
@@ -59,6 +69,7 @@ schema dialect Textract Insights accepts:
 | `definitions`, `#/definitions/...` | `$defs`, `#/$defs/...` |
 | `instruction` on a field | `description` on a field |
 | `integer` | `number` |
+| `["string", "null"]` (a nullable type) | `string` (also for BDA) |
 | `format` | removed |
 
 A field description is limited to 600 characters, and a longer one is shortened.
@@ -115,6 +126,25 @@ Insights job, because the service has no synchronous operation; a single page
 took about 10 seconds when measured, and pages run in parallel. Pages are metered
 as `OCR/textract-insights/documents-extraction`, priced at the Extraction rate.
 
+Textract Insights limits how many jobs an account can have open at once, and a
+page that would go over it is refused with `LimitExceededException`. The service's
+message names the limit; in December 2026 it was 20 jobs with the standard output
+configuration this backend uses. Because every page is a job, up to
+`ocr.max_workers` pages of each document run at once, and many documents run in
+parallel, a batch reaches that limit routinely. A refused page waits and tries
+again, with backoff growing from about 2 seconds to at most 30 seconds and up to 4
+minutes of waiting in all, since the limit clears as other jobs finish. Each attempt
+can also be retried inside the AWS SDK first, so the elapsed time can be longer; it
+is always bounded by the OCR function's timeout. If it has not cleared
+by then, or the OCR function has too little time left to wait, the page fails as a
+transient error: the workflow retries the OCR step with its own backoff, and pages
+that had already finished are not processed again. A page whose job is still running
+when the function is about to time out is handled the same way; that job keeps
+running and is not reused, so the retried page starts, and is charged for, a new
+job. To make the limit
+less likely to be reached, lower `ocr.max_workers` for profiles that use this
+backend, or ask for a higher limit for the account.
+
 The stack creates the project when it deploys. Where Textract Insights is not
 available to the account in the stack's Region, the stack still deploys, and a
 profile that selects this backend fails its pages with a message saying so. Once the
@@ -142,5 +172,21 @@ your machine, and reports the version it needs if that one is older.
   for a Textract Insights profile.
 - The `bda` OCR backend in Pipeline mode is unchanged and still uses Bedrock
   Data Automation.
-- Deleting a profile deletes its linked Textract Insights project, as it does a
-  BDA project, when this deployment created it and no other profile links it.
+- Deleting a profile, in the Web UI or with `idp-cli config-delete`, deletes its
+  linked Textract Insights project, as it does a BDA project, when this deployment
+  created it and no other profile links it, and then the blueprints this stack
+  created for it that no other project uses (see
+  [Configuration Profiles](configuration-profiles.md)).
+- A long document has failed in Blueprint mode on Textract Insights while the same
+  document succeeded on Bedrock Data Automation and in Pipeline mode. On a 33-page
+  invoice from the RealKIE-FCC-Verified test set, measured on 2026-12-18 with the
+  splitter on, as IDP creates its projects, each job ran for about 2 hours and then
+  failed with `InternalServerError`; on a project with the splitter off, Textract
+  Insights refused it at once with `DocumentTooLargeException`. The same document
+  and project shape, measured twice more on 2026-12-23 in us-west-2, completed both
+  times, its Textract Insights job taking about 1.5 and 4 minutes (#2670), so this
+  was a service-side condition. A document whose job fails shows the job and the service's
+  error as the failed step in **Reports › Processing Flow**; one whose job is
+  still running when `BDACallbackTimeoutSeconds` ends the wait shows that instead.
+  Process such a document in Pipeline mode, where Textract Insights can still be
+  the OCR backend, or on Bedrock Data Automation.

@@ -19,6 +19,31 @@ from idp_common.aws_retry import S3_RETRY_CONFIG
 
 logger = logging.getLogger(__name__)
 
+#: The fields that say WHICH document a run is processing, beside ``id`` (which
+#: the compressed wrapper carries as ``document_id``): where its input is read
+#: from, where its outputs go, the execution its tracking row names, and the test
+#: set and submission source that decide which document list the row appears in.
+#: A step may change a document's content but never these, so
+#: :meth:`Document.compress` puts them on the wrapper and
+#: :meth:`Document.decompress` refuses a stored body that disagrees with it. The
+#: pipeline-hooks dispatcher, which deliberately does not import this package,
+#: holds the same tuple, and a test asserts the two stay equal.
+DOCUMENT_IDENTITY_FIELDS: Tuple[str, ...] = (
+    "input_bucket",
+    "input_key",
+    "output_bucket",
+    "workflow_execution_arn",
+    "test_set_id",
+    "submission_source",
+)
+
+
+def _identity_value(value: Any) -> Optional[str]:
+    """An identity value for comparison: unset (None or empty) is one value."""
+    if value is None or value == "":
+        return None
+    return str(value)
+
 
 def coerce_revision(value: Any) -> Optional[int]:
     """
@@ -615,6 +640,19 @@ def serialize_issue_list(issues: List[ProcessingIssue]) -> List[Dict[str, Any]]:
         }
         if issue.root_cause:
             issue_item["rootCause"] = issue.root_cause
+        # The GraphQL `lowerBound` field: the issue's count is "at least N" (a
+        # sharded section's multi-instance probe, #772). Lifted out of `details`
+        # because the API does not expose that blob, and the web UI's record-count
+        # badge has to say "at least" where the issue's message does.
+        if (issue.details or {}).get("lower_bound") is True:
+            issue_item["lowerBound"] = True
+        # The GraphQL `extractedCount` field: how many records extraction returned
+        # for an issue that reports records missing (#753). Lifted out of
+        # `details` for the same reason, so the badge's popover can say "2 of 4"
+        # rather than assuming only the first record was extracted.
+        extracted = (issue.details or {}).get("extracted_instance_count")
+        if isinstance(extracted, int) and not isinstance(extracted, bool):
+            issue_item["extractedCount"] = extracted
         if issue.details:
             issue_item["details"] = json.dumps(issue.details, default=str)
         issues_data.append(issue_item)
@@ -645,6 +683,14 @@ def deserialize_issue_list(
             )
         )
     return issues
+
+
+#: Each ``Section`` list the tracking row caps, and the attribute holding its true
+#: length when it was capped. See ``Section.__setattr__``.
+_TOTAL_OF_STORED_LIST: Dict[str, str] = {
+    "confidence_threshold_alerts": "confidence_alert_total",
+    "missing_required_fields": "missing_required_total",
+}
 
 
 @dataclass
@@ -693,6 +739,14 @@ class Section:
     ``hitl.route_missing_required_fields`` on, each entry is a ``missing_required``
     review reason (``review_queues.reasons.build_reasons``); legacy HITL does not
     trigger on it."""
+    missing_required_total: Optional[int] = None
+    """How many required fields this section really has missing, when the list
+    above holds fewer. The counterpart of :attr:`confidence_alert_total`: the
+    tracking row caps the stored list and records the true figure beside it
+    (``MissingRequiredFieldsTotal``), the row reader puts it here, and a document
+    reloaded from the row writes it back unchanged. ``None`` means the list is
+    complete. ``run_plan.clearing.recount`` counts ``max(len(list), total)``.
+    Serialized only when set."""
     processing_issues: List["ProcessingIssue"] = field(default_factory=list)
     """Structured issues detected for this section (assessment incomplete,
     recovered-with-retries, extraction incomplete, …). Rolled up to
@@ -738,6 +792,23 @@ class Section:
     reloads the document is held again.
     """
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Replacing a stored list discards the true total that described it.
+
+        ``confidence_alert_total`` and ``missing_required_total`` are the true
+        lengths of the lists the tracking row capped, so they describe the list
+        the section was loaded with. A step that rebuilds a list (extraction,
+        assessment, the BDA result processor, a class edit) assigns a complete
+        one, and a total left in place would outlive it: the writers and the
+        recount take the larger of the two, so the stale figure would win. The
+        dataclass ``__init__`` assigns each list before its total, so a section
+        built with both keeps both.
+        """
+        super().__setattr__(name, value)
+        total = _TOTAL_OF_STORED_LIST.get(name)
+        if total is not None:
+            super().__setattr__(total, None)
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Section":
         """Create a Section from a dictionary representation."""
@@ -755,6 +826,7 @@ class Section:
             confidence_threshold_alerts=data.get("confidence_threshold_alerts", []),
             confidence_alert_total=_optional_int(data.get("confidence_alert_total")),
             missing_required_fields=list(data.get("missing_required_fields") or []),
+            missing_required_total=_optional_int(data.get("missing_required_total")),
             processing_issues=[
                 ProcessingIssue.from_dict(pi)
                 for pi in data.get("processing_issues", [])
@@ -788,6 +860,9 @@ class Section:
         # Only emit when non-empty to keep output compact / back-compatible.
         if self.missing_required_fields:
             result["missing_required_fields"] = self.missing_required_fields
+        # Only when the list above is known to be incomplete.
+        if self.missing_required_total is not None:
+            result["missing_required_total"] = self.missing_required_total
         if self.processing_issues:
             result["processing_issues"] = [
                 pi.to_dict() for pi in self.processing_issues
@@ -1313,6 +1388,8 @@ class Document:
                 section_dict["missing_required_fields"] = (
                     section.missing_required_fields
                 )
+            if section.missing_required_total is not None:
+                section_dict["missing_required_total"] = section.missing_required_total
             # Same convention as the pages above: omitted when not scored.
             if section.confidence is not None:
                 section_dict["confidence"] = section.confidence
@@ -1475,6 +1552,9 @@ class Document:
                     ),
                     missing_required_fields=list(
                         section_data.get("missing_required_fields") or []
+                    ),
+                    missing_required_total=_optional_int(
+                        section_data.get("missing_required_total")
                     ),
                     processing_issues=[
                         ProcessingIssue.from_dict(pi)
@@ -1895,6 +1975,9 @@ class Document:
 
             return {
                 "document_id": self.id,
+                # The rest of the identity rides along so decompress() can
+                # refuse a stored body that names another document.
+                **{f: getattr(self, f) for f in DOCUMENT_IDENTITY_FIELDS},
                 "s3_uri": s3_uri,
                 "timestamp": timestamp,
                 "status": self.status.value,
@@ -1961,6 +2044,24 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The body must be the document the wrapper names. Whoever wrote the
+            # reference (a step, or a pipeline hook that stored a body itself),
+            # every later step keys the tracking row, the input it reads and the
+            # outputs it writes off this identity. A wrapper written before
+            # compress() carried a field is checked on the fields it has.
+            identity = {"document_id": "id"}
+            identity.update({f: f for f in DOCUMENT_IDENTITY_FIELDS})
+            for wrapper_key, attr in identity.items():
+                if wrapper_key not in compressed_data:
+                    continue
+                expected = _identity_value(compressed_data[wrapper_key])
+                stored = _identity_value(getattr(document, attr))
+                if expected != stored:
+                    raise ValueError(
+                        f"Compressed document {s3_uri} does not match its "
+                        f"reference: {wrapper_key} is {stored!r} in the stored "
+                        f"document and {expected!r} in the reference"
+                    )
             # The review result references a run carries are the wrapper's: the
             # pipeline-hooks dispatcher holds them to the run's own whatever a
             # hook wrote into the body, so the body is never the authority. A

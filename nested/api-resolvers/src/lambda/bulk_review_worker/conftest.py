@@ -6,8 +6,8 @@
 The handler builds a DynamoDB resource at import, which resolves a
 region, so the suite supplies a region and placeholder credentials itself rather
 than relying on the caller's environment. It also asserts ``idp_common`` resolves
-from this checkout (#1094); placed in this directory because the Makefile runs the
-suite with ``cd <dir>``, which makes this directory the rootdir.
+from this checkout (#1094); placed in this directory because pytest loads
+a conftest for every test beneath it, whatever directory pytest is started from.
 """
 
 import os
@@ -37,7 +37,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 
