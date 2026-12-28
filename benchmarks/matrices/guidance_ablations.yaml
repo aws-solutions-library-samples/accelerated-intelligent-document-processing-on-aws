@@ -655,7 +655,7 @@ ablations:
     changes: "Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`)"
     values: ["Single-pass (Simple, preset default)", "Agentic (Advanced)", "Agentic, correction pass on"]
     set: [{"extraction.mode": "simple"}, {"extraction.mode": "advanced"}, {"extraction.mode": "advanced", "extraction.agentic.correction_pass.enabled": true}]
-    holds: "The stack-managed `extractbenchpro` profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file name, separate confidence scoring with Amazon Nova Lite and escalation. The profile sets Claude Sonnet 5.5, overriding the solution-wide default extraction model, Claude Sonnet 5; the confidence settings are the solution defaults. Agentic values use the shipped agentic defaults: a section of up to 12,000 OCR tokens and 30 pages goes to one agent, a longer one to shards of five pages"
+    holds: "The stack-managed `extractbenchpro` profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file name, separate confidence scoring with Amazon Nova Lite and escalation. The profile sets Claude Sonnet 5.5, overriding the solution-wide default extraction model, Claude Sonnet 5; summarization and rule validation are off, so the costs include neither; the confidence settings are the solution defaults. Agentic values use the shipped agentic defaults: a section of up to 12,000 OCR tokens and 30 pages goes to one agent, a longer one to shards of five pages"
     datasets: [extractbenchpro]
     runs: 2
     metrics: [weighted_accuracy, all_fields_right, extraction_tokens, total_tokens, median_seconds]

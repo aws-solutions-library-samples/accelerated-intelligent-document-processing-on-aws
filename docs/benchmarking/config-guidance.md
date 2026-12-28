@@ -704,10 +704,12 @@ with the document's own terminology ([Benchmark Datasets](../idp-fundamentals/be
 **What ran.** The 26-document stratified sample (`extractbenchpro-stratified`, 688 pages,
 1 to 56 pages a document) through Test Studio, with the stack-managed `extractbenchpro`
 profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file
-name, and separate confidence scoring with Amazon Nova Lite and escalation. The profile's
-Sonnet 5.5 overrides the solution-wide default extraction model, Claude Sonnet 5; every
-other setting is the solution default, which is what "the shipped defaults" means in this
-subsection's title. Three arms,
+name, and separate confidence scoring with Amazon Nova Lite and escalation. Beside its
+classes, the profile departs from the solution defaults in four settings: Claude Sonnet 5.5
+in place of the default extraction model, Claude Sonnet 5; section splitting disabled; and
+summarization and rule validation off, so the costs below include neither step. Every other
+setting, confidence scoring and the agentic settings included, is the solution default,
+which is what "the shipped defaults" means in this subsection's title. Three arms,
 two runs each, started in two overlapping waves of one run per arm:
 
 - **Simple**: the profile unchanged.
