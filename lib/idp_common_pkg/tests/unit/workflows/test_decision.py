@@ -259,6 +259,7 @@ def test_a_keyed_model_with_no_definitions_name_refers_naming_the_key():
         engine=KieEngine(invoke=engine),
     )
     assert outcome.status == "refer"
+    assert outcome.reason == "the model cannot be identified: NO_MODEL_NAME"
     assert outcome.event["error"]["code"] == "NO_MODEL_NAME"
     assert "'cover'" in outcome.event["error"]["message"]
     assert engine.requests == []

@@ -221,13 +221,15 @@ def evaluate_decision_step(
         # An unreadable model goes to the engine under its key, which refuses it.
         if identity is not None:
             namespace, engine_name = identity
-        if identity is not None and not engine_name.strip():
-            return _refused(
-                model_ref,
-                inputs,
-                "NO_MODEL_NAME",
-                f"the model {model_name!r} has no definitions name",
-            )
+            if not engine_name.strip():
+                # Refused here, before any engine request: the reason says so.
+                return _refused(
+                    model_ref,
+                    inputs,
+                    "NO_MODEL_NAME",
+                    f"the model {model_name!r} has no definitions name",
+                    reason="the model cannot be identified: NO_MODEL_NAME",
+                )
     try:
         evaluation = engine.evaluate_model(
             models,
@@ -247,10 +249,12 @@ def _refused(
     code: str,
     message: str,
     findings: Any = None,
+    *,
+    reason: str = "",
 ) -> DecisionStepOutcome:
     return DecisionStepOutcome(
         status="refer",
-        reason=f"the decision engine refused the model: {code}",
+        reason=reason or f"the decision engine refused the model: {code}",
         event={
             "type": "decision_evaluated",
             "model": model_ref,

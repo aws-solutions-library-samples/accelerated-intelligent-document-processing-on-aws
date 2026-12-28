@@ -22,12 +22,8 @@ from idp_common.review_queues.sweeper import ReviewSweeper
 
 
 def _cloudwatch():
-    return boto3.client(
-        "cloudwatch",
-        region_name="us-east-1",
-        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
-        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-    )
+    # Credentials come from the directory's conftest; the stub makes no request.
+    return boto3.client("cloudwatch", region_name="us-east-1")
 
 
 def _sweeper(store):
