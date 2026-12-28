@@ -151,17 +151,37 @@ def merge_request_url(env: Mapping[str, str]) -> str:
     return ""
 
 
+#: Characters Slack reads as markup in a workflow message: ``<...>`` links and
+#: mentions (``<!here>``, ``<@U123>``), ``&`` entities, a bare ``@`` mention, and
+#: the ``|`` that gives a link its own text.
+_MARKUP_RE = re.compile(r"[<>&@|\x00-\x1f\x7f]")
+PLAIN_LIMIT = 120
+
+
+def plain(text: str) -> str:
+    """``text`` as plain words: Slack markup removed, whitespace folded, truncated.
+
+    Applied to every value a merge request's author controls (its title, its
+    branch name and the ``VERSION`` it carries), so none of them can mention a
+    person or a channel, or show a link whose text differs from its target.
+    """
+    folded = " ".join(_MARKUP_RE.sub(" ", text).split())
+    if len(folded) > PLAIN_LIMIT:
+        folded = folded[: PLAIN_LIMIT - 3].rstrip() + "..."
+    return folded
+
+
 def request_payload(
     env: Mapping[str, str], version: str, status: str, reason: str
 ) -> dict[str, str]:
     """The request workflow's payload: :data:`REQUEST_KEYS`, every value a string."""
-    branch = env.get("CI_COMMIT_REF_NAME", "")
-    title = env.get("CI_MERGE_REQUEST_TITLE", "").strip()
+    branch = plain(env.get("CI_COMMIT_REF_NAME", ""))
+    title = plain(env.get("CI_MERGE_REQUEST_TITLE", ""))
     if title:
         reason = f"{reason} ({title})"
     return {
         "status": status,
-        "version": version or "unknown",
+        "version": plain(version) or "unknown",
         "commit": env.get("CI_COMMIT_SHA", "")[:8],
         "branch": branch,
         "pipeline_url": env.get("CI_PIPELINE_URL", ""),

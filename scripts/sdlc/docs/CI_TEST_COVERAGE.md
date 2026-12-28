@@ -1342,6 +1342,15 @@ is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` 
 `govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
 teardown finishes.
 
+⚠️ **The button the request points at cannot complete today.** `govcloud_deploy`
+needs the docker-in-docker service for its image build, which must run privileged,
+and its `gov:amd64` runner is not, so it fails at the toolchain check before it
+publishes or deploys anything (see the comment on `.docker_in_docker_service` in
+`.gitlab-ci.yml`, and the `--govcloud` item under "Fast-gate additions" below). Until it has a
+privileged runner, the request is the prompt to run the same test by hand,
+`make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a host with Docker
+and GovCloud credentials, and the release runbook waits for that run's pass.
+
 It asks at two points of a release, and the post's `status` and `reason` say which:
 
 | Pipeline | `status` | `reason` |
@@ -1421,8 +1430,14 @@ workflow `govcloud_notification` posts results to, in that workflow's own four k
 `job_url` (the pipeline) and `summary` (the reason, version, branch, merge request
 and instructions). That message reaches the result channel but mentions only
 whoever the result workflow mentions. With neither variable set the job prints that it
-posted nothing. Neither URL is ever printed. No webhook URL or account id belongs in
-the repository (`scripts/check_account_ids.py`).
+posted nothing. Neither URL is ever printed, and neither belongs in the repository:
+keep both in CI/CD variables. (`scripts/check_account_ids.py` fails on an account id;
+nothing scans for a webhook URL.)
+
+The merge request's title, the branch name and `VERSION` are text a merge request's
+author controls, so the script reduces each to plain words before it posts: it
+removes the characters Slack reads as links and mentions (`<`, `>`, `&`, `@`, `|`)
+and control characters, and truncates the title.
 
 ### Why fast_checks is eight jobs
 

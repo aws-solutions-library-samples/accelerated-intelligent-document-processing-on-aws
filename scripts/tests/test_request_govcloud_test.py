@@ -12,7 +12,6 @@ printed. The job's rules must never ask for a GovCloud button the pipeline lacks
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 from unittest import mock
@@ -26,6 +25,7 @@ if str(SCRIPTS / "sdlc") not in sys.path:
     sys.path.insert(0, str(SCRIPTS / "sdlc"))
 
 import request_govcloud_test as rgt  # noqa: E402
+from test_ux_test_stories_ci_jobs import _predicate  # noqa: E402
 
 REQUEST_HOOK = "https://hooks.example.invalid/request/SECRET-REQUEST-TOKEN"
 RESULT_HOOK = "https://hooks.example.invalid/result/SECRET-RESULT-TOKEN"
@@ -216,6 +216,26 @@ def test_the_merge_request_url_is_built_when_present(tmp_path):
 
 
 @pytest.mark.unit
+def test_author_controlled_text_cannot_mention_or_link(tmp_path):
+    """The MR title, branch and VERSION reach the channel only as plain words."""
+    env = {
+        **BASE_ENV,
+        "CI_MERGE_REQUEST_TITLE": "Fix <!channel> and <https://evil.example|docs> @here &amp; "
+        + "x" * 300,
+        "CI_COMMIT_REF_NAME": "feature/a@b<c>",
+        "REQUEST_GOVCLOUD_TEST": "true",
+    }
+    _, (payload,), _ = _run(tmp_path, env, "<@U123>")
+    for key in ("reason", "branch", "version"):
+        assert not set("<>&@|") & set(payload[key]), (key, payload[key])
+    assert payload["branch"] == "feature/a b c"
+    assert payload["version"] == "U123"
+    title_part = payload["reason"].split("(", 1)[1]
+    assert len(title_part) <= rgt.PLAIN_LIMIT + 1
+    assert title_part.endswith("...)")
+
+
+@pytest.mark.unit
 def test_the_merge_request_url_is_empty_without_an_iid(tmp_path):
     env = {
         **BASE_ENV,
@@ -332,57 +352,16 @@ def _ci() -> dict:
     return yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
 
 
-def _matches(condition: str, env: dict[str, str]) -> bool:
-    """Evaluate the subset of GitLab's rules:if grammar the GovCloud rules use."""
-    expr = condition
-    expr = re.sub(r"\$(\w+) == null", lambda m: str(m.group(1) not in env), expr)
-    expr = re.sub(
-        r'\$(\w+) (==|!=) "([^"]*)"',
-        lambda m: str((env.get(m.group(1)) == m.group(3)) == (m.group(2) == "==")),
-        expr,
-    )
-    expr = re.sub(
-        r"\$(\w+) =~ /(.*?)/(?=\s|\)|$)",
-        lambda m: str(bool(re.search(m.group(2), env.get(m.group(1), "")))),
-        expr,
-    )
-    expr = re.sub(r"\$(\w+)", lambda m: str(bool(env.get(m.group(1)))), expr)
-    tokens = re.findall(r"True|False|&&|\|\||\(|\)|\S+", expr)
-    value, rest = _or(tokens)
-    assert not rest, (condition, tokens)
-    return value
-
-
-def _or(tokens: list[str]) -> tuple[bool, list[str]]:
-    value, tokens = _and(tokens)
-    while tokens[:1] == ["||"]:
-        right, tokens = _and(tokens[1:])
-        value = value or right
-    return value, tokens
-
-
-def _and(tokens: list[str]) -> tuple[bool, list[str]]:
-    value, tokens = _atom(tokens)
-    while tokens[:1] == ["&&"]:
-        right, tokens = _atom(tokens[1:])
-        value = value and right
-    return value, tokens
-
-
-def _atom(tokens: list[str]) -> tuple[bool, list[str]]:
-    head, rest = tokens[0], tokens[1:]
-    if head == "(":
-        value, rest = _or(rest)
-        assert rest[:1] == [")"], tokens
-        return value, rest[1:]
-    assert head in ("True", "False"), f"unparsed token {head!r}"
-    return head == "True", rest
-
-
 def _outcome(rules: list[dict], env: dict[str, str], changed: set[str]) -> str:
-    """The first matching rule's `when`, as GitLab picks it."""
+    """The first matching rule's `when`, as GitLab picks it.
+
+    `rules:if` is read by the evaluator the story-job tests already pin against
+    GitLab's grammar. `changes:` is read against ``changed``, the paths the
+    pipeline's comparison covers: an MR's diff, a push's diff, or, for a source
+    GitLab treats `changes` as always true for (web, api), every path a case names.
+    """
     for rule in rules:
-        if "if" in rule and not _matches(rule["if"], env):
+        if "if" in rule and not _predicate(str(rule["if"]))(env):
             continue
         if "changes" in rule and not set(rule["changes"]) & changed:
             continue

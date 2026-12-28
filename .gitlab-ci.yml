@@ -1783,7 +1783,14 @@ load_probe:
 #     scripts/sdlc/docs/CI_TEST_COVERAGE.md ("GovCloud test request").
 #   - A `govcloud-test` project label, for asking on an MR that does not change
 #     VERSION.
-#   No webhook URL or account id belongs in this file (scripts/check_account_ids.py).
+#   Neither webhook URL nor any account id belongs in this file; keep them in
+#   CI/CD variables (scripts/check_account_ids.py fails on an account id, and
+#   nothing scans for a webhook URL).
+#
+# govcloud_deploy cannot complete on its current runner today (see
+# `.docker_in_docker_service`), so until it has a privileged runner the request
+# is the prompt to run `make transform-deploy-test-govcloud REGION=us-gov-west-1`
+# by hand; docs/release-runbook.md says the same.
 #
 # Not a gate: allow_failure, a script that exits 0 whatever Slack answers, and
 # absent from SHARED_GATES. `needs: []` so it posts as soon as the pipeline
