@@ -591,7 +591,10 @@ Scope entries are matched against the profile name with two deliberate rules:
 - **A set scope fails closed.** A profile or document with no name to match against
   is denied, not admitted. In particular, a scoped user does **not** see documents
   that carry no `ConfigVersion` (documents processed before profile stamping,
-  or whose stamp failed) — an unnamed object cannot be proven in scope.
+  or whose stamp failed) — an unnamed object cannot be proven in scope. The
+  Analytics agent's reporting rows follow a different rule, because the reporting
+  writer records an unstamped document under the profile `default` (see
+  [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)).
 
 Entries may be exact names (`lending`) or **glob patterns** (`lending-*`,
 `uc?-prod`). Patterns exist for deployments that predate revision history and encode

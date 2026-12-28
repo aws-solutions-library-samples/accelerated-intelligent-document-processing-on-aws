@@ -1482,8 +1482,9 @@ idp-cli bootstrap --prompt "Bank statements with account holder and transactions
 **Note:** The created profile is **not** activated automatically (unlike the web UI
 Quick Start). Activate it from **Configuration › View/Edit Configuration** in the UI
 when you're ready to process documents with it. Synthetic generation is optional and
-requires the Test Set Generator extension (deployed stack) or
-`pip install -e "lib/idp_common_pkg[synthesis]"` (local); without it, the config is still
+requires the Test Set Generator extension (deployed stack) or, locally, the separate
+`seed-data` package (`pip install seed-data`), which
+`pip install -e "lib/idp_common_pkg[synthesis]"` does not install; without it, the config is still
 created and you can upload your own documents to build a test set. See the
 [Quick Start guide](./quick-start.md) for the full workflow.
 
