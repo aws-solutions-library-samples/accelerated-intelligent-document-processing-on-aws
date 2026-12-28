@@ -635,7 +635,7 @@ Scored with the ExtractBench evaluator, single-pass scored a mean value F1 of 55
 
 *Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
-*Costs come from each value's first, cold-cache run: repeat runs reuse the prompt cache the first run wrote, which a document processed once would not.*
+*Costs come from one run of each value, the one that wrote the most prompt cache (the earliest, on a tie): the other runs read cache an earlier run wrote, which a document processed once would not.*
 
 </details>
 
