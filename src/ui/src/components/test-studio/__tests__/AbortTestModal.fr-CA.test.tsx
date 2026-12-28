@@ -5,7 +5,8 @@
  * The abort and delete dialogs of the Test Studio list of test runs, under `fr-CA` from the
  * marked catalog: every text they show comes from the catalog, apart from the runs' own ids and
  * test set names and Cloudscape's French built-ins. Their plurals keep the English they had,
- * at 0, 1 and 2.
+ * at 1 and 2 for every dialog and at 0 for the delete dialogs (the abort dialog shows no count at
+ * 0: it says none of the runs can be aborted, which is its own test).
  */
 
 import React from 'react';
@@ -69,6 +70,21 @@ describe('the delete dialog under fr-CA', () => {
   });
 });
 
+describe('the delete dialog for test sets under fr-CA', () => {
+  it('takes every text from the catalog', async () => {
+    const sets = [
+      { id: 's1', name: 'invoices', filePattern: '*.pdf' },
+      { id: 's2', name: 'receipts', filePattern: '*.png' },
+    ];
+    renderWithIntl(<DeleteTestModal visible onDismiss={noop} onConfirm={noop} selectedItems={sets} itemType="testSet" />, FR_CA);
+    expect(await screen.findByText(/⟦Confirm Delete⟧/)).toBeTruthy();
+    expect(openDialog().textContent).toContain('⟦Are you sure you want to delete the following test sets?⟧');
+    expect(textOutsideCatalog(openDialog(), { allowed: [...ALLOWED, 'receipts', '*.pdf', '*.png'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
+  });
+});
+
 describe('the plurals keep their English', () => {
   it.each([
     [1, 'Are you sure you want to abort the following test run?', '1 test run cannot be aborted'],
@@ -93,6 +109,7 @@ describe('the plurals keep their English', () => {
   });
 
   it.each([
+    [0, 'Are you sure you want to delete the following test runs?'],
     [1, 'Are you sure you want to delete the following test run?'],
     [2, 'Are you sure you want to delete the following test runs?'],
   ])('delete, %i run(s)', (count, question) => {
@@ -106,6 +123,7 @@ describe('the plurals keep their English', () => {
   });
 
   it.each([
+    [0, 'Are you sure you want to delete the following test sets?'],
     [1, 'Are you sure you want to delete the following test set?'],
     [2, 'Are you sure you want to delete the following test sets?'],
   ])('delete, %i set(s)', (count, question) => {

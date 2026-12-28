@@ -41,9 +41,28 @@ describe('a profile on a screen', () => {
 });
 
 describe('a profile in an export', () => {
-  it('stays English, whatever the language of the screen', () => {
-    expect(formatConfigVersionText(undefined, VERSIONS)).toBe('N/A');
-    expect(formatConfigVersionText('lending', VERSIONS, 7)).toBe('lending r7');
-    expect(formatConfigVersionText('gone', VERSIONS, 3)).toBe('gone r3 (deleted)');
+  const exportText = () => [
+    formatConfigVersionText(undefined, VERSIONS),
+    formatConfigVersionText('lending', VERSIONS, 7),
+    formatConfigVersionText('gone', VERSIONS, 3),
+  ];
+  const ENGLISH = ['N/A', 'lending r7', 'gone r3 (deleted)'];
+
+  it('stays English when the screen is in fr-CA', async () => {
+    renderWithIntl(<div data-testid="export">{exportText().join('|')}</div>, {
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: markedCatalog(),
+    });
+    expect((await screen.findByTestId('export')).textContent).toBe(ENGLISH.join('|'));
+  });
+
+  it('reads the same when the screen is in English', () => {
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <div data-testid="export">{exportText().join('|')}</div>
+      </IntlProvider>,
+    );
+    expect(screen.getByTestId('export').textContent).toBe(ENGLISH.join('|'));
   });
 });
