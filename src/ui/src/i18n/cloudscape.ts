@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { importMessages, type I18nProviderProps } from '@cloudscape-design/components/i18n';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { DEFAULT_LOCALE, type Locale } from './locales';
 
 const logger = new ConsoleLogger('CloudscapeMessages');
@@ -66,4 +67,33 @@ export const useCloudscapeMessages = (locale: Locale): CloudscapeMessages => {
   // the effect runs) already returns the right table: `en` never sees another locale's
   // messages, and switching back to a loaded locale needs no reload to be correct.
   return loaded !== null && loaded.locale === locale ? loaded.messages : EMPTY_CLOUDSCAPE_MESSAGES;
+};
+
+const cloudscapeMessages = defineMessages<{ modalCloseAriaLabel: NoMessageValues }>({
+  modalCloseAriaLabel: {
+    id: 'cloudscape.modal.closeAriaLabel',
+    defaultMessage: 'Close modal',
+    description:
+      "Screen-reader name of the close (X) button of every dialog that sets no label of its own. It replaces Cloudscape's French " +
+      '(which says "modal"), so it must read the same as the sign-out dialog\'s topNavigation.signOutModal.closeAriaLabel.',
+  },
+});
+
+/**
+ * Overrides laid over the loaded Cloudscape bundle: today only the Modal close label, whose
+ * French in Cloudscape's bundle is an anglicism. Empty under `en` (Cloudscape's English
+ * built-ins stay untouched) and for a locale whose catalog has no translation of the message
+ * (`ko` keeps Cloudscape's own Korean rather than getting the English default).
+ */
+export const cloudscapeOverrides = (locale: Locale, intl: Pick<IntlShape, 'formatMessage' | 'messages'>): CloudscapeMessages => {
+  if (locale === DEFAULT_LOCALE || !(cloudscapeMessages.modalCloseAriaLabel.id in intl.messages)) return EMPTY_CLOUDSCAPE_MESSAGES;
+  return [
+    {
+      'cloudscape-design-components': {
+        [locale.split('-')[0]]: {
+          modal: { closeAriaLabel: [{ type: 0, value: intl.formatMessage(cloudscapeMessages.modalCloseAriaLabel) }] },
+        },
+      },
+    } as unknown as I18nProviderProps.Messages,
+  ];
 };

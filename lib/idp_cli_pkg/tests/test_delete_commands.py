@@ -1208,6 +1208,157 @@ class TestDeleteFailureReporting:
             "--pending-window-in-days 7"
         ) in result.output
 
+    def test_a_key_a_retained_table_still_uses_gets_no_deletion_command(self):
+        """The guidance said "delete those buckets, then schedule the key's
+        deletion"; following it left the nested FeaturePlatformStack's retained
+        InstalledFeaturesTable encrypted with a key pending deletion, which AWS
+        reports as inaccessible. A key something still uses is now shown with
+        what uses it, and no command to schedule it."""
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        table = "swept-FeaturePlatformStack-3B1U-InstalledFeaturesTable-15XM"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="swept",
+                cleanup_result={
+                    "errors": [],
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {
+                        key_id: {"users": [f"DynamoDB table {table}"], "unchecked": []}
+                    },
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli,
+                ["delete", "--stack-name", "swept", "--force", "--force-delete-all"],
+            )
+
+        assert result.exit_code == 0
+        assert "KMS key kept" in result.output
+        assert f"Still encrypted with {key_id}" in result.output
+        assert f"DynamoDB table {table}" in result.output
+        assert "Do not schedule this key's deletion" in result.output
+        assert "schedule-key-deletion" not in result.output
+
+    def test_a_key_that_could_not_be_checked_gets_no_deletion_command(self):
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="swept",
+                cleanup_result={
+                    "errors": [],
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {
+                        key_id: {
+                            "users": [],
+                            "unchecked": ["the account's S3 buckets (AccessDenied)"],
+                        }
+                    },
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli,
+                ["delete", "--stack-name", "swept", "--force", "--force-delete-all"],
+            )
+
+        assert result.exit_code == 0
+        assert f"Not checked for {key_id}" in result.output
+        assert "the account's S3 buckets (AccessDenied)" in result.output
+        assert "schedule-key-deletion" not in result.output
+
+    def test_a_key_missing_from_the_report_gets_no_deletion_command(self):
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="swept",
+                cleanup_result={
+                    "errors": [],
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {},
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli,
+                ["delete", "--stack-name", "swept", "--force", "--force-delete-all"],
+            )
+
+        assert result.exit_code == 0
+        assert f"Not checked for {key_id}" in result.output
+        assert "schedule-key-deletion" not in result.output
+
+    def test_a_key_nothing_uses_gets_the_deletion_command(self):
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="swept",
+                cleanup_result={
+                    "errors": [],
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {key_id: {"users": [], "unchecked": []}},
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli,
+                ["delete", "--stack-name", "swept", "--force", "--force-delete-all"],
+            )
+
+        assert result.exit_code == 0
+        assert "No table or bucket the deployment left is encrypted" in result.output
+        assert (
+            f"aws kms schedule-key-deletion --key-id {key_id} "
+            "--pending-window-in-days 7"
+        ) in result.output
+
+    def test_a_plain_delete_names_what_still_uses_the_retained_key(self):
+        """Without --force-delete-all the retained table is kept, so the key is
+        reported with it and with no deletion command."""
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        table = "kept-FeaturePlatformStack-3B1U-InstalledFeaturesTable-15XM"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="kept",
+                stack_id="arn:aws:cloudformation:us-east-1:123456789012:stack/kept/1",  # arn-partition-ok: test fixture
+                retained_kms_keys={
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {
+                        key_id: {"users": [f"DynamoDB table {table}"], "unchecked": []}
+                    },
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli, ["delete", "--stack-name", "kept", "--force", "--wait"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "KMS key kept" in result.output
+        assert key_id in result.output
+        assert f"DynamoDB table {table}" in result.output
+        assert "schedule-key-deletion" not in result.output
+
     def test_the_cleanup_phase_reports_what_it_could_not_delete(self):
         """A resource the sweep failed on has to be named, or it is leaked silently."""
         client = self._client_returning(

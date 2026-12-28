@@ -7,7 +7,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { GET_EXTENSION_TERRAFORM_RUN } from '../graphql/feature-platform';
 import type { ExtensionTerraformRun } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, raisedErrorMessages, UiError } from './utils/graphql-error';
 import { usePolling } from './use-polling';
 import { terraformRunStatusIs } from '../types/feature-platform';
 
@@ -112,7 +112,7 @@ export default function useExtensionTerraformRun(
       if (generation !== generationRef.current) return;
       const next = resp.data?.getExtensionTerraformRun;
       if (!next) {
-        throw new Error('No run returned from the server');
+        throw new UiError(raisedErrorMessages.noRun);
       }
       runIdRef.current = next.runId;
       // Keep the old token when the page carries none, so the next read does not
@@ -135,7 +135,8 @@ export default function useExtensionTerraformRun(
     } catch (e) {
       if (generation !== generationRef.current) return;
       logger.warn(`getExtensionTerraformRun failed for ${featureId}:`, e);
-      setError(new Error(extractGraphQLErrorMessage(e)));
+      // An error raised here is kept as it is, so the screen words it in the UI's language.
+      setError(e instanceof UiError ? e : new Error(extractGraphQLErrorMessage(e)));
     } finally {
       if (generation === generationRef.current) inFlightRef.current = false;
     }
