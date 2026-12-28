@@ -361,6 +361,7 @@ type CountValues = { readonly field: string; readonly count: number };
 const pageMessages = defineMessages<{
   pageHeader: NoMessageValues;
   loading: NoMessageValues;
+  editorLoading: NoMessageValues;
   loadErrorHeader: NoMessageValues;
   retry: NoMessageValues;
   unavailableHeader: NoMessageValues;
@@ -449,6 +450,11 @@ const pageMessages = defineMessages<{
     id: 'configuration.layout.loading',
     defaultMessage: 'Loading configuration...',
     description: 'Configuration page: shown beside a spinner while the configuration profile loads.',
+  },
+  editorLoading: {
+    id: 'configuration.layout.editorLoading',
+    defaultMessage: 'Loading...',
+    description: 'Configuration page: shown in place of the JSON or YAML editor while the editor loads.',
   },
   loadErrorHeader: {
     id: 'configuration.layout.loadErrorHeader',
@@ -3184,6 +3190,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
               <Editor
                 height="70vh"
                 defaultLanguage="json"
+                loading={intl.formatMessage(pageMessages.editorLoading)}
                 value={jsonContent}
                 onChange={canEditProfile ? handleJsonEditorChange : undefined}
                 onMount={handleEditorDidMount}
@@ -3207,6 +3214,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                 <Editor
                   height="70vh"
                   defaultLanguage="yaml"
+                  loading={intl.formatMessage(pageMessages.editorLoading)}
                   value={yamlContent}
                   onChange={canEditProfile ? handleYamlEditorChange : undefined}
                   onMount={handleEditorDidMount}

@@ -4,8 +4,8 @@
 /**
  * The preview of the schema builder (Diagram, JSON Schema and Statistics tabs) under `fr-CA` with a
  * marked catalog, plus the English plural of the `$defs` notice. Class names, schema ids and
- * JSON Schema types are data and stay as stored. The JSON editor is replaced by a stub: its own
- * loading text is not ours.
+ * JSON Schema types are data and stay as stored. The JSON editor is replaced by a stub that shows
+ * its `loading` text as the library does, so the text is checked too.
  */
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -16,7 +16,10 @@ import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
-vi.mock('@monaco-editor/react', () => ({ default: () => <div data-testid="editor" /> }));
+// Like the library, the stub shows its `loading` prop (default 'Loading...') in place of the editor.
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ loading = 'Loading...' }: { loading?: string }) => <div data-testid="editor">{loading}</div>,
+}));
 
 import SchemaPreviewTabs from '../SchemaPreviewTabs';
 

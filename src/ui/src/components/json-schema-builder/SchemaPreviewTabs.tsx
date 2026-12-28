@@ -22,6 +22,7 @@ const messages = defineMessages<{
   typeHeader: NoMessageValues;
   advancedHeader: NoMessageValues;
   jsonSchemaTab: NoMessageValues;
+  editorLoading: NoMessageValues;
   draftNote: NoMessageValues;
   diagramTab: NoMessageValues;
   statsTab: NoMessageValues;
@@ -117,6 +118,11 @@ const messages = defineMessages<{
     id: 'schemaBuilder.preview.jsonSchemaTab',
     defaultMessage: 'JSON Schema',
     description: 'Label of the tab of the schema builder preview that shows the exported JSON Schema, when there is one schema.',
+  },
+  editorLoading: {
+    id: 'schemaBuilder.preview.editorLoading',
+    defaultMessage: 'Loading...',
+    description: 'Schema builder preview, JSON Schema tab: shown in place of the JSON editor while the editor loads.',
   },
   draftNote: {
     id: 'schemaBuilder.preview.draftNote',
@@ -359,6 +365,7 @@ const SchemaPreviewTabs = ({
           <Editor
             height="calc(100vh - 400px)"
             defaultLanguage="json"
+            loading={intl.formatMessage(messages.editorLoading)}
             value={JSON.stringify(schema, null, 2)}
             options={{
               readOnly: true,

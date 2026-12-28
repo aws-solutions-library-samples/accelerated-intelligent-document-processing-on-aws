@@ -23,7 +23,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: state.graphql }) }));
-vi.mock('@monaco-editor/react', () => ({ default: () => null }));
+// Like the library, the stub shows its `loading` prop (default 'Loading...') in place of the editor.
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ loading = 'Loading...' }: { loading?: string }) => <div data-testid="editor">{loading}</div>,
+}));
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
     versions: [{ versionName: 'default', isActive: true }],
@@ -130,5 +133,33 @@ describe('the Export Configuration dialog under fr-CA', () => {
       .find((m) => m.isVisible())!;
     expect(dialog.findHeader().getElement().textContent).toMatch(/⟦/);
     expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+});
+
+describe('the JSON and YAML views under fr-CA', () => {
+  it.each(['json', 'yaml'])('shows the editor loading text of the %s view from the catalog', async (mode) => {
+    window.location.hash = '#/documents/config/default';
+    renderWithIntl(
+      <MemoryRouter initialEntries={['/documents/config/default']}>
+        <Routes>
+          <Route path="/documents/config/:profile" element={<ConfigurationLayout />} />
+        </Routes>
+      </MemoryRouter>,
+      { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() },
+    );
+    await settle();
+    await settle();
+    await screen.findAllByText(/⟦/);
+    const menu = createWrapper(document.body)
+      .findAllButtonDropdowns()
+      .find((m) => {
+        m.openDropdown();
+        const has = m.findItemById(mode) !== null;
+        if (!has) m.openDropdown();
+        return has;
+      })!;
+    act(() => menu.findItemById(mode)!.click());
+    await settle();
+    expect(screen.getByTestId('editor').textContent).toBe('⟦Loading...⟧');
   });
 });

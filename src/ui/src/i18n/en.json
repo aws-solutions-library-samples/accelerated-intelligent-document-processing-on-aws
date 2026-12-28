@@ -6895,6 +6895,10 @@
     "defaultMessage": "Discard changes",
     "description": "Button of the unsaved-changes banner of the Configuration page that reloads the saved configuration, losing the edits."
   },
+  "configuration.layout.editorLoading": {
+    "defaultMessage": "Loading...",
+    "description": "Configuration page: shown in place of the JSON or YAML editor while the editor loads."
+  },
   "configuration.layout.errorHeader": {
     "defaultMessage": "Error",
     "description": "Header of the error in the Save current edits as a new profile dialog, when saving the new profile failed."
@@ -24762,6 +24766,10 @@
   "schemaBuilder.preview.draftNote": {
     "defaultMessage": "JSON Schema draft 2020-12 representation",
     "description": "Notice above the exported JSON Schema in the schema builder preview, when there is one schema."
+  },
+  "schemaBuilder.preview.editorLoading": {
+    "defaultMessage": "Loading...",
+    "description": "Schema builder preview, JSON Schema tab: shown in place of the JSON editor while the editor loads."
   },
   "schemaBuilder.preview.includesDefs": {
     "defaultMessage": "{count, plural, one {This schema includes # referenced class in $defs} other {This schema includes # referenced classes in $defs}}",
