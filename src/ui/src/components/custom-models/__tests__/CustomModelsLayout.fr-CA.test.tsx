@@ -68,9 +68,6 @@ const FIXTURE_DATA = [
   'receipts-v2',
   'Invoices 2026',
   ARN,
-  // The product name of the base model: not translated.
-  'Amazon Nova 2 Lite',
-  'Amazon Nova 2 Pro',
   // Today's date as the French formatter writes it (digits and the h/min/s units).
   formatDateTime(new Date(CREATED_AT), 'fr-CA'),
   // Cloudscape's own French built-ins: the information alert's icon label and the external link's note.

@@ -106,11 +106,8 @@ const ALLOWED = [
   ...TENANTS.flatMap((t) => [t.tenantId, ...t.prefixes, t.profilePattern, ...t.grantedBy, t.description, t.updatedBy]),
   // The dates, as `Intl` formats them for fr-CA (its "h", "min", "s" are not catalog text).
   formatDateTime(new Date(UPDATED), 'fr-CA'),
-  // The placeholders are example values, not text to translate.
-  'acme/invoices/january.pdf',
-  'acme/invoices',
+  // The two placeholders the tenant form writes inline: example values, not text to translate.
   'clients/acme/',
-  'acme-*',
   'tenant.acme',
   // Cloudscape's own French built-ins: the Alert status icons' labels, the Alert dismiss
   // button.
@@ -281,7 +278,7 @@ describe('the Prefix Mappings page under fr-CA, failures', () => {
     const dialog = await dialogWith(/⟦Create tenant⟧/);
     fireEvent.change(within(dialog).getByPlaceholderText('⟦acme⟧'), { target: { value: 'newco' } });
     fireEvent.change(within(dialog).getByPlaceholderText('clients/acme/'), { target: { value: 'clients/newco/' } });
-    fireEvent.change(within(dialog).getByPlaceholderText('acme-*'), { target: { value: 'newco-*' } });
+    fireEvent.change(within(dialog).getByPlaceholderText('⟦acme-*⟧'), { target: { value: 'newco-*' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /⟦Save tenant⟧/ }));
     await within(dialog).findByText(/⟦Failed to save the tenant⟧/);
     expect(textOutsideCatalog(dialog, { allowed: [...ALLOWED, 'newco', 'clients/newco/', 'newco-*'], attributes: ['aria-label'] })).toEqual(

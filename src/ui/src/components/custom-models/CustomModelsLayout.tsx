@@ -66,7 +66,9 @@ interface SelectOption {
 }
 
 const messages = defineMessages<{
+  baseModelProLabel: NoMessageValues;
   baseModelProDescription: NoMessageValues;
+  baseModelLiteLabel: NoMessageValues;
   baseModelLiteDescription: NoMessageValues;
   partialListHeader: NoMessageValues;
   partialListContent: { readonly count: number };
@@ -128,10 +130,22 @@ const messages = defineMessages<{
   requirement3: NoMessageValues;
   requirement4: NoMessageValues;
 }>({
+  baseModelProLabel: {
+    id: 'customModels.layout.baseModelProLabel',
+    defaultMessage: 'Amazon Nova 2 Pro',
+    description:
+      'Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is.',
+  },
   baseModelProDescription: {
     id: 'customModels.layout.baseModelProDescription',
     defaultMessage: 'High-performance model for complex tasks',
     description: 'Description under the "Amazon Nova 2 Pro" option of the Base Model drop-down in the Create Fine-tuning Job dialog.',
+  },
+  baseModelLiteLabel: {
+    id: 'customModels.layout.baseModelLiteLabel',
+    defaultMessage: 'Amazon Nova 2 Lite',
+    description:
+      'Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is.',
   },
   baseModelLiteDescription: {
     id: 'customModels.layout.baseModelLiteDescription',
@@ -444,11 +458,11 @@ const messages = defineMessages<{
   },
 });
 
-// Base models that support fine-tuning (Nova 2.x recommended). The names are product names;
-// the descriptions are messages, read at render time.
+// Base models that support fine-tuning (Nova 2.x recommended). Their names (product names) and
+// descriptions are messages, read at render time.
 const SUPPORTED_BASE_MODELS = [
-  { label: 'Amazon Nova 2 Pro', value: 'us.amazon.nova-2-pro-v1:0', description: messages.baseModelProDescription },
-  { label: 'Amazon Nova 2 Lite', value: 'us.amazon.nova-2-lite-v1:0', description: messages.baseModelLiteDescription },
+  { label: messages.baseModelProLabel, value: 'us.amazon.nova-2-pro-v1:0', description: messages.baseModelProDescription },
+  { label: messages.baseModelLiteLabel, value: 'us.amazon.nova-2-lite-v1:0', description: messages.baseModelLiteDescription },
 ];
 
 // Status badge colors
@@ -753,7 +767,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
   // Get model display name
   const getModelDisplayName = (modelId: string) => {
     const model = SUPPORTED_BASE_MODELS.find((m) => m.value === modelId);
-    return model?.label || modelId;
+    return model ? intl.formatMessage(model.label) : modelId;
   };
 
   return (
@@ -989,7 +1003,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
               selectedOption={selectedBaseModel}
               onChange={({ detail }) => setSelectedBaseModel(detail.selectedOption as SelectOption)}
               options={SUPPORTED_BASE_MODELS.map((model) => ({
-                label: model.label,
+                label: intl.formatMessage(model.label),
                 value: model.value,
                 description: intl.formatMessage(model.description),
               }))}

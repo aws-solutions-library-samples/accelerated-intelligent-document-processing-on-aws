@@ -63,7 +63,6 @@ const DATA = [
   'YAML',
   'JSON',
   'model_config_limits',
-  'Claude Sonnet 4.5',
   '64000',
   '200000',
   '#',

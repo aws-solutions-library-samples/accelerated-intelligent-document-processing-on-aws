@@ -28,8 +28,6 @@ const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: mark
 const DATA = [
   'invoice-extraction-v1',
   'Invoices 2026',
-  'Amazon Nova 2 Lite',
-  'Amazon Nova 2 Pro',
   // Cloudscape's own French built-ins.
   'Informations',
   'S’ouvre dans un nouvel onglet',

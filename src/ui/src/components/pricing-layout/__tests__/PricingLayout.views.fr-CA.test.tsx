@@ -59,7 +59,6 @@ const BAD_YAML = 'pricing: [unclosed';
 
 // Fixture data and Cloudscape's own French built-ins on the alerts and dialogs.
 const DATA = [
-  'Amazon Textract',
   'detect_document_text',
   'pages',
   '0.0015',

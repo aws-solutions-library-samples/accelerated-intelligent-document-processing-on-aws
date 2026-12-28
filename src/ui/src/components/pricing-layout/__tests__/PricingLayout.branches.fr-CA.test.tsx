@@ -70,8 +70,6 @@ const fr = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedC
 
 const DATA = [
   // Fixture data shown as it is.
-  'Amazon Bedrock',
-  'Amazon Textract',
   'Zeta',
   'zeta/api',
   'us.amazon.nova-pro-v1:0',

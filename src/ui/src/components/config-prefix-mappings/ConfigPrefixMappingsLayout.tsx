@@ -83,11 +83,6 @@ const KIND_PREFIX = 'prefix';
 const KIND_EXACT = 'exact';
 const PRECEDENCE_REJECT: MetadataPrecedence = 'reject';
 
-/** Example values shown in empty fields. Data, not text to translate. */
-const PREFIX_PLACEHOLDER = 'acme/invoices';
-const EXACT_PLACEHOLDER = 'acme/invoices/2026-01-statement.pdf';
-const TEST_KEY_PLACEHOLDER = 'acme/invoices/january.pdf';
-
 type Tags = { readonly strong: MessageTag; readonly code: MessageTag };
 type Strong = { readonly strong: MessageTag };
 
@@ -128,6 +123,7 @@ const messages = defineMessages<{
   testTitle: NoMessageValues;
   testIntro: { readonly code: MessageTag };
   objectKey: NoMessageValues;
+  testKeyPlaceholder: NoMessageValues;
   resolve: NoMessageValues;
   testFailed: NoMessageValues;
   testProfile: { readonly profile: string; readonly source: string; readonly strong: MessageTag };
@@ -145,6 +141,8 @@ const messages = defineMessages<{
   folderPath: NoMessageValues;
   folderDescription: NoMessageValues;
   exactDescription: NoMessageValues;
+  folderPlaceholder: NoMessageValues;
+  exactPlaceholder: NoMessageValues;
   savedAsFolder: { readonly stored: string; readonly strong: MessageTag };
   savedAsExact: { readonly stored: string; readonly strong: MessageTag };
   alreadyExists: { readonly stored: string };
@@ -367,6 +365,12 @@ const messages = defineMessages<{
     description:
       'Label of the field where the administrator types an S3 object key to test, and of the exact-key field of the mapping form.',
   },
+  testKeyPlaceholder: {
+    id: 'configPrefixMappings.layout.test.keyPlaceholder',
+    defaultMessage: 'acme/invoices/january.pdf',
+    description:
+      'Example shown in the empty Object key field of the Test a key section: an S3 object key (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape.',
+  },
   resolve: {
     id: 'configPrefixMappings.layout.test.resolve',
     defaultMessage: 'Resolve',
@@ -457,6 +461,18 @@ const messages = defineMessages<{
     defaultMessage:
       "Relative to the Input bucket root; a trailing '/' is removed for you. Matches this one object only — documents inside a folder of the same name are not covered.",
     description: 'Help text under the Object key field of the mapping form. Keep the quoted slash as it is.',
+  },
+  folderPlaceholder: {
+    id: 'configPrefixMappings.layout.form.folderPlaceholder',
+    defaultMessage: 'acme/invoices',
+    description:
+      'Example shown in the empty Folder path field of the mapping form: an S3 folder prefix (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape.',
+  },
+  exactPlaceholder: {
+    id: 'configPrefixMappings.layout.form.exactPlaceholder',
+    defaultMessage: 'acme/invoices/2026-01-statement.pdf',
+    description:
+      'Example shown in the empty Object key field of the mapping form: an S3 object key (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape.',
   },
   savedAsFolder: {
     id: 'configPrefixMappings.layout.savedAs.folder',
@@ -1091,7 +1107,11 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
                 <FormattedMessage {...messages.testIntro} values={{ code }} />
               </Box>
               <FormField label={intl.formatMessage(messages.objectKey)}>
-                <Input value={testKey} onChange={({ detail }) => setTestKey(detail.value)} placeholder={TEST_KEY_PLACEHOLDER} />
+                <Input
+                  value={testKey}
+                  onChange={({ detail }) => setTestKey(detail.value)}
+                  placeholder={intl.formatMessage(messages.testKeyPlaceholder)}
+                />
               </FormField>
               <Button onClick={runTest} loading={testing} disabled={!testKey.trim()}>
                 <FormattedMessage {...messages.resolve} />
@@ -1214,7 +1234,7 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
                 value={form.prefix}
                 disabled={!!editingPrefix}
                 onChange={({ detail }) => setForm((f) => ({ ...f, prefix: detail.value }))}
-                placeholder={form.matchMode === 'prefix' ? PREFIX_PLACEHOLDER : EXACT_PLACEHOLDER}
+                placeholder={intl.formatMessage(form.matchMode === 'prefix' ? messages.folderPlaceholder : messages.exactPlaceholder)}
               />
             </FormField>
 

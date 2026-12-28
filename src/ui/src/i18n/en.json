@@ -4251,6 +4251,10 @@
     "defaultMessage": "Relative to the Input bucket root; a trailing '/' is removed for you. Matches this one object only — documents inside a folder of the same name are not covered.",
     "description": "Help text under the Object key field of the mapping form. Keep the quoted slash as it is."
   },
+  "configPrefixMappings.layout.form.exactPlaceholder": {
+    "defaultMessage": "acme/invoices/2026-01-statement.pdf",
+    "description": "Example shown in the empty Object key field of the mapping form: an S3 object key (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape."
+  },
   "configPrefixMappings.layout.form.folderDescription": {
     "defaultMessage": "Relative to the Input bucket root; the trailing '/' is added for you. The most specific mapping wins, so a mapping on a sub-folder overrides one on its parent — with bob/ and bob/a/, a document at bob/a/x.pdf is governed by bob/a/, and bob/c/x.pdf falls back to bob/. Nesting is not limited to one level, and siblings never affect each other.",
     "description": "Help text under the Folder path field of the mapping form. Keep the quoted slash and the example paths (bob/, bob/a/, bob/a/x.pdf, bob/c/x.pdf) as they are."
@@ -4258,6 +4262,10 @@
   "configPrefixMappings.layout.form.folderPath": {
     "defaultMessage": "Folder path",
     "description": "Label of the prefix field of the mapping form when the mapping matches a folder."
+  },
+  "configPrefixMappings.layout.form.folderPlaceholder": {
+    "defaultMessage": "acme/invoices",
+    "description": "Example shown in the empty Folder path field of the mapping form: an S3 folder prefix (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape."
   },
   "configPrefixMappings.layout.form.profile": {
     "defaultMessage": "Configuration Profile",
@@ -4443,6 +4451,10 @@
     "defaultMessage": "Check what an object would be processed under before anything is uploaded. Useful for prefixes a client generates, which often do not look the way you expect — a batch uploaded by the SDK lands under <code>my-batch-20260101-120000/</code>, not <code>my-batch/</code>.",
     "description": "Explanation at the top of the Test a key section. The two <code> parts are example folder names: keep them as they are."
   },
+  "configPrefixMappings.layout.test.keyPlaceholder": {
+    "defaultMessage": "acme/invoices/january.pdf",
+    "description": "Example shown in the empty Object key field of the Test a key section: an S3 object key (lowercase, slashes, no spaces). Keep it as it is, or give an example of the same shape."
+  },
   "configPrefixMappings.layout.test.profile": {
     "defaultMessage": "Profile <strong>{profile}</strong> ({source})",
     "description": "Result line in the Test a key section. {profile} is a Configuration Profile name. {source} is a code saying where the profile came from, such as mapping: keep it as it is."
@@ -4586,6 +4598,10 @@
   "configPrefixMappings.tenants.form.patternDescription": {
     "defaultMessage": "Configuration Profiles whose names match this pattern belong to the tenant. Prefix mappings inside the tenant's folders must name one of them, and a user scoped to them is confined to this tenant.",
     "description": "Help text under the Profile pattern field of the tenant form."
+  },
+  "configPrefixMappings.tenants.form.patternPlaceholder": {
+    "defaultMessage": "acme-*",
+    "description": "Example shown in the empty Profile pattern field of the tenant form: a configuration profile name pattern (letters, digits, dots, hyphens or underscores, ending in -*, _* or .*). Keep it as it is, or give an example of the same shape."
   },
   "configPrefixMappings.tenants.form.prefix": {
     "defaultMessage": "Prefix",
@@ -11323,6 +11339,10 @@
     "defaultMessage": "Balanced performance and cost",
     "description": "Description under the \"Amazon Nova 2 Lite\" option of the Base Model drop-down in the Create Fine-tuning Job dialog."
   },
+  "customModels.layout.baseModelLiteLabel": {
+    "defaultMessage": "Amazon Nova 2 Lite",
+    "description": "Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is."
+  },
   "customModels.layout.baseModelPlaceholder": {
     "defaultMessage": "Select a base model",
     "description": "Placeholder of the Base Model drop-down."
@@ -11330,6 +11350,10 @@
   "customModels.layout.baseModelProDescription": {
     "defaultMessage": "High-performance model for complex tasks",
     "description": "Description under the \"Amazon Nova 2 Pro\" option of the Base Model drop-down in the Create Fine-tuning Job dialog."
+  },
+  "customModels.layout.baseModelProLabel": {
+    "defaultMessage": "Amazon Nova 2 Pro",
+    "description": "Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is."
   },
   "customModels.layout.cancel": {
     "defaultMessage": "Cancel",
@@ -21767,6 +21791,10 @@
     "defaultMessage": "Description (optional)",
     "description": "Field label in the Add Model Pattern dialog for a free-text description of the entry. The field may be left empty."
   },
+  "modelConfigLimits.layout.descriptionPlaceholder": {
+    "defaultMessage": "Claude Sonnet 4.5",
+    "description": "Example shown in the empty Description field of the Add Model Pattern dialog: the name of the model the pattern matches. A product name: keep it as it is."
+  },
   "modelConfigLimits.layout.errorDetail": {
     "defaultMessage": "Error: {error}",
     "description": "Error under the Error saving model limits header. {error} is the technical message of an unexpected failure, in English."
@@ -22690,6 +22718,26 @@
   "pricing.layout.yamlConvertFailed": {
     "defaultMessage": "# Error converting to YAML",
     "description": "Text placed in the YAML editor when the prices could not be converted to YAML. It starts with # because that makes it a comment in YAML: keep the #."
+  },
+  "pricing.serviceName.bda": {
+    "defaultMessage": "Amazon BDA",
+    "description": "Name of an AWS service (Amazon Bedrock Data Automation), shown in the heading of its section of the Pricing page. A product name: keep it as it is."
+  },
+  "pricing.serviceName.bedrock": {
+    "defaultMessage": "Amazon Bedrock",
+    "description": "Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is."
+  },
+  "pricing.serviceName.lambda": {
+    "defaultMessage": "AWS Lambda",
+    "description": "Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is."
+  },
+  "pricing.serviceName.sagemaker": {
+    "defaultMessage": "Amazon SageMaker",
+    "description": "Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is."
+  },
+  "pricing.serviceName.textract": {
+    "defaultMessage": "Amazon Textract",
+    "description": "Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is."
   },
   "pricing.toolsPanel.costCalculator": {
     "defaultMessage": "Cost Calculator",

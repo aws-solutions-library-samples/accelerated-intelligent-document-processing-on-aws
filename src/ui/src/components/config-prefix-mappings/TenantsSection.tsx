@@ -40,9 +40,6 @@ const TENANT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Mirrors `PROFILE_PATTERN_RE` in the same module. */
 const PROFILE_PATTERN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,46}[-_.]\*$/;
 
-/** An example profile pattern, shown in the empty field. Data, not text to translate. */
-const PATTERN_PLACEHOLDER = 'acme-*';
-
 const messages = defineMessages<{
   title: NoMessageValues;
   description: NoMessageValues;
@@ -87,6 +84,7 @@ const messages = defineMessages<{
   prefixAria: { readonly number: number };
   noPrefixes: NoMessageValues;
   patternDescription: NoMessageValues;
+  patternPlaceholder: NoMessageValues;
   grantedByDescription: NoMessageValues;
   descriptionHint: NoMessageValues;
   tenantIdRule: NoMessageValues;
@@ -334,6 +332,12 @@ const messages = defineMessages<{
     defaultMessage:
       "Configuration Profiles whose names match this pattern belong to the tenant. Prefix mappings inside the tenant's folders must name one of them, and a user scoped to them is confined to this tenant.",
     description: 'Help text under the Profile pattern field of the tenant form.',
+  },
+  patternPlaceholder: {
+    id: 'configPrefixMappings.tenants.form.patternPlaceholder',
+    defaultMessage: 'acme-*',
+    description:
+      'Example shown in the empty Profile pattern field of the tenant form: a configuration profile name pattern (letters, digits, dots, hyphens or underscores, ending in -*, _* or .*). Keep it as it is, or give an example of the same shape.',
   },
   grantedByDescription: {
     id: 'configPrefixMappings.tenants.form.grantedByDescription',
@@ -763,7 +767,7 @@ const TenantsSection = (): React.JSX.Element => {
               <Input
                 value={form.profilePattern}
                 onChange={({ detail }) => setForm((f) => ({ ...f, profilePattern: detail.value }))}
-                placeholder={PATTERN_PLACEHOLDER}
+                placeholder={intl.formatMessage(messages.patternPlaceholder)}
               />
             </FormField>
 

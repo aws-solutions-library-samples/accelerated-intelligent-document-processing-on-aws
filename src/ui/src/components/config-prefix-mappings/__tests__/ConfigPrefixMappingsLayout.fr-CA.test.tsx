@@ -111,11 +111,8 @@ const ALLOWED = [
   // them (docs/web-ui.md, What stays English: "the sentence the backend writes to say which
   // configuration profile a document key gets and why").
   REASON,
-  // The placeholders are example values, not text to translate.
-  'acme/invoices/january.pdf',
-  'acme/invoices',
+  // The two placeholders the tenant form writes inline: example values, not text to translate.
   'clients/acme/',
-  'acme-*',
   'tenant.acme',
   // Cloudscape's own French built-ins: the Alert status icons' labels, the Alert dismiss
   // button.
@@ -183,7 +180,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     const { container } = renderPage();
     await screen.findByText('Invoice intake');
     fireEvent.click(screen.getByText(/⟦Test a key⟧/));
-    fireEvent.change(screen.getByPlaceholderText('acme/invoices/january.pdf'), { target: { value: 'acme/invoices/x.pdf' } });
+    fireEvent.change(screen.getByPlaceholderText('⟦acme/invoices/january.pdf⟧'), { target: { value: 'acme/invoices/x.pdf' } });
     fireEvent.click(screen.getByRole('button', { name: /⟦Resolve⟧/ }));
     await screen.findByText(REASON);
     expect(screen.getByText(/⟦Profile ⟧/)).toBeInTheDocument();
@@ -204,7 +201,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     await screen.findByText('Invoice intake');
     fireEvent.click(screen.getAllByRole('button', { name: /⟦Create mapping⟧/ })[0]);
     const dialog = await dialogWith(/⟦Create prefix mapping⟧/);
-    const prefixInput = within(dialog).getByPlaceholderText('acme/invoices');
+    const prefixInput = within(dialog).getByPlaceholderText('⟦acme/invoices⟧');
     // A prefix that fails a rule shows the rule from the catalog.
     fireEvent.change(prefixInput, { target: { value: '/acme' } });
     await within(dialog).findByText(/⟦A mapping prefix must not start with/);
@@ -222,7 +219,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     await within(dialog).findByText(/⟦Relative to the Input bucket root; a trailing/);
     expect(
       textOutsideCatalog(dialog, {
-        allowed: [...ALLOWED, 'acme/new', 'acme/invoices/2026-01-statement.pdf'],
+        allowed: [...ALLOWED, 'acme/new'],
         attributes: ['aria-label'],
       }),
     ).toEqual([]);
@@ -237,7 +234,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     await screen.findByText('Invoice intake');
     fireEvent.click(screen.getAllByRole('button', { name: /⟦Create mapping⟧/ })[0]);
     const dialog = await dialogWith(/⟦Create prefix mapping⟧/);
-    fireEvent.change(within(dialog).getByPlaceholderText('acme/invoices'), { target: { value: prefix } });
+    fireEvent.change(within(dialog).getByPlaceholderText('⟦acme/invoices⟧'), { target: { value: prefix } });
     await within(dialog).findByText(refusal);
     expect(textOutsideCatalog(dialog, { allowed: [...ALLOWED, prefix], attributes: ['aria-label'] })).toEqual([]);
   });
@@ -263,7 +260,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     const create = await dialogWith(/⟦Create tenant⟧/);
     fireEvent.change(within(create).getByPlaceholderText('⟦acme⟧'), { target: { value: 'Bad ID' } });
     fireEvent.change(within(create).getByPlaceholderText('clients/acme/'), { target: { value: 'clients/bad' } });
-    fireEvent.change(within(create).getByPlaceholderText('acme-*'), { target: { value: 'bad*' } });
+    fireEvent.change(within(create).getByPlaceholderText('⟦acme-*⟧'), { target: { value: 'bad*' } });
     await within(create).findByText(/⟦Lowercase letters, digits and hyphens/);
     await within(create).findByText(/⟦A tenant prefix is a folder/);
     await within(create).findByText(/⟦Use a literal stem/);

@@ -486,14 +486,41 @@ const notice = (message: MessageDescriptor, values?: Record<string, string | num
 
 const noticeFor = (message: MessageDescriptor, cause: unknown, json = false): Notice => ({ message, cause, json });
 
-/** Product names: shown as they are in every language. */
-const SERVICE_DISPLAY_NAMES: Record<string, string> = {
-  textract: 'Amazon Textract',
-  bedrock: 'Amazon Bedrock',
-  bda: 'Amazon BDA',
-  sagemaker: 'Amazon SageMaker',
-  lambda: 'AWS Lambda',
-};
+/** The AWS services the price list names: products, shown as they are in every language. */
+const serviceNameMessages = defineMessages<{
+  textract: NoMessageValues;
+  bedrock: NoMessageValues;
+  bda: NoMessageValues;
+  sagemaker: NoMessageValues;
+  lambda: NoMessageValues;
+}>({
+  textract: {
+    id: 'pricing.serviceName.textract',
+    defaultMessage: 'Amazon Textract',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  bedrock: {
+    id: 'pricing.serviceName.bedrock',
+    defaultMessage: 'Amazon Bedrock',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  bda: {
+    id: 'pricing.serviceName.bda',
+    defaultMessage: 'Amazon BDA',
+    description:
+      'Name of an AWS service (Amazon Bedrock Data Automation), shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  sagemaker: {
+    id: 'pricing.serviceName.sagemaker',
+    defaultMessage: 'Amazon SageMaker',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  lambda: {
+    id: 'pricing.serviceName.lambda',
+    defaultMessage: 'AWS Lambda',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+});
 
 interface PricingUnit {
   name: string;
@@ -565,8 +592,8 @@ const PricingLayout = (): React.JSX.Element => {
   const getServiceDisplayName = (service: string): string => {
     // Own keys only: a service name is the user's, and `constructor` or `toString`
     // would otherwise read the inherited member as a display name.
-    return Object.hasOwn(SERVICE_DISPLAY_NAMES, service)
-      ? SERVICE_DISPLAY_NAMES[service]
+    return Object.hasOwn(serviceNameMessages, service)
+      ? intl.formatMessage(serviceNameMessages[service as keyof typeof serviceNameMessages])
       : service.charAt(0).toUpperCase() + service.slice(1);
   };
 

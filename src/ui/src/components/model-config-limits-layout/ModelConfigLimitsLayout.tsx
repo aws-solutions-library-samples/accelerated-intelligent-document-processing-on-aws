@@ -64,6 +64,7 @@ const messages = defineMessages<{
   maxInputLabel: NoMessageValues;
   maxInputDescription: NoMessageValues;
   descriptionLabel: NoMessageValues;
+  descriptionPlaceholder: NoMessageValues;
   restoreModalHeader: NoMessageValues;
   restoreConfirm: NoMessageValues;
   restoreBody: NoMessageValues;
@@ -210,6 +211,12 @@ const messages = defineMessages<{
     id: 'modelConfigLimits.layout.descriptionLabel',
     defaultMessage: 'Description (optional)',
     description: 'Field label in the Add Model Pattern dialog for a free-text description of the entry. The field may be left empty.',
+  },
+  descriptionPlaceholder: {
+    id: 'modelConfigLimits.layout.descriptionPlaceholder',
+    defaultMessage: 'Claude Sonnet 4.5',
+    description:
+      'Example shown in the empty Description field of the Add Model Pattern dialog: the name of the model the pattern matches. A product name: keep it as it is.',
   },
   restoreModalHeader: {
     id: 'modelConfigLimits.layout.restoreModalHeader',
@@ -552,9 +559,6 @@ const messages = defineMessages<{
     description: 'Error under the Import error header when the file could not be read. {error} is the parser message, in English.',
   },
 });
-
-/** An example model name for a placeholder: data, not text to translate. */
-const EXAMPLE_MODEL_NAME = 'Claude Sonnet 4.5';
 
 /**
  * What the YAML view holds when the values cannot be written as YAML. The view words it at render
@@ -1071,7 +1075,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
             <Input
               value={String(newEntry.description ?? '')}
               onChange={({ detail }) => setNewEntry({ ...newEntry, description: detail.value })}
-              placeholder={EXAMPLE_MODEL_NAME}
+              placeholder={intl.formatMessage(messages.descriptionPlaceholder)}
             />
           </FormField>
         </SpaceBetween>

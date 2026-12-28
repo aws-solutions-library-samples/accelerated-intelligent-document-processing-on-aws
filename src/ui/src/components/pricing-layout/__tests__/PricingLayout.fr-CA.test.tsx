@@ -62,9 +62,7 @@ const setHook = (overrides: Record<string, unknown> = {}, pricing: unknown = sta
 const fr = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
 
 const DATA = [
-  // Fixture data shown as it is: service and model names, prices, and a unit code the label map does not know.
-  'Amazon Bedrock',
-  'Amazon Textract',
+  // Fixture data shown as it is: a service and model names, prices, and a unit code the label map does not know.
   'Zeta',
   'zeta/api',
   'us.amazon.nova-pro-v1:0',
