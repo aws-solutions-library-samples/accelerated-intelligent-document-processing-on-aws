@@ -8279,6 +8279,258 @@
     "defaultMessage": "Select to wrap long text in table cells",
     "description": "Configuration Profiles table preferences dialog: explanation under \"Wrap lines\"."
   },
+  "discovery.job.backToDiscovery": {
+    "defaultMessage": "Back to Discovery",
+    "description": "Button of the Discovery job page that goes back to the Discovery page."
+  },
+  "discovery.job.breadcrumbDiscovery": {
+    "defaultMessage": "Discovery",
+    "description": "First breadcrumb of the Discovery job page: a link back to the Discovery page."
+  },
+  "discovery.job.breadcrumbJobDetails": {
+    "defaultMessage": "Job Details",
+    "description": "Last breadcrumb of the Discovery job page when the job could not be shown."
+  },
+  "discovery.job.breadcrumbMultiDoc": {
+    "defaultMessage": "Multi-Document Job",
+    "description": "Last breadcrumb of the Discovery job page for a job made on the Multiple Documents tab."
+  },
+  "discovery.job.breadcrumbPolicy": {
+    "defaultMessage": "Policy Discovery Job",
+    "description": "Last breadcrumb of the Discovery job page for a job made on the Policy Discovery tab."
+  },
+  "discovery.job.breadcrumbSingleDoc": {
+    "defaultMessage": "Single Document Job",
+    "description": "Last breadcrumb of the Discovery job page for a job made on the Single Document tab."
+  },
+  "discovery.job.clusterDescription": {
+    "defaultMessage": "Cluster {clusterId} — {count, plural, one {# document} other {# documents}}",
+    "description": "Description of one discovered class on the Discovery job page. A cluster is a group of similar documents. {clusterId} is the number of the cluster; {count} is the number of documents in it."
+  },
+  "discovery.job.clusterName": {
+    "defaultMessage": "Cluster {clusterId}",
+    "description": "Name of a discovered class on the Discovery job page when the analysis gave it no class name. A cluster is a group of similar documents. {clusterId} is the number of the cluster."
+  },
+  "discovery.job.currentStatus": {
+    "defaultMessage": "Current Status",
+    "description": "Heading of the section of the Discovery job page that shows the status message of a running job."
+  },
+  "discovery.job.discoveredClass": {
+    "defaultMessage": "Discovered Class",
+    "description": "Heading of the section of the Discovery job page that shows the class a single-document job found."
+  },
+  "discovery.job.discoveredClasses": {
+    "defaultMessage": "Discovered Classes",
+    "description": "Heading of the section of the Discovery job page that lists the classes a multi-document job found, followed by their number."
+  },
+  "discovery.job.durationMinutes": {
+    "defaultMessage": "{minutes}m {seconds}s",
+    "description": "A duration of one minute or more in the Duration field of the Discovery job page. {minutes} and {seconds} are whole numbers; \"m\" abbreviates minutes and \"s\" seconds."
+  },
+  "discovery.job.durationSeconds": {
+    "defaultMessage": "{seconds}s",
+    "description": "A duration under one minute in the Duration field of the Discovery job page. {seconds} is the number of seconds; \"s\" abbreviates seconds."
+  },
+  "discovery.job.errorHeader": {
+    "defaultMessage": "Error",
+    "description": "Header of the alert on the Discovery job page that shows the error of a failed job."
+  },
+  "discovery.job.hintAlreadyEnabled": {
+    "defaultMessage": "Several records per section is already enabled on this class",
+    "description": "Status in the information alert on the Discovery job page: the class already has the Several records per section setting."
+  },
+  "discovery.job.hintApplied": {
+    "defaultMessage": "Enabled on ''{className}'' in version ''{version}''. Existing evaluation baselines for this class need migrating (scripts/migrate_multi_instance_baselines.py).",
+    "description": "Status in the information alert on the Discovery job page after the setting was turned on. {className} is the class name and {version} the configuration profile name, both as stored and between quotation marks. The script path is a file name and stays as it is."
+  },
+  "discovery.job.hintBody": {
+    "defaultMessage": "If sections of this class can hold several records, enable <strong>Records per section → Several</strong> on the class. If instead each record should be its own section, configure section splitting in classification. Discovery only suggests this; it did not change the class.",
+    "description": "Body of the information alert on the Discovery job page when the sample held several records. \"Records per section\" and \"Several\" are the name and value of a class setting in the Configuration page; the pair is shown in bold."
+  },
+  "discovery.job.hintClassNotFound": {
+    "defaultMessage": "Class ''{className}'' was not found in version ''{version}''",
+    "description": "Error shown in the information alert on the Discovery job page when the discovered class is not in the configuration profile. {className} is the class name and {version} the configuration profile name, both as stored and between quotation marks."
+  },
+  "discovery.job.hintEnable": {
+    "defaultMessage": "Enable several records per section",
+    "description": "Button of the information alert on the Discovery job page that turns on the Several records per section setting of the discovered class."
+  },
+  "discovery.job.hintHeader": {
+    "defaultMessage": "{count, plural, one {This sample appears to contain # ''{className}'' record} other {This sample appears to contain # ''{className}'' records}}",
+    "description": "Header of the information alert on the Discovery job page when the sample document held several records of the discovered class. {count} is the number of records found; {className} is the class name, shown as stored and between quotation marks."
+  },
+  "discovery.job.hintLoadVersionFailed": {
+    "defaultMessage": "Could not load the configuration version",
+    "description": "Error shown in the information alert on the Discovery job page when turning on Several records per section fails because the configuration profile cannot be read."
+  },
+  "discovery.job.hintOpenInConfiguration": {
+    "defaultMessage": "Open the class in Configuration to change the setting.",
+    "description": "Text in the information alert on the Discovery job page when the job names no configuration profile, so the setting cannot be changed from here."
+  },
+  "discovery.job.hintUpdateFailed": {
+    "defaultMessage": "Update failed",
+    "description": "Error shown in the information alert on the Discovery job page when saving the Several records per section setting fails and the server gave no reason."
+  },
+  "discovery.job.jobNotFound": {
+    "defaultMessage": "Job not found",
+    "description": "Error shown on the Discovery job page when there is no job to show and no other reason is known."
+  },
+  "discovery.job.jobNotFoundNamed": {
+    "defaultMessage": "Job {jobId} not found",
+    "description": "Error shown on the Discovery job page when the job in the address does not exist. {jobId} is the job identifier, shown as it is."
+  },
+  "discovery.job.labelClustersFound": {
+    "defaultMessage": "Clusters Found",
+    "description": "Label of the field in the summary of the Discovery job page that shows how many groups of similar documents a multi-document job found."
+  },
+  "discovery.job.labelConfigProfile": {
+    "defaultMessage": "Config Profile",
+    "description": "Label of the field in the summary of the Discovery job page that shows the configuration profile the job saves into."
+  },
+  "discovery.job.labelCreated": {
+    "defaultMessage": "Created",
+    "description": "Label of the field in the summary of the Discovery job page that shows when the job was created."
+  },
+  "discovery.job.labelDocument": {
+    "defaultMessage": "Document",
+    "description": "Label of the field in the summary of the Discovery job page that shows the document of a single-document job."
+  },
+  "discovery.job.labelDuration": {
+    "defaultMessage": "Duration",
+    "description": "Label of the field in the summary of the Discovery job page that shows how long the job ran."
+  },
+  "discovery.job.labelJobId": {
+    "defaultMessage": "Job ID",
+    "description": "Label of the field in the summary of the Discovery job page that shows the job identifier."
+  },
+  "discovery.job.labelSource": {
+    "defaultMessage": "Source",
+    "description": "Label of the field in the summary of the Discovery job page that shows where the documents of a multi-document job come from."
+  },
+  "discovery.job.labelStatus": {
+    "defaultMessage": "Status",
+    "description": "Label of the status field in the summary of the Discovery job page."
+  },
+  "discovery.job.loadFailed": {
+    "defaultMessage": "Failed to load job: {message}",
+    "description": "Error shown on the Discovery job page when the job cannot be loaded. {message} is the reason, shown as received."
+  },
+  "discovery.job.loading": {
+    "defaultMessage": "Loading job details...",
+    "description": "Text under the spinner of the Discovery job page while the job loads."
+  },
+  "discovery.job.optimizationCompleted": {
+    "defaultMessage": "Blueprint optimization completed",
+    "description": "Text of the Optimization Result section of the Discovery job page when the optimization finished and the job gave no message of its own."
+  },
+  "discovery.job.optimizationFailed": {
+    "defaultMessage": "Optimization failed",
+    "description": "Text of the Optimization Result section of the Discovery job page when the optimization failed and the job gave no message of its own."
+  },
+  "discovery.job.optimizationResult": {
+    "defaultMessage": "Optimization Result",
+    "description": "Heading of the section of the Discovery job page that shows the result of the blueprint optimization."
+  },
+  "discovery.job.pageRangeBadge": {
+    "defaultMessage": "pp {range}",
+    "description": "Badge after the document name in the summary of the Discovery job page, for a job that covers some pages of a PDF. \"pp\" abbreviates \"pages\". {range} is the page range as stored, such as 1-3."
+  },
+  "discovery.job.pipelineProgress": {
+    "defaultMessage": "Pipeline Progress",
+    "description": "Heading of the section of the Discovery job page that lists the steps of a running multi-document job."
+  },
+  "discovery.job.qualityReview": {
+    "defaultMessage": "Quality Review Report",
+    "description": "Heading of the section of the Discovery job page that shows the quality review of a multi-document job."
+  },
+  "discovery.job.refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Button of the Discovery job page that reloads the job."
+  },
+  "discovery.job.revisionDescription": {
+    "defaultMessage": "Discovery suggestion: several records per section on ''{className}''",
+    "description": "The description of the configuration revision that 'Enable several records per section' saves. It is stored with the revision and shown later as stored, in the language it was written in. {className} is a document class name, as stored, between quotation marks."
+  },
+  "discovery.job.sourceDocuments": {
+    "defaultMessage": "{count, plural, one {# document} other {# documents}}",
+    "description": "Source of a multi-document job that has no folder path, in the summary of the Discovery job page. {count} is the number of documents analyzed."
+  },
+  "discovery.job.sourceDocumentsUnknown": {
+    "defaultMessage": "— documents",
+    "description": "Source of a multi-document job that has no folder path and no document count yet, in the summary of the Discovery job page. The dash stands for the unknown number."
+  },
+  "discovery.job.statusCompleted": {
+    "defaultMessage": "Completed",
+    "description": "Status of the discovery job in the Status field of the Discovery job page: the job finished."
+  },
+  "discovery.job.statusFailed": {
+    "defaultMessage": "Failed",
+    "description": "Status of the discovery job in the Status field of the Discovery job page: the job or its blueprint optimization failed."
+  },
+  "discovery.job.statusInProgress": {
+    "defaultMessage": "In Progress",
+    "description": "Status of the discovery job in the Status field of the Discovery job page when the job runs and has no status message or step to show."
+  },
+  "discovery.job.statusOptimized": {
+    "defaultMessage": "Optimized",
+    "description": "Status of the discovery job in the Status field of the Discovery job page: the blueprint optimization after discovery finished."
+  },
+  "discovery.job.statusPending": {
+    "defaultMessage": "Pending",
+    "description": "Status of the discovery job in the Status field of the Discovery job page: the job has not started yet."
+  },
+  "discovery.job.statusQueued": {
+    "defaultMessage": "Queued",
+    "description": "Status of the discovery job in the Status field of the Discovery job page: the job is waiting to start."
+  },
+  "discovery.job.title": {
+    "defaultMessage": "Discovery Job Details",
+    "description": "Heading of the Discovery job page."
+  },
+  "discovery.job.viewInConfiguration": {
+    "defaultMessage": "View in Configuration →",
+    "description": "Link on the Discovery job page that opens the discovered class in the Configuration page. An arrow ends it."
+  },
+  "discovery.job.viewJsonSchema": {
+    "defaultMessage": "View JSON Schema",
+    "description": "Header of the collapsed section of a discovered class on the Discovery job page that holds its JSON Schema."
+  },
+  "discovery.jobToolsPanel.detailApply": {
+    "defaultMessage": "Apply discovery results to your IDP configuration",
+    "description": "Item of the list of what the Discovery job page shows, in its help panel."
+  },
+  "discovery.jobToolsPanel.detailFields": {
+    "defaultMessage": "Inspect discovered fields, layouts, and structural patterns",
+    "description": "Item of the list of what the Discovery job page shows, in its help panel."
+  },
+  "discovery.jobToolsPanel.detailSuggestions": {
+    "defaultMessage": "Review generated classification and extraction configuration suggestions",
+    "description": "Item of the list of what the Discovery job page shows, in its help panel."
+  },
+  "discovery.jobToolsPanel.detailTypes": {
+    "defaultMessage": "View detected document types and their characteristics",
+    "description": "Item of the list of what the Discovery job page shows, in its help panel."
+  },
+  "discovery.jobToolsPanel.detailsHeading": {
+    "defaultMessage": "Details",
+    "description": "Heading above the list of what the Discovery job page shows, in its help panel."
+  },
+  "discovery.jobToolsPanel.header": {
+    "defaultMessage": "Discovery Job Details",
+    "description": "Heading of the help panel (right-hand side panel) of the Discovery job page."
+  },
+  "discovery.jobToolsPanel.intro": {
+    "defaultMessage": "View detailed results from a discovery job run.",
+    "description": "Introduction paragraph of the help panel of the Discovery job page."
+  },
+  "discovery.jobToolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Heading of the list of documentation links at the foot of the Discovery job help panel. An external-link icon follows it."
+  },
+  "discovery.jobToolsPanel.linkDiscovery": {
+    "defaultMessage": "Discovery",
+    "description": "Text of the documentation link in the Discovery job help panel: the documentation page of the Discovery feature."
+  },
   "discovery.multiDoc.bucketDescription": {
     "defaultMessage": "Select the bucket containing your documents",
     "description": "Help text of the Source Bucket drop-down."

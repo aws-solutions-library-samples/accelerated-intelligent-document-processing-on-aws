@@ -1,0 +1,329 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The Discovery job page under `fr-CA` with a marked catalog: every text of the summary, the
+ * pipeline progress, the discovered classes, the several-records suggestion (with its apply
+ * button and its errors), the optimization result and the error states comes from the catalog.
+ * Job names, class names, file names and the texts the server sends for a job are data and stay
+ * as stored. Durations and counts follow the language, and English words them as before.
+ */
+
+import React from 'react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { I18n } from 'aws-amplify/utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithIntl } from '../../../test-utils/renderWithIntl';
+import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
+import { formatDateTime } from '../../../i18n/format';
+
+const { graphql } = vi.hoisted(() => ({ graphql: vi.fn() }));
+
+vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
+vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql }) }));
+vi.mock('../../../graphql/generated', () => ({
+  listDiscoveryJobs: 'listDiscoveryJobs',
+  onDiscoveryJobStatusChange: 'onDiscoveryJobStatusChange',
+  getConfigVersion: 'getConfigVersion',
+  updateConfiguration: 'updateConfiguration',
+}));
+vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => ({ versions: [] }) }));
+vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ canWrite: true }) }));
+
+import DiscoveryJobDetails from '../DiscoveryJobDetails';
+import JobToolsPanel from '../job-tools-panel';
+
+const CREATED_AT = '2026-12-01T10:00:00.000Z';
+const UPDATED_AT = '2026-12-01T10:02:15.000Z';
+
+const HINT = JSON.stringify({ class_name: 'invoice_class', instance_count: 3, already_multi_instance: false });
+
+const CLASSES = JSON.stringify([
+  { cluster_id: 1, classification: 'alpha_class', json_schema: { type: 'object' }, document_count: 4 },
+  { cluster_id: 2, classification: '', json_schema: {}, document_count: 1, error: 'no schema produced' },
+]);
+
+const baseJob = { jobId: 'job-1234', version: 'staging', createdAt: CREATED_AT, updatedAt: UPDATED_AT };
+
+const FIXTURE_DATA = [
+  'job-1234',
+  'invoice.pdf',
+  'invoice_class',
+  'alpha_class',
+  'staging',
+  'prefix/docs/',
+  'Extracted 3 fields',
+  'Embedding documents',
+  'Model refused the request',
+  'no schema produced',
+  'Review report text',
+  // The JSON Schema of a discovered class, shown as stored.
+  JSON.stringify({ type: 'object' }, null, 2),
+  'The uploaded document looks like a sample.',
+  // The creation time as the French formatter writes it.
+  formatDateTime(new Date(CREATED_AT), 'fr-CA', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+  // Cloudscape's own French built-ins.
+  'Informations',
+  'Afficher le chemin',
+  'Avertissement',
+  'Erreur',
+  'Succès',
+  'Chargement',
+  "Ignorer l'alerte",
+];
+
+const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
+
+const respond = (job: Record<string, unknown> | null, extra: Record<string, unknown> = {}) => {
+  graphql.mockImplementation(({ query }: { query: string }) => {
+    // The page subscribes to a running job's updates: an observable, not a promise.
+    if (query === 'onDiscoveryJobStatusChange') return { subscribe: () => ({ unsubscribe: () => undefined }) };
+    if (query === 'listDiscoveryJobs') {
+      return Promise.resolve({ data: { listDiscoveryJobs: { DiscoveryJobs: job ? [{ ...baseJob, ...job }] : [] } } });
+    }
+    return Promise.resolve(query in extra ? extra[query] : { data: {} });
+  });
+};
+
+beforeEach(() => {
+  graphql.mockReset();
+});
+
+afterEach(() => {
+  window.localStorage.clear();
+  document.documentElement.lang = '';
+  I18n.setLanguage('');
+});
+
+const renderJob = (options: Record<string, unknown> = FR_CA) =>
+  renderWithIntl(
+    <MemoryRouter initialEntries={['/job/job-1234']}>
+      <Routes>
+        <Route path="/job/:jobId" element={<DiscoveryJobDetails />} />
+      </Routes>
+    </MemoryRouter>,
+    options,
+  );
+
+const check = (root: Element) => expect(textOutsideCatalog(root, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]);
+
+describe('DiscoveryJobDetails under fr-CA', () => {
+  it('shows only catalog text for a completed single-document job with its suggestion and warnings', async () => {
+    respond({
+      status: 'COMPLETED',
+      documentKey: 'document/20261201_100000_invoice.pdf',
+      pageRange: '1-3',
+      discoveredClassName: 'invoice_class',
+      statusMessage: 'Extracted 3 fields',
+      multiInstanceHint: HINT,
+      warnings: JSON.stringify([{ code: 'SAMPLE_INPUT', message: 'The uploaded document looks like a sample.' }]),
+    });
+    const { container } = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    check(container);
+    expect(container.textContent).toContain('⟦Single Document Job⟧');
+    expect(container.textContent).toContain('⟦Enable several records per section⟧');
+    // The duration's units come from the catalog: 2 minutes 15 seconds.
+    expect(container.textContent).toContain('2⟦m ⟧15⟦s⟧');
+  });
+
+  it('shows catalog text after the suggestion is applied, and for its errors', async () => {
+    respond(
+      {
+        status: 'COMPLETED',
+        documentKey: 'document/invoice.pdf',
+        discoveredClassName: 'invoice_class',
+        statusMessage: 'Extracted 3 fields',
+        multiInstanceHint: HINT,
+      },
+      {
+        getConfigVersion: {
+          data: { getConfigVersion: { success: true, Custom: JSON.stringify({ classes: [{ $id: 'invoice_class' }] }) } },
+        },
+        updateConfiguration: { data: { updateConfiguration: { success: true } } },
+      },
+    );
+    const { container } = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
+    });
+    await screen.findByText(/Existing evaluation baselines/);
+    check(container);
+    // The description saved with the revision is worded in the language of the user who made the change.
+    const update = graphql.mock.calls.find(([arg]) => arg.query === 'updateConfiguration')![0];
+    expect(update.variables.description).toBe("⟦Discovery suggestion: several records per section on '⟧invoice_class⟦'⟧");
+  });
+
+  it('shows catalog text when the class is missing from the profile, and when the profile cannot be read', async () => {
+    respond(
+      {
+        status: 'COMPLETED',
+        documentKey: 'document/invoice.pdf',
+        discoveredClassName: 'invoice_class',
+        statusMessage: 'Extracted 3 fields',
+        multiInstanceHint: HINT,
+      },
+      { getConfigVersion: { data: { getConfigVersion: { success: true, Custom: JSON.stringify({ classes: [{ $id: 'other' }] }) } } } },
+    );
+    const first = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
+    });
+    await screen.findByText(/was not found in version/);
+    expect(first.container.textContent).toContain("⟦Class '⟧invoice_class⟦' was not found in version '⟧staging⟦'⟧");
+    first.unmount();
+
+    respond(
+      {
+        status: 'COMPLETED',
+        documentKey: 'document/invoice.pdf',
+        discoveredClassName: 'invoice_class',
+        statusMessage: 'Extracted 3 fields',
+        multiInstanceHint: HINT,
+      },
+      { getConfigVersion: { data: { getConfigVersion: { success: false } } } },
+    );
+    const second = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
+    });
+    await screen.findByText(/⟦Could not load the configuration version⟧/);
+    check(second.container);
+  });
+
+  it('shows only catalog text for a running multi-document job, with its pipeline and classes', async () => {
+    respond({
+      status: 'EMBEDDING',
+      jobType: 'multi-document',
+      currentStep: 'EMBEDDING',
+      statusMessage: 'Embedding documents',
+      documentKey: 'prefix/docs/',
+      clustersFound: 2,
+      discoveredClasses: CLASSES,
+      reflectionReport: 'Review report text',
+    });
+    const { container } = renderJob();
+    await screen.findAllByText('Embedding documents');
+    check(container);
+    for (const step of ['Queued', 'Listing Documents', 'Generating Embeddings', 'Clustering Documents', 'Analyzing Clusters', 'Complete']) {
+      expect(container.textContent).toContain(`⟦${step}⟧`);
+    }
+    expect(container.textContent).toContain('⟦Multi-Document Job⟧');
+  });
+
+  it('shows catalog text for a failed job and for an optimization result', async () => {
+    respond({ status: 'FAILED', jobType: 'multi-document', errorMessage: 'Model refused the request', totalDocuments: 7 });
+    const failed = renderJob();
+    await screen.findByText('Model refused the request');
+    check(failed.container);
+    expect(failed.container.textContent).toContain('⟦Failed⟧');
+    failed.unmount();
+
+    respond({ status: 'OPTIMIZATION_FAILED', documentKey: 'document/invoice.pdf', discoveredClassName: 'invoice_class' });
+    const optimization = renderJob();
+    await screen.findByText(/⟦Optimization failed⟧/);
+    check(optimization.container);
+  });
+
+  it('shows catalog text for a policy job, an unknown job, a failed load and while loading', async () => {
+    respond({ status: 'PENDING', jobType: 'rules', documentKey: 'document/invoice.pdf' });
+    const policy = renderJob();
+    await screen.findAllByText(/⟦Policy Discovery Job⟧/);
+    check(policy.container);
+    expect(policy.container.textContent).toContain('⟦Pending⟧');
+    policy.unmount();
+
+    respond(null);
+    const missing = renderJob();
+    await screen.findByText(/job-1234⟦ not found⟧/);
+    check(missing.container);
+    expect(missing.container.textContent).toContain('⟦Back to Discovery⟧');
+    missing.unmount();
+
+    graphql.mockRejectedValue(new Error('network down'));
+    const broken = renderJob();
+    await waitFor(() => expect(broken.container.textContent).toContain('network down'));
+    expect(broken.container.textContent).toContain('⟦Failed to load job: ⟧network down');
+    expect(textOutsideCatalog(broken.container, { allowed: [...FIXTURE_DATA, 'network down'] })).toEqual([]);
+    broken.unmount();
+
+    graphql.mockImplementation(() => new Promise(() => undefined));
+    const loading = renderJob();
+    await screen.findByText(/⟦Loading job details...⟧/);
+    expect(textOutsideCatalog(loading.container, { allowed: FIXTURE_DATA })).toEqual([]);
+  });
+});
+
+describe('a language switch on the Discovery job page', () => {
+  it('words an error stored in state in the new language, and requests nothing again', async () => {
+    respond(null);
+    const view = renderJob();
+    await screen.findByText(/job-1234⟦ not found⟧/);
+    const loads = () => graphql.mock.calls.filter(([arg]) => arg.query === 'listDiscoveryJobs').length;
+    expect(loads()).toBe(1);
+    view.setLocale('en');
+    await screen.findByText('Job job-1234 not found');
+    expect(loads()).toBe(1);
+    view.setLocale('fr-CA');
+    await screen.findByText(/job-1234⟦ not found⟧/);
+    expect(loads()).toBe(1);
+  });
+
+  it('words the apply error in the new language', async () => {
+    respond(
+      {
+        status: 'COMPLETED',
+        documentKey: 'document/invoice.pdf',
+        discoveredClassName: 'invoice_class',
+        statusMessage: 'Extracted 3 fields',
+        multiInstanceHint: HINT,
+      },
+      { getConfigVersion: { data: { getConfigVersion: { success: false } } } },
+    );
+    const view = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
+    });
+    await screen.findByText(/⟦Could not load the configuration version⟧/);
+    view.setLocale('en');
+    await screen.findByText('Could not load the configuration version');
+  });
+});
+
+describe('Discovery job help panel under fr-CA', () => {
+  it('shows only catalog text', async () => {
+    const { container } = renderWithIntl(<JobToolsPanel />, FR_CA);
+    await screen.findByText(/⟦Learn more⟧/);
+    expect(textOutsideCatalog(container, { allowed: ['Informations'] })).toEqual([]);
+    expect(container.textContent).toContain('⟦Discovery Job Details⟧');
+  });
+});
+
+describe('DiscoveryJobDetails in English', () => {
+  it('words the page as before', async () => {
+    const { IntlProvider } = await import('react-intl');
+    const { render } = await import('@testing-library/react');
+    respond({ status: 'COMPLETED', jobType: 'multi-document', totalDocuments: 1, discoveredClasses: CLASSES });
+    const view = render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter initialEntries={['/job/job-1234']}>
+          <Routes>
+            <Route path="/job/:jobId" element={<DiscoveryJobDetails />} />
+          </Routes>
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    await screen.findByText('Discovery Job Details');
+    // The source of a job with no folder path: the plural reads right at one document.
+    expect(view.container.textContent).toContain('1 document');
+    expect(view.container.textContent).toContain('Cluster 1 — 4 documents');
+    expect(view.container.textContent).toContain('Cluster 2 — 1 document');
+    expect(view.container.textContent).toContain('Cluster 2');
+    expect(view.container.textContent).toContain('2m 15s');
+  });
+});
