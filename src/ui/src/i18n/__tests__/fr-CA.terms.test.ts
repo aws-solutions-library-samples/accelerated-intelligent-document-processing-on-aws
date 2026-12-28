@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../en.json';
 import fr from '../fr-CA.json';
 
-const english = en as Record<string, { defaultMessage: string }>;
+const english = en as Record<string, { defaultMessage: string; description?: string }>;
 const french = fr as Record<string, { message: string }>;
 
 describe('the fr-CA terms one glossary row settles', () => {
