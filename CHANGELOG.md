@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
-- **Benchmark Findings lead with real documents, and synthetic data is labelled.** In [Benchmarks by Problem Set](docs/benchmark-guidance/index.md), the Findings on Textract features, document modality, long lists and schema enforcement now start from real invoices and bank checks, and Fake-W2-Tax-Forms is labelled synthetic in every table and chart. The advice on the forced extraction tool changes: on real invoices it scored no measurably worse than the schema in the prompt, so check it on your own documents instead of ruling it out. In [Configuration Guidance](docs/benchmarking/config-guidance.md), the OmniAI-OCR-Benchmark rows now say they are 20 bank checks, and the "small forms" row says it was measured on a generated bank statement.
+- **Benchmark Findings lead with real documents, and synthetic data is labelled.** In [Benchmarks by Problem Set](docs/benchmark-guidance/index.md), the Findings on Textract features, document modality, long lists and schema enforcement now start from real invoices and bank checks, and Fake-W2-Tax-Forms is labelled synthetic in every table and chart. For documents with lists, the schema enforcement advice is now to keep the schema in the prompt: with Claude Haiku 5.5, structured output and the forced tool lost line items on real invoices. In [Configuration Guidance](docs/benchmarking/config-guidance.md), the OmniAI-OCR-Benchmark rows now say they are 20 bank checks, and the "small forms" row says it was measured on a generated bank statement.
 
 ## [0.7.1]
 

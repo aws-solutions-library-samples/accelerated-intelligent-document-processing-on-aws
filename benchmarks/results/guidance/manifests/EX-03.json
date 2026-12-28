@@ -1,6 +1,6 @@
 {
   "ablation": "EX-03",
-  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. Test it on your own documents.",
+  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort got no better weighted accuracy than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. High effort did get more line items right on the two longest lists, 69 and 80 line items (line-item score 0.59 against 0.12 with low). Two invoices are too few to call, so test high effort if your lists are that long. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Low (preset default)": [

@@ -476,6 +476,7 @@ ablations:
     families: true
   - id: EX-03
     page: extraction
+    notes: "Over the 18 RealKIE invoices with line items, the mean line-item score was 0.63 with high effort, 0.57 with medium and 0.58 with low, within the noise."
     question: "Does more reasoning effort improve extraction?"
     heading: "Reasoning effort"
     fixed_note: "Extraction on Claude Sonnet 5.5 (Claude Haiku 5.5 takes no effort setting)"
@@ -520,6 +521,7 @@ ablations:
     metrics: [weighted_accuracy, all_fields_right, extraction_tokens]
   - id: EX-06
     page: extraction
+    notes: "Over the 18 RealKIE invoices with line items, the mean line-item score was 0.56 with OCR text only, 0.53 with both and 0.50 with the page image only, within the noise. OCR text only did better on the longest list, 80 line items (0.39 against 0.20 with both)."
     question: "What is the impact of document modality?"
     heading: "Document modality"
     takeaway: "Image and OCR text together keep forms and checks right"
@@ -613,10 +615,10 @@ ablations:
     metrics: ["weighted_accuracy", "all_fields_right", "extraction_tokens", "total_tokens", "median_seconds"]
   - id: EX-12
     page: extraction
-    notes: "Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On synthetic W-2 forms it does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used the shipped setting, `extraction.structured_output.enabled`, on the 0.7.1 development build."
+    notes: "Line-item scores are the mean over the 18 RealKIE invoices with line items, the same invoices for each value, from the `per_doc` figures in the results file. With Claude Haiku 5.5 the schema in the prompt led structured output by 0.15 ± 0.11 and the forced tool by 0.21 ± 0.10 (two standard errors, over invoices). The two longest lists, 69 and 80 line items, scored 0.62 with the schema in the prompt and 0.01 with either kind of enforcement. With Claude Sonnet 5.5 they scored 0.43 and 0.13, but the gap over all 18 invoices was within the noise (0.03 ± 0.06). With the forced tool, Amazon Nova 2 Lite scored 0 on both invoices and has no line-item score for them. On synthetic W-2 forms structured output does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used the shipped setting, `extraction.structured_output.enabled`, on the 0.7.1 development build."
     question: "Does schema enforcement improve accuracy or cost?"
     heading: "Schema enforcement"
-    takeaway: "On real invoices, schema enforcement makes no measurable difference to weighted accuracy"
+    takeaway: "With Haiku 5.5, enforcement loses line items that weighted accuracy hides"
     varies: "schema enforcement, by model"
     changes: "Schema enforcement (`extraction.structured_output.enabled`, `extraction.forced_tool.enabled`)"
     values: ["Schema in prompt · Claude Haiku 5.5", "Structured output · Claude Haiku 5.5", "Schema in prompt · Claude Sonnet 5.5", "Structured output · Claude Sonnet 5.5", "Forced tool · Claude Haiku 5.5", "Schema in prompt · Amazon Nova 2 Lite", "Forced tool · Amazon Nova 2 Lite"]

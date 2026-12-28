@@ -223,12 +223,14 @@ On synthetic W-2 forms every Claude, OpenAI and xAI model scored 0.995 or better
 
 *Fake-W2 (synthetic): every value scored 0.99 or higher, too easy to separate.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:5ee5280be6a8`): Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. Test it on your own documents.
+**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:5ee5280be6a8`): Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort got no better weighted accuracy than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. High effort did get more line items right on the two longest lists, 69 and 80 line items (line-item score 0.59 against 0.12 with low). Two invoices are too few to call, so test high effort if your lists are that long. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/EX-03.json`.*
+
+Over the 18 RealKIE invoices with line items, the mean line-item score was 0.63 with high effort, 0.57 with medium and 0.58 with low, within the noise.
 
 | | |
 |---|---|
@@ -265,6 +267,8 @@ On synthetic W-2 forms every Claude, OpenAI and xAI model scored 0.995 or better
 <summary>Details</summary>
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 27 Test Studio runs, listed in `benchmarks/results/guidance/EX-06.json`.*
+
+Over the 18 RealKIE invoices with line items, the mean line-item score was 0.56 with OCR text only, 0.53 with both and 0.50 with the page image only, within the noise. OCR text only did better on the longest list, 80 line items (0.39 against 0.20 with both).
 
 | | |
 |---|---|
@@ -489,18 +493,18 @@ On synthetic W-2 forms escalation never ran, so the differences there are run-to
 
 ### Schema enforcement
 
-![On real invoices, schema enforcement makes no measurable difference to weighted accuracy: weighted accuracy against cost per 1,000 documents, one point per schema enforcement, by model](../../images/benchmark-guidance/EX-12-fields.svg)
+![With Haiku 5.5, enforcement loses line items that weighted accuracy hides: weighted accuracy against cost per 1,000 documents, one point per schema enforcement, by model](../../images/benchmark-guidance/EX-12-fields.svg)
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:82fd48a3082f`): The schema in the prompt, or structured output, is a good place to start; structured output is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). On RealKIE invoices, no way of enforcing the schema measurably changed any model's weighted accuracy. With Claude Haiku 5.5, the schema in the prompt got every field right on 7% of invoices and the other two on none, for $27 per 1,000 invoices against about $22. On synthetic W-2 forms the forced tool lowered Claude Haiku 5.5's accuracy from 0.995 to 0.91. We didn't see that drop on real invoices, so check the forced tool on your own documents before you use it.
+**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:82fd48a3082f`): The schema in the prompt is a good place to start, above all if your documents have lists. On RealKIE invoices no way of enforcing the schema measurably changed any model's weighted accuracy, but that counts a whole list as one field. With Claude Haiku 5.5, enforcement lost line items: over the 18 invoices that have them, the line-item score was 0.67 with the schema in the prompt, 0.51 with structured output and 0.45 with the forced tool. The schema in the prompt cost $27 per 1,000 invoices, against about $22. With Claude Sonnet 5.5, structured output lost line items on the two longest lists only, too few to call. Leave the forced tool off: on synthetic W-2 forms it also lowered Claude Haiku 5.5's accuracy, from 0.995 to 0.91. If your documents have no lists, structured output is worth a test; it is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 42 Test Studio runs, listed in `benchmarks/results/guidance/EX-12.json`.*
 
-Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On synthetic W-2 forms it does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used the shipped setting, `extraction.structured_output.enabled`, on the 0.7.1 development build.
+Line-item scores are the mean over the 18 RealKIE invoices with line items, the same invoices for each value, from the `per_doc` figures in the results file. With Claude Haiku 5.5 the schema in the prompt led structured output by 0.15 ± 0.11 and the forced tool by 0.21 ± 0.10 (two standard errors, over invoices). The two longest lists, 69 and 80 line items, scored 0.62 with the schema in the prompt and 0.01 with either kind of enforcement. With Claude Sonnet 5.5 they scored 0.43 and 0.13, but the gap over all 18 invoices was within the noise (0.03 ± 0.06). With the forced tool, Amazon Nova 2 Lite scored 0 on both invoices and has no line-item score for them. On synthetic W-2 forms structured output does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used the shipped setting, `extraction.structured_output.enabled`, on the 0.7.1 development build.
 
 | | |
 |---|---|
