@@ -739,7 +739,12 @@ const MultiDocDiscoveryPanel = () => {
   const profileOptions = roleKnown ? writableProfileOptions(getVersionOptions(), versions, isAdmin) : [];
   const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed, formatNumber } = useFormatters();
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen profile's name is kept, not its option: an option's label can be catalog text
+  // ("production (Active)"), which must follow a language switch.
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
+  const selectedVersion: SelectProps.Option | null = selectedVersionName
+    ? (profileOptions.find((option) => option.value === selectedVersionName) ?? { label: selectedVersionName, value: selectedVersionName })
+    : null;
   // Save mode: 'augment' (default) adds to the profile's existing schema;
   // 'replace' clears it first so discovery rebuilds the schema from scratch.
   const [saveMode, setSaveMode] = useState<'augment' | 'replace'>('augment');
@@ -748,9 +753,11 @@ const MultiDocDiscoveryPanel = () => {
 
   // Input mode
   const [inputMode, setInputMode] = useState<string>('s3path');
-  const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option | null>(null);
+  // The chosen bucket's value is kept, not its option, whose label is catalog text.
+  const [selectedBucketValue, setSelectedBucketValue] = useState<string | null>(null);
   const [s3Prefix, setS3Prefix] = useState('');
   const bucketOptions = getBucketOptions(settings, intl);
+  const selectedBucket = bucketOptions.find((option) => option.value === selectedBucketValue) ?? null;
   const [zipFile, setZipFile] = useState<File | null>(null);
 
   // State
@@ -884,7 +891,7 @@ const MultiDocDiscoveryPanel = () => {
 
       // Reset form
       setZipFile(null);
-      setSelectedBucket(null);
+      setSelectedBucketValue(null);
       setS3Prefix('');
     } catch (err: any) {
       console.error('Failed to start discovery:', err);
@@ -1191,7 +1198,7 @@ const MultiDocDiscoveryPanel = () => {
             <SpaceBetween size="xs" direction="horizontal" alignItems="end">
               <Select
                 selectedOption={selectedVersion}
-                onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
+                onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
                 options={profileOptions}
                 placeholder={
                   noWritableProfile
@@ -1281,7 +1288,7 @@ const MultiDocDiscoveryPanel = () => {
                 <Select
                   selectedOption={selectedBucket}
                   onChange={({ detail }) => {
-                    setSelectedBucket(detail.selectedOption);
+                    setSelectedBucketValue(detail.selectedOption.value ?? null);
                     setS3Prefix((current) =>
                       prefixForBucket(
                         detail.selectedOption.value,
@@ -1472,7 +1479,7 @@ const MultiDocDiscoveryPanel = () => {
         onCreated={async (versionName) => {
           setShowCreateVersionModal(false);
           await fetchVersions();
-          setSelectedVersion({ label: versionName, value: versionName });
+          setSelectedVersionName(versionName);
         }}
       />
     </SpaceBetween>

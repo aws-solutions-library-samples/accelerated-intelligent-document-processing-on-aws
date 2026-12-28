@@ -32,18 +32,25 @@ vi.mock('../../../contexts/settings', () => ({
   default: () => ({ settings: { DiscoveryBucket: 'discovery-bucket', TestSetBucket: 'test-set-bucket', InputBucket: 'input-bucket' } }),
 }));
 
-const { versionsHook } = vi.hoisted(() => {
-  const versions = [
+const { versions } = vi.hoisted(() => ({
+  versions: [
     { versionName: 'default', isActive: false, adminOnlyWrite: true },
     { versionName: 'production', isActive: true, adminOnlyWrite: false },
     { versionName: 'staging', isActive: false, adminOnlyWrite: false },
-  ];
-  const options = versions.map((v) => ({ value: v.versionName, label: v.versionName }));
-  const getVersionOptions = () => options;
-  const fetchVersions = () => undefined;
-  return { versionsHook: () => ({ versions, loading: false, getVersionOptions, fetchVersions }) };
+  ],
+}));
+// The real hook words a profile's option label (" (Active)") from the catalog: here the label is marked under fr-CA, as
+// read from the UI's intl each time the options are built, so an option kept in state would keep the old language.
+vi.mock('../../../hooks/use-configuration-versions', async () => {
+  const { useIntl } = await import('react-intl');
+  const useConfigurationVersions = () => {
+    const intl = useIntl();
+    const getVersionOptions = () =>
+      versions.map((v) => ({ value: v.versionName, label: intl.locale === 'fr-CA' ? `⟦${v.versionName}⟧` : v.versionName }));
+    return { versions, loading: false, getVersionOptions, fetchVersions: () => undefined };
+  };
+  return { default: useConfigurationVersions };
 });
-vi.mock('../../../hooks/use-configuration-versions', () => ({ default: versionsHook }));
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ isAdmin: true, canWrite: true, loading: false, sessionError: false, subject: 'sub-1' }),
 }));
@@ -259,6 +266,39 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
     view.setLocale('en');
     await screen.findByText('Failed to start discovery');
     expect(graphql.mock.calls.length).toBe(before);
+  });
+
+  it('words the chosen bucket and profile in the new language on a language switch, and resets and requests nothing', async () => {
+    const view = renderPanel();
+    await jobsLoaded();
+    const wrapper = createWrapper(view.container);
+    const bucket = wrapper.findAllSelects().find((s) => /⟦Select a bucket⟧/.test(s.getElement().textContent ?? ''))!;
+    act(() => bucket.openDropdown());
+    act(() => bucket.selectOptionByValue('discovery-bucket'));
+    const profile = wrapper.findSelect()!;
+    act(() => profile.openDropdown());
+    act(() => profile.selectOptionByValue('staging'));
+    const prefix = () => (view.container.querySelector('input[placeholder="documents/my-collection/"]') as HTMLInputElement).value;
+    const triggers = () => ({
+      bucket: bucket.findTrigger().getElement().textContent,
+      profile: profile.findTrigger().getElement().textContent,
+    });
+    expect(triggers().bucket).toContain('⟦Discovery Bucket⟧');
+    expect(triggers().profile).toContain('⟦staging⟧');
+    expect(prefix()).toBe('discovery-uploads/sub-1/');
+    const requests = graphql.mock.calls.length;
+
+    view.setLocale('en');
+    await waitFor(() => expect(triggers().bucket).toContain('Discovery Bucket'));
+    expect(triggers().bucket).not.toContain('⟦');
+    expect(triggers().profile).toContain('staging');
+    expect(triggers().profile).not.toContain('⟦');
+    expect(prefix()).toBe('discovery-uploads/sub-1/');
+    expect(graphql.mock.calls.length).toBe(requests);
+
+    view.setLocale('fr-CA');
+    await waitFor(() => expect(triggers().bucket).toContain('⟦Discovery Bucket⟧'));
+    expect(triggers().profile).toContain('⟦staging⟧');
   });
 
   it('shows catalog text in the table preferences dialog and the time range drop-down', async () => {
