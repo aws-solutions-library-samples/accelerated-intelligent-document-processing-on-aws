@@ -241,7 +241,7 @@ describe('where a table runs, as both editors change it', () => {
   });
 
   it('adds an empty table under a new id, after policy rule validation, and removes one', () => {
-    const added = addTable(readRouting({}));
+    const added = addTable(readRouting({ tables: [{ id: 'review-routing' }] }));
 
     expect(added.tables.map((entry) => entry.id)).toEqual(['review-routing', 'routing-table-2']);
     expect(added.tables[1]).toMatchObject({ stage: 'post_rule_validation', order: 100, enabled: true, rules: [] });

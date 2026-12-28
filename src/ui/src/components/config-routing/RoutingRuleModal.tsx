@@ -333,7 +333,10 @@ const RoutingRuleModal = ({
     if (!tabShown && visible && !changed) onDismiss();
   }, [tabShown]);
 
-  // A fresh copy each time the dialog opens, for the routing rule it opens on.
+  // A fresh copy each time the dialog opens, for the routing rule it opens on. The form can
+  // be given the same section again under an open dialog, as after a save, so the routing
+  // rule is compared by what it holds: an equal one keeps what was typed.
+  const opensOn = JSON.stringify(rule);
   useEffect(() => {
     if (visible) {
       const start = rule ?? newRule(stage);
@@ -342,7 +345,7 @@ const RoutingRuleModal = ({
       setSubmitted(false);
       setOpened((count) => count + 1);
     }
-  }, [visible, rule, stage]);
+  }, [visible, opensOn, stage]);
 
   const isNew = rule === null;
   const id = draft.id.trim();

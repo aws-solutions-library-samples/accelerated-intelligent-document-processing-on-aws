@@ -69,16 +69,10 @@ describe('readRouting', () => {
     expect(tableOf(routing).rules.map((rule) => rule.id)).toEqual(['builtin-confidence-alerts', 'custom']);
   });
 
-  it.each([undefined, null, 'x', [], {}, { tables: [] }])('reads %j as one empty table with no review by default', (value) => {
+  it.each([undefined, null, 'x', [], {}, { tables: [] }])('reads %j as no table, so the built-in routing rules run', (value) => {
     const routing = readRouting(value);
 
-    expect(routing.tables).toHaveLength(1);
-    expect(tableOf(routing)).toMatchObject({
-      id: 'review-routing',
-      hit_policy: 'FIRST',
-      rules: [],
-      default_outcome: { actions: [], reason: '' },
-    });
+    expect(routing.tables).toEqual([]);
     expect(routing.max_consecutive_placements).toBe(3);
   });
 
@@ -362,12 +356,12 @@ describe('the built-in rules', () => {
       'builtin-extraction-failed',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(tableOf(readRouting({})), defaults).map((rule) => rule.id)).toEqual([
+    expect(missingBuiltInRules({ rules: [] }, defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-confidence-alerts',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(tableOf(readRouting({})), undefined)).toEqual([]);
+    expect(missingBuiltInRules({ rules: [] }, undefined)).toEqual([]);
   });
 });
 

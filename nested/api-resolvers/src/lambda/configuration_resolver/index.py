@@ -1116,7 +1116,13 @@ def handle_convert_routing_dmn(args):
             routing = routing_dmn.import_xml(content)
         except DecisionTableError as e:
             raise ValueError(f"INVALID_DMN: {e}") from None
-        return {"routing": json.dumps(routing.model_dump()), "xml": None}
+        section = routing.model_dump()
+        # A file that names no engine does not change the engine of the table it is
+        # imported into, so the answer names none either.
+        for table, dumped in zip(routing.tables, section["tables"]):
+            if not routing_dmn.names_engine(table):
+                del dumped["engine"]
+        return {"routing": json.dumps(section), "xml": None}
     raise ValueError(f"BAD_ARGUMENT: direction must be '{_TO_DMN}' or '{_FROM_DMN}'")
 
 
