@@ -688,6 +688,15 @@ TABLE_CASES: List[Tuple[str, str]] = [
     ("IDP-mystack-AgentTable-1AB2C", "IDP-mystack"),
     ("IDP-mystack-MeteringTable-1AB2C", "IDP-mystack"),
     ("IDP-team-demo-01-TrackingTable-1AB", "IDP-team-demo-01"),
+    # The nested FeaturePlatformStack's retained table belongs to the root stack.
+    (
+        "ctm-ext1224-FeaturePlatformStack-3B1U461JUEHM-InstalledFeaturesTable-15XM5",
+        "ctm-ext1224",
+    ),
+    # A Terraform deployment's (no nested-stack id) and a standalone stack's
+    # name no host stack, so they are not attributed.
+    ("IDP1-TF-FeaturePlatformStack-InstalledFeaturesTable-1794599087", ""),
+    ("solo-InstalledFeaturesTable-1AB2C", ""),
     # Suffix must be hyphen-bracketed on both sides.
     ("IDP-mystack-TrackingTable", ""),
     ("IDP-mystack-TrackingTables-1AB", ""),

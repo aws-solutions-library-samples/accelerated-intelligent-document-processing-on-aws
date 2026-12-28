@@ -679,9 +679,17 @@ def _print_retained_kms_keys(
     key_ids: List[str],
     stack_id: Optional[str] = None,
     supplied_key_arn: Optional[str] = None,
+    key_users: Optional[Dict[str, Dict[str, List[str]]]] = None,
 ) -> None:
     """Say that the deployment's KMS key was kept, what it costs and how to
     schedule its deletion. With no ``key_ids``, say how to find the key.
+
+    ``key_users`` is the SDK's ``kms_key_users``: for each key, the tables and
+    buckets still encrypted with it and what could not be checked. The command
+    that schedules a key's deletion is printed only for a key that check found
+    unused; for any other key the resources are named instead, because
+    scheduling the key makes each of them unreadable. Without ``key_users`` the
+    steps name every kind of retained resource the key encrypts.
 
     A stack deployed with ``CustomerManagedKmsKeyArn`` created no key: its data
     is encrypted with the supplied one, which is the customer's and may protect
@@ -721,9 +729,53 @@ def _print_retained_kms_keys(
                 f"  [cyan]aws cloudformation list-stack-resources --stack-name "
                 f"{escape(str(stack_id))}[/cyan]"
             )
+    if key_ids and key_users is not None:
+        unused = []
+        for key_id in key_ids:
+            found = key_users.get(key_id) or {}
+            users = found.get("users") or []
+            unchecked = found.get("unchecked") or []
+            if not users and not unchecked:
+                unused.append(key_id)
+                continue
+            if users:
+                console.print(
+                    f"    Still encrypted with {escape(str(key_id))}, and unreadable "
+                    "once the key is deleted:"
+                )
+                for user in users:
+                    console.print(f"      - {escape(str(user))}")
+            if unchecked:
+                console.print(
+                    f"    Not checked for {escape(str(key_id))} (could not be read):"
+                )
+                for what in unchecked:
+                    console.print(f"      - {escape(str(what))}")
+            console.print(
+                "    Do not schedule this key's deletion while any of these is "
+                "needed: delete them first, or keep them and the key. See "
+                '"The retained KMS key" in the idp-cli documentation.'
+            )
+        if unused:
+            console.print(
+                "    No table or bucket the deployment left is encrypted with it "
+                "any more. "
+                "Once you no longer need data copied elsewhere with its "
+                "encryption intact, schedule the key's deletion (7 to 30 days; it "
+                "can be cancelled until then):"
+            )
+            for key_id in unused:
+                console.print(
+                    f"  [cyan]aws kms schedule-key-deletion --key-id "
+                    f"{escape(str(key_id))} --pending-window-in-days 7[/cyan]"
+                )
+        return
     console.print(
-        "    Once no retained data encrypted with it is needed, delete those "
-        "buckets, then schedule the key's deletion (7 to 30 days; it can be "
+        "    Once no retained data encrypted with it is needed, delete every "
+        "retained resource it encrypts: the retained buckets, the "
+        "FeaturePlatformStack nested stack's InstalledFeaturesTable DynamoDB table "
+        "and ExtensionTerraformStateBucket, and an extension stack's retained "
+        "bucket. Then schedule the key's deletion (7 to 30 days; it can be "
         "cancelled until then):"
     )
     for key_id in key_ids or ["<key-id>"]:
@@ -733,7 +785,10 @@ def _print_retained_kms_keys(
         )
 
 
-def _print_retained(retained: Optional[Dict[str, Any]]) -> None:
+def _print_retained(
+    retained: Optional[Dict[str, Any]],
+    retained_kms_keys: Optional[Dict[str, Any]] = None,
+) -> None:
     labels = {
         "s3_buckets": "S3 Buckets",
         "dynamodb_tables": "DynamoDB Tables",
@@ -781,7 +836,10 @@ def _print_retained(retained: Optional[Dict[str, Any]]) -> None:
         if r.get("type") in _KMS_KEY_TYPES
     ]
     if kms_keys:
-        _print_retained_kms_keys(kms_keys)
+        _print_retained_kms_keys(
+            kms_keys,
+            key_users=(retained_kms_keys or {}).get("kms_key_users"),
+        )
 
 
 def _delete_terraform(
@@ -822,7 +880,7 @@ def _delete_terraform(
         console.print("\n[green]✓ Deployment destroyed![/green]")
         console.print(f"Deployment: {escape(str(stack_name))}")
         console.print()
-        _print_retained(result.retained_resources)
+        _print_retained(result.retained_resources, result.retained_kms_keys)
         for warning in result.warnings or []:
             console.print(f"[yellow]⚠️  {escape(str(warning))}[/yellow]")
     except Exception as e:
@@ -2400,6 +2458,7 @@ def delete(
                     _print_retained_kms_keys(
                         cleanup_result.get("kms_keys_retained") or [],
                         supplied_key_arn=supplied_key_arn,
+                        key_users=cleanup_result.get("kms_key_users"),
                     )
 
                 console.print()
@@ -2422,8 +2481,12 @@ def delete(
             console.print("Delete it manually if no longer needed:")
             console.print("  [cyan]aws s3 rb s3://<logging-bucket-name> --force[/cyan]")
             console.print()
+            found = result.retained_kms_keys or {}
             _print_retained_kms_keys(
-                [], stack_id=result.stack_id, supplied_key_arn=supplied_key_arn
+                found.get("kms_keys_retained") or [],
+                stack_id=result.stack_id,
+                supplied_key_arn=supplied_key_arn,
+                key_users=found.get("kms_key_users"),
             )
             console.print()
 

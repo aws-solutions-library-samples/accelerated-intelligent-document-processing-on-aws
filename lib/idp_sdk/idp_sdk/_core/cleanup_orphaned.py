@@ -170,6 +170,11 @@ _LOG_GROUP_ARN = re.compile(
 )
 
 
+#: The nested feature-platform stack's name inside a table name,
+#: ``<root>-FeaturePlatformStack-<random>``; group 1 is the root stack.
+_NESTED_FEATURE_PLATFORM = re.compile(r"^(.+)-FeaturePlatformStack-[A-Z0-9]+$")
+
+
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
     """``(text that starts with a stack name, shape)`` for a log group name.
 
@@ -883,19 +888,29 @@ class OrphanedResourceCleanup:
         - {stack-name}-TrackingTable-{random}
         - {stack-name}-ConfigTable-{random}
         - {stack-name}-AgentTable-{random}
+        - {stack-name}-FeaturePlatformStack-{random}-InstalledFeaturesTable-{random},
+          the nested stack's retained table, attributed to the root stack
         """
         table_suffixes = [
             "-TrackingTable-",
             "-ConfigTable-",
             "-AgentTable-",
             "-MeteringTable-",
+            "-InstalledFeaturesTable-",
         ]
 
         for suffix in table_suffixes:
             if suffix in table_name:
                 idx = table_name.find(suffix)
                 if idx > 0:
-                    return table_name[:idx]
+                    head = table_name[:idx]
+                    if suffix == "-InstalledFeaturesTable-":
+                        # Only the nested stack's shape: a table of a
+                        # FeaturePlatformStack deployed as a stack of its own is
+                        # that stack's, and its name says nothing about a host.
+                        match = _NESTED_FEATURE_PLATFORM.match(head)
+                        return match.group(1) if match else ""
+                    return head
         return ""
 
     def _confirm_deletion(
