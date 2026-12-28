@@ -193,6 +193,50 @@ describe('SchemaBuilder under fr-CA', () => {
     expect(container).toBeTruthy();
   });
 
+  it("shows only catalog text in the Policy Schema tab's Add Policy Class and Add Rule dialogs and the drop-downs they hold", async () => {
+    const policy = [
+      { id: 'p1', name: 'Rules', [X_AWS_IDP_DOCUMENT_TYPE]: true, attributes: { type: 'object', properties: {}, required: [] } },
+      { id: 'p2', name: 'Options', attributes: { type: 'object', properties: {}, required: [] } },
+    ] as never;
+    renderWithIntl(<SchemaBuilder initialSchema={policy} isRuleSchema />, FR_CA);
+    await screen.findByText('⟦Schema Builder⟧');
+    // Class names and the typed name, as stored; Cloudscape's own French "Selected" prefix of the chosen option in an opened drop-down.
+    const dialogData = [...DATA, 'Rules', 'Options', 'bad name!', '🔗 Options', 'Sélectionné'];
+
+    // Add Policy Class opens straight on the name form (there is no choice of how to create a policy class).
+    fireEvent.click(screen.getAllByRole('button', { name: '⟦Add Policy Class⟧' })[0]);
+    const classDialog = await dialog(/⟦Add Policy Class⟧/);
+    await screen.findByText('⟦Policy Class Name⟧');
+    expect(within(classDialog.getElement()).getByText('⟦A unique name for this rule class⟧')).toBeTruthy();
+    expect(within(classDialog.getElement()).getByPlaceholderText('⟦e.g., ComplianceRules, SafetyChecks⟧')).toBeTruthy();
+    fireEvent.change(classDialog.findContent().find('input')!.getElement(), { target: { value: 'bad name!' } });
+    expect((await screen.findAllByText('⟦Class name can only contain letters, numbers, hyphens, and underscores⟧')).length).toBeGreaterThan(
+      0,
+    );
+    expect(textOutsideCatalog(classDialog.getElement(), { allowed: dialogData, attributes: ['aria-label', 'placeholder'] })).toEqual([]);
+    fireEvent.click(within(classDialog.getElement()).getByText('⟦Cancel⟧'));
+
+    // Add Rule needs a selected class; its type and reference drop-downs are opened too.
+    fireEvent.click(screen.getAllByText('Rules')[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '⟦Add Rule⟧' })[0]);
+    const ruleDialog = await dialog(/⟦Add Rule⟧/);
+    for (const text of ['⟦Rule Name⟧', '⟦The rule name⟧', '⟦Rule Output Data Type⟧', '⟦The type of data this rule validates⟧']) {
+      expect(within(ruleDialog.getElement()).getByText(text)).toBeTruthy();
+    }
+    expect(within(ruleDialog.getElement()).getByPlaceholderText('⟦e.g., checkCompliance, validateSafety⟧')).toBeTruthy();
+    expect(textOutsideCatalog(ruleDialog.getElement(), { allowed: dialogData, attributes: ['aria-label', 'placeholder'] })).toEqual([]);
+    const typeSelect = createWrapper(ruleDialog.getElement()).findSelect()!;
+    act(() => typeSelect.openDropdown());
+    expect(textOutsideCatalog(document.body.querySelector('[role="listbox"]')!, { allowed: dialogData })).toEqual([]);
+    act(() => typeSelect.selectOptionByValue('object'));
+    await screen.findByText('⟦Object Type⟧');
+    const reference = createWrapper(ruleDialog.getElement()).findAllSelects()[1];
+    act(() => reference.openDropdown());
+    expect(textOutsideCatalog(document.body.querySelector('[role="listbox"]')!, { allowed: dialogData })).toEqual([]);
+    act(() => reference.selectOptionByValue(''));
+    expect(textOutsideCatalog(ruleDialog.getElement(), { allowed: dialogData, attributes: ['aria-label', 'placeholder'] })).toEqual([]);
+  });
+
   it('shows the Wipe All dialog of the Policy Schema tab', async () => {
     renderWithIntl(
       <SchemaBuilder
