@@ -80,7 +80,9 @@ _CUT_FRAMES = (
         rf"(?P<nl>\\n|^)[ \t]*File \\\"(?:[^\"\\]|\\[^n])*?\\?{_TRUNCATION_TAIL}\Z"
     ),
     re.compile(rf"(?P<nl>\n|^)[ \t]*File \"[^\n]*?{_TRUNCATION_TAIL}\Z"),
-    re.compile(rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?[(/][^\n]*?{_TRUNCATION_TAIL}\Z"),
+    re.compile(
+        rf"(?P<nl>{_NL}|^)[ \t]+at [^\n\\\"]*?[(/][^\n\\\"]*?{_TRUNCATION_TAIL}\Z"
+    ),
 )
 _SENTINEL = "\x00"
 _SENTINEL_RUN = re.compile(rf"(?P<nl>{_NL}|^){_SENTINEL}(?:{_NL}?{_SENTINEL})*")

@@ -131,6 +131,19 @@ def test_a_frame_cut_short_at_the_end_loses_its_path(text):
     assert out.endswith("[truncated]") == text.endswith("[truncated]")
 
 
+def test_a_frame_shaped_line_inside_json_does_not_take_the_members_after_it():
+    """Inside a one-line JSON document a frame ends at an escaped line break or the
+    string's closing quote, never at the end of the whole text."""
+    cause = (
+        "java.lang.IllegalStateException: boom\n"
+        "    at com.example.Handler.handle(Handler.java:42)\n"
+        "    at java.base/java.lang.Thread.run(Thread.java:840)"
+    )
+    text = json.dumps({"Error": "States.TaskFailed", "Cause": cause, "Status": "X"})
+    out = json.loads(withhold_stack_traces(text))
+    assert out["Status"] == "X" and out["Error"] == "States.TaskFailed"
+
+
 def test_a_line_that_merely_mentions_a_file_is_kept():
     text = 'Could not read File "a.pdf" from the input bucket'
     assert withhold_stack_traces(text) == text
