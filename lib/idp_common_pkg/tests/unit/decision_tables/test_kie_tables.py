@@ -315,6 +315,41 @@ class TestWhenTheEngineCannotAnswer:
         assert is_transient_error(raised.value)
 
     @pytest.mark.parametrize(
+        "code, later",
+        [
+            ("TooManyRequestsException", True),
+            ("ThrottlingException", True),
+            ("ServiceException", True),
+            ("503", True),
+            # The engine's alias, while a stack update is still creating it.
+            ("ResourceNotFoundException", True),
+            ("ResourceConflictException", True),
+            ("SnapStartNotReadyException", True),
+            ("AccessDeniedException", False),
+            ("KMSAccessDeniedException", False),
+            ("KMSDisabledException", False),
+            ("KMSNotFoundException", False),
+            ("InvalidParameterValueException", False),
+            ("RequestTooLargeException", False),
+            ("InvalidRuntimeException", False),
+            ("SnapStartException", False),
+        ],
+    )
+    def test_only_a_call_error_that_passes_can_be_tried_again(self, code, later):
+        """A missing permission or an oversized request fails the same way on every
+        attempt; retried, each document would hold a concurrency slot for nothing."""
+        from botocore.exceptions import ClientError
+
+        from idp_common.utils.transient_errors import is_transient_error
+
+        cause = ClientError({"Error": {"Code": code, "Message": "m"}}, "Invoke")
+        with pytest.raises(EngineError) as raised:
+            KieEngine(invoke=_Engine(cause)).evaluate(TABLE, {"total": 1})
+        assert raised.value.code == CODE_INVOKE_FAILED
+        assert raised.value.retry_later is later
+        assert is_transient_error(raised.value) is later
+
+    @pytest.mark.parametrize(
         "answer",
         [
             {"ok": False, "error": {"code": "COMPILE_FAILED", "message": "no"}},

@@ -321,7 +321,13 @@ def test_the_dmn_engine_version_follows_its_image() -> None:
     version resource's properties change with the digest."""
     resources = _resources(STACKS["DMNENGINESTACK"])
     engine = resources["DmnEngineFunction"]
-    assert engine["Properties"]["SnapStart"] == {"ApplyOn": "PublishedVersions"}
+    assert engine["Properties"]["SnapStart"] == {
+        "Fn::If": [
+            "HasSnapStart",
+            {"ApplyOn": "PublishedVersions"},
+            {"Fn::Ref": "AWS::NoValue"},
+        ]
+    }
     token = _sub_text(_image_uri(engine)).split("@", 1)[1]
     description = _sub_text(
         resources["DmnEngineFunctionVersion"]["Properties"]["Description"]

@@ -10,8 +10,9 @@ profile), which the state machine's ``CheckRoutingDecision`` reads.
 
 Event: ``{execution_arn, document, execution_input, retry_count,
 transient_retry_limit}``. The last two are the state's ``$$.State.RetryCount`` and
-the ``MaxAttempts`` of its ``TransientError`` retrier: while the first is below the
-second, a routing table whose engine could not answer for a moment raises
+how many retries an engine that cannot answer is given, which is no more than the
+``MaxAttempts`` of the state's ``TransientError`` retrier: while the first is below
+the second, a routing table whose engine could not answer for a moment raises
 ``TransientError`` for the state to retry (``engine_retries_left``).
 Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``, and for
 ``rerun`` also ``rerun: {start_at, profile, run_kind, token, record}``, which the
@@ -87,8 +88,7 @@ def engine_retries_left(event):
     """Whether the state retries a ``TransientError`` this attempt raises.
 
     ``retry_count`` is ``$$.State.RetryCount``, the retries the state has made in
-    all, and ``transient_retry_limit`` the ``MaxAttempts`` of the retrier listing
-    ``TransientError``. A retry for another cause counts too, so this can say no a
+    all, and ``transient_retry_limit`` how many of them an engine may use. A retry for another cause counts too, so this can say no a
     little early, never late. Either missing (a direct invoke, a run that started
     before the state passed them) says no, and the step falls back as it did.
     """

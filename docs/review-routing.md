@@ -1099,7 +1099,9 @@ Routing Rules tab keeps the value when you edit the table. The engine is part of
 the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
 headless stack has no review queues and no engine. There, `idp-cli config-upload`
 and the SDK refuse a table at a hook point that names `kie`, because a table there
-stops a document it can't evaluate, and it would stop every document.
+stops a document it can't evaluate, and it would stop every document. In Asia
+Pacific (New Zealand) and Asia Pacific (Taipei), where Lambda has no SnapStart, the
+engine runs without it, so the first call after a quiet spell takes longer.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
@@ -1112,16 +1114,18 @@ does.
 With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
 table it evaluates. When the engine can't answer for a moment, the table is tried
 again first: the call to the engine's Lambda failed, or the Lambda's execution
-environment did (the **Retried** column below). The tries wait 10 seconds, then 2.5
-times longer each time, up to 8 times:
+environment did (the **Retried** column below). It is tried up to 5 more times,
+waiting 10 seconds and then 2.5 times longer each time, about 11 minutes in all. The
+document keeps its place among the documents being processed at the same time while
+it waits:
 
 - At the Review Routing step, the step raises `TransientError`, and the state
-  machine runs it again with the `RoutingStep` state's retry policy.
+  machine runs it again.
 - At `post_extraction`, the `PostExtractionRoutingStep` state is run again the same
   way.
 - At the other hook points, the pipeline hooks dispatcher calls the table again
-  itself, so the point's Lambda hooks don't run twice. It stops trying when its
-  15-minute limit is near, which gives a table there about 10 minutes.
+  itself, so the point's Lambda hooks don't run twice. It stops sooner when its own
+  15-minute limit is near.
 
 When the engine still can't answer after the last try, or answered with a refusal
 or an error of its own, the table can't be evaluated:
@@ -1140,14 +1144,10 @@ can count several times (see [Logs and metrics](#logs-and-metrics)):
 | `code` | Meaning | Retried |
 |---|---|---|
 | `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) | No |
-| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out | Yes |
+| `INVOKE_FAILED` | The call to the engine's Lambda failed | When the cause passes by itself: throttled, timed out, a dropped connection, or a function a stack update is still creating. Not for a missing permission, a KMS key Lambda can't use, or a request that is invalid or too large |
 | `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory | Only when its execution environment failed (an `errorType` starting `Runtime.`, such as a process that exited) |
 | `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table | No |
 | `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
-
-A call that fails for a reason that doesn't pass, such as a missing permission, is
-retried too, so its documents reach the Default queue, or stop, only after the
-retries run out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
