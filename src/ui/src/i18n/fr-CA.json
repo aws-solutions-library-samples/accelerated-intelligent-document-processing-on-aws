@@ -4091,6 +4091,10 @@
     "message": "Identifiant du locataire",
     "sourceHash": "de1f5fff34138660"
   },
+  "configPrefixMappings.tenants.form.tenantIdPlaceholder": {
+    "message": "acme",
+    "sourceHash": "822b33ad87c148a0"
+  },
   "configPrefixMappings.tenants.grantedByApi.body": {
     "message": "Les utilisateurs reçoivent un locataire d’un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur qui reçoit plus d’un locataire n’en reçoit aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
     "sourceHash": "7185d7e279af5c1e"

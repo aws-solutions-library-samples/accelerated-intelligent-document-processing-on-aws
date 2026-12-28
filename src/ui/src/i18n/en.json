@@ -4091,6 +4091,10 @@
     "defaultMessage": "Tenant ID",
     "description": "Label of the tenant ID field of the tenant form. Short."
   },
+  "configPrefixMappings.tenants.form.tenantIdPlaceholder": {
+    "defaultMessage": "acme",
+    "description": "Example shown in the empty Tenant ID field: a tenant identifier (lowercase letters, digits and hyphens). Keep it as it is, or give an example of the same shape."
+  },
   "configPrefixMappings.tenants.grantedByApi.body": {
     "defaultMessage": "Users are granted a tenant by an entitlement system through setUserTenant or 'idp-cli tenancy set-user-tenant', using each tenant's ID. A user granted more than one tenant is granted none. Admins cannot edit scopes in User Management. This is set by the stack's TenantGrantSource parameter.",
     "description": "Body of an information box in the Tenants section. setUserTenant and the quoted command are names to keep as they are. User Management is a page name. TenantGrantSource is a stack parameter: keep it."

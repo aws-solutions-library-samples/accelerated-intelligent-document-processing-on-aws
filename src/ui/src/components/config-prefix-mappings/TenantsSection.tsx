@@ -83,6 +83,7 @@ const messages = defineMessages<{
   save: NoMessageValues;
   tenantIdLabel: NoMessageValues;
   tenantIdDescription: NoMessageValues;
+  tenantIdPlaceholder: NoMessageValues;
   prefixesDescription: NoMessageValues;
   addPrefix: NoMessageValues;
   removePrefix: NoMessageValues;
@@ -294,6 +295,12 @@ const messages = defineMessages<{
     id: 'configPrefixMappings.tenants.form.tenantIdDescription',
     defaultMessage: 'An identifier rather than a display name. It cannot be changed after the tenant is created.',
     description: 'Help text under the Tenant ID field of the tenant form.',
+  },
+  tenantIdPlaceholder: {
+    id: 'configPrefixMappings.tenants.form.tenantIdPlaceholder',
+    defaultMessage: 'acme',
+    description:
+      'Example shown in the empty Tenant ID field: a tenant identifier (lowercase letters, digits and hyphens). Keep it as it is, or give an example of the same shape.',
   },
   prefixesDescription: {
     id: 'configPrefixMappings.tenants.form.prefixesDescription',
@@ -707,7 +714,7 @@ const TenantsSection = (): React.JSX.Element => {
                 value={form.tenantId}
                 disabled={!!editingId}
                 onChange={({ detail }) => setForm((f) => ({ ...f, tenantId: detail.value }))}
-                placeholder="acme"
+                placeholder={intl.formatMessage(messages.tenantIdPlaceholder)}
               />
             </FormField>
 

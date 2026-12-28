@@ -246,7 +246,7 @@ describe('the Prefix Mappings page under fr-CA', () => {
     await screen.findByText('Globex Corp');
     fireEvent.click(screen.getByRole('button', { name: /⟦Create tenant⟧/ }));
     const create = await dialogWith(/⟦Create tenant⟧/);
-    fireEvent.change(within(create).getByPlaceholderText('acme'), { target: { value: 'Bad ID' } });
+    fireEvent.change(within(create).getByPlaceholderText('⟦acme⟧'), { target: { value: 'Bad ID' } });
     fireEvent.change(within(create).getByPlaceholderText('clients/acme/'), { target: { value: 'clients/bad' } });
     fireEvent.change(within(create).getByPlaceholderText('acme-*'), { target: { value: 'bad*' } });
     await within(create).findByText(/⟦Lowercase letters, digits and hyphens/);
