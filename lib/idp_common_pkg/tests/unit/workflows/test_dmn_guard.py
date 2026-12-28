@@ -176,3 +176,17 @@ def test_a_model_with_no_definitions_name_is_refused_naming_its_key():
         findings = check_models({"cover": root})
         assert [(f.model, f.code) for f in findings] == [("cover", "NO_MODEL_NAME")]
         assert "'cover'" in findings[0].message
+
+
+def test_two_models_with_one_namespace_and_name_are_refused_naming_both_keys():
+    xml = model("payable.dmn")
+    findings = check_models({"payable_v1": xml, "payable_v2": xml})
+    assert [(f.model, f.code) for f in findings] == [
+        ("payable_v2", "DUPLICATE_MODEL_NAME")
+    ]
+    assert "'payable_v1'" in findings[0].message
+    # The same name in another namespace is a different model.
+    other = xml.replace(
+        'namespace="urn:idp:workflows:test:payable"', 'namespace="urn:test:other"', 1
+    )
+    assert check_models({"payable_v1": xml, "payable_v2": other}) == []

@@ -260,6 +260,26 @@ def test_a_keyed_model_with_no_definitions_name_refers_naming_the_key():
     )
     assert outcome.status == "refer"
     assert outcome.reason == "the model cannot be identified: NO_MODEL_NAME"
+    assert outcome.event["error"]["findings"] == []
     assert outcome.event["error"]["code"] == "NO_MODEL_NAME"
     assert "'cover'" in outcome.event["error"]["message"]
+    assert engine.requests == []
+
+
+def test_a_keyed_model_sharing_its_identity_with_another_refers_naming_both():
+    xml = model("payable.dmn")
+    engine = RecordedEngine({"ok": True})
+    outcome = evaluate_decision_step(
+        models={"payable_v1": xml, "payable_v2": xml},
+        inputs={},
+        required=["Payable amount"],
+        model_name="payable_v1",
+        model_ref="payable_v1",
+        engine=KieEngine(invoke=engine),
+    )
+    assert outcome.status == "refer"
+    assert outcome.reason == "the model cannot be identified: DUPLICATE_MODEL_NAME"
+    assert outcome.event["error"]["code"] == "DUPLICATE_MODEL_NAME"
+    assert outcome.event["error"]["findings"] == []
+    assert "'payable_v2'" in outcome.event["error"]["message"]
     assert engine.requests == []

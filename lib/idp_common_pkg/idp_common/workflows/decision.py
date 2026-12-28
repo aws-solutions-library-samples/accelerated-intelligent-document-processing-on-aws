@@ -215,20 +215,40 @@ def evaluate_decision_step(
     engine = engine or KieEngine()
     namespace, engine_name = "", model_name
     if model_name and isinstance(models.get(model_name), str):
-        from .dmn_guard import model_identity
+        from .dmn_guard import duplicate_identities, model_identity
 
         identity = model_identity(models[model_name])
         # An unreadable model goes to the engine under its key, which refuses it.
         if identity is not None:
             namespace, engine_name = identity
+            # Both refused here, before any engine request: the reason says so.
             if not engine_name.strip():
-                # Refused here, before any engine request: the reason says so.
                 return _refused(
                     model_ref,
                     inputs,
                     "NO_MODEL_NAME",
                     f"the model {model_name!r} has no definitions name",
+                    [],
                     reason="the model cannot be identified: NO_MODEL_NAME",
+                )
+            duplicates = duplicate_identities(models)
+            shared = [
+                key
+                for key, earlier in duplicates.items()
+                if model_name in (key, earlier)
+            ]
+            if shared:
+                others = sorted(
+                    {*shared, *(duplicates[k] for k in shared)} - {model_name}
+                )
+                return _refused(
+                    model_ref,
+                    inputs,
+                    "DUPLICATE_MODEL_NAME",
+                    f"the model {model_name!r} has the same namespace and "
+                    f"definitions name as {', '.join(repr(o) for o in others)}",
+                    [],
+                    reason="the model cannot be identified: DUPLICATE_MODEL_NAME",
                 )
     try:
         evaluation = engine.evaluate_model(

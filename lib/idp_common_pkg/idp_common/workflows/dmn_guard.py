@@ -13,9 +13,11 @@ The DMN engine applies the same rules again before it loads a model
 engine some other way is refused there too. Both are tested against the same malicious
 fixtures.
 
-One finding here is not about code: a model whose ``definitions`` element has no name
-(``NO_MODEL_NAME``) cannot be evaluated, because the engine finds a model by that name.
-The engine has no copy of that check; a decision step refers on such a model instead.
+Two findings here are not about code. The engine finds a model by the namespace and
+name on its ``definitions`` element, so a model with no name (``NO_MODEL_NAME``) cannot
+be evaluated, and two models of a revision that share both (``DUPLICATE_MODEL_NAME``)
+cannot be told apart. The engine has no copy of these checks; a decision step on such a
+model refers instead.
 """
 
 from __future__ import annotations
@@ -256,7 +258,34 @@ def check_models(models: Mapping[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for name, xml in models.items():
         findings.extend(check_model(name, xml, namespaces))
+    # The engine is addressed by a model's namespace and definitions name, not by its
+    # key, so two keys whose models share both would address one model.
+    for name, other in duplicate_identities(models).items():
+        findings.append(
+            Finding(
+                name,
+                "DUPLICATE_MODEL_NAME",
+                f"the model has the same namespace and definitions name as {other!r}",
+            )
+        )
     return findings
+
+
+def duplicate_identities(models: Mapping[str, str]) -> dict[str, str]:
+    """Each key whose model shares its ``(namespace, name)`` with an earlier key's
+    model, mapped to that earlier key. Unreadable and nameless models are left out:
+    ``check_model`` reports those."""
+    first: dict[tuple[str, str], str] = {}
+    duplicates: dict[str, str] = {}
+    for key, xml in models.items():
+        identity = model_identity(xml) if isinstance(xml, str) else None
+        if identity is None or not identity[1].strip():
+            continue
+        if identity in first:
+            duplicates[key] = first[identity]
+        else:
+            first[identity] = key
+    return duplicates
 
 
 def decision_names(xml: str) -> list[str]:

@@ -1094,6 +1094,18 @@ CASES = [
         NAMELESS_MODEL,
         None,
     ),
+    (
+        "workflow",
+        _wf(
+            lambda d: d.update(
+                models={"a": model("payable.dmn"), "b": model("payable.dmn")}
+            )
+        ),
+        "dmn.DUPLICATE_MODEL_NAME",
+        "/models/b",
+        model("payable.dmn"),
+        None,
+    ),
 ]
 
 
