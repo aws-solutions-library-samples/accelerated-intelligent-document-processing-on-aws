@@ -960,7 +960,7 @@
     "sourceHash": "b4e929d8bcfe0418"
   },
   "breadcrumbs.prefixMappings.prefixMappings": {
-    "message": "Mappages de préfixes",
+    "message": "Mappages des préfixes",
     "sourceHash": "68259f0b26f538b7"
   },
   "breadcrumbs.prefixMappings.root": {
@@ -1076,7 +1076,7 @@
     "sourceHash": "ccb85f26933f237d"
   },
   "capacityPlanning.documentPicker.filterPlaceholder": {
-    "message": "Rechercher des documents",
+    "message": "Trouver des documents",
     "sourceHash": "a9cd675d1df1bb60"
   },
   "capacityPlanning.documentPicker.intro": {
@@ -1100,7 +1100,7 @@
     "sourceHash": "3dbe9882ebca4168"
   },
   "capacityPlanning.documentPicker.multiSectionNote": {
-    "message": "<strong>Documents multisections :</strong> Les documents portant le badge « Multisection » contiennent plusieurs types de document (p. ex., un dossier comprenant un W2, un talon de paie et un relevé bancaire). Lorsqu’ils sont sélectionnés, ils créent une ligne par type de document, avec des valeurs de jetons réparties également à titre d’estimation.",
+    "message": "<strong>Documents multisections :</strong> Les documents portant le badge « Multisection » contiennent plusieurs types de document (p. ex. un dossier comprenant un W2, un talon de paie et un relevé bancaire). Lorsqu’ils sont sélectionnés, ils créent une ligne par type de document, avec des valeurs de jetons réparties également à titre d’estimation.",
     "sourceHash": "452ea73c0f11bcd1"
   },
   "capacityPlanning.documentPicker.nextPage": {
@@ -1164,7 +1164,7 @@
     "sourceHash": "4fccec1a1cb8bbe2"
   },
   "capacityPlanning.documentPicker.selectAll": {
-    "message": "tout sélectionner",
+    "message": "sélectionner tout",
     "sourceHash": "a36fc761262ffa20"
   },
   "capacityPlanning.documentPicker.selectRow": {
@@ -1252,7 +1252,7 @@
     "sourceHash": "3d1d95c9dc5b4dd6"
   },
   "capacityPlanning.documentTypes.importCsv": {
-    "message": "Importer un CSV",
+    "message": "Importer un fichier CSV",
     "sourceHash": "9982ac26053cd1b7"
   },
   "capacityPlanning.documentTypes.info": {
@@ -1276,7 +1276,7 @@
     "sourceHash": "4b80792723d77950"
   },
   "capacityPlanning.documentTypes.removeRow": {
-    "message": "Supprimer la configuration du document",
+    "message": "Supprimer la configuration de document",
     "sourceHash": "53804be3e8fe7f07"
   },
   "capacityPlanning.documentTypes.selectType": {
@@ -1316,7 +1316,7 @@
     "sourceHash": "658f5159a57c48f4"
   },
   "capacityPlanning.exportImport.ocrTokensRequired": {
-    "message": "Erreur : les jetons OCR sont obligatoires dans le fichier CSV lorsque Bedrock OCR est configuré.{br}{br}Veuillez vous assurer que toutes les lignes comportent des valeurs numériques valides de jetons OCR dans la troisième colonne de votre fichier CSV.{br}{br}Exemple de format CSV :{br}Document Type,Avg Pages,OCR Tokens,Classification Tokens,...{br}Invoice,2,1500,800,...",
+    "message": "Erreur : les jetons OCR sont obligatoires dans le fichier CSV lorsque Bedrock OCR est configuré.{br}{br}Veuillez vous assurer que toutes les lignes comportent des valeurs numériques valides de jetons OCR dans la troisième colonne de votre fichier CSV.{br}{br}Exemple de format CSV :{br}Document Type,Avg Pages,OCR Tokens,Classification Tokens,...{br}Invoice,2,1500,800,...",
     "sourceHash": "b850d653e47cc49a"
   },
   "capacityPlanning.exportImport.parseError": {
@@ -1348,23 +1348,23 @@
     "sourceHash": "a24386e7e86b2cb3"
   },
   "capacityPlanning.latency.d50": {
-    "message": "50 % des documents sont terminés en",
+    "message": "50 % des documents sont terminés dans un délai de",
     "sourceHash": "927aabb6e3c0537e"
   },
   "capacityPlanning.latency.d75": {
-    "message": "75 % des documents sont terminés en",
+    "message": "75 % des documents sont terminés dans un délai de",
     "sourceHash": "44deb932bf0c2c70"
   },
   "capacityPlanning.latency.d90": {
-    "message": "90 % des documents sont terminés en",
+    "message": "90 % des documents sont terminés dans un délai de",
     "sourceHash": "1c6fbf2532315cea"
   },
   "capacityPlanning.latency.d95": {
-    "message": "95 % des documents sont terminés en",
+    "message": "95 % des documents sont terminés dans un délai de",
     "sourceHash": "156eb9dc49ac6f45"
   },
   "capacityPlanning.latency.d99": {
-    "message": "99 % des documents sont terminés en",
+    "message": "99 % des documents sont terminés dans un délai de",
     "sourceHash": "052846fba7b4f562"
   },
   "capacityPlanning.latency.expected": {
@@ -1444,7 +1444,7 @@
     "sourceHash": "d4326154b7f3997d"
   },
   "capacityPlanning.latency.queueWaiting": {
-    "message": "Temps d’attente en file d’attente avant le traitement",
+    "message": "Temps passé en file d’attente avant le traitement",
     "sourceHash": "653fc6275917c0bc"
   },
   "capacityPlanning.latency.quotaExceeded": {
@@ -1532,7 +1532,7 @@
     "sourceHash": "5a73c11ce338df4b"
   },
   "capacityPlanning.layout.notLoaded": {
-    "message": "<strong>⚠️ Configuration non chargée.</strong> Veuillez d’abord visiter l’onglet <strong>Afficher/modifier la configuration</strong> pour charger votre profil de configuration, puis revenez à la planification de la capacité.",
+    "message": "<strong>⚠️ Configuration non chargée.</strong> Veuillez d’abord ouvrir l’onglet <strong>Afficher/modifier la configuration</strong> pour charger votre profil de configuration, puis revenez à la planification de la capacité.",
     "sourceHash": "2009f91e42c6a5e0"
   },
   "capacityPlanning.layout.profileLabel": {
@@ -1580,7 +1580,7 @@
     "sourceHash": "3e3617f9baec1d1f"
   },
   "capacityPlanning.populate.manyMulti": {
-    "message": "{count, plural, one {# document à plusieurs sections a été inclus} other {# documents à plusieurs sections ont été inclus}}. Les valeurs de jetons des documents à plusieurs sections sont réparties également entre leurs classes de document.",
+    "message": "{count, plural, one {# document multisection a été inclus} other {# documents multisections ont été inclus}}. Les valeurs de jetons des documents multisections sont réparties également entre leurs classes de document.",
     "sourceHash": "29f588336a55f758"
   },
   "capacityPlanning.populate.manyPopulated": {
@@ -1592,7 +1592,7 @@
     "sourceHash": "5410131285894c07"
   },
   "capacityPlanning.populate.manyWarning": {
-    "message": "⚠️ Remarque : les estimations de jetons pour plusieurs sections peuvent différer de l’utilisation réelle par classe.",
+    "message": "⚠️ Remarque : les estimations de jetons des documents multisections peuvent différer de l’utilisation réelle par classe.",
     "sourceHash": "3968352692429d2c"
   },
   "capacityPlanning.populate.missingMetering": {
@@ -1604,11 +1604,11 @@
     "sourceHash": "7b1c2d7eddecf59d"
   },
   "capacityPlanning.populate.multiHeader": {
-    "message": "Document à plusieurs sections",
+    "message": "Document multisection",
     "sourceHash": "6ecc341da42699ea"
   },
   "capacityPlanning.populate.multiPopulated": {
-    "message": "Document à plusieurs sections rempli : <strong>{documentKey}</strong>",
+    "message": "Document multisection rempli : <strong>{documentKey}</strong>",
     "sourceHash": "29bf06940f13b28e"
   },
   "capacityPlanning.populate.multiRows": {
@@ -1704,7 +1704,7 @@
     "sourceHash": "5716486afd76bd1a"
   },
   "capacityPlanning.populate.typeProcessing": {
-    "message": "Traitement de documents {documentType}",
+    "message": "Traitement des documents de type {documentType}",
     "sourceHash": "f0902b97e8d26e92"
   },
   "capacityPlanning.populate.unknownValidation": {
@@ -1716,11 +1716,11 @@
     "sourceHash": "b6a15f2acd097071"
   },
   "capacityPlanning.processing.apiUnavailable": {
-    "message": "<strong>⚠️ API non disponible – Utilisation de calculs locaux :</strong> {error}",
+    "message": "<strong>⚠️ API indisponible – Utilisation de calculs locaux :</strong> {error}",
     "sourceHash": "293ecfe0fbda2d4a"
   },
   "capacityPlanning.processing.apiUnavailableHelp": {
-    "message": "Le service de calcul de la capacité est temporairement non disponible. Les valeurs affichées sont estimées à partir de votre configuration. Veuillez réessayer plus tard pour obtenir des calculs précis.",
+    "message": "Le service de calcul de la capacité est temporairement indisponible. Les valeurs affichées sont estimées à partir de votre configuration. Veuillez réessayer plus tard pour obtenir des calculs précis.",
     "sourceHash": "de59debb2854f9ed"
   },
   "capacityPlanning.processing.calculate": {
@@ -1744,7 +1744,7 @@
     "sourceHash": "56e2e1bbde6ce1e4"
   },
   "capacityPlanning.processing.maxLatencyConstraint": {
-    "message": "Entrez une valeur entre 1 et 3 600 secondes (1 heure). Par exemple : 60 = 1 minute, 300 = 5 minutes.",
+    "message": "Entrez une valeur entre 1 et 3 600 secondes (1 heure). Par exemple : 60 = 1 minute, 300 = 5 minutes.",
     "sourceHash": "8ebc337507912e11"
   },
   "capacityPlanning.processing.maxLatencyDescription": {
@@ -1756,11 +1756,11 @@
     "sourceHash": "36b32fa68a744d5e"
   },
   "capacityPlanning.processing.maxLatencyPlaceholder": {
-    "message": "Entrez un nombre de secondes (p. ex., 60 pour 1 minute)",
+    "message": "Entrez un nombre de secondes (p. ex. 60 pour 1 minute)",
     "sourceHash": "1fbd7811c2107894"
   },
   "capacityPlanning.processing.quickReference": {
-    "message": "<strong>Aide-mémoire :</strong> 60 s = 1 min | 120 s = 2 min | 300 s = 5 min | 600 s = 10 min | 900 s = 15 min | 3600 s = 1 h",
+    "message": "<strong>Aide-mémoire :</strong> 60 s = 1 min | 120 s = 2 min | 300 s = 5 min | 600 s = 10 min | 900 s = 15 min | 3 600 s = 1 h",
     "sourceHash": "8d4711b81c445b96"
   },
   "capacityPlanning.processing.understanding": {
@@ -1968,7 +1968,7 @@
     "sourceHash": "557190087060b66c"
   },
   "capacityPlanning.results.missingConfigurationError": {
-    "message": "Aucune configuration de document valide trouvée. Veuillez vous assurer que : {br}1. Les types de document sont configurés dans la section « Utilisation prévue des jetons par type de document »{br}2. Chaque type de document a une valeur « Pages moy./doc » (utilisez le bouton « Remplir les jetons à partir des documents »){br}3. L’horaire de traitement comporte des plages horaires avec des types de document valides sélectionnés",
+    "message": "Aucune configuration de document valide trouvée. Veuillez vous assurer que : {br}1. Les types de document sont configurés dans la section « Utilisation prévue des jetons par type de document »{br}2. Chaque type de document a une valeur « Pages moy./doc. » (utilisez le bouton « Remplir les jetons à partir des documents »){br}3. L’horaire de traitement comporte des plages horaires avec des types de document valides sélectionnés",
     "sourceHash": "043c59ccf2e5f4e3"
   },
   "capacityPlanning.results.missingConfigurationValue": {
@@ -3724,7 +3724,7 @@
     "sourceHash": "6bacf0b96c3dfceb"
   },
   "configPrefixMappings.layout.form.editTitle": {
-    "message": "Modifier le mappage de {prefix}",
+    "message": "Modifier le mappage du préfixe {prefix}",
     "sourceHash": "a4cd8dfc114a0b13"
   },
   "configPrefixMappings.layout.form.exactDescription": {
@@ -4000,7 +4000,7 @@
     "sourceHash": "e2d0a54968ead24e"
   },
   "configPrefixMappings.tenants.delete.body": {
-    "message": "Le locataire <strong>{tenantId}</strong> ne contraindra plus les mappages ni les portées des utilisateurs pour ses dossiers et ses profils.",
+    "message": "Le locataire <strong>{tenantId}</strong> ne contraindra plus les mappages ni les portées d’utilisateur pour ses dossiers et ses profils.",
     "sourceHash": "d5eba6a2f800602c"
   },
   "configPrefixMappings.tenants.delete.noteLast": {
@@ -4056,7 +4056,7 @@
     "sourceHash": "a9aaf97cc9e9ce8a"
   },
   "configPrefixMappings.tenants.form.grantedByDescription": {
-    "message": "Facultatif, séparé par des virgules. Valeurs de la revendication de groupe ou de rôle du fournisseur d’identité (par exemple une valeur de rôle d’application Entra comme tenant.acme) ou noms de droits qui accordent ce locataire lorsque le paramètre TenantGrantSource de la pile vaut IdpClaim ou Api. Une valeur ne peut accorder qu’un seul locataire.",
+    "message": "Facultatif; valeurs séparées par des virgules. Valeurs de la revendication de groupe ou de rôle du fournisseur d’identité (par exemple une valeur de rôle d’application Entra comme tenant.acme) ou noms de droits qui accordent ce locataire lorsque le paramètre TenantGrantSource de la pile vaut IdpClaim ou Api. Une valeur ne peut accorder qu’un seul locataire.",
     "sourceHash": "b41f550427dac611"
   },
   "configPrefixMappings.tenants.form.noPrefixes": {
@@ -4080,7 +4080,7 @@
     "sourceHash": "0e3bd6fe48637f4a"
   },
   "configPrefixMappings.tenants.form.removePrefix": {
-    "message": "Supprimer",
+    "message": "Retirer",
     "sourceHash": "c3812fc4acb861d5"
   },
   "configPrefixMappings.tenants.form.tenantIdDescription": {
@@ -4096,7 +4096,7 @@
     "sourceHash": "822b33ad87c148a0"
   },
   "configPrefixMappings.tenants.grantedByApi.body": {
-    "message": "Les utilisateurs reçoivent un locataire d’un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur qui reçoit plus d’un locataire n’en reçoit aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "message": "Un locataire est accordé aux utilisateurs par un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
     "sourceHash": "7185d7e279af5c1e"
   },
   "configPrefixMappings.tenants.grantedByApi.header": {
@@ -4104,7 +4104,7 @@
     "sourceHash": "11492f88452ba92b"
   },
   "configPrefixMappings.tenants.grantedByIdp.body": {
-    "message": "Les utilisateurs reçoivent un locataire à chaque connexion à partir de la revendication de groupe ou de rôle du fournisseur d’identité, comparée aux valeurs « Accordé par » de chaque locataire. Un utilisateur qui reçoit plus d’un locataire n’en reçoit aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "message": "Un locataire est accordé aux utilisateurs à chaque connexion à partir de la revendication de groupe ou de rôle du fournisseur d’identité, comparée aux valeurs « Accordé par » de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
     "sourceHash": "f47a4bd2b903de6d"
   },
   "configPrefixMappings.tenants.grantedByIdp.header": {
@@ -4128,7 +4128,7 @@
     "sourceHash": "6fdb41249bacbb36"
   },
   "configPrefixMappings.tenants.off.body": {
-    "message": "Les limites des locataires sont vérifiées lors de l’enregistrement des mappages, des locataires et des portées des utilisateurs, mais les téléversements ne sont pas vérifiés à l’ingestion et les utilisateurs sans portée de configuration voient toujours tous les documents. Mettez à jour la pile avec TenantIsolationMode réglé à Strict pour appliquer les deux.",
+    "message": "Les limites de locataire sont vérifiées lors de l’enregistrement des mappages, des locataires et des portées d’utilisateur, mais les téléversements ne sont pas vérifiés à l’ingestion et les utilisateurs sans portée de configuration voient toujours tous les documents. Mettez à jour la pile avec TenantIsolationMode réglé à Strict pour appliquer les deux.",
     "sourceHash": "68ec209ce6934b06"
   },
   "configPrefixMappings.tenants.off.header": {
@@ -4172,7 +4172,7 @@
     "sourceHash": "4110fc6442e2611f"
   },
   "configPrefixMappings.toolsPanel.checkBody": {
-    "message": "<code>idp-cli tenancy audit</code> signale les mappages qui franchissent les limites entre locataires, les utilisateurs sans portée ou associés à plusieurs locataires, et les documents incohérents. <code>idp-cli tenancy verify</code> exécute un test réel entre locataires, puis nettoie ce qu’il a créé.",
+    "message": "<code>idp-cli tenancy audit</code> signale les mappages qui franchissent une limite de locataire, les utilisateurs sans portée ou associés à plusieurs locataires, et les documents incohérents. <code>idp-cli tenancy verify</code> exécute un test réel entre locataires, puis nettoie ce qu’il a créé.",
     "sourceHash": "51c30197f442eb88"
   },
   "configPrefixMappings.toolsPanel.checkHeading": {
@@ -4180,7 +4180,7 @@
     "sourceHash": "6c38d2a562cf7dc5"
   },
   "configPrefixMappings.toolsPanel.isolationBody": {
-    "message": "Lorsque <code>TenantIsolationMode</code> est à <strong>Off</strong>, les déclarations évitent les erreurs de configuration, mais un utilisateur non administrateur sans portée voit quand même tous les documents. <strong>Strict</strong> fait échouer l’isolation en mode fermé : un utilisateur sans portée ne voit rien, l’ingestion refuse un document dont la clé et le profil appartiennent à des locataires différents, et les fonctionnalités qui lisent les données de plusieurs locataires sont réservées aux administrateurs.",
+    "message": "Lorsque <code>TenantIsolationMode</code> est à <strong>Off</strong>, les déclarations évitent les erreurs de configuration, mais un utilisateur non administrateur sans portée voit quand même tous les documents. Avec <strong>Strict</strong>, l’isolation refuse l’accès par défaut : un utilisateur sans portée ne voit rien, l’ingestion refuse un document dont la clé et le profil appartiennent à des locataires différents, et les fonctionnalités qui lisent les données de plusieurs locataires sont réservées aux administrateurs.",
     "sourceHash": "255f44b2b66bfa6b"
   },
   "configPrefixMappings.toolsPanel.isolationHeading": {
@@ -10176,7 +10176,7 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "customModels.createConfigVersion.classificationOption": {
-    "message": "<strong>Classification</strong> — Utiliser l’ARN du déploiement du modèle personnalisé pour l’appel qui attribue la classe (Diviser et classifier ensemble, ou Diviser d’abord, puis classifier chaque section → Classification des sections)",
+    "message": "<strong>Classification</strong> — Utiliser l’ARN du déploiement du modèle personnalisé pour l’appel qui attribue la classe (Séparer et classifier ensemble, ou Séparer d’abord, puis classifier chaque section → Classification des sections)",
     "sourceHash": "9eafd43423ecc068"
   },
   "customModels.createConfigVersion.create": {
@@ -10208,11 +10208,11 @@
     "sourceHash": "d836acf3c60ab8c2"
   },
   "customModels.createConfigVersion.fetchProfilesFailed": {
-    "message": "Échec de la récupération des profils de configuration.",
+    "message": "Impossible de récupérer les profils de configuration.",
     "sourceHash": "b02bac244eb0ba33"
   },
   "customModels.createConfigVersion.fetchSourceFailed": {
-    "message": "Échec de la récupération de la configuration source.",
+    "message": "Impossible de récupérer la configuration source.",
     "sourceHash": "686d5f0482b3f606"
   },
   "customModels.createConfigVersion.intro": {
@@ -10240,7 +10240,7 @@
     "sourceHash": "9d15ae67ace17ad7"
   },
   "customModels.createConfigVersion.namePlaceholder": {
-    "message": "p. ex., ma-config-avec-modele-personnalise",
+    "message": "p. ex. ma-config-avec-modele-personnalise",
     "sourceHash": "c0edad4ccc1ff1b5"
   },
   "customModels.createConfigVersion.nameReserved": {
@@ -10368,7 +10368,7 @@
     "sourceHash": "481cc435f7c0e67b"
   },
   "customModels.jobDetail.deleteWarning": {
-    "message": "Cette action est irréversible. Tous les déploiements de modèle personnalisé associés seront également supprimés. Les travaux de réglage précis peuvent durer des heures et entraîner des coûts : veuillez confirmer que cette action est intentionnelle.",
+    "message": "Cette action est irréversible. Les déploiements de modèles personnalisés associés seront également supprimés. Les travaux de réglage précis peuvent durer des heures et entraîner des coûts : veuillez confirmer que cette action est intentionnelle.",
     "sourceHash": "08346922e282adfa"
   },
   "customModels.jobDetail.deployed": {
@@ -10580,7 +10580,7 @@
     "sourceHash": "521efb1d2fcf8c07"
   },
   "customModels.layout.colCreated": {
-    "message": "Créé le",
+    "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
   },
   "customModels.layout.colDeployment": {
@@ -10672,7 +10672,7 @@
     "sourceHash": "d1641a4df419e4ac"
   },
   "customModels.layout.infoAlert": {
-    "message": "<strong>Réglage précis de modèles personnalisés :</strong> Créez des versions des modèles Amazon Nova ayant fait l’objet d’un réglage précis à partir de vos données d’extraction de documents validées dans le Studio de test. Ces modèles peuvent améliorer la précision de l’extraction pour vos types de documents. Une fois l’entraînement terminé, le modèle personnalisé est automatiquement déployé et disponible pour l’inférence à la demande (facturation au jeton).",
+    "message": "<strong>Réglage précis de modèles personnalisés :</strong> Créez des versions des modèles Amazon Nova ayant fait l’objet d’un réglage précis à partir de vos données d’extraction de documents validées dans le Studio de test. Ces modèles peuvent améliorer l’exactitude de l’extraction pour vos types de documents. Une fois l’entraînement terminé, le modèle personnalisé est automatiquement déployé et disponible pour l’inférence à la demande (paiement par jeton).",
     "sourceHash": "31361b9b3911492a"
   },
   "customModels.layout.jobCreatedContent": {
@@ -10700,7 +10700,7 @@
     "sourceHash": "325711f0f313b5cb"
   },
   "customModels.layout.jobNamePlaceholder": {
-    "message": "p. ex., invoice-extraction-v1",
+    "message": "p. ex. invoice-extraction-v1",
     "sourceHash": "7049c78b1c37d813"
   },
   "customModels.layout.learnMore": {
@@ -10728,7 +10728,7 @@
     "sourceHash": "331551b0de4157c9"
   },
   "customModels.layout.previewBadge": {
-    "message": "Aperçu",
+    "message": "Préversion",
     "sourceHash": "324b134f57c70c72"
   },
   "customModels.layout.refresh": {
@@ -10760,7 +10760,7 @@
     "sourceHash": "fd51fb9b1d8b5ac6"
   },
   "customModels.layout.testSetDescription": {
-    "message": "Sélectionnez un jeu de tests dont les résultats d’extraction sont validés à utiliser comme données d’entraînement",
+    "message": "Sélectionnez un jeu de tests dont les résultats d’extraction sont validés, pour l’utiliser comme données d’entraînement",
     "sourceHash": "aa0e8065556a2350"
   },
   "customModels.layout.testSetLabel": {
@@ -10852,19 +10852,19 @@
     "sourceHash": "cc26af3d81378b0d"
   },
   "customModels.toolsPanel.feature1": {
-    "message": "Lancez des travaux de réglage précis en utilisant les résultats de votre traitement de documents comme données d’entraînement",
+    "message": "Lancer des travaux de réglage précis en utilisant les résultats de votre traitement de documents comme données d’entraînement",
     "sourceHash": "72830e81d256c62b"
   },
   "customModels.toolsPanel.feature2": {
-    "message": "Suivez la progression, le statut et les mesures des travaux d’entraînement",
+    "message": "Suivre la progression, le statut et les mesures des travaux d’entraînement",
     "sourceHash": "f88327de1f740b3d"
   },
   "customModels.toolsPanel.feature3": {
-    "message": "Comparez la performance du modèle avant et après le réglage précis",
+    "message": "Comparer la performance du modèle avant et après le réglage précis",
     "sourceHash": "0b230c5f1bbf8175"
   },
   "customModels.toolsPanel.feature4": {
-    "message": "Gérez les déploiements et les versions des modèles ayant fait l’objet d’un réglage précis",
+    "message": "Gérer les déploiements et les versions des modèles ayant fait l’objet d’un réglage précis",
     "sourceHash": "2a6ce814cd105de9"
   },
   "customModels.toolsPanel.feature5": {
@@ -19380,31 +19380,31 @@
     "sourceHash": "85a39ab345d672ff"
   },
   "modelConfigLimits.hook.loadFailed": {
-    "message": "Échec du chargement des limites de configuration du modèle : {error}",
+    "message": "Échec du chargement des limites du modèle : {error}",
     "sourceHash": "e9037f66c92388ae"
   },
   "modelConfigLimits.hook.loadFallback": {
-    "message": "Échec du chargement des limites de configuration du modèle",
+    "message": "Échec du chargement des limites du modèle",
     "sourceHash": "c3f1badb0dc4414f"
   },
   "modelConfigLimits.hook.parseFailed": {
-    "message": "Échec de l’analyse des limites de configuration du modèle dans la réponse du serveur",
+    "message": "Échec de l’analyse des limites du modèle dans la réponse du serveur",
     "sourceHash": "64e5c59914c4a502"
   },
   "modelConfigLimits.hook.restoreFailed": {
-    "message": "Échec de la restauration des limites de configuration du modèle par défaut : {error}",
+    "message": "Échec de la restauration des limites du modèle par défaut : {error}",
     "sourceHash": "7b58c9fdbed51884"
   },
   "modelConfigLimits.hook.restoreFallback": {
-    "message": "Échec de la restauration des limites de configuration du modèle par défaut",
+    "message": "Échec de la restauration des limites du modèle par défaut",
     "sourceHash": "8c7cce1382108907"
   },
   "modelConfigLimits.hook.updateFailed": {
-    "message": "Échec de la mise à jour des limites de configuration du modèle : {error}",
+    "message": "Échec de la mise à jour des limites du modèle : {error}",
     "sourceHash": "e13b321886e5fb52"
   },
   "modelConfigLimits.hook.updateFallback": {
-    "message": "Échec de la mise à jour des limites de configuration du modèle",
+    "message": "Échec de la mise à jour des limites du modèle",
     "sourceHash": "82e971b0b78563ae"
   },
   "modelConfigLimits.layout.add": {
@@ -19424,11 +19424,11 @@
     "sourceHash": "526e0087cc3f254d"
   },
   "modelConfigLimits.layout.ariaMaxInput": {
-    "message": "Nombre maximal de jetons en entrée",
+    "message": "Jetons d’entrée max.",
     "sourceHash": "f35ddc1162fd15d3"
   },
   "modelConfigLimits.layout.ariaMaxOutput": {
-    "message": "Nombre maximal de jetons en sortie",
+    "message": "Jetons de sortie max.",
     "sourceHash": "397dda0799ba9f31"
   },
   "modelConfigLimits.layout.ariaPattern": {
@@ -19484,7 +19484,7 @@
     "sourceHash": "d2968b26e98552c9"
   },
   "modelConfigLimits.layout.descriptionLabel": {
-    "message": "Description (facultatif)",
+    "message": "Description (facultative)",
     "sourceHash": "f6cbe2f0c1f8a38b"
   },
   "modelConfigLimits.layout.errorDetail": {
@@ -19520,7 +19520,7 @@
     "sourceHash": "146ccb7a9e63c175"
   },
   "modelConfigLimits.layout.headingViewer": {
-    "message": "Afficher les limites du modèle",
+    "message": "Voir les limites du modèle",
     "sourceHash": "a7373a86dbc494fe"
   },
   "modelConfigLimits.layout.import": {
@@ -20228,7 +20228,7 @@
     "sourceHash": "f7e4381ab5f9e024"
   },
   "pricing.layout.headingViewer": {
-    "message": "Consulter la tarification",
+    "message": "Voir la tarification",
     "sourceHash": "c3aeb71e7ca87538"
   },
   "pricing.layout.import": {
@@ -20284,7 +20284,7 @@
     "sourceHash": "d099a89db474e2d4"
   },
   "pricing.layout.pageDescription": {
-    "message": "Configurez la tarification des services AWS utilisés pour le traitement de documents. <strong>Remarque :</strong> Ces prix sont estimés et peuvent être périmés. Vérifiez toujours la tarification en vigueur du service concerné (p. ex., <bedrockLink>Tarification d’AWS Bedrock</bedrockLink>, <textractLink>Tarification d’AWS Textract</textractLink>).",
+    "message": "Configurez la tarification des services AWS utilisés pour le traitement de documents. <strong>Remarque :</strong> Ces prix sont estimés et peuvent ne plus être à jour. Vérifiez toujours la tarification en vigueur du service concerné (p. ex. <bedrockLink>Tarification d’AWS Bedrock</bedrockLink>, <textractLink>Tarification d’AWS Textract</textractLink>).",
     "sourceHash": "628210156d471e3a"
   },
   "pricing.layout.removeUnit": {
@@ -20344,11 +20344,11 @@
     "sourceHash": "d341658ab18d7b6d"
   },
   "pricing.layout.sectionHeader": {
-    "message": "Tarification de {service}",
+    "message": "Tarification du service {service}",
     "sourceHash": "9197beb798bef70a"
   },
   "pricing.layout.serviceNameDescription": {
-    "message": "Entrez le chemin complet (p. ex., « textract/detect_document_text » ou « bedrock/us.amazon.nova-lite-v1:0 »)",
+    "message": "Entrez le chemin complet (p. ex. « textract/detect_document_text » ou « bedrock/us.amazon.nova-lite-v1:0 »)",
     "sourceHash": "6233f272f101af3d"
   },
   "pricing.layout.serviceNameLabel": {
@@ -20384,7 +20384,7 @@
     "sourceHash": "a1cc787b2fca1b63"
   },
   "pricing.layout.unitNamePlaceholder": {
-    "message": "Nom de l’unité (p. ex., pages, inputTokens)",
+    "message": "Nom de l’unité (p. ex. pages, inputTokens)",
     "sourceHash": "a78cf19622f16c0a"
   },
   "pricing.layout.unitPriceAria": {
@@ -20392,7 +20392,7 @@
     "sourceHash": "e5018fc9450544ff"
   },
   "pricing.layout.unitPricePlaceholder": {
-    "message": "Prix (p. ex., 0.0015, 6.0E-8)",
+    "message": "Prix (p. ex. 0.0015, 6.0E-8)",
     "sourceHash": "96ed543a14342bf2"
   },
   "pricing.layout.unitsDescription": {
@@ -20416,7 +20416,7 @@
     "sourceHash": "03519c7583319fb2"
   },
   "pricing.toolsPanel.featureCostCalculator": {
-    "message": "Le calculateur de coûts utilise les données de tarification pour estimer les coûts de traitement de documents par document",
+    "message": "Le calculateur de coûts utilise les données de tarification pour estimer le coût de traitement de chaque document",
     "sourceHash": "7057da81b9a8d9f1"
   },
   "pricing.toolsPanel.featureEdit": {

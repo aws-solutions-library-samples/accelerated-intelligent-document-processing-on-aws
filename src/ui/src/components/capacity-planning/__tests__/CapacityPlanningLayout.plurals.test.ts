@@ -75,9 +75,9 @@ const CASES: readonly Case[] = [
       '2 multi-section documents were included. Token values for multi-section documents are divided equally among their document classes.',
     ],
     [
-      '0 document à plusieurs sections a été inclus. Les valeurs de jetons des documents à plusieurs sections sont réparties également entre leurs classes de document.',
-      '1 document à plusieurs sections a été inclus. Les valeurs de jetons des documents à plusieurs sections sont réparties également entre leurs classes de document.',
-      '2 documents à plusieurs sections ont été inclus. Les valeurs de jetons des documents à plusieurs sections sont réparties également entre leurs classes de document.',
+      '0 document multisection a été inclus. Les valeurs de jetons des documents multisections sont réparties également entre leurs classes de document.',
+      '1 document multisection a été inclus. Les valeurs de jetons des documents multisections sont réparties également entre leurs classes de document.',
+      '2 documents multisections ont été inclus. Les valeurs de jetons des documents multisections sont réparties également entre leurs classes de document.',
     ],
   ],
   [
