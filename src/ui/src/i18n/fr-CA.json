@@ -1660,8 +1660,8 @@
     "sourceHash": "5506b5aa321995a6"
   },
   "capacityPlanning.populate.samplingNote": {
-    "message": "{readCount, plural, one {# document terminé lu} other {# documents terminés lus}}; {olderCount, plural, one {# document plus ancien n’a pas encore été lu} other {# documents plus anciens n’ont pas encore été lus}}. Choisissez de nouveau Remplir pour les lire.",
-    "sourceHash": "2562691bdec1bd62"
+    "message": "{readCount, plural, one {# document terminé lu} other {# documents terminés lus}}; {olderCount, plural, one {# document plus ancien n’a pas encore été lu. Choisissez de nouveau Remplir pour le lire.} other {# documents plus anciens n’ont pas encore été lus. Choisissez de nouveau Remplir pour les lire.}}",
+    "sourceHash": "67491311c82156aa"
   },
   "capacityPlanning.populate.selectDocumentType": {
     "message": "-- Sélectionnez un type de document --",
@@ -19668,8 +19668,8 @@
     "sourceHash": "5a04a861b2600e1f"
   },
   "modelConfigLimits.layout.skippedInvalid": {
-    "message": "{count, plural, one {# entrée ignorée en raison d’une expression régulière non valide (lignes {rows}) — corrigez-la avant d’enregistrer.} other {# entrées ignorées en raison d’une expression régulière non valide (lignes {rows}) — corrigez-les avant d’enregistrer.}}",
-    "sourceHash": "fa7aa5450deed781"
+    "message": "{count, plural, one {# entrée ignorée en raison d’une expression régulière non valide (ligne {rows}) — corrigez-la avant d’enregistrer.} other {# entrées ignorées en raison d’une expression régulière non valide (lignes {rows}) — corrigez-les avant d’enregistrer.}}",
+    "sourceHash": "5d51a1f74c8104b3"
   },
   "modelConfigLimits.layout.syncingBody": {
     "message": "Actualisation des données à partir du serveur",

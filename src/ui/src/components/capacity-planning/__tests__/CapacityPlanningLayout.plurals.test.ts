@@ -53,7 +53,7 @@ describe('counted messages, in English', () => {
   it('says how many documents were read and how many older ones were not', () => {
     const id = 'capacityPlanning.populate.samplingNote';
     expect(say(id, { readCount: 25, olderCount: 1 })).toBe(
-      'Read 25 completed documents; 1 older one has not been read yet. Choose Populate again to read them.',
+      'Read 25 completed documents; 1 older one has not been read yet. Choose Populate again to read it.',
     );
     expect(say(id, { readCount: 25, olderCount: 3 })).toBe(
       'Read 25 completed documents; 3 older ones have not been read yet. Choose Populate again to read them.',

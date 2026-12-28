@@ -397,9 +397,9 @@ const messages = defineMessages<{
   skippedInvalid: {
     id: 'modelConfigLimits.layout.skippedInvalid',
     defaultMessage:
-      '{count, plural, one {Skipped # entry with an invalid regex (rows {rows}) — fix before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix before saving.}}',
+      '{count, plural, one {Skipped # entry with an invalid regex (row {rows}) — fix it before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix them before saving.}}',
     description:
-      'Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example "1, 4".',
+      'Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example "1, 4", or one row number when {count} is 1.',
   },
   noLimitsHeader: {
     id: 'modelConfigLimits.layout.noLimitsHeader',

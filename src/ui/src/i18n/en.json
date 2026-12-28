@@ -1660,7 +1660,7 @@
     "description": "Body of an error notification on the Capacity Planning page when reading document data failed."
   },
   "capacityPlanning.populate.samplingNote": {
-    "defaultMessage": "Read {readCount, plural, one {# completed document} other {# completed documents}}; {olderCount, plural, one {# older one has} other {# older ones have}} not been read yet. Choose Populate again to read them.",
+    "defaultMessage": "Read {readCount, plural, one {# completed document} other {# completed documents}}; {olderCount, plural, one {# older one has not been read yet. Choose Populate again to read it.} other {# older ones have not been read yet. Choose Populate again to read them.}}",
     "description": "Note above the document table in the Select Documents dialog. {readCount} is the number of completed documents read now (such as 25); {olderCount} is how many older ones were not read. \"Populate\" names the button \"Populate tokens from Documents\"."
   },
   "capacityPlanning.populate.selectDocumentType": {
@@ -19668,8 +19668,8 @@
     "description": "Header of the success alert shown after the model limits are saved or restored."
   },
   "modelConfigLimits.layout.skippedInvalid": {
-    "defaultMessage": "{count, plural, one {Skipped # entry with an invalid regex (rows {rows}) — fix before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix before saving.}}",
-    "description": "Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example \"1, 4\"."
+    "defaultMessage": "{count, plural, one {Skipped # entry with an invalid regex (row {rows}) — fix it before saving.} other {Skipped # entries with an invalid regex (rows {rows}) — fix them before saving.}}",
+    "description": "Warning in the Test a model ID section. {count} is the number of entries skipped, for example 2. {rows} is the list of their row numbers, for example \"1, 4\", or one row number when {count} is 1."
   },
   "modelConfigLimits.layout.syncingBody": {
     "defaultMessage": "Refreshing data from server",

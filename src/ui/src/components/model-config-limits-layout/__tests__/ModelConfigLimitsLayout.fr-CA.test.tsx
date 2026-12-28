@@ -193,21 +193,21 @@ describe('Model Limits page, fr-CA', () => {
     expect(zero.container.textContent).not.toContain('Skipped');
     zero.unmount();
     const one = await probe(1, { locale: 'en' });
-    await screen.findByText('Skipped 1 entry with an invalid regex (rows 1) — fix before saving.');
+    await screen.findByText('Skipped 1 entry with an invalid regex (row 1) — fix it before saving.');
     one.unmount();
     const two = await probe(2, { locale: 'en' });
-    await screen.findByText('Skipped 2 entries with an invalid regex (rows 1, 2) — fix before saving.');
+    await screen.findByText('Skipped 2 entries with an invalid regex (rows 1, 2) — fix them before saving.');
     two.unmount();
 
     // French: a fixture message, where 0 and 1 take `one`.
     const messages = {
       ...markedCatalog(),
       'modelConfigLimits.layout.skippedInvalid':
-        '{count, plural, one {# entrée ignorée (lignes {rows})} other {# entrées ignorées (lignes {rows})}}',
+        '{count, plural, one {# entrée ignorée (ligne {rows})} other {# entrées ignorées (lignes {rows})}}',
     };
     const frOptions = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages } as const;
     const frOne = await probe(1, frOptions);
-    await screen.findByText('1 entrée ignorée (lignes 1)');
+    await screen.findByText('1 entrée ignorée (ligne 1)');
     frOne.unmount();
     await probe(2, frOptions);
     await screen.findByText('2 entrées ignorées (lignes 1, 2)');

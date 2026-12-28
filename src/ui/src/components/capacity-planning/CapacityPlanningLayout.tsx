@@ -372,7 +372,7 @@ const populateMessages = defineMessages<{
   samplingNote: {
     id: 'capacityPlanning.populate.samplingNote',
     defaultMessage:
-      'Read {readCount, plural, one {# completed document} other {# completed documents}}; {olderCount, plural, one {# older one has} other {# older ones have}} not been read yet. Choose Populate again to read them.',
+      'Read {readCount, plural, one {# completed document} other {# completed documents}}; {olderCount, plural, one {# older one has not been read yet. Choose Populate again to read it.} other {# older ones have not been read yet. Choose Populate again to read them.}}',
     description:
       'Note above the document table in the Select Documents dialog. {readCount} is the number of completed documents read now (such as 25); {olderCount} is how many older ones were not read. "Populate" names the button "Populate tokens from Documents".',
   },
