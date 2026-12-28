@@ -2031,7 +2031,6 @@ const localizeResult = (result: CapacityResult | null, intl: IntlShape): Capacit
   }
 };
 
-// @@MESSAGES@@
 const ISSUES_URL = 'https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues';
 
 // Time period constants from main Document List
@@ -3766,8 +3765,6 @@ const CapacityPlanningLayout = () => {
     return byModel;
   };
 
-  // A quota text from the service ("1,234", "API Required") is shown as it came; the plain digits
-  // this page builds itself are formatted for the language.
   // A figure the capacity calculator writes as English text ("1,234", "0.01M", "10.0s"), shown in the
   // language chosen with the decimals it was written with; any other text is shown as it came.
   const shownFigure = (text: string): string => {

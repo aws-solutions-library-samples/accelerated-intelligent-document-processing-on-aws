@@ -617,7 +617,6 @@ const PricingLayout = (): React.JSX.Element => {
   const [newServiceName, setNewServiceName] = useState('');
   const [newServiceUnits, setNewServiceUnits] = useState<{ name: string; price: string }[]>([{ name: '', price: '' }]);
 
-  // Service display names mapping
   // Service display order (Amazon services first, then AWS Lambda last, then alphabetically)
   const serviceDisplayOrder: Record<string, number> = {
     textract: 1,
