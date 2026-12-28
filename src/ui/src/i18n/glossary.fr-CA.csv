@@ -37,6 +37,7 @@ blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock D
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
+Bronze,Bronze,"Name of the third label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. French keeps the word."
 bucket,compartiment,"Noun; an Amazon S3 bucket (Source Bucket: Compartiment source; the evaluation baseline bucket: le compartiment de la référence d’évaluation), as the AWS documentation in French names it."
 capacity planning,planification de la capacité,Noun phrase.
 case,dossier,"Noun; a workflow case, one business process a workflow runs, such as a claim or a loan application. Never cas."
@@ -102,6 +103,7 @@ field edits,modifications des champs,"Noun phrase, plural; saved changes to extr
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 file pattern,motif de fichier,"Noun phrase; a test set’s glob over file names, such as *.pdf (File Pattern: Motif de fichier; a broad pattern: un motif large). See pattern; never patron."
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
+Gold,Or,"Name of the highest label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. The tiers are Gold, Silver, Bronze and Unrated."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
@@ -200,6 +202,7 @@ settings,paramètres,Noun (settings page and panels).
 Show when,Afficher si,"Name of a question's display condition in a questionnaire, used as a noun (a setting): « Afficher si »."
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
+Silver,Argent,"Name of the second label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend."
 single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
 split accuracy,exactitude du fractionnement,"Noun phrase; the evaluation metric of how a packet was split into documents (Split Accuracy With Order: Exactitude du fractionnement avec ordre). In these metrics a split is un fractionnement (Total Splits: Total des fractionnements; Correctly Split With Order: Fractionnements corrects avec ordre)."
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
@@ -231,6 +234,7 @@ Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonym
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.
+Unrated,Non classé,"Name of the label-quality tier of a test set whose confidence does not rank errors, so no accuracy is claimed; on its badge (the Test Sets table, a test set's page) and in the tiers' legend."
 unread messages,messages non lus,Noun phrase.
 upload,téléverser,"Verb; sending a file from the computer to the stack (Upload: Téléverser; an upload: un téléversement), as the rest of the UI reads. Never charger, nor télécharger, which is download."
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.

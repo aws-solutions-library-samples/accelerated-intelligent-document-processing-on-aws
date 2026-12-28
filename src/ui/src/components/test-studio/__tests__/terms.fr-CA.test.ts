@@ -4,8 +4,12 @@
 /**
  * The French words Test Studio's screens share, read from the real catalog: one English term reads with one
  * French word on the same screens, as the rest of the catalog words it, the sentences that misread are fixed
- * (review-pr2.md B2 and B3), and the wizard's example name is French and still a valid name (A5).
+ * (review-pr2.md B2 and B3), the wizard's example name is French and still a valid name (A5), and the label-quality
+ * tiers read as the glossary names them (review-pr2-r2.md R4).
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import frCA from '../../../i18n/fr-CA.json';
@@ -62,5 +66,23 @@ describe("Test Studio's French terms", () => {
     expect(FR[`${T}.annotationEditFlags.groundTruthReadOnly`]).toMatch(/^Seuls la personne .* peuvent le modifier/);
     expect(FR[`${T}.testSets.pageDescription`]).toMatch(/^Gérez /);
     expect(FR[`${T}.createTestSetWizard.notChecked`]).toBe('non vérifiés');
+  });
+
+  it('names the label-quality tiers as the glossary does', () => {
+    // The tier rows' term and French hold no comma, so the first two fields of their line are enough.
+    const glossary = new Map(
+      readFileSync(join(__dirname, '../../../i18n/glossary.fr-CA.csv'), 'utf-8')
+        .split('\n')
+        .map((line) => line.split(',') as [string, string]),
+    );
+    for (const [tier, term] of [
+      ['tierGold', 'Gold'],
+      ['tierSilver', 'Silver'],
+      ['tierBronze', 'Bronze'],
+      ['tierUnrated', 'Unrated'],
+    ]) {
+      expect(glossary.get(term), `the glossary row for ${term}`).toBeDefined();
+      expect(FR[`${T}.testSetDetail.${tier}`]).toBe(glossary.get(term));
+    }
   });
 });
