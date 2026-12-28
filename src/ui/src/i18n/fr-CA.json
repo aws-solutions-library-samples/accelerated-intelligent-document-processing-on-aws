@@ -24140,7 +24140,7 @@
     "sourceHash": "e4eb887a69ec2959"
   },
   "testStudio.publishVersion.body": {
-    "message": "Enregistre une version numérotée {count, plural, one {du # document} other {des # documents}} de ce jeu de tests et copie la vérité terrain qu’ils portent actuellement, afin qu’une exécution de test puisse nommer l’état des étiquettes par rapport auquel elle a été notée. Les annotations et les générations d’ébauches d’étiquettes ultérieures ne modifient pas le contenu de cette version. La publication d’un grand jeu prend un moment pendant la copie des étiquettes.",
+    "message": "Enregistre une version numérotée de ce jeu de tests ({count, plural, one {# document} other {# documents}}) et copie la vérité terrain que portent actuellement ses documents, afin qu’une exécution de test puisse nommer l’état des étiquettes par rapport auquel elle a été notée. Les annotations et les générations d’ébauches d’étiquettes ultérieures ne modifient pas le contenu de cette version. La publication d’un grand jeu prend un moment pendant la copie des étiquettes.",
     "sourceHash": "b736942a8d529486"
   },
   "testStudio.publishVersion.bodyUnknownCount": {
@@ -24204,7 +24204,7 @@
     "sourceHash": "538c981fa485a098"
   },
   "testStudio.removeDocuments.body": {
-    "message": "Retire {count, plural, =1 {ce document} one {ces # documents} other {ces # documents}} du jeu de tests : le fichier et toutes ses étiquettes sont supprimés. Les versions que vous avez déjà publiées ne sont pas touchées.",
+    "message": "Retire {count, plural, =1 {ce document du jeu de tests : le fichier et toutes ses étiquettes sont supprimés} one {ces # documents du jeu de tests : leurs fichiers et toutes leurs étiquettes sont supprimés} other {ces # documents du jeu de tests : leurs fichiers et toutes leurs étiquettes sont supprimés}}. Les versions que vous avez déjà publiées ne sont pas touchées.",
     "sourceHash": "c076b4bb3ee369a2"
   },
   "testStudio.removeDocuments.cancel": {
@@ -25984,7 +25984,7 @@
     "sourceHash": "e6c8a2e2b94198f3"
   },
   "testStudio.testSetDetail.noneFlagged": {
-    "message": "Aucun {fields, plural, one {des # champ signalé} other {des # champs signalé}}",
+    "message": "{fields, plural, one {Aucun champ signalé sur #} other {Aucun champ signalé sur #}}",
     "sourceHash": "9afed24420bc81d6"
   },
   "testStudio.testSetDetail.notAssessed": {
