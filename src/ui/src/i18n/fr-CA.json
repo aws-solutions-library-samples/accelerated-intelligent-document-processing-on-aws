@@ -247,6 +247,18 @@
     "message": "Échec de la découverte de documents",
     "sourceHash": "67aa5ace3b627e16"
   },
+  "agentChat.quickStartUpload.discoveryNotStarted": {
+    "message": "Échec du démarrage de la découverte de documents",
+    "sourceHash": "43f56061e9096935"
+  },
+  "agentChat.quickStartUpload.noDiscoveryBucket": {
+    "message": "Le compartiment de découverte n’est pas configuré",
+    "sourceHash": "b617ea6601deb51c"
+  },
+  "agentChat.quickStartUpload.noUploadUrl": {
+    "message": "Impossible d’obtenir une URL de téléversement",
+    "sourceHash": "252d344e90941d91"
+  },
   "agentChat.quickStartUpload.packaging": {
     "message": "Préparation des documents",
     "sourceHash": "60467322e15e60c1"
@@ -255,9 +267,21 @@
     "message": "La découverte n’a pas démarré, car les paramètres du profil de configuration n’ont pas pu être confirmés pour l’instant. Réessayez dans un moment.",
     "sourceHash": "764c56f35e21b175"
   },
+  "agentChat.quickStartUpload.unsupportedUploadMethod": {
+    "message": "Le serveur a renvoyé une méthode de téléversement non prise en charge",
+    "sourceHash": "94e958b120f79403"
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "message": "Échec du téléversement",
     "sourceHash": "6efc5d27f30b20c1"
+  },
+  "agentChat.quickStartUpload.uploadHttpError": {
+    "message": "Échec du téléversement : HTTP {status} {statusText}",
+    "sourceHash": "8f374595f5c19b52"
+  },
+  "agentChat.quickStartUpload.uploadHttpStatus": {
+    "message": "Échec du téléversement : HTTP {status}",
+    "sourceHash": "d06a1196165f735d"
   },
   "agentChat.quickStartWidget.close": {
     "message": "Fermer",
@@ -450,6 +474,10 @@
   "agents.page.jobFailed": {
     "message": "Échec du traitement du travail",
     "sourceHash": "fb5a95bd416a2c4a"
+  },
+  "agents.page.noJob": {
+    "message": "Impossible de créer le travail d’analyse : réponse vide reçue",
+    "sourceHash": "499182f3cb1f6eb2"
   },
   "agents.page.submitFailed": {
     "message": "Échec de l’envoi de la requête",
@@ -1167,6 +1195,30 @@
     "message": "Une erreur inattendue s’est produite sur le serveur. ID de la demande : {requestId}",
     "sourceHash": "b4ba6580ab2e5787"
   },
+  "common.apiError.noData": {
+    "message": "{operation} n’a renvoyé aucune donnée",
+    "sourceHash": "9982323de98b077b"
+  },
+  "common.apiError.noDocument": {
+    "message": "{operation} n’a renvoyé aucun document",
+    "sourceHash": "3d5fe1cc4adb223d"
+  },
+  "common.apiError.noIdToken": {
+    "message": "{client} : aucun jeton d’identité Cognito disponible",
+    "sourceHash": "6098b40fa1a71b3f"
+  },
+  "common.apiError.noPayload": {
+    "message": "{operation} n’a renvoyé aucune charge utile",
+    "sourceHash": "1c3f37cbb1f9e071"
+  },
+  "common.apiError.noResult": {
+    "message": "{operation} n’a renvoyé aucun résultat",
+    "sourceHash": "08e2f07fd45cf379"
+  },
+  "common.apiError.noRun": {
+    "message": "Le serveur n’a renvoyé aucune exécution",
+    "sourceHash": "1ef7c19024051767"
+  },
   "common.apiError.pageTokenRefused": {
     "message": "Impossible de {action} : votre position dans cette liste n’est plus valide. Rechargez la liste depuis le début.",
     "sourceHash": "507fb53515ca7fde"
@@ -1359,6 +1411,10 @@
     "message": "Une copie vers la référence d’évaluation est en cours",
     "sourceHash": "17b872f770ad53c1"
   },
+  "common.copyToBaseline.notStarted": {
+    "message": "La copie vers la référence d’évaluation n’a pas pu être lancée",
+    "sourceHash": "4a7e0f2bf017f7ee"
+  },
   "common.createIssueButton.label": {
     "message": "Créer un problème GitHub",
     "sourceHash": "64ef63f0293fc285"
@@ -1438,6 +1494,14 @@
   "common.dateRangeModal.title": {
     "message": "Sélectionnez une plage de dates personnalisée",
     "sourceHash": "65bd9ef45147d875"
+  },
+  "common.documentGrouping.notSaved": {
+    "message": "Le regroupement de pages n’a pas pu être enregistré.",
+    "sourceHash": "eb4506530fa09c1a"
+  },
+  "common.documentGrouping.saveFailed": {
+    "message": "Impossible d’enregistrer le regroupement de pages : {error}",
+    "sourceHash": "635231e7095f34f1"
   },
   "common.fileAccess.denied": {
     "message": "Vous n’avez pas la permission de voir ce fichier. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.",
@@ -1694,6 +1758,14 @@
   "common.pagination.previous": {
     "message": "Page précédente",
     "sourceHash": "1208ec01f223c616"
+  },
+  "common.processChanges.noResponse": {
+    "message": "Échec du traitement des modifications : aucune réponse reçue",
+    "sourceHash": "8f3d610343be827d"
+  },
+  "common.processChanges.timedOut": {
+    "message": "La demande a expiré après 30 secondes",
+    "sourceHash": "2f262b7619573e11"
   },
   "common.processChangesModal.cancel": {
     "message": "Annuler",
@@ -2242,6 +2314,18 @@
   "common.sectionGrouping.pagesNotInSection": {
     "message": "{count, plural, one {La page {pageIds} n’est dans aucune section. Chaque page doit appartenir à une section.} other {Les pages {pageIds} ne sont dans aucune section. Chaque page doit appartenir à une section.}}",
     "sourceHash": "f24685fdbcd61017"
+  },
+  "common.streamClient.httpError": {
+    "message": "streamClient : HTTP {status} {text}",
+    "sourceHash": "dc02b5f40d54ff77"
+  },
+  "common.streamClient.httpStatus": {
+    "message": "streamClient : HTTP {status}",
+    "sourceHash": "66b3db92a34ea5e8"
+  },
+  "common.streamClient.requestFailed": {
+    "message": "streamClient : échec de la demande : {message}",
+    "sourceHash": "2e1e739750d26424"
   },
   "common.summaryReport.empty": {
     "message": "Rapport sommaire non disponible pour ce document",
@@ -10311,6 +10395,26 @@
     "message": "DÉLAI EXPIRÉ",
     "sourceHash": "e86bcd0975c86c2e"
   },
+  "documents.export.credentialsRequired": {
+    "message": "exportDocuments : les identifiants sont requis",
+    "sourceHash": "1c5386dbcff386ad"
+  },
+  "documents.export.detailsPath": {
+    "message": "(détails du document)",
+    "sourceHash": "4437e899bea1e258"
+  },
+  "documents.export.detailsUnavailable": {
+    "message": "Impossible de récupérer les détails du document — seuls les attributs du document ont été exportés pour ce document",
+    "sourceHash": "1739a0214592f521"
+  },
+  "documents.export.noPresignedUrl": {
+    "message": "getFilePresignedUrl n’a renvoyé aucune URL pour {uri}",
+    "sourceHash": "14af1dd6a1c28b15"
+  },
+  "documents.export.presignFailed": {
+    "message": "Impossible de créer une URL présignée pour {uri}",
+    "sourceHash": "b9b82e53832c46c4"
+  },
   "documents.fileViewer.cannotDisplay": {
     "message": "Impossible d’afficher le document.",
     "sourceHash": "d6ac2f076efeedfa"
@@ -12439,9 +12543,17 @@
     "message": "Données de référence introuvables. La référence d’évaluation n’a peut-être pas encore été définie pour ce document.",
     "sourceHash": "139f1a7240ef310f"
   },
+  "documents.sections.download.fetchFailed": {
+    "message": "Échec de la lecture S3 : {status} {statusText}",
+    "sourceHash": "f1194bf005cbfc54"
+  },
   "documents.sections.download.noFileUri": {
     "message": "URI du fichier non disponible",
     "sourceHash": "5e0ebfff41600db3"
+  },
+  "documents.sections.download.noUrl": {
+    "message": "Aucune URL présignée renvoyée",
+    "sourceHash": "1c557fcf21450b21"
   },
   "documents.sections.download.predictionFailed": {
     "message": "Impossible de télécharger les données de prédiction",
@@ -12919,6 +13031,10 @@
     "message": "Studio de test",
     "sourceHash": "7c2597048e6154c8"
   },
+  "documents.troubleshoot.agentUnavailable": {
+    "message": "L’agent Error-Analyzer-Agent n’est pas disponible. Agents disponibles : {agents}",
+    "sourceHash": "25506bda807fb2bc"
+  },
   "documents.troubleshoot.analyzing": {
     "message": "Analyse du document : <strong>{objectKey}</strong>",
     "sourceHash": "fc3895b156a01711"
@@ -12946,6 +13062,10 @@
   "documents.troubleshoot.minimize": {
     "message": "Minimiser",
     "sourceHash": "d72e311c4ddaf4ac"
+  },
+  "documents.troubleshoot.noJob": {
+    "message": "Impossible de créer le travail de dépannage",
+    "sourceHash": "5fe8d11c5f8c1595"
   },
   "documents.troubleshoot.ready": {
     "message": "Résultats du dépannage prêts",
@@ -13158,6 +13278,14 @@
   "documents.upload.sample.loading": {
     "message": "Chargement des échantillons…",
     "sourceHash": "3b1416185328421a"
+  },
+  "documents.upload.samples.listFailed": {
+    "message": "Impossible de lister les documents exemples",
+    "sourceHash": "88885b5ec1481d27"
+  },
+  "documents.upload.samples.uploadFailed": {
+    "message": "Échec du téléversement du document exemple",
+    "sourceHash": "72f1d4023c6fee44"
   },
   "documents.upload.selectionWins": {
     "message": "Votre sélection remplace le mappage",
@@ -13686,6 +13814,10 @@
   "editScreen.history.tab.reviewActivity": {
     "message": "Activité de révision",
     "sourceHash": "5a5b15c6dda7e700"
+  },
+  "editScreen.mode.notRead": {
+    "message": "L’élément de révision n’a pas été lu",
+    "sourceHash": "eb581dc148ee30ee"
   },
   "editScreen.page.claim": {
     "message": "Prendre en charge",
@@ -14255,6 +14387,14 @@
     "message": "Vous avez des modifications non enregistrées. Voulez-vous quitter ce document et les abandonner?",
     "sourceHash": "988ffe11bf112d99"
   },
+  "editScreen.sectionResult.fetchFailed": {
+    "message": "Échec de la lecture S3 : {status}",
+    "sourceHash": "4960fe2cbba1458a"
+  },
+  "editScreen.sectionResult.noUrl": {
+    "message": "Le serveur n’a renvoyé aucune URL présignée",
+    "sourceHash": "16991b59cb6fac3a"
+  },
   "editScreen.shared.assignedTo": {
     "message": "Attribué à {assignee}",
     "sourceHash": "88708b04aa1a8eaf"
@@ -14447,6 +14587,14 @@
     "message": "Impossible de réextraire cette section : {error}",
     "sourceHash": "8fd0f4b35e923e28"
   },
+  "editScreen.testSetSlots.reextractNoJob": {
+    "message": "Aucun travail renvoyé",
+    "sourceHash": "01817516080d89ba"
+  },
+  "editScreen.testSetSlots.reextractNoReason": {
+    "message": "Échec de la réextraction",
+    "sourceHash": "66bab8930688b5eb"
+  },
   "editScreen.testSetSlots.reextractSectionAria": {
     "message": "Réextraire la section {sectionId}",
     "sourceHash": "6f2d3792bfc7cf56"
@@ -14610,6 +14758,18 @@
   "editScreen.toolsPanel.title": {
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
+  },
+  "featurePage.bundle.loadFailed": {
+    "message": "Impossible de charger le paquet de code de la fonctionnalité depuis {url}",
+    "sourceHash": "d79d1429edec18d1"
+  },
+  "featurePage.bundle.notRegistered": {
+    "message": "Le paquet de code de la fonctionnalité à {url} a été chargé, mais n’a pas appelé window.IdpFeatures.register(''{featureId}'', ...)",
+    "sourceHash": "cf5ce655c933662e"
+  },
+  "featurePage.bundle.timedOut": {
+    "message": "Délai dépassé pendant l’attente de l’enregistrement du paquet de code {featureId} ({ms} ms)",
+    "sourceHash": "329cc749658041a0"
   },
   "featurePage.catalog.availableIn": {
     "message": "Disponible dans {regions}. Déployez l’accélérateur dans l’une de ces régions pour l’installer.",
@@ -14866,6 +15026,18 @@
   "featurePage.loader.loading": {
     "message": "Chargement de la fonctionnalité…",
     "sourceHash": "a23040cf90828426"
+  },
+  "featurePage.noIdToken": {
+    "message": "Aucun idToken Cognito disponible",
+    "sourceHash": "343f3762b775f751"
+  },
+  "featurePage.noLaunchUrl": {
+    "message": "Le serveur n’a renvoyé aucune URL de lancement",
+    "sourceHash": "b98eeb793ae87554"
+  },
+  "featurePage.noMarketplaceUrl": {
+    "message": "subscribeFeature n’a pas renvoyé de marketplaceUrl — le serveur ne peut pas créer de cible de redirection",
+    "sourceHash": "7ad52714b0260314"
   },
   "featurePage.state.activeHeader": {
     "message": "Abonnement actif ({source})",
@@ -15262,6 +15434,10 @@
   "featurePage.terraform.moduleSource": {
     "message": "Source du module",
     "sourceHash": "18bac6bc92bca249"
+  },
+  "featurePage.terraform.noConfiguration": {
+    "message": "Le serveur n’a renvoyé aucune configuration Terraform",
+    "sourceHash": "47bc98ec54e89590"
   },
   "featurePage.terraform.noFiles": {
     "message": "Le serveur n’a renvoyé aucun fichier pour cette action. Utilisez les commandes et l’équivalent en ligne de commande ci-dessous.",
