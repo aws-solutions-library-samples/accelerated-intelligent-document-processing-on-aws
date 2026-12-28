@@ -4,11 +4,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Spinner } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { FeatureContext, FeatureHostContext, FeatureRegistration } from '../../types/feature-platform';
 import { useFeatureToolsActions } from '../../contexts/feature-tools';
 import { getFeatureRegistration, loadFeatureBundle } from './feature-bundle';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 const logger = new ConsoleLogger('FeatureLoader');
 
@@ -50,6 +51,7 @@ interface FeatureLoaderProps {
 const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, expectedVersion, context }) => {
   const [registration, setRegistration] = useState<FeatureRegistration | null>(() => getFeatureRegistration(featureId) || null);
   const [error, setError] = useState<Error | null>(null);
+  const intl = useIntl();
   const cancelledRef = useRef(false);
   const toolsActions = useFeatureToolsActions();
   // Whether this loader's feature still owns the tools panel. A call that arrives
@@ -110,7 +112,7 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
   if (error) {
     return (
       <Alert type="error" header={<FormattedMessage {...messages.loadError} />}>
-        {error.message}
+        {getErrorMessage(error, intl)}
       </Alert>
     );
   }

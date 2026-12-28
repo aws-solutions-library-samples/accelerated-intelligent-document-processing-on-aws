@@ -190,8 +190,8 @@ terms = ["Test Studio runs", "test-document"]
 
 [[stories]]
 id = "explain-missing-highlight"
-title = "Find out why a value is not highlighted on the page"
-intent = "On a processed document, find a value that is not highlighted on the page image, and find out why it is not."
+title = "Find out why an extracted value is not highlighted on the page"
+intent = "On a processed document, find a field that holds an extracted value but is not highlighted on the page image, and find out why that value is not highlighted. A field that was left empty does not count."
 kind = "read"
 documented_steps = 4
 as = { team-lead = "allowed" }

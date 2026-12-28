@@ -171,6 +171,20 @@ _LOG_GROUP_ARN = re.compile(
 )
 
 
+#: The tables a nested stack retains when the stack is deleted, by the name part
+#: CloudFormation gives them, and the nested stack's logical id in the root
+#: template. Such a table is named
+#: ``<root>-<nested logical id>-<random>-<logical id>-<random>``.
+_NESTED_RETAINED_TABLES = {
+    # feature-platform/main-stack-extensions/template.yaml (DeletionPolicy: Retain)
+    "-InstalledFeaturesTable-": "FeaturePlatformStack",
+    # nested/workflows/template.yaml (DeletionPolicy: RetainExceptOnCreate)
+    "-WorkflowsTable-": "WORKFLOWSSTACK",
+    "-CasesTable-": "WORKFLOWSSTACK",
+    "-PoliciesTable-": "WORKFLOWSSTACK",
+}
+
+
 def _split_log_group_name(log_group_name: str) -> Optional[Tuple[str, str]]:
     """``(text that starts with a stack name, shape)`` for a log group name.
 
@@ -854,6 +868,9 @@ class OrphanedResourceCleanup:
         - {stack-name}-discoverybucket-{random}
         - {stack-name}-evaluationbaselinebucket-{random}
         - {stack-name}-reportingbucket-{random}
+        - {stack-name}-mcpcontentbucket-{random}
+        - {stack-name}-finetuningdatabucket-{random}
+        - {stack-name}-webuibucket-{random}
         """
         bucket_suffixes = [
             "-inputbucket-",
@@ -866,6 +883,9 @@ class OrphanedResourceCleanup:
             "-discoverybucket-",
             "-evaluationbaselinebucket-",
             "-reportingbucket-",
+            "-mcpcontentbucket-",
+            "-finetuningdatabucket-",
+            "-webuibucket-",
         ]
 
         bucket_lower = bucket_name.lower()
@@ -884,19 +904,32 @@ class OrphanedResourceCleanup:
         - {stack-name}-TrackingTable-{random}
         - {stack-name}-ConfigTable-{random}
         - {stack-name}-AgentTable-{random}
+        - {stack-name}-MeteringTable-{random}
+        - {stack-name}-{NestedLogicalId}-{random}-{Table}-{random}, a nested
+          stack's retained table (:data:`_NESTED_RETAINED_TABLES`), attributed to
+          the root stack
         """
         table_suffixes = [
             "-TrackingTable-",
             "-ConfigTable-",
             "-AgentTable-",
             "-MeteringTable-",
+            *_NESTED_RETAINED_TABLES,
         ]
 
         for suffix in table_suffixes:
             if suffix in table_name:
                 idx = table_name.find(suffix)
                 if idx > 0:
-                    return table_name[:idx]
+                    head = table_name[:idx]
+                    nested = _NESTED_RETAINED_TABLES.get(suffix)
+                    if nested:
+                        # Only the nested stack's shape: a table of such a stack
+                        # deployed on its own, or of a Terraform deployment, is
+                        # not a host stack's, and its name says nothing about one.
+                        match = re.match(rf"^(.+)-{nested}-[A-Z0-9]+$", head)
+                        return match.group(1) if match else ""
+                    return head
         return ""
 
     def _confirm_deletion(

@@ -3,13 +3,40 @@
 
 import JSZip from 'jszip';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { presignBatch, presignedUrlsNeedRefresh, type PresignBatchResult } from '../../api/presign-batch';
 import { getFilePresignedUrl } from '../../graphql/generated';
-import { FILE_ACCESS_DENIED_MESSAGE } from '../../hooks/utils/graphql-error';
+import { fileAccessMessages, UiError } from '../../hooks/utils/graphql-error';
 import { displayImageUri } from '../common/page-image-uri';
 
 const logger = new ConsoleLogger('document-export');
+
+/** Why a file of an export failed, as the UI words it. The manifest records the English. */
+const messages = defineMessages<{
+  noPresignedUrl: { readonly uri: string };
+  presignFailed: { readonly uri: string };
+  credentialsRequired: NoMessageValues;
+}>({
+  noPresignedUrl: {
+    id: 'documents.export.noPresignedUrl',
+    defaultMessage: 'getFilePresignedUrl returned no URL for {uri}',
+    description:
+      "Why a file could not be added to a download (listed in the download dialog): the server gave no address to read it from. getFilePresignedUrl is the name of the API operation; keep it as it is. {uri} is the file's S3 address, shown as it is.",
+  },
+  presignFailed: {
+    id: 'documents.export.presignFailed',
+    defaultMessage: 'Could not presign {uri}',
+    description:
+      "Why a file could not be added to a download (listed in the download dialog): the server could not issue a temporary address to read it. {uri} is the file's S3 address, shown as it is.",
+  },
+  credentialsRequired: {
+    id: 'documents.export.credentialsRequired',
+    defaultMessage: 'exportDocuments: credentials are required',
+    description:
+      'Why a download could not start, after "Download failed:": the browser does not hold the AWS credentials of the session yet. exportDocuments is the name of the function that builds the download; keep it as it is.',
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,7 +80,19 @@ export interface ExportErrorEntry {
   message: string;
   /** Document this failure belongs to. Only set for multi-document exports. */
   document?: string;
+  /**
+   * What the download dialog shows instead of `path` and `message`, in the UI's language, for text
+   * the UI writes itself. The manifests keep the English and never hold this field.
+   */
+  shown?: {
+    readonly path?: MessageDescriptor;
+    readonly message?: MessageDescriptor;
+    readonly values?: Readonly<Record<string, string | number>>;
+  };
 }
+
+/** An error entry as the manifests record it: without what only the dialog shows. */
+const manifestEntry = ({ shown: _shown, ...entry }: ExportErrorEntry): ExportErrorEntry => entry;
 
 export interface ExportOptions {
   scope: ExportScope;
@@ -229,7 +268,7 @@ const presignViaResolver = async (s3Uri: string): Promise<string> => {
   const response = await generateClient().graphql({ query: getFilePresignedUrl, variables: { s3Uri } });
   const presignedUrl = response.data?.getFilePresignedUrl?.presignedUrl;
   if (!presignedUrl) {
-    throw new Error(`getFilePresignedUrl returned no URL for ${s3Uri}`);
+    throw new UiError(messages.noPresignedUrl, { uri: s3Uri });
   }
   return presignedUrl;
 };
@@ -499,7 +538,7 @@ export const exportDocuments = async (
 ): Promise<ExportResult> => {
   const credentials = opts.credentials;
   if (!credentials && !opts.presignFn) {
-    throw new Error('exportDocuments: credentials are required');
+    throw new UiError(messages.credentialsRequired);
   }
   if (docs.length === 0) {
     throw new Error('exportDocuments: no documents to export');
@@ -622,7 +661,7 @@ export const exportDocuments = async (
     const batched = entry.presigned?.get(uri);
     if (batched) return batched;
     if (entry.presigned?.failed) {
-      throw new Error(entry.presigned.accessDenied ? FILE_ACCESS_DENIED_MESSAGE : `Could not presign ${uri}`);
+      throw entry.presigned.accessDenied ? new UiError(fileAccessMessages.denied) : new UiError(messages.presignFailed, { uri });
     }
     return presign(uri, credentials as Record<string, unknown>);
   };
@@ -709,7 +748,13 @@ export const exportDocuments = async (
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         logger.warn(`Failed to fetch ${task.uri}:`, err);
-        entry.errors.push({ path: task.zipPath, uri: task.uri, message, ...(isBulk ? { document: entry.key } : {}) });
+        entry.errors.push({
+          path: task.zipPath,
+          uri: task.uri,
+          message,
+          ...(isBulk ? { document: entry.key } : {}),
+          ...(err instanceof UiError ? { shown: { message: err.descriptor, values: err.values } } : {}),
+        });
       } finally {
         completed += 1;
         entry.pendingFetches -= 1;
@@ -750,7 +795,7 @@ export const exportDocuments = async (
       },
       sourceFileUri: entry.plan.sourceFileUri,
       files: entry.manifestFiles,
-      errors: [...preflightErrorsFor(entry.key), ...entry.errors],
+      errors: [...preflightErrorsFor(entry.key), ...entry.errors].map(manifestEntry),
     };
     zip.file(`${entry.rootFolder}/manifest.json`, JSON.stringify(manifest, null, 2));
   }
@@ -769,7 +814,7 @@ export const exportDocuments = async (
         fileCount: entry.manifestFiles.length,
         errorCount: entry.errors.length + preflightErrorsFor(entry.key).length,
       })),
-      errors: allErrors(),
+      errors: allErrors().map(manifestEntry),
     };
     zip.file('manifest.json', JSON.stringify(bulkManifest, null, 2));
   }

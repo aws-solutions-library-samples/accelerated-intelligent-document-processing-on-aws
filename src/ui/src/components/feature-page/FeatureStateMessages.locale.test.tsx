@@ -160,6 +160,13 @@ describe('the reason a release publishes no Terraform module pointer', () => {
     expect(screen.getByTestId('reason')).not.toHaveTextContent(/is not yet available/);
   });
 
+  it('words a code the server puts before any other reason, and keeps its detail as sent', () => {
+    reason('BAD_CONFIGURATION: the runner role is missing', {
+      'common.apiError.code.badConfiguration': 'Déploiement mal configuré : {detail}',
+    });
+    expect(screen.getByTestId('reason').textContent).toBe('Déploiement mal configuré : the runner role is missing');
+  });
+
   it('keeps the English when the catalog has no translation', () => {
     reason(serverReason('pii-anonymizer', false), {});
     expect(screen.getByTestId('reason').textContent).toBe(serverReason('pii-anonymizer', false));

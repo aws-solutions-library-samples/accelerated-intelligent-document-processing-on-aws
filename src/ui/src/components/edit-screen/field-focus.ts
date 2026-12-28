@@ -15,6 +15,13 @@ export interface FieldFocusRequest {
 }
 
 /**
+ * The key of the root of a section's fields, in the collapse keys and display paths the field
+ * renderer builds. A technical key, never shown: the heading a person reads is the renderer's
+ * own `documents.formField.rootHeading` message.
+ */
+export const DOCUMENT_DATA_ROOT_KEY = 'Document Data';
+
+/**
  * The collapse keys of the groups that contain a field, outermost first. The field
  * renderer keys a group by its display path joined with dots: the root "Document Data",
  * then each object key, and `[i]` for a list item.
@@ -22,7 +29,7 @@ export interface FieldFocusRequest {
 export const collapseKeysAbove = (fieldPath: string): string[] => {
   const segments = fieldPath.match(/\[\d+\]|[^.[\]]+/g) ?? [];
   const keys: string[] = [];
-  let key = 'Document Data';
+  let key = DOCUMENT_DATA_ROOT_KEY;
   keys.push(key);
   for (const segment of segments.slice(0, -1)) {
     key = `${key}.${segment}`;

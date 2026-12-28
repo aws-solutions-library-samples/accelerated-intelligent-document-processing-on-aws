@@ -58,6 +58,7 @@ const messages = defineMessages<{
   formatToken: { readonly operator: string; readonly property: string; readonly value: string };
   valuesOf: { readonly property: string };
   date: NoMessageValues;
+  datePlaceholder: NoMessageValues;
   nextMonth: NoMessageValues;
   previousMonth: NoMessageValues;
   today: NoMessageValues;
@@ -245,6 +246,12 @@ const messages = defineMessages<{
     defaultMessage: 'Date',
     description: 'Screen-reader label of the date field in the filter editor of a date column.',
   },
+  datePlaceholder: {
+    id: 'common.propertyFilter.datePlaceholder',
+    defaultMessage: 'YYYY/MM/DD',
+    description:
+      "Placeholder of a filter's date field: year, month and day, in that order, with slashes. The field reads this order in every language.",
+  },
   nextMonth: {
     id: 'common.propertyFilter.nextMonth',
     defaultMessage: 'Next month',
@@ -351,7 +358,7 @@ export const PropertyFilterDateForm = ({ value, onChange }: PropertyFilterProps.
       <DateInput
         value={value ?? ''}
         onChange={({ detail }) => onChange(detail.value || null)}
-        placeholder="YYYY/MM/DD"
+        placeholder={intl.formatMessage(messages.datePlaceholder)}
         ariaLabel={intl.formatMessage(messages.date)}
       />
       <Calendar
