@@ -3,8 +3,6 @@
 
 // eslint-disable import/prefer-default-export
 
-export const SYSTEM = 'System' as const;
-
 /**
  * File extensions accepted for document processing upload (supports backend conversion).
  *
