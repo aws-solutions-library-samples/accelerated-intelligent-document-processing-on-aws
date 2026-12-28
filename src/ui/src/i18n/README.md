@@ -551,8 +551,9 @@ a drafted catalog is committed only in the change that enables its language.
   refused. The rebuilt French gets the typographic apostrophe, no space before `;`, `?` and `!`, a no-break space
   before a colon that ends a phrase, and « » quotation marks; Korean gets no typography pass.
 - **The glossary.** [`glossary.fr-CA.csv`](glossary.fr-CA.csv) is imported as the custom terminology `idp-ui-fr-CA`,
-  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs, so
-  the file holds names and nouns that are safe in every context, never verbs. A multi-word term matched in Title Case
+  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs and
+  reads no note, so a row whose note limits where it applies (a verb such as claim or pan, a word with two meanings
+  such as reason) can be wrong in a Translate draft; the Bedrock tools read every note. A multi-word term matched in Title Case
   English is put back in the glossary's own case, before the parity check, so the check judges the text written. A new
   screen's new term goes in the same change as the screen.
 - **Cost.** Translate bills the characters sent. The run refuses to start above `--max-chars` (by default about
