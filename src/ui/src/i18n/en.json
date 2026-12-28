@@ -1447,6 +1447,42 @@
     "defaultMessage": "Page {id}, drag to reorder it or move it to another section",
     "description": "Label, for screen readers, of a page's thumbnail on the Edit Page Grouping board, which is dragged to move the page. {id} is the page's number."
   },
+  "common.pageGrouping.dragCancel": {
+    "defaultMessage": "Moving page {id} was cancelled. Nothing moved.",
+    "description": "Announced by a screen reader when dragging a page is cancelled with Escape on the Edit Page Grouping board. {id} is the page's number."
+  },
+  "common.pageGrouping.dragEndBefore": {
+    "defaultMessage": "Dropped page {id} before page {before} in section {section}. {others, plural, =0 {} one {# other selected page moved with it.} other {# other selected pages moved with it.}}",
+    "description": "Announced by a screen reader when a page is dropped on another page on the Edit Page Grouping board. {id} is the dropped page's number; {before} is the number of the page it was dropped before; {section} is the number of that page's section; {others} is how many other selected pages moved with it, 0 when none."
+  },
+  "common.pageGrouping.dragEndInOrder": {
+    "defaultMessage": "Dropped page {id} in section {section}, in document order. {others, plural, =0 {} one {# other selected page moved with it.} other {# other selected pages moved with it.}}",
+    "description": "Announced by a screen reader when a page is dropped on a section's column, or on itself or a page that moves with it, on the Edit Page Grouping board. {id} is the dropped page's number; {section} is the section's number; {others} is how many other selected pages moved with it, 0 when none. Document order is the order of the pages in the document."
+  },
+  "common.pageGrouping.dragEndNothing": {
+    "defaultMessage": "Dropped page {id} outside any section. Nothing moved.",
+    "description": "Announced by a screen reader when a page is dropped where it cannot land on the Edit Page Grouping board. {id} is the dropped page's number."
+  },
+  "common.pageGrouping.dragInstructions": {
+    "defaultMessage": "To pick up a page, press the space bar or Enter. While you hold it, press the arrow keys to move it over another page or section, then press the space bar or Enter to drop it, or Escape to cancel. Each page's menu also moves it.",
+    "description": "Hidden instructions a screen reader reads on a page's thumbnail on the Edit Page Grouping board, where pages are dragged between sections. The menu is the one opened by the page's Move page button."
+  },
+  "common.pageGrouping.dragOverBefore": {
+    "defaultMessage": "Page {id} is over page {before} in section {section}. Dropping it here puts it before page {before}. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}",
+    "description": "Announced by a screen reader while a dragged page is over another page on the Edit Page Grouping board. {id} is the dragged page's number; {before} is the number of the page it is over; {section} is the number of that page's section; {others} is how many other selected pages move with it, 0 when none."
+  },
+  "common.pageGrouping.dragOverInOrder": {
+    "defaultMessage": "Page {id} is over section {section}. Dropping it here puts it in that section in document order. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}",
+    "description": "Announced by a screen reader while a dragged page is over a section's column, or over itself or a page that moves with it, on the Edit Page Grouping board. {id} is the dragged page's number; {section} is the section's number; {others} is how many other selected pages move with it, 0 when none. Document order is the order of the pages in the document."
+  },
+  "common.pageGrouping.dragOverNothing": {
+    "defaultMessage": "Page {id} is not over a place where it can be dropped.",
+    "description": "Announced by a screen reader while a dragged page is not over any page or section on the Edit Page Grouping board. {id} is the dragged page's number."
+  },
+  "common.pageGrouping.dragStart": {
+    "defaultMessage": "Picked up page {id}. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}",
+    "description": "Announced by a screen reader when a page is picked up on the Edit Page Grouping board. {id} is the page's number; {others} is how many other selected pages move with it, 0 when none."
+  },
   "common.pageGrouping.dragWithSelection": {
     "defaultMessage": "{others, plural, one {Page {id}, drag to move it and # other selected page} other {Page {id}, drag to move it and # other selected pages}}",
     "description": "Label, for screen readers, of a page's thumbnail on the Edit Page Grouping board when the page is selected with others, which move with it. {id} is the page's number; {others} is how many other pages are selected."
@@ -22378,6 +22414,42 @@
   "routing.layout.description": {
     "defaultMessage": "After policy rule validation, the first enabled routing rule whose conditions all hold decides whether a document is reviewed and in which queue. Routing rules are evaluated in the order shown.",
     "description": "Text under the heading of the Routing Rules tab."
+  },
+  "routing.layout.dragCancel": {
+    "defaultMessage": "Moving routing rule {id} was cancelled. It stays at position {position} of {total}.",
+    "description": "Announced by a screen reader when dragging a routing rule is cancelled with Escape on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragEndMoved": {
+    "defaultMessage": "Dropped routing rule {id}. It is now at position {position} of {total}.",
+    "description": "Announced by a screen reader when a routing rule is dropped in a new place on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its new place in the evaluation order, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragEndNothing": {
+    "defaultMessage": "Dropped routing rule {id} outside the list. It stays at position {position} of {total}.",
+    "description": "Announced by a screen reader when a routing rule is dropped where it cannot land on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragEndUnmoved": {
+    "defaultMessage": "Dropped routing rule {id} where it was, at position {position} of {total}. Nothing moved.",
+    "description": "Announced by a screen reader when a routing rule is dropped on its own place on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragInstructions": {
+    "defaultMessage": "To pick up a routing rule, press the space bar or Enter. While you hold it, press the up and down arrow keys to move it, then press the space bar or Enter to drop it, or Escape to cancel. Each rule's menu also has Move up and Move down.",
+    "description": "Hidden instructions a screen reader reads on a routing rule's drag handle on the Routing Rules tab, where the rules are reordered. Move up and Move down are the names of two items of the rule's menu."
+  },
+  "routing.layout.dragOver": {
+    "defaultMessage": "Routing rule {id} is over position {position} of {total}. Dropping it here moves it to that position.",
+    "description": "Announced by a screen reader while a dragged routing rule is over a place in the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is; {position} is the place it is over, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragOverNothing": {
+    "defaultMessage": "Routing rule {id} is not over a place where it can be dropped.",
+    "description": "Announced by a screen reader while a dragged routing rule is not over the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is."
+  },
+  "routing.layout.dragOverSelf": {
+    "defaultMessage": "Routing rule {id} is over its own place, position {position} of {total}. Dropping it here moves nothing.",
+    "description": "Announced by a screen reader while a dragged routing rule is back over its own place in the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are."
+  },
+  "routing.layout.dragStart": {
+    "defaultMessage": "Picked up routing rule {id}, at position {position} of {total}.",
+    "description": "Announced by a screen reader when a routing rule is picked up on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are."
   },
   "routing.layout.duplicate": {
     "defaultMessage": "Duplicate",
