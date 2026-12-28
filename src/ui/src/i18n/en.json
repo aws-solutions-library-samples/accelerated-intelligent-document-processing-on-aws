@@ -23483,6 +23483,78 @@
     "defaultMessage": "None of the {count, plural, one {# matching file} other {# matching files}} would be added ({leftOut}).",
     "description": "Warning when Check Files matched files but the add would copy none of them. {leftOut} says why, e.g. \"1 already in the set\"."
   },
+  "testStudio.publishVersion.activeReference": {
+    "defaultMessage": "Make this the active reference",
+    "description": "Checkbox of the Publish version dialog: make the new version the test set's active reference."
+  },
+  "testStudio.publishVersion.activeReferenceDescription": {
+    "defaultMessage": "The version the Test Sets table reports as this set's reference point. It does not decide what a test run is scored against — the runner picks that, defaulting to the set's current labels.",
+    "description": "Help under the Make this the active reference checkbox of the Publish version dialog."
+  },
+  "testStudio.publishVersion.body": {
+    "defaultMessage": "Records a numbered version of this test set's {count, plural, one {# document} other {# documents}} and copies the ground truth they currently carry, so a test run can name the state of the labels it was scored against. Later annotation and later draft-labelling runs do not change what this version holds. Publishing a large set takes a moment while the labels are copied.",
+    "description": "Body of the Publish version dialog: what publishing does. {count} is the set's number of documents."
+  },
+  "testStudio.publishVersion.bodyUnknownCount": {
+    "defaultMessage": "Records a numbered version of this test set and copies the ground truth they currently carry, so a test run can name the state of the labels it was scored against. Later annotation and later draft-labelling runs do not change what this version holds. Publishing a large set takes a moment while the labels are copied.",
+    "description": "Body of the Publish version dialog while the set's number of documents is not known: what publishing does."
+  },
+  "testStudio.publishVersion.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Publish version dialog: closes it without publishing. Short."
+  },
+  "testStudio.publishVersion.emptySet": {
+    "defaultMessage": "This test set has no documents. Add documents before publishing a version.",
+    "description": "Warning in the Publish version dialog for an empty test set."
+  },
+  "testStudio.publishVersion.failedBody": {
+    "defaultMessage": "{error} It may still be running and may yet succeed. Your entries are kept — publishing again retries the same attempt, so it returns the version that attempt created rather than creating a second one.",
+    "description": "Body of the warning in the Publish version dialog after a publish attempt reported a failure. {error} is the reason, as the server sent it."
+  },
+  "testStudio.publishVersion.failedHeader": {
+    "defaultMessage": "This publish did not complete",
+    "description": "Header of the warning in the Publish version dialog after a publish attempt reported a failure."
+  },
+  "testStudio.publishVersion.header": {
+    "defaultMessage": "Publish version {version} of {testSetId}",
+    "description": "Header of the Publish version dialog. {version} is the number the new version will get; {testSetId} is the test set's name."
+  },
+  "testStudio.publishVersion.headerUnknownNumber": {
+    "defaultMessage": "Publish a version of {testSetId}",
+    "description": "Header of the Publish version dialog while the next version number is not known. {testSetId} is the test set's name."
+  },
+  "testStudio.publishVersion.labelDescription": {
+    "defaultMessage": "A short name for this version, shown wherever versions are listed.",
+    "description": "Help under the Label field of the Publish version dialog."
+  },
+  "testStudio.publishVersion.labelLabel": {
+    "defaultMessage": "Label (optional)",
+    "description": "Label of the Publish version dialog field that names the version."
+  },
+  "testStudio.publishVersion.labelPlaceholderDefault": {
+    "defaultMessage": "Defaults to v{version}",
+    "description": "Placeholder of the Label field of the Publish version dialog: the label a version gets when none is typed. \"v{version}\" is that label, such as v3; keep it as is."
+  },
+  "testStudio.publishVersion.labelPlaceholderExample": {
+    "defaultMessage": "e.g. reviewed by finance",
+    "description": "Placeholder of the Label field of the Publish version dialog, while the next version number is not known: an example name."
+  },
+  "testStudio.publishVersion.notesDescription": {
+    "defaultMessage": "What changed in this version, for whoever reads the list later.",
+    "description": "Help under the Notes field of the Publish version dialog."
+  },
+  "testStudio.publishVersion.notesLabel": {
+    "defaultMessage": "Notes (optional)",
+    "description": "Label of the Publish version dialog field for notes about the version."
+  },
+  "testStudio.publishVersion.publishVersion": {
+    "defaultMessage": "Publish version",
+    "description": "Confirm button of the Publish version dialog. Short."
+  },
+  "testStudio.publishVersion.referenceKept": {
+    "defaultMessage": "The set's reference point is left where it is, so the Test Sets table keeps reporting the version it already names.",
+    "description": "Note in the Publish version dialog when Make this the active reference is cleared."
+  },
   "testStudio.results.aurocIncludingEmpty": {
     "defaultMessage": "AUROC incl. Empty Values",
     "description": "Metric name: AUROC computed over all fields, including fields the extractor returned empty."
