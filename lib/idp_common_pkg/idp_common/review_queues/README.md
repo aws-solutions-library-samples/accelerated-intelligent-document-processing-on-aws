@@ -432,14 +432,17 @@ log line (`reason=`):
    run-record read.
 7. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
-   (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
-   `review_completed`, and on the item's finalize run, the table is evaluated with
-   its `run_from` outcomes skipped (`without_run_from`): a routing rule with one is
-   left out and evaluation goes on to the next, and a default outcome with one is
-   no review. So a document runs again once per chain, and a reviewed document is
-   not extracted again. `skips_run_from(run_plan, finalizing=...)` is that test;
-   every decider asks it, so they agree. A send-back and a reprocess start a new
-   chain.
+   (`superseded_no_review`). `skips_run_from(run_plan, finalizing=...)` says
+   whether the table is evaluated with its `run_from` outcomes skipped
+   (`without_run_from`): a routing rule with one is left out and evaluation goes on
+   to the next, and a default outcome with one is no review. A rule never starts a
+   run that discards a person's edits or a finished review, and starts one run per
+   chain, so `run_from` is evaluated only on a run of kind `new_upload`,
+   `reprocess` or `sent_back` that extracts every section (`startAt` is
+   `beginning`, `pipeline.classification` or `pipeline.extraction`). The item's
+   finalize run, every other kind, a kind it does not know and a run with no plan
+   skip it. Every `RunKind` is listed in `_STARTS_A_CHAIN`, and a test fails for one
+   that is not. Every decider asks `skips_run_from`, so they agree.
    A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
    handler builds it with `run_plan.routing_rerun.rerun_check`). The overrides
    come from the table's `overrides` output (`routing_dmn.overrides_of`). With no
