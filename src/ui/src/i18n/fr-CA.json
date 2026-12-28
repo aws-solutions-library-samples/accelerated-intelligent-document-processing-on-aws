@@ -4251,6 +4251,10 @@
     "message": "Relatif à la racine du compartiment d’entrée; une barre oblique « / » finale est retirée automatiquement. Correspond à cet objet seulement — les documents placés dans un dossier du même nom ne sont pas couverts.",
     "sourceHash": "9f68f6759a40dba1"
   },
+  "configPrefixMappings.layout.form.exactPlaceholder": {
+    "message": "acme/invoices/2026-01-statement.pdf",
+    "sourceHash": "0386cf181a74846c"
+  },
   "configPrefixMappings.layout.form.folderDescription": {
     "message": "Relatif à la racine du compartiment d’entrée; la barre oblique « / » finale est ajoutée automatiquement. Le mappage le plus précis l’emporte : un mappage sur un sous-dossier a donc préséance sur celui de son dossier parent — avec bob/ et bob/a/, un document situé à bob/a/x.pdf est régi par bob/a/, et bob/c/x.pdf se rabat sur bob/. L’imbrication n’est pas limitée à un seul niveau, et les dossiers de même niveau n’ont jamais d’effet les uns sur les autres.",
     "sourceHash": "834a247fcbed07a8"
@@ -4258,6 +4262,10 @@
   "configPrefixMappings.layout.form.folderPath": {
     "message": "Chemin du dossier",
     "sourceHash": "98bca2fab915abe0"
+  },
+  "configPrefixMappings.layout.form.folderPlaceholder": {
+    "message": "acme/invoices",
+    "sourceHash": "3ab371347c155bf1"
   },
   "configPrefixMappings.layout.form.profile": {
     "message": "Profil de configuration",
@@ -4443,6 +4451,10 @@
     "message": "Vérifiez sous quoi un objet serait traité avant tout téléversement. Utile pour les préfixes générés par un client, qui ne ressemblent souvent pas à ce que vous attendez — un lot téléversé par le SDK arrive sous <code>my-batch-20260101-120000/</code>, et non sous <code>my-batch/</code>.",
     "sourceHash": "4dc26d747e0d2903"
   },
+  "configPrefixMappings.layout.test.keyPlaceholder": {
+    "message": "acme/invoices/january.pdf",
+    "sourceHash": "02ca60075152789c"
+  },
   "configPrefixMappings.layout.test.profile": {
     "message": "Profil <strong>{profile}</strong> ({source})",
     "sourceHash": "5e3f4b81793214ba"
@@ -4586,6 +4598,10 @@
   "configPrefixMappings.tenants.form.patternDescription": {
     "message": "Les profils de configuration dont le nom correspond à ce motif appartiennent au locataire. Les mappages des préfixes situés dans les dossiers du locataire doivent nommer l’un d’eux, et un utilisateur dont le périmètre se limite à ces profils est confiné à ce locataire.",
     "sourceHash": "bf044927bce0ea7a"
+  },
+  "configPrefixMappings.tenants.form.patternPlaceholder": {
+    "message": "acme-*",
+    "sourceHash": "831dc2fc5d121e19"
   },
   "configPrefixMappings.tenants.form.prefix": {
     "message": "Préfixe",
@@ -11323,6 +11339,10 @@
     "message": "Équilibre entre performance et coût",
     "sourceHash": "7a80868e70544bcd"
   },
+  "customModels.layout.baseModelLiteLabel": {
+    "message": "Amazon Nova 2 Lite",
+    "sourceHash": "38d22254b51f1758"
+  },
   "customModels.layout.baseModelPlaceholder": {
     "message": "Sélectionnez un modèle de base",
     "sourceHash": "5d2b252bb3733175"
@@ -11330,6 +11350,10 @@
   "customModels.layout.baseModelProDescription": {
     "message": "Modèle haute performance pour les tâches complexes",
     "sourceHash": "6ff85af972f04eb6"
+  },
+  "customModels.layout.baseModelProLabel": {
+    "message": "Amazon Nova 2 Pro",
+    "sourceHash": "bd22d1ba2a939549"
   },
   "customModels.layout.cancel": {
     "message": "Annuler",
@@ -21767,6 +21791,10 @@
     "message": "Description (facultative)",
     "sourceHash": "f6cbe2f0c1f8a38b"
   },
+  "modelConfigLimits.layout.descriptionPlaceholder": {
+    "message": "Claude Sonnet 4.5",
+    "sourceHash": "e856df356cc92fba"
+  },
   "modelConfigLimits.layout.errorDetail": {
     "message": "Erreur : {error}",
     "sourceHash": "51ac2e272de0cdc5"
@@ -22690,6 +22718,26 @@
   "pricing.layout.yamlConvertFailed": {
     "message": "# Erreur lors de la conversion en YAML",
     "sourceHash": "e54300dd566fe097"
+  },
+  "pricing.serviceName.bda": {
+    "message": "Amazon BDA",
+    "sourceHash": "68aafb3f08a51bb9"
+  },
+  "pricing.serviceName.bedrock": {
+    "message": "Amazon Bedrock",
+    "sourceHash": "eab537d8b5f4df93"
+  },
+  "pricing.serviceName.lambda": {
+    "message": "AWS Lambda",
+    "sourceHash": "37e22690b304316b"
+  },
+  "pricing.serviceName.sagemaker": {
+    "message": "Amazon SageMaker",
+    "sourceHash": "c36016f367ee192c"
+  },
+  "pricing.serviceName.textract": {
+    "message": "Amazon Textract",
+    "sourceHash": "417f78bd8ebfe7eb"
   },
   "pricing.toolsPanel.costCalculator": {
     "message": "Calculateur de coûts",
