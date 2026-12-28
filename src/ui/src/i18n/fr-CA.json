@@ -23807,6 +23807,10 @@
     "message": "Nom",
     "sourceHash": "dcd1d5223f73b3a9"
   },
+  "testStudio.createTestSetWizard.namePlaceholder": {
+    "message": "mes-factures-reference",
+    "sourceHash": "09bd1b8339a2b3d8"
+  },
   "testStudio.createTestSetWizard.nameRequired": {
     "message": "Un nom est requis",
     "sourceHash": "437fd48f1caed529"

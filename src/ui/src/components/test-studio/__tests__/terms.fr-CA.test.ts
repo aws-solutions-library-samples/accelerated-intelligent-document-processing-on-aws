@@ -3,12 +3,13 @@
 
 /**
  * The French words Test Studio's screens share, read from the real catalog: one English term reads with one
- * French word on the same screens, as the rest of the catalog words it, and the sentences that misread are
- * fixed (review-pr2.md B2 and B3).
+ * French word on the same screens, as the rest of the catalog words it, the sentences that misread are fixed
+ * (review-pr2.md B2 and B3), and the wizard's example name is French and still a valid name (A5).
  */
 import { describe, expect, it } from 'vitest';
 
 import frCA from '../../../i18n/fr-CA.json';
+import { validateTestSetName } from '../testSetOptions';
 
 const FR: Record<string, string> = Object.fromEntries(
   Object.entries(frCA as Record<string, { message: string }>).map(([id, entry]) => [id, entry.message]),
@@ -45,6 +46,13 @@ describe("Test Studio's French terms", () => {
     }
     expect(FR[`${T}.reviewEffort.partialBody`]).toContain('révisés ou évalués');
     expect(FR[`${T}.reviewEffort.undiscriminatingBody`]).toMatch(/réévaluez\.$/);
+  });
+
+  it("gives the wizard's example name in French, keeping the name rules", () => {
+    const example = FR[`${T}.createTestSetWizard.namePlaceholder`];
+    expect(example).toBeDefined();
+    expect(example).not.toBe('my-invoices-benchmark');
+    expect(validateTestSetName(example)).toBe(true);
   });
 
   it('fixes the sentences that misread', () => {
