@@ -1348,7 +1348,12 @@ once more.
   the warning's first sentence is translated, and the list of runs and reasons after it is the
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
   not one of the common cases the UI words itself (a stray character, a cut-off file, an
-  unquoted property name);
+  unquoted property name), and the PDF reader's own reason when the page previews of a PDF chosen
+  on the **Discovery** page cannot be drawn (such as `Invalid PDF structure.`). The status and
+  progress messages the backend writes for Discovery jobs (such as `Discovery complete. Added
+  document class 'Invoice'`) are the backend's too, and so is the last of a Policy Discovery
+  job's warnings when it only counts the further rules (`…and 3 more rules may hold values from
+  one document.`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
   the sample documents on the **Upload** page;
