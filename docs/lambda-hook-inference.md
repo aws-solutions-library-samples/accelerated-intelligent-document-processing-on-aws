@@ -312,6 +312,11 @@ fails when this section and that module disagree.
 - **It is not an IAM control.** It is a check when the profile is saved and a
   refusal at the routes above. A deployment that must never reach Bedrock should
   also deny it in IAM.
+- **It does not follow a document to another profile.** A routing rule's
+  [`run_from` action](./review-routing.md#running-a-document-again) can name a
+  profile that isn't hook-only, and the save is accepted. That run uses the named
+  profile's models, which can call Bedrock directly. Only an Admin can write such a
+  rule. To keep the document on hooks, name a profile that is hook-only too.
 - **The setting is not inherited from `default`.** A profile is hook-only only
   when its own configuration says so. A profile saved before the setting existed
   stays as it is when `default` is made hook-only, because it was never checked;

@@ -439,6 +439,11 @@ low-quality scan that a larger model reads better. The action names another
 profile (`profile`), settings to change for the run (`overrides`), or both. The
 document keeps its id, its input file and its row in the document list.
 
+A run under another profile uses that profile's models. A
+[hook-only](./lambda-hook-inference.md#hook-only-profiles) profile can name one that
+isn't hook-only, and the document's content then goes to the models that profile
+calls.
+
 `start_at` is the step the document runs again from:
 
 | `start_at` | Kept from the first run | Done again |
@@ -479,15 +484,27 @@ is marked as run again by a routing rule, and the run that follows is recorded a
 a `routing_rerun` run, unless it ends in a review, which labels it as a review's
 run.
 
-A document runs again once per chain. On the run that follows, a routing rule
-whose action is `run_from` is skipped, and evaluation goes on to the next routing
-rule. A default outcome whose action is `run_from` counts as no review there. The
-run after a completed review skips `run_from` outcomes too, and so does a restart of
-that run, so a reviewed document isn't extracted again. A send-back and a reprocess
-start a new chain: on that run a routing rule can run the document again, and each
-time it does, the document pays for both runs again. Add `reviewed = false` to the
-routing rule, or a condition on the profile's results, if a sent-back document
-should not run again.
+A document runs again once per chain, and a routing rule never starts a run that
+would discard someone's edits or a finished review. Where `run_from` isn't allowed,
+a routing rule with that action is skipped, and evaluation goes on to the next
+routing rule. A default outcome whose action is `run_from` counts as no review
+there.
+
+| The run | Can a routing rule run the document again? |
+|---|---|
+| A new upload | Yes |
+| A reprocess that starts at the beginning, classification or extraction | Yes. It starts a new chain |
+| A reprocess that starts later, or that extracts only some sections | No. It keeps extracted values, which can hold edits |
+| A review that was sent back | Yes. It starts a new chain, and the review's corrections were discarded |
+| The run a `run_from` action asked for | No. The document already ran again |
+| **Process Changes** | No. It would discard the edits |
+| After a review was completed, rerouted, skipped or rejected | No |
+| A restart of a failed run | No. The run doesn't record whether the document already ran again. To let the routing rule apply, reprocess the document from extraction or earlier |
+| A run with no run plan, such as a message sent to the document queue by your own code | No |
+
+In a new chain, each time a routing rule runs the document again, the document pays
+for both runs again. Add `reviewed = false` to the routing rule, or a condition on
+the profile's results, if a sent-back document should not run again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
@@ -513,7 +530,9 @@ You can reprocess the document.
 If the workflow tracker can't queue the run for another reason, such as a
 throttled write, it retries the event. When its retries run out, the event goes to
 the tracker's dead-letter queue (`WorkflowTrackerDLQAlarm`) and the document stays
-`QUEUED`. Nothing queues it later, so reprocess it.
+`QUEUED`, unless you redrive the event. A `QUEUED` document can't be reprocessed, so
+abort it first, then reprocess it. After that, redriving the event changes nothing:
+your run stands.
 
 A document submitted by a Test Studio run isn't run again, as it isn't held either.
 
@@ -567,8 +586,8 @@ How the run uses them:
   skips it does. The summarization hook doesn't fire.
 - A later run uses the profile's settings. That includes a reprocess, also of a
   run that failed with the overrides, and the run that finishes a review of the
-  run that follows. A reprocess starts a new chain, so the routing rule can run
-  the document again with its overrides.
+  run that follows. A reprocess that extracts every section starts a new chain, so
+  the routing rule can run the document again with its overrides.
 - The document's row records the overrides of its current run (`ConfigOverrides`),
   and the run's record keeps them after a later run.
 - Routing's log lines name the keys of the overrides, not their values. The values
@@ -678,8 +697,9 @@ How a table at a hook point runs:
   off, that step runs no routing rule, the built-in ones included.
 - Each table a document runs is one call to the Review Routing step's Lambda. The
   document's usage counts it under `Routing`, whatever the table answers.
-- A document runs again once per chain, as at the Review Routing step. On the run
-  that follows, and on the run after a review, `run_from` outcomes are skipped.
+- A document runs again once per chain, and never when that would discard someone's
+  edits or a finished review, as at the Review Routing step.
+  The table in [Running a document again](#running-a-document-again) lists the runs.
 - A run that starts at a later step doesn't pass the hook points before it. A run
   whose plan skips policy rule validation doesn't run the `post_rule_validation`
   tables.

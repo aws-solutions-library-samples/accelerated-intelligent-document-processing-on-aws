@@ -231,6 +231,68 @@ def _history(env, key=KEY):
     return {item["Event"]: item for item in items}
 
 
+def _put_result(value):
+    boto3.client("s3").put_object(
+        Bucket=_ENV["OUTPUT_BUCKET"],
+        Key=f"{KEY}/sections/1/result.json",
+        Body=json.dumps({"inference_result": {"Total": value}}),
+    )
+
+
+def _result_exists():
+    found = boto3.client("s3").list_objects_v2(
+        Bucket=_ENV["OUTPUT_BUCKET"], Prefix=f"{KEY}/sections/1/result.json"
+    )
+    return found["KeyCount"] == 1
+
+
+@pytest.mark.unit
+class TestAReprocessBeforeTheEventArrives:
+    """The run ended for a run_from outcome and its event is late (a retry, or a
+    dead-letter queue redrive). The user aborts the document and reprocesses it."""
+
+    @pytest.mark.parametrize(
+        "start", ["classification", "extraction", "assessment", "evaluation"]
+    )
+    def test_the_users_run_stands(self, env, start):
+        from idp_common.run_plan.reprocess import ReprocessService
+
+        tracker = env.module
+        _stored(env)
+        _put_result("1200")
+        boto3.client("s3").put_object(Bucket=_ENV["INPUT_BUCKET"], Key=KEY, Body=b"x")
+        tracker.document_service.mark_aborted(KEY, malware_scan_version_id=None)
+        service = ReprocessService(
+            document_service=tracker.document_service,
+            sqs_client=env.queue,
+            queue_url=QUEUE_URL,
+            s3=boto3.client("s3"),
+            input_bucket=_ENV["INPUT_BUCKET"],
+            output_bucket=_ENV["OUTPUT_BUCKET"],
+            config_manager_factory=lambda: env.manager,
+            history_store=tracker.history_store(),
+        )
+
+        (outcome,) = service.reprocess([KEY], start=start)
+
+        assert outcome.status == "QUEUED"
+        assert "RoutingRerun" not in _row(env)
+        before = _row(env)
+        kept = _result_exists()
+        assert kept is (start in ("assessment", "evaluation"))
+
+        tracker.handler(_event(), None)
+
+        # The late event writes nothing, deletes nothing and queues nothing.
+        assert _row(env) == before
+        assert before["ConfigVersion"] == "tenant-a"
+        assert _result_exists() is kept
+        assert len(env.queue.sent) == 1
+        history = _history(env)
+        assert history["rerun_by_routing_not_run"]["Details"]["reason"] == "aborted"
+        assert "rerun_by_routing" not in history
+
+
 @pytest.mark.unit
 class TestAnAbortAfterTheRunEnded:
     def test_it_stands_and_the_run_that_follows_is_not_queued(self, env):
