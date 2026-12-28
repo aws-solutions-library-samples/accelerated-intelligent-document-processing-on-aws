@@ -70,12 +70,6 @@ export const testSetQueuePath = (testSetId: string): string => `${TEST_SET_QUEUE
 /** Route path of one test-set document's annotation workspace. */
 export const testSetItemPath = (testSetId: string, objectKey: string): string =>
   `${testSetQueuePath(testSetId)}/items/${encodeURIComponent(objectKey)}`;
-/**
- * Hash-link helper: href for a test set's queue under Review Studio › Review Management, or
- * straight to one document's edit screen. This link only navigates; access is enforced
- * server-side against the user's allowedTestSets, so it grants nothing on its own
- * and is safe to share with a scoped annotator.
- */
 /** Query pieces of the hash links below: technical text, never shown. */
 const FROM_QUERY = '?from=';
 const SHOW_QUERY = '?show=';
@@ -83,6 +77,12 @@ const TAB_QUERY = '?tab=';
 const RESULTS_TAB_RUN_QUERY = '?tab=results&testRunId=';
 const EXECUTIONS_TAB_QUERY = '?tab=executions';
 const TEST_VIEW_QUERY = '?view=test';
+/**
+ * Hash-link helper: href for a test set's queue under Review Studio › Review Management, or
+ * straight to one document's edit screen. This link only navigates; access is enforced
+ * server-side against the user's allowedTestSets, so it grants nothing on its own
+ * and is safe to share with a scoped annotator.
+ */
 export const testSetAnnotateHref = (testSetId: string, objectKey?: string, from?: EditOrigin): string =>
   `#${objectKey ? testSetItemPath(testSetId, objectKey) : testSetQueuePath(testSetId)}${objectKey && from ? `${FROM_QUERY}${from}` : ''}`;
 /** `?show=` value that opens a test set's queue with its reviewed documents listed. */
