@@ -1403,7 +1403,10 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       header: intl.formatMessage(messages.columnStatus),
       cell: (item: DiscoveryJob) => getStatusIcon(item.status),
       sortingField: 'status',
-      width: 140,
+      // 215 rather than 140: the widest fr-CA status, « Échec de l’optimisation », is 169 px wide with
+      // its icon at the default font and a cell keeps 40 px for its padding, so 140 cut it (and
+      // « Optimisation en cours », and the English "Optimization Failed"; measured in the browser).
+      width: 215,
     },
     {
       id: 'createdAt',

@@ -1100,13 +1100,19 @@ const MultiDocDiscoveryPanel = () => {
       header: intl.formatMessage(messages.columnStatus),
       cell: (item: MultiDocJob) => renderStatus(item.status),
       sortingField: 'status',
-      width: 130,
+      // The widths of Status, Current Step, Duration and Result fit their widest fr-CA cell,
+      // measured in the browser at the default font, with the 40 px a cell keeps for its padding:
+      // the status « REGROUPEMENT » with its icon is 131 px (130 cut it, and « En file d’attente »,
+      // « PLONGEMENT », « PRÉPARATION »), the step « Regroupement des documents » 201 px (170 cut it),
+      // the duration « 159 min 59 s » about 83 px (90 cut « 9 min 59 s »), and the same step with its
+      // icon in Result 223 px (250 cut it). Each width is that plus 40, plus a few to spare.
+      width: 177,
     },
     {
       id: 'currentStep',
       header: intl.formatMessage(messages.columnCurrentStep),
       cell: (item: MultiDocJob) => getCurrentStepLabel(item),
-      width: 170,
+      width: 247,
     },
     {
       id: 'totalDocuments',
@@ -1152,13 +1158,13 @@ const MultiDocDiscoveryPanel = () => {
       header: intl.formatMessage(messages.columnDuration),
       cell: (item: MultiDocJob) =>
         formatElapsed(intl, item.createdAt, ['COMPLETED', 'FAILED'].includes(item.status) ? item.updatedAt : undefined),
-      width: 90,
+      width: 125,
     },
     {
       id: 'result',
       header: intl.formatMessage(messages.columnResult),
       cell: (item: MultiDocJob) => renderResultCell(item),
-      minWidth: 250,
+      minWidth: 268,
     },
     {
       id: 'jobId',
