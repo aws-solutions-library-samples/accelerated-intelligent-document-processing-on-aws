@@ -854,7 +854,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
                 }
               >
                 {dc.error ? (
-                  <Alert type="error">{dc.error}</Alert>
+                  <Alert type="error">{describeServerText(dc.error, intl)}</Alert>
                 ) : (
                   <ExpandableSection headerText={intl.formatMessage(messages.viewJsonSchema)} variant="footer" defaultExpanded={false}>
                     <Box>

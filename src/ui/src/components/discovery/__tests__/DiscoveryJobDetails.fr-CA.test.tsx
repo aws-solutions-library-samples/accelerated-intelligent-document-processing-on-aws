@@ -450,6 +450,28 @@ describe('Policy Discovery warnings on the Discovery job page', () => {
   });
 });
 
+describe('a discovered class error on the Discovery job page', () => {
+  it('words a coded error in French and as sent in English', async () => {
+    respond({
+      status: 'COMPLETED',
+      jobType: 'multi-document',
+      totalDocuments: 1,
+      discoveredClasses: JSON.stringify([
+        { cluster_id: 2, classification: '', json_schema: {}, document_count: 1, error: 'STALE_EDIT: class detail' },
+      ]),
+    });
+    const view = renderJob({
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: { ...markedCatalog(), 'common.apiError.code.staleEdit': 'Modification périmée : {detail}' },
+    });
+    await screen.findByText('Modification périmée : class detail');
+    expect(view.container.textContent).not.toContain('STALE_EDIT');
+    view.setLocale('en');
+    await screen.findByText('STALE_EDIT: class detail');
+  });
+});
+
 describe('Discovery job help panel under fr-CA', () => {
   it('shows only catalog text', async () => {
     const { container } = renderWithIntl(<JobToolsPanel />, FR_CA);
