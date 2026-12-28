@@ -46,6 +46,11 @@ export type IsolationMode = 'Strict' | 'Off';
 export const ISOLATION_STRICT: IsolationMode = 'Strict';
 export const ISOLATION_OFF: IsolationMode = 'Off';
 
+// The server's three grant sources, named the same way.
+export const GRANT_MANUAL: GrantSource = 'Manual';
+export const GRANT_IDP_CLAIM: GrantSource = 'IdpClaim';
+export const GRANT_API: GrantSource = 'Api';
+
 export interface PutTenantInput {
   tenantId: string;
   prefixes: string[];
@@ -129,7 +134,7 @@ const useTenants = () => {
       const source = response.grantSource;
       // Anything other than the three known values is unknown, not Manual: reading
       // an absent field as Manual would offer scope edits the server then refuses.
-      setGrantSource(source === 'Manual' || source === 'IdpClaim' || source === 'Api' ? source : null);
+      setGrantSource(source === GRANT_MANUAL || source === GRANT_IDP_CLAIM || source === GRANT_API ? source : null);
     } catch (err) {
       logger.error('Error loading tenants', err);
       fail('load');

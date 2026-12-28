@@ -20,7 +20,7 @@ import {
   Textarea,
 } from '@cloudscape-design/components';
 
-import useTenants, { ISOLATION_OFF, ISOLATION_STRICT, Tenant } from '../../hooks/use-tenants';
+import useTenants, { GRANT_IDP_CLAIM, GRANT_MANUAL, ISOLATION_OFF, ISOLATION_STRICT, Tenant } from '../../hooks/use-tenants';
 import { useFormatters } from '../../i18n/format';
 
 /**
@@ -39,10 +39,6 @@ import { useFormatters } from '../../i18n/format';
 const TENANT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Mirrors `PROFILE_PATTERN_RE` in the same module. */
 const PROFILE_PATTERN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,46}[-_.]\*$/;
-
-/** The stack's grant sources the page tells apart, as `useTenants` reports them. */
-const GRANT_IDP_CLAIM = 'IdpClaim';
-const GRANT_MANUAL = 'Manual';
 
 /** An example profile pattern, shown in the empty field. Data, not text to translate. */
 const PATTERN_PLACEHOLDER = 'acme-*';

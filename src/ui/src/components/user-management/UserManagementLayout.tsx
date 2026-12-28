@@ -27,7 +27,14 @@ import useUserRole from '../../hooks/use-user-role';
 import useAppContext from '../../contexts/app';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
-import useTenants, { NO_TENANT_GRANTED } from '../../hooks/use-tenants';
+import useTenants, {
+  GRANT_API,
+  GRANT_IDP_CLAIM,
+  GRANT_MANUAL,
+  ISOLATION_OFF,
+  ISOLATION_STRICT,
+  NO_TENANT_GRANTED,
+} from '../../hooks/use-tenants';
 import {
   listUsers,
   createUser as createUserMutation,
@@ -672,11 +679,11 @@ const UserManagementLayout = (): React.JSX.Element => {
   // field is shown read-only rather than offered and then refused.
   // Read-only unless the source is known to be Manual: an unknown source (the read
   // failed, or the field is absent) must not offer an edit the server may refuse.
-  const externalGrants = grantSource !== 'Manual';
+  const externalGrants = grantSource !== GRANT_MANUAL;
   const grantedByText = intl.formatMessage(
-    grantSource === 'IdpClaim'
+    grantSource === GRANT_IDP_CLAIM
       ? messages.grantedByIdpClaim
-      : grantSource === 'Api'
+      : grantSource === GRANT_API
         ? messages.grantedByApi
         : tenancyLoaded
           ? messages.grantedByUnreadable
@@ -686,12 +693,16 @@ const UserManagementLayout = (): React.JSX.Element => {
   // guidance is then stated for both modes rather than defaulting to Off's, which
   // would tell an Admin on a Strict stack the opposite of what an empty scope does.
   const emptyScopeMeaning = intl.formatMessage(
-    isolationMode === 'Strict' ? messages.emptyScopeStrict : isolationMode === 'Off' ? messages.emptyScopeOff : messages.emptyScopeUnknown,
+    isolationMode === ISOLATION_STRICT
+      ? messages.emptyScopeStrict
+      : isolationMode === ISOLATION_OFF
+        ? messages.emptyScopeOff
+        : messages.emptyScopeUnknown,
   );
   const scopePlaceholder = intl.formatMessage(
-    isolationMode === 'Strict'
+    isolationMode === ISOLATION_STRICT
       ? messages.scopePlaceholderStrict
-      : isolationMode === 'Off'
+      : isolationMode === ISOLATION_OFF
         ? messages.scopePlaceholderOff
         : messages.scopePlaceholderUnknown,
   );
