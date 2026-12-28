@@ -111,6 +111,7 @@ const messages = defineMessages<{
   warningIcon: NoMessageValues;
   requiredZipStructure: NoMessageValues;
   zipStructureBaselineNote: NoMessageValues;
+  namePlaceholder: NoMessageValues;
   bucketLabel: NoMessageValues;
   bucketDescription: NoMessageValues;
   filePatternLabel: NoMessageValues;
@@ -422,6 +423,12 @@ const messages = defineMessages<{
     defaultMessage: '(omit for "documents only")',
     description:
       'Note on the line under baseline/ in the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the "Upload documents only" source. Keep the parentheses.',
+  },
+  namePlaceholder: {
+    id: 'testStudio.createTestSetWizard.namePlaceholder',
+    defaultMessage: 'my-invoices-benchmark',
+    description:
+      'Placeholder of the Name field of the Create test set wizard: an example test set name. It must keep the name rules, so the translated example uses only letters a to z without accents, digits, spaces, hyphens and underscores, at most 50 characters.',
   },
   bucketLabel: {
     id: 'testStudio.createTestSetWizard.bucketLabel',
@@ -1083,7 +1090,7 @@ const CreateTestSetWizard = ({
         description={intl.formatMessage(messages.nameDescription)}
         errorText={name && !validateTestSetName(name) ? intl.formatMessage(messages.invalidName) : ''}
       >
-        <Input value={name} onChange={({ detail }) => setName(detail.value)} placeholder="my-invoices-benchmark" />
+        <Input value={name} onChange={({ detail }) => setName(detail.value)} placeholder={intl.formatMessage(messages.namePlaceholder)} />
       </FormField>
 
       <FormField

@@ -52,6 +52,7 @@ vi.mock('../useGenerateSyntheticForm', () => ({
 import CreateTestSetWizard from '../CreateTestSetWizard';
 
 const NAME = 'recent-invoices';
+const NAME_PLACEHOLDER = '⟦my-invoices-benchmark⟧';
 const SERVER_REASON = 'Denied by the server';
 const GENERATION_REASON = 'Generator busy';
 
@@ -65,7 +66,6 @@ const ALLOWED = [
   GENERATION_REASON,
   'Forbidden',
   // Example values in placeholders, and the time format the time field takes.
-  'my-invoices-benchmark',
   '*.pdf',
   'HH:mm:ss',
   // The file and folder names of the zip tree, which the extractor reads as they are.
@@ -115,7 +115,7 @@ const chooseSource = async (value: string): Promise<void> => {
 };
 const next = (): void => act(() => wizard().findPrimaryButton().click());
 const nameIt = (): void => {
-  fireEvent.change(screen.getByPlaceholderText('my-invoices-benchmark'), { target: { value: NAME } });
+  fireEvent.change(screen.getByPlaceholderText(NAME_PLACEHOLDER), { target: { value: NAME } });
 };
 const chooseZip = (): void => {
   const input = createWrapper(document.body).findFileUpload()!.findNativeInput().getElement();
@@ -169,6 +169,14 @@ describe('the Create test set wizard under fr-CA', () => {
     expect(outside()).toEqual([]);
   });
 
+  it('shows the example name from the catalog', async () => {
+    renderWizard();
+    await chooseSource('upload-labeled');
+    next();
+    await screen.findByText(/⟦Zip file⟧/);
+    expect(screen.getByPlaceholderText(NAME_PLACEHOLDER)).toBeTruthy();
+  });
+
   it('takes the upload Configure step, its zip structure and its step errors from the catalog', async () => {
     renderWizard();
     await chooseSource('upload-labeled');
@@ -191,7 +199,7 @@ describe('the Create test set wizard under fr-CA', () => {
     expect(outside()).toEqual([]);
 
     // A name that breaks the rules.
-    fireEvent.change(screen.getByPlaceholderText('my-invoices-benchmark'), { target: { value: 'bad/name' } });
+    fireEvent.change(screen.getByPlaceholderText(NAME_PLACEHOLDER), { target: { value: 'bad/name' } });
     await screen.findByText(/⟦Invalid name⟧/);
     expect(outside(['bad/name'])).toEqual([]);
   });

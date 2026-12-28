@@ -23807,6 +23807,10 @@
     "defaultMessage": "Name",
     "description": "Label of the test set name field on the Configure step of the Create test set wizard."
   },
+  "testStudio.createTestSetWizard.namePlaceholder": {
+    "defaultMessage": "my-invoices-benchmark",
+    "description": "Placeholder of the Name field of the Create test set wizard: an example test set name. It must keep the name rules, so the translated example uses only letters a to z without accents, digits, spaces, hyphens and underscores, at most 50 characters."
+  },
   "testStudio.createTestSetWizard.nameRequired": {
     "defaultMessage": "A name is required",
     "description": "Error in the Create test set wizard when the user creates a test set without a name."
