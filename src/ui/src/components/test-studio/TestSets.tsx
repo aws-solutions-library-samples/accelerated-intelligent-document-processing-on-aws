@@ -636,7 +636,7 @@ const TestSets = (): React.JSX.Element => {
   const [selectedItems, setSelectedItems] = useState<TestSetItem[]>([]);
   // Importing by file pattern searches a whole bucket, so it is Admin-only.
   const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
-  const { formatDate } = useFormatters();
+  const { formatDate, formatNumber } = useFormatters();
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -1198,7 +1198,7 @@ const TestSets = (): React.JSX.Element => {
       id: 'fileCount',
       header: intl.formatMessage(messages.columnFiles),
       minWidth: headerMinWidth(intl.formatMessage(messages.columnFiles)),
-      cell: (item: TestSetItem) => item.fileCount,
+      cell: (item: TestSetItem) => (item.fileCount == null ? item.fileCount : formatNumber(item.fileCount)),
     },
     {
       id: 'source',

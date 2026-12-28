@@ -224,6 +224,16 @@ describe('the Test Sets page under fr-CA', () => {
     await screen.findByText('INVALID_STATE: Set is copying');
   });
 
+  it("shows the Files count with the language's digit grouping", async () => {
+    serve([[{ ...ROWS[0], fileCount: 2000 }]]);
+    const view = renderPage();
+    await screen.findByText('Invoices');
+    expect(screen.getByText(new Intl.NumberFormat('fr-CA').format(2000).replace(/\s/g, ' '))).toBeTruthy();
+    expect(screen.queryByText('2000')).toBeNull();
+    view.setLocale('en');
+    await screen.findByText('2,000');
+  });
+
   it('takes the Edit Test Set dialog, its errors and its outcome from the catalog', async () => {
     serve([ROWS], { updateTestSet: new Error(SERVER_REASON) });
     renderPage();
