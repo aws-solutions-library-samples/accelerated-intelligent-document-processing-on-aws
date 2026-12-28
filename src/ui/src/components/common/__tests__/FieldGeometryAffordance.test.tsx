@@ -209,11 +209,11 @@ describe('a section that can only partly be shown on the page', () => {
   });
 
   it('still separates values from empty fields when nothing in the section has a box', () => {
-    // With no assessment data at all, every row says no field in the section has
-    // a box, and the coverage line reads 0 of 10. The second line is kept there:
-    // it is the only place that says six of those ten rows hold a value and four
-    // are empty, which is the split a reader needs to decide whether the cause
-    // is the extraction or the missing geometry.
+    // With no assessment data at all the coverage line reads 0 of 10, the six
+    // rows with a value say the assessment step skipped the field, and the four
+    // empty rows say no value was extracted. The second line is kept there: it
+    // states that six-and-four split for the section in one place, which the
+    // rows only give one at a time.
     renderSection({ explainabilityInfo: null });
 
     expect(screen.getByText(/^0 of 10 fields have a bounding box$/)).toBeInTheDocument();

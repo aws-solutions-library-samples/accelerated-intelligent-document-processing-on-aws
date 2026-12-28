@@ -2039,14 +2039,19 @@ recorded data for: a field with no entry still has a row, still carries a contro
 and still counts.
 
 When some fields have no box, a second line says how many of them still hold a
-value — *"Fields with a value but no bounding box: 1"*, or *"Fields in this section
-with a value …"* while the **Show fields** menu hides some fields, since the count
-is always of the whole section. Most fields without a box
-are empty, which is the first cause above and needs no looking into. A value with
-no box is the case worth asking about, and in a long section it can be one row
-among hundreds, so the count tells you whether there is one to look for before you
-read every row. Open that field's **Why _field_ has no bounding box** control to
-see which cause applies.
+value — *"Fields with a value but no bounding box: 1"*, or *"Fields in this
+section with a value …"* while the **Show fields** menu hides some fields, since
+the count is always of the whole section. Most fields without a box are empty,
+which is the first cause above and needs no looking into. A value with no box is
+the case worth asking about, and in a long section it can be one row among
+hundreds, so the count tells you whether there is one to look for before you read
+every row. Open that field's **Why _field_ has no bounding box** control to see
+which cause applies.
+
+When the first line reads *"0 of N"*, the second counts every field that holds a
+value, because nothing in the section was located. That is a section-wide outcome
+(no assessment data recorded, or geometry turned off) rather than N values that
+each failed to be placed on the page, and the rows' controls say which.
 
 ### `ocr_only` (default) — OCR grounding via `pageData.json`
 
