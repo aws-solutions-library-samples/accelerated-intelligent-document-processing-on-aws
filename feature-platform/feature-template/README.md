@@ -76,10 +76,12 @@ sequenceDiagram
 Your `feature-ui/src/entry.tsx` **must** call:
 
 ```ts
-window.IdpFeatures.register('my-feature', {
+// __FEATURE_ID__, __FEATURE_VERSION__ and __FEATURE_DISPLAY_NAME__ are injected by
+// vite.config.ts from feature.yaml at build time; do not hand-edit them.
+window.IdpFeatures.register(__FEATURE_ID__, {
   Component: App,              // receives FeatureContext as props
-  version: '0.1.0',            // must match feature.yaml -> version
-  displayName: 'My Feature',
+  version: __FEATURE_VERSION__,
+  displayName: __FEATURE_DISPLAY_NAME__,
 });
 ```
 
@@ -109,7 +111,11 @@ User Pool (import `<MainStackName>-UserPoolId`).
 ### Main-stack registration
 Your `template.yaml` must include a `RegisterFeature` custom resource
 (see `ui-deployer/handler.py`) that invokes the host's `registerFeature`
-resolver Lambda on Create/Update and its `unregisterFeature` field on Delete.
+resolver Lambda on Create/Update, and its `unregisterFeature` field on a Delete only
+when the stack is deleted (or the Terraform bridge destroys it) or a later update
+removes the resource. A rename keeps the registration, and an update's rollback
+keeps the version it returns to registered (the contract in
+[`idp_common/cfn/README.md`](../../lib/idp_common_pkg/idp_common/cfn/README.md)).
 Without this, your feature never shows up in the UI's nav.
 
 The call is a plain `lambda:Invoke` of the host's `registerFeature` function, with
