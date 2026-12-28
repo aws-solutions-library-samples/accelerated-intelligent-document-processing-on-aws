@@ -7,7 +7,7 @@
  * "coté"; the browser's English collation, which these lists used, puts them the other way.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sortJobs } from '../sortJobs';
 
@@ -26,6 +26,8 @@ const JOBS: Job[] = [
 const ids = (jobs: Job[]) => jobs.map((job) => job.jobId);
 
 describe('sortJobs', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('sorts a text field in the UI language, a missing value first, both ways', () => {
     expect(ids(sortJobs(JOBS, 'name', false, 'fr-CA'))).toEqual(['j3', 'j2', 'j1']);
     expect(ids(sortJobs(JOBS, 'name', true, 'fr-CA'))).toEqual(['j1', 'j2', 'j3']);
@@ -57,6 +59,18 @@ describe('sortJobs', () => {
     // Two jobs with one label keep the stored value's order.
     const same = { status: () => 'Même' };
     expect(sortJobs(jobs, 'status', false, 'fr-CA', [], same).map((j) => j.jobId)).toEqual(['a', 'b', 'd', 'c']);
+  });
+
+  it('builds a bounded number of collators for a sort by shown text, not one per pair', () => {
+    const jobs = Array.from({ length: 50 }, (_, i) => ({ jobId: `j${i}`, status: i % 2 ? 'FAILED' : 'COMPLETED' }));
+    const Real = Intl.Collator;
+    const built = vi.fn();
+    vi.spyOn(Intl, 'Collator').mockImplementation(function (this: unknown, ...args: ConstructorParameters<typeof Real>) {
+      built();
+      return new Real(...args);
+    } as never);
+    sortJobs(jobs, 'status', false, 'fr-CA', [], { status: (job) => job.status });
+    expect(built.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
   it('leaves the input untouched', () => {

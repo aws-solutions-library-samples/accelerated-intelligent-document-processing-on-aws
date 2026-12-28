@@ -27,8 +27,9 @@ export const sortJobs = <J extends object>(
   const collator = new Intl.Collator(locale);
   const value = (job: J): unknown => (job as Record<string, unknown>)[field];
   const shown = Object.hasOwn(shownText, field) ? shownText[field] : undefined;
+  const byShownText = shown && compareByShownText(shown, locale, (job: J) => String(value(job) ?? ''));
   const compare = (a: J, b: J): number => {
-    if (shown) return compareByShownText(shown, locale, (job) => String(value(job) ?? ''))(a, b);
+    if (byShownText) return byShownText(a, b);
     if (DATE_FIELDS.has(field)) {
       const time = (job: J) => (value(job) ? new Date(value(job) as string).getTime() : 0);
       return time(a) - time(b);
