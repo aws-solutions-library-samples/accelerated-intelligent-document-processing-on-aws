@@ -10,9 +10,11 @@
 
 import { useSyncExternalStore } from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages } from 'react-intl';
 
 import type { FeatureRegistration } from '../../types/feature-platform';
 import { installFeatureHostGlobals } from './feature-host-globals';
+import { UiError } from '../../hooks/utils/graphql-error';
 
 const logger = new ConsoleLogger('FeatureBundle');
 
@@ -22,6 +24,32 @@ const logger = new ConsoleLogger('FeatureBundle');
  * that hasn't happened by 30s we assume something is wrong with the bundle.
  */
 const LOAD_TIMEOUT_MS = 30_000;
+
+/** Why an extension's bundle did not load. The feature id, the URL and the function call are code and stay as they are. */
+const messages = defineMessages<{
+  timedOut: { readonly featureId: string; readonly ms: string };
+  notRegistered: { readonly featureId: string; readonly url: string };
+  loadFailed: { readonly url: string };
+}>({
+  timedOut: {
+    id: 'featurePage.bundle.timedOut',
+    defaultMessage: 'Timed out waiting for {featureId} bundle to register ({ms}ms)',
+    description:
+      "Error under \"Feature failed to load\" on an installed extension's page when the extension's code did not start within the time allowed. {featureId} is the extension's id; {ms} is that time in milliseconds, such as 30000; keep both, and ms, as they are.",
+  },
+  notRegistered: {
+    id: 'featurePage.bundle.notRegistered',
+    defaultMessage: "Feature bundle at {url} loaded but did not call window.IdpFeatures.register(''{featureId}'', ...)",
+    description:
+      "Error under \"Feature failed to load\" on an installed extension's page when the extension's code loaded but did not register itself, so its page cannot be shown. {url} is the address of the code; window.IdpFeatures.register('{featureId}', ...) is the call it should have made, with the extension's id; keep them as they are.",
+  },
+  loadFailed: {
+    id: 'featurePage.bundle.loadFailed',
+    defaultMessage: 'Failed to load feature bundle from {url}',
+    description:
+      'Error under "Feature failed to load" on an installed extension\'s page when the browser could not load the extension\'s code. {url} is the address of that code; keep it as it is.',
+  },
+});
 
 // Module-level registry: a script is only loaded once even if FeaturePage
 // mounts/unmounts. `registrations` holds the Component once the script fires.
@@ -106,7 +134,7 @@ export async function loadFeatureBundle(featureId: string, uiBundlePath: string)
     const timeoutId: ReturnType<typeof setTimeout> = setTimeout(() => {
       script.onload = null;
       script.onerror = null;
-      reject(new Error(`Timed out waiting for ${featureId} bundle to register (${LOAD_TIMEOUT_MS}ms)`));
+      reject(new UiError(messages.timedOut, { featureId, ms: String(LOAD_TIMEOUT_MS) }));
     }, LOAD_TIMEOUT_MS);
 
     const cleanup = (): void => {
@@ -124,14 +152,14 @@ export async function loadFeatureBundle(featureId: string, uiBundlePath: string)
         if (reg) {
           resolve(reg);
         } else {
-          reject(new Error(`Feature bundle at ${url} loaded but did not call window.IdpFeatures.register('${featureId}', ...)`));
+          reject(new UiError(messages.notRegistered, { url, featureId }));
         }
       });
     };
 
     script.onerror = () => {
       cleanup();
-      reject(new Error(`Failed to load feature bundle from ${url}`));
+      reject(new UiError(messages.loadFailed, { url }));
     };
 
     document.head.appendChild(script);

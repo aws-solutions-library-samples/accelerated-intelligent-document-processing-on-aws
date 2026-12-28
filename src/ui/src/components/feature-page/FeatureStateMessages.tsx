@@ -11,6 +11,7 @@ import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 import { deploymentToolIs, licenseModeIs } from '../../types/feature-platform';
+import { describeServerText } from '../../hooks/utils/graphql-error';
 
 type Bold = { readonly b: MessageTag };
 type Named = { readonly b: MessageTag; readonly name: string };
@@ -680,6 +681,7 @@ const TERRAFORM_NO_POINTER_REASON =
  * server sent one of the known sentences, and as the server sent it otherwise.
  */
 export const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
+  const intl = useIntl();
   const text = reason.trim();
   const noModule = TERRAFORM_NO_MODULE_REASON.exec(text);
   if (noModule) return <FormattedMessage {...terraformMessages.unavailableNoModule} values={{ featureId: noModule[1] }} />;
@@ -688,7 +690,8 @@ export const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reaso
     const message = noPointer[3] ? terraformMessages.unavailableNoPointerUnlistable : terraformMessages.unavailableNoPointer;
     return <FormattedMessage {...message} values={{ featureId: noPointer[1], location: noPointer[2] }} />;
   }
-  return <>{reason}</>;
+  // Any other text is the server's: its codes are worded in the UI's language, the rest is shown as sent.
+  return <>{describeServerText(reason, intl)}</>;
 };
 
 /** Installable (not yet installed) — admin sees this.
@@ -794,7 +797,7 @@ export const InstallPrompt: React.FC<{
           <>
             {errorMessage && (
               <Alert type="error" header={<FormattedMessage {...messages.launchError} />}>
-                {errorMessage}
+                {describeServerText(errorMessage, intl)}
               </Alert>
             )}
             <Box>

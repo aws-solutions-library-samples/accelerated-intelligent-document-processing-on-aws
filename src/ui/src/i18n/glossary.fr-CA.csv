@@ -16,6 +16,7 @@ Amazon Textract Insights,Amazon Textract Insights,"Product name, unchanged; one 
 annotator,annotateur,Noun; masculine generic; alternative: annotateur ou annotatrice.
 annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole terms, so plurals get their own row."
 API key,clé d’API,Noun phrase; alternative: clé API.
+assessment,évaluation de la confiance,"Noun; the Assessment step, which scores the confidence of each extracted value (the assessment step, ASSESSING: ÉVALUATION DE LA CONFIANCE). Never évaluation alone, which is Evaluation against an evaluation baseline. A tool's quality assessment is une évaluation de la qualité."
 assignment,attribution,Noun; feminine.
 assignments,attributions,"Noun, plural; feminine."
 attribute lookup,recherche par attribut,Noun phrase; feminine. Finding documents by an indexed document attribute.
@@ -40,10 +41,12 @@ change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
 checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."
 circuit breaker,disjoncteur,"Noun; software pattern, kept as the French pattern name."
+claim,prise en charge,"Noun; a reviewer's or Annotator's hold on a review item or a Test Studio document (Claim expired: Prise en charge expirée; your claim: votre prise en charge). The verb is in the review's style rules. Never réclamation, which is an insurance claim."
 class,classe,Noun (document or page class); never a verb in this UI.
 classification,classification,Noun.
 classification method,méthode de classification,Noun phrase.
 confidence alert,alerte de confiance,Noun phrase; alternative: alerte de niveau de confiance.
+confidence assessment,évaluation de la confiance,Noun phrase; the Assessment step. See assessment.
 confidence score,score de confiance,Noun phrase; OQLF often prefers cote de confiance. Team to choose.
 confidence threshold,seuil de confiance,Noun phrase.
 configuration profile,profil de configuration,Noun phrase.
@@ -79,7 +82,8 @@ end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
-evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
+evaluation,évaluation,"Noun; the Evaluation step and feature, which compares a document's results with its evaluation baseline (EVALUATING: ÉVALUATION, evaluation report). Never for the Assessment step (évaluation de la confiance)."
+evaluation baseline,référence d’évaluation,"Noun phrase; one term on every screen (Use As Evaluation Baseline: Utiliser comme référence d’évaluation). Never base de référence."
 evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
 extension,extension,"Noun, feminine; an add-on installed into the IDP stack from the extension catalog."
@@ -91,6 +95,7 @@ failed policy rules,règles de politique non respectées,"Noun phrase, plural."
 few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
 field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
+filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
@@ -99,9 +104,11 @@ hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.
 input bucket,compartiment d’entrée,Noun phrase; S3 bucket = compartiment (Quebec AWS usage).
+item,élément,"Noun; a review queue item, or one entry of a list (# items: # éléments). Never article or objet."
 job,travail,"Noun (an asynchronous operation); OQLF term for a computing job, kept apart from task (tâche)."
 job ID,identifiant du travail,Noun phrase.
 jobs,travaux,"Noun, plural."
+JSON viewer,visionneuse JSON,Noun phrase (component); every viewer component is une visionneuse. Never visualiseur.
 knowledge base,base de connaissances,Noun phrase; feature name translated per decision.
 learn more,en savoir plus,Fixed UI phrase.
 loading profiles,chargement des profils,Noun phrase (gerund as noun).
@@ -122,7 +129,7 @@ output bucket,compartiment de sortie,Noun phrase.
 page class,classe de page,Noun phrase.
 page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
-pattern,patron,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info. Never modèle, which names an AI model."
+pattern,patron,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info. Never modèle, which names an AI model. A file-name, scope or format pattern (a glob such as *.pdf, a regular expression) is un motif; a CloudWatch Logs filter pattern is un modèle de filtre."
 PDF viewer,visionneuse PDF,Noun phrase (component).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
 PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
@@ -143,6 +150,7 @@ questionnaires,questionnaires,"Noun, plural."
 queue,file d’attente,Noun; never a verb in this UI. Short form file where space is tight is a reviewer call.
 queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
+reason,motif,"Noun; the reason given for an action, picked from a reason list or written (Reason, Choose a reason, the reasons an item was queued). Never raison. Raison stays in running text that says why (the log gives the reason)."
 reason code,code de motif,Noun phrase; alternative: code de raison.
 Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
 reject reasons,motifs de rejet,"Noun phrase, plural."
@@ -161,6 +169,9 @@ review studio documents,documents du Studio de révision,Noun phrase; follows Re
 reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often means copy editor: vérificateur or personne chargée de la vérification are team options.
 reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
+revision,version,"Noun, feminine; a numbered, saved state of a configuration profile's configuration (r3, Configuration revisions, Restore revision). Never révision, which is review in this UI. Keep r{revision} as written, with no space."
+revision history,historique des versions,"Noun phrase; a configuration profile's list of revisions. Never historique des révisions, which is review history."
+revisions,versions,"Noun, plural; see revision."
 role,rôle,Noun.
 row key,clé de ligne,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 rule validation,validation des règles,Noun phrase.
@@ -210,6 +221,6 @@ user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisat
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
 version history,historique des versions,Noun phrase.
-viewer,lecteur,"Role name; masculine generic. Never visualiseur, which names a component such as the JSON viewer."
+viewer,lecteur,"Role name; masculine generic. Never visualiseur or visionneuse: a viewer component (document viewer, PDF viewer, JSON viewer) is une visionneuse."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.

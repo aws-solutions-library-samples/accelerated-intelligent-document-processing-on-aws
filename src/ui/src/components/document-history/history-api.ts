@@ -5,6 +5,7 @@
 import { generateClient } from '../../api/client-shim';
 import { listDocumentHistory as listDocumentHistoryQuery } from '../../graphql/generated';
 import type { DocumentHistoryKind, ListDocumentHistoryQuery } from '../../graphql/generated/operation-types';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 
@@ -25,6 +26,6 @@ export const listDocumentHistory = async (variables: {
 }): Promise<DocumentHistoryPage> => {
   const response = await client.graphql({ query: listDocumentHistoryQuery, variables: { limit: HISTORY_PAGE_SIZE, ...variables } });
   const page = response?.data?.listDocumentHistory;
-  if (!page) throw new Error('listDocumentHistory returned no result');
+  if (!page) throw new UiError(raisedErrorMessages.noResult, { operation: 'listDocumentHistory' });
   return page;
 };

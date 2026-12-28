@@ -3,12 +3,28 @@
 //
 // Saves a processed document's page grouping (updateDocumentSections). Shared by Edit
 // Page Class on the edit page and on the document page.
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+
 import { generateClient } from '../../api/client-shim';
 import { updateDocumentSections } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import type { GroupedSection } from './section-grouping';
 
 const client = generateClient();
+
+const messages = defineMessages<{ saveFailed: { readonly error: string }; notSaved: NoMessageValues }>({
+  saveFailed: {
+    id: 'common.documentGrouping.saveFailed',
+    defaultMessage: 'Could not save the page grouping: {error}',
+    description:
+      "Error in the Edit Page Grouping dialog of the document page and of a document's edit page when the page grouping could not be saved. {error} is why, as the request reported it, shown as is.",
+  },
+  notSaved: {
+    id: 'common.documentGrouping.notSaved',
+    defaultMessage: 'The page grouping could not be saved.',
+    description: 'Error in the Edit Page Grouping dialog when the server refused to save the page grouping and gave no reason.',
+  },
+});
 
 export interface DocumentGroupingResult {
   success: boolean;
@@ -37,13 +53,15 @@ export const saveDocumentGrouping = async (objectKey: string, sections: GroupedS
 };
 
 /**
- * Write the grouping, throwing with the message to show inside the board when it is
- * refused or fails (`describe` words a transport failure). Resolves the server's message.
+ * Write the grouping, throwing with the message to show inside the board, in the UI's
+ * language, when it is refused or fails (`describe` words a transport failure). Resolves
+ * the server's message.
  */
 export const saveDocumentGroupingOrThrow = async (
   objectKey: string,
   sections: GroupedSection[],
-  describe: (err: unknown) => string = (err) => `Could not save the page grouping: ${getErrorMessage(err)}`,
+  intl: IntlShape,
+  describe: (err: unknown) => string = (err) => intl.formatMessage(messages.saveFailed, { error: getErrorMessage(err, intl) }),
 ): Promise<string | null> => {
   let result: DocumentGroupingResult;
   try {
@@ -51,6 +69,6 @@ export const saveDocumentGroupingOrThrow = async (
   } catch (err) {
     throw new Error(describe(err));
   }
-  if (!result.success) throw new Error(result.message ?? 'The page grouping could not be saved.');
+  if (!result.success) throw new Error(result.message ?? intl.formatMessage(messages.notSaved));
   return result.message;
 };

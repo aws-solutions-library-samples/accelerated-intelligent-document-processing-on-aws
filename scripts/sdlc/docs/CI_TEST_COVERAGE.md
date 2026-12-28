@@ -3758,6 +3758,22 @@ succeeds (#2978); the blueprints count against the account's blueprint quota,
 so the Textract Insights reaper is what takes those left by a run that died
 before Step 18's own teardown.
 
+**Every reaper that selects by name takes only names a test run gets.** A
+candidate must open with a run prefix, `idp-MMDD-HHMMSS` (`_IDP_RUN_PREFIX_RE`
+in `codebuild_deployment.py`), the name `generate_stack_name()` gives every
+stack the harness deploys, optionally followed by `-<suffix>`. A stack, bucket,
+role, policy, KMS key, BDA or Textract Insights resource whose name merely
+opens with `idp-` is never a candidate, whatever its age and whether or not a
+live stack owns it. The bucket reaper also sets aside the buckets `idp-cli` and
+`idp-feature-cli` keep across runs (`CLI_BUCKET_NAME_PREFIXES`): the default
+publish bucket `idp-accelerator-artifacts-<account>-<region>` and the
+`idp-cli-config-*` bucket a custom configuration is staged in. Deleting the
+publish bucket fails every concurrent publish in the account with a
+`HeadBucket` 404, which is what the bucket reaper did when it took any old
+`idp-` bucket no live run owned. `scripts/sdlc/tests/test_sweeps_reap_only_run_names.py`
+runs the bucket, stack and apigw test-VPC reapers against moto with both kinds
+of name present.
+
 **The stack reaper deletes a run's `-iam` stack only once its main stack is
 gone.** The main stack deletes through the `CFServiceRole` that the `-iam` stack
 holds, and `delete_stack` only *starts* a delete. Deleting both in one pass
@@ -3790,32 +3806,34 @@ to delete once the main stack is gone.
 
 **One stack is left standing at any age: `idp-ux-nightly`**, the name reserved
 for a long-lived review stack that is updated in place rather than created per
-run (`SWEEP_EXEMPT_STACK_NAMES` in `codebuild_deployment.py`). The stack and
-bucket reapers would otherwise each take it in its own way. The stack reaper
-would delete it and its `-iam` pre-stack once they passed its age gate. The
-bucket reaper would empty and delete its buckets once they passed its own, even
-with the stack up, because its live-stack protection is keyed on a run's
-`idp-MMDD-HHMMSS` prefix and that name carries none. Those two are the only
-reapers that consult the set. The stack reaper skips `idp-ux-nightly` and its
+run (`SWEEP_EXEMPT_STACK_NAMES` in `codebuild_deployment.py`). No name of that
+stack carries a run prefix, so no reaper selects it. The stack and bucket
+reapers also consult the set first, as a second line behind the run-prefix
+requirement: without it a change to that pattern alone would let the stack
+reaper delete the stack and its `-iam` pre-stack once they passed its age gate,
+and the bucket reaper empty and delete its buckets, even with the stack up.
+Those two are the only reapers that consult the set. The stack reaper skips `idp-ux-nightly` and its
 pre-stack, `idp-ux-nightly-iam`, and no other stack: it asks only about
 top-level stacks, so the stack's nested stacks never reach that check, and any
-other top-level `idp-ux-nightly-*` stack is a stack of its own, reaped once it
-passes the age gate. The bucket reaper skips every bucket named
+other top-level `idp-ux-nightly-*` stack is a stack of its own, which carries
+no run prefix and so is not reaped either. The bucket reaper skips every bucket named
 `idp-ux-nightly-*` by matching the name followed by `-`, which is how
 CloudFormation names every bucket of the stack, since none of its templates
-names one. So a lookalike such as `idp-ux-nightly2` gets no such protection
-from either reaper. Each of the two sets those names aside before its age gate
+names one. So a lookalike such as `idp-ux-nightly2` is not counted as that
+stack's by either reaper; it is left standing because it carries no run
+prefix. Each of the two sets those names aside before its age gate
 and before the run-prefix protection it applies, so its log line counts them as
 not examined rather than as spared: its age gate would have kept some of them
 anyway. Those gates keep an item the listing did not date and name it, on a
 line of their own, as one whose age could not be established, so a resource of
 that stack is counted on the long-lived line rather than named on that one.
 
-The BDA, IAM-role and IAM-policy reapers do not consult the set at all. Each
-deletes only names that carry a run prefix whose run has no surviving stack,
-and `scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every
-member that no name opening with it carries one, and measures on each of the
-three reapers that none of those names is reaped with no run live. Those names
+The BDA, Textract Insights, IAM-role, IAM-policy, KMS-key and apigw test-VPC
+reapers do not consult the set at all. Each deletes only names that carry a
+run prefix, the first five only when that run has no surviving stack, and
+`scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every member
+that no name opening with it carries one, and measures on each of those
+reapers that none of those names is reaped with no run live. Those names
 include the stack's BDA-as-OCR project, `idp-ux-nightly_OCR_StdOutput`, its
 pre-stack's service role and, where the stack deploys a bastion host, that
 host's role, `idp-ux-nightlyBastionHost-Role`, whose name has no separator at
@@ -3825,23 +3843,17 @@ account's stacks only when a name it listed carries a run prefix, so a stack
 listing that fails reports only the run-prefixed names it left undecided, and
 nothing for a listing of that stack's names alone.
 
-Four routes can still take part of that stack:
+A stack deployed beside that stack under its default name carries no run
+prefix either, so it is not reaped: a feature extension,
+`idp-ux-nightly-feature-<id>`, the name `idp-feature-cli deploy` and a console
+install from the web UI both propose, and the endpoints stack
+`scripts/deploy-vpc-endpoints.py` deploys for a private network,
+`idp-ux-nightly-VPCEndpoints`. The apigw test-VPC reaper takes only a run's
+`<run stack>-apigw-vpc`, so it does not take an `idp-ux-nightly*-apigw-vpc`
+stack either.
 
-- The stack reaper spares two names, not a prefix, so a stack deployed beside
-  that stack under its default name is reaped once it passes that reaper's age
-  gate: a feature extension, `idp-ux-nightly-feature-<id>` — the name
-  `idp-feature-cli deploy` and a console install from the web UI both propose —
-  and the endpoints stack `scripts/deploy-vpc-endpoints.py` deploys for a
-  private network, `idp-ux-nightly-VPCEndpoints`. Give either a stack name that
-  does not start `idp-` (`--stack-name` for the first, `--endpoints-stack-name`
-  for the second). For a feature extension that has a cost:
-  `getFeatureLaunchUrl` may call `DescribeStacks` only on
-  `idp-ux-nightly-feature-*`, so the web UI's link for updating a renamed one
-  falls back to the create form, which fails for a stack that already exists;
-  `idp-feature-cli deploy --stack-name` still updates it.
-- The apigw test-VPC reaper does not consult the set, so an
-  `idp-ux-nightly*-apigw-vpc` stack is still reaped once it passes that
-  reaper's age gate. Nothing creates one for that stack.
+Two routes can still take part of that stack, or be thought to:
+
 - Its CloudFront distribution and response headers policy are not at risk
   from another run's teardown (`idp-cli delete --force-delete-all`): a teardown
   acts only on the distributions and policy its own stack's resource list
@@ -3855,21 +3867,14 @@ Four routes can still take part of that stack:
   `DEBUG`. A run's teardown and the IAM-role reaper both delete a run's copy,
   so if the setting names one, a stack running at `INFO` or `DEBUG` stops
   getting API Gateway logs once that copy is gone. CI deploys at `WARN`, which
-  creates neither. The `idp-cli-config-*` bucket that
-  `idp-cli deploy --custom-config <local file>` uploads to goes once it is older
-  than the bucket reaper's age gate. So deploy the stack through its own
-  `idp-ux-nightly-iam` pre-stack and boundary, or the shared boundary, and keep
-  any custom configuration outside an `idp-*` bucket.
+  creates neither. So deploy the stack through its own `idp-ux-nightly-iam`
+  pre-stack and boundary, or the shared boundary.
 
-Three consequences follow. Nothing reaps a leftover of that stack's own that the
-reapers spare by name — a bucket an update orphaned, or the stack or its
-pre-stack left in `DELETE_FAILED` — so one is removed by hand. A stack the stack
-reaper does take under an `idp-ux-nightly-*` name leaves behind every bucket its
-template marks `Retain` or `RetainExceptOnCreate`, empty or not, because that
-reaper deletes with a plain `DeleteStack`; those buckets are named
-`idp-ux-nightly-<x>-…`, so the bucket reaper spares them too, and any role the
-template retains carries no run prefix, so the IAM-role reaper never takes it.
-Both are removed by hand as well. And naming another stack here means changing
+Two consequences follow. Nothing reaps a leftover of that stack's own — a
+bucket an update orphaned, or the stack or its pre-stack left in
+`DELETE_FAILED` — or a stack deployed beside it under an `idp-ux-nightly-*`
+name, with the buckets and roles it retains, so each is removed by hand. And
+naming another stack here means changing
 the pinned set in `scripts/sdlc/tests/test_startup_sweep_outcomes.py` and its
 entry in `scripts/tests/gate_exemptions.json`. A reaper added to Step 0 later fails
 that same module until it either consults the set or is named there with its
