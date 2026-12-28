@@ -567,7 +567,7 @@ const DragHandle = ({ sortableId, label }: { sortableId: string; label: string }
  */
 export const routingRulesDragAccessibility = (
   intl: Pick<IntlShape, 'formatMessage'>,
-  rows: readonly Row[],
+  rows: readonly { readonly key: string; readonly rule: Pick<RoutingRule, 'id'> }[],
 ): { announcements: Announcements; screenReaderInstructions: ScreenReaderInstructions } => {
   const total = rows.length;
   const rowOf = (key: string | number) => {
@@ -686,7 +686,17 @@ const RoutingLayout = ({
     if (to < 0 || to >= rules.length || from === to) return;
     setRules(arrayMove(rules, from, to));
   };
-  const dragAccessibility = useMemo(() => routingRulesDragAccessibility(intl, rows), [intl, rows]);
+  // `rows` is a new array each render; the screen-reader text reads only each row's key and rule id,
+  // so it is keyed on those (as SchemaCanvas keys its own on the attribute names).
+  const rowsKey = JSON.stringify(rows.map((row) => [row.key, row.rule.id]));
+  const dragAccessibility = useMemo(
+    () =>
+      routingRulesDragAccessibility(
+        intl,
+        (JSON.parse(rowsKey) as [string, string][]).map(([key, id]) => ({ key, rule: { id } })),
+      ),
+    [intl, rowsKey],
+  );
 
   const onDragEnd = ({ active, over }: DragEndEvent): void => {
     if (!over || active.id === over.id) return;
