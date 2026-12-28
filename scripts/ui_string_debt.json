@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 92,
-    "findings": 2227
+    "files": 89,
+    "findings": 2199
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -120,13 +120,10 @@
     "src/ui/src/hooks/use-pricing.ts": 6,
     "src/ui/src/hooks/use-tenants.ts": 8,
     "src/ui/src/hooks/use-test-doc-pages.ts": 2,
-    "src/ui/src/hooks/useSchemaDesigner.ts": 1,
-    "src/ui/src/hooks/useSchemaValidation.ts": 19,
     "src/ui/src/hooks/utils/graphql-error.ts": 1,
     "src/ui/src/routes/constants.ts": 6,
     "src/ui/src/utils/config-prefix-key.ts": 3,
     "src/ui/src/utils/errorUtils.ts": 1,
-    "src/ui/src/utils/github-feedback.ts": 22,
-    "src/ui/src/utils/idpSchemaExtensions.ts": 8
+    "src/ui/src/utils/github-feedback.ts": 22
   }
 }

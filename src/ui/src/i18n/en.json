@@ -23787,6 +23787,38 @@
     "defaultMessage": "Validation Engine",
     "description": "Label of the drop-down that picks how a policy rule is checked, in the schema builder."
   },
+  "schemaBuilder.instanceArray.validation.bothSet": {
+    "defaultMessage": "A class cannot set both Multi-instance Sections and Instance Array — they are mutually exclusive. Use Multi-instance when the class describes ONE record; use Instance Array when it already lists records.",
+    "description": "Save-blocking validation error in the schema builder when a class sets both Multi-instance Sections and Instance Array. Two sentences of advice follow the first."
+  },
+  "schemaBuilder.instanceArray.validation.instancesShadowed": {
+    "defaultMessage": "Multi-instance Sections wraps this class in a top-level \"instances\" property, which would shadow the existing property of that name. Rename that property first.",
+    "description": "Save-blocking validation error in the schema builder when Multi-instance Sections is on and the class already has a property named instances."
+  },
+  "schemaBuilder.instanceArray.validation.itemsNotObjects": {
+    "defaultMessage": "Instance Array names \"{designated}\", whose items are type \"{type}\" — each element must be an object representing one document.",
+    "description": "Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the items of the array named by Instance Array are not objects. {designated} is the property name, shown as stored; {type} is the JSON Schema type of its items as stored (such as string)."
+  },
+  "schemaBuilder.instanceArray.validation.noneAvailable": {
+    "defaultMessage": "none",
+    "description": "Shown in place of the list of available property names, inside the error that says the Instance Array names a property the class does not have, when the class has no property at all."
+  },
+  "schemaBuilder.instanceArray.validation.notAName": {
+    "defaultMessage": "Instance Array must be the name of a top-level array-of-objects property.",
+    "description": "Save-blocking validation error in the schema builder when the stored Instance Array setting is not a property name."
+  },
+  "schemaBuilder.instanceArray.validation.notAProperty": {
+    "defaultMessage": "Instance Array names \"{designated}\", which is not a property of this class. Available: {available}.",
+    "description": "Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the Instance Array setting names a property the class does not have. {designated} is the name entered, shown as stored; {available} is the comma-separated list of the property names of the class, or the word for none."
+  },
+  "schemaBuilder.instanceArray.validation.notAnArray": {
+    "defaultMessage": "Instance Array names \"{designated}\", which is type \"{type}\" — it must be an array, because each element is one document.",
+    "description": "Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the property named by Instance Array is not an array. {designated} is the property name, shown as stored; {type} is its JSON Schema type as stored (such as string), or the word for no type."
+  },
+  "schemaBuilder.instanceArray.validation.typeUnset": {
+    "defaultMessage": "unset",
+    "description": "Shown in place of the type, inside the error that says the property named by Instance Array is not an array, when that property declares no type."
+  },
   "schemaBuilder.multiInstance.collides": {
     "defaultMessage": "This class already declares a top-level <strong>instances</strong> property, which the wrapper would shadow. Rename it first — the configuration will be rejected on save.",
     "description": "Warning in the Resulting shape notice of a document class in the schema builder. The <strong> tags mark a property name: \"instances\" is the name of the wrapper property and stays as it is."
@@ -23978,6 +24010,74 @@
   "schemaBuilder.ruleJson.translating": {
     "defaultMessage": "Translating rule to SMT-LIB constraints...",
     "description": "Progress text beside a spinner in the RuleJSON section of a policy rule in the schema builder while RuleJSON is being generated. SMT-LIB is the name of a constraint language."
+  },
+  "schemaBuilder.validation.attributeNoType": {
+    "defaultMessage": "Attribute must have a type, $ref, or composition keyword",
+    "description": "Validation error in the schema builder when an attribute has no type, no $ref reference and no composition keyword (oneOf, anyOf, allOf). $ref is a JSON Schema keyword."
+  },
+  "schemaBuilder.validation.attributeNotObject": {
+    "defaultMessage": "Attribute must be an object",
+    "description": "Validation error in the schema builder when an attribute definition is not a JSON object."
+  },
+  "schemaBuilder.validation.circularReference": {
+    "defaultMessage": "Circular reference detected: {chain}",
+    "description": "Validation error in the schema builder when a class refers back to itself through references. {chain} is the chain of class names joined with arrows, as stored."
+  },
+  "schemaBuilder.validation.constAndEnum": {
+    "defaultMessage": "Cannot have both const and enum",
+    "description": "Validation error in the schema builder when an attribute sets both const and enum, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.maximumAndExclusive": {
+    "defaultMessage": "Cannot have both maximum and exclusiveMaximum",
+    "description": "Validation error in the schema builder when a number attribute sets both maximum and exclusiveMaximum, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minContainsAboveMax": {
+    "defaultMessage": "minContains cannot be greater than maxContains",
+    "description": "Validation error in the schema builder when a list attribute has minContains above maxContains, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minItemsAboveMax": {
+    "defaultMessage": "minItems cannot be greater than maxItems",
+    "description": "Validation error in the schema builder when a list attribute has a minimum item count above its maximum. minItems and maxItems are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minLengthAboveMax": {
+    "defaultMessage": "minLength cannot be greater than maxLength",
+    "description": "Validation error in the schema builder when a text attribute has a minimum length above its maximum length. minLength and maxLength are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minPropertiesAboveMax": {
+    "defaultMessage": "minProperties cannot be greater than maxProperties",
+    "description": "Validation error in the schema builder when an object attribute has minProperties above maxProperties, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minimumAboveMaximum": {
+    "defaultMessage": "minimum cannot be greater than maximum",
+    "description": "Validation error in the schema builder when a number attribute has a minimum above its maximum. minimum and maximum are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.minimumAndExclusive": {
+    "defaultMessage": "Cannot have both minimum and exclusiveMinimum",
+    "description": "Validation error in the schema builder when a number attribute sets both minimum and exclusiveMinimum, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.missingRequired": {
+    "defaultMessage": "must have required property ''{property}''",
+    "description": "Validation error in the schema builder, in the list of problems that stop a class from being saved, when a class lacks a required property. {property} is the property name as stored (name or attributes). The wording matches the Ajv JSON Schema validator."
+  },
+  "schemaBuilder.validation.mustBeObject": {
+    "defaultMessage": "must be object",
+    "description": "Validation error in the schema builder, in the list of problems that stop a class from being saved, when a class (or its attributes) is not a JSON object. The wording matches the Ajv JSON Schema validator."
+  },
+  "schemaBuilder.validation.mustBeString": {
+    "defaultMessage": "must be string",
+    "description": "Validation error in the schema builder, in the list of problems that stop a class from being saved, when a class's name or description is not text. The wording matches the Ajv JSON Schema validator."
+  },
+  "schemaBuilder.validation.readOnlyAndWriteOnly": {
+    "defaultMessage": "Cannot be both readOnly and writeOnly",
+    "description": "Validation error in the schema builder when an attribute is marked both readOnly and writeOnly, which are JSON Schema keywords."
+  },
+  "schemaBuilder.validation.undefinedClass": {
+    "defaultMessage": "Reference to undefined class: {className}",
+    "description": "Validation error in the schema builder when an attribute refers to a class that does not exist. {className} is the missing class name, as stored."
+  },
+  "schemaBuilder.validation.unknownError": {
+    "defaultMessage": "Unknown validation error",
+    "description": "Validation error in the schema builder shown when checking a class failed for a reason that gave no message."
   },
   "schemaConstants.decisionQuestionType.choice": {
     "defaultMessage": "Choice",
