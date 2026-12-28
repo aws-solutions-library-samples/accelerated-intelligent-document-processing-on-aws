@@ -54,10 +54,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
-  CLASS_LIST_UNAVAILABLE_CONSTRAINT,
-  CLASS_LIST_UNAVAILABLE_DESCRIPTION,
   NO_REVIEW_RECORD_MESSAGE,
   annotationEditFlags,
+  annotationEditMessages,
   groundTruthAlertSuffix,
   isClassListUnavailable,
   mayChangeClassFor,
@@ -126,6 +125,7 @@ describe('AnnotationWorkspace edit gating', () => {
 
   it('still refuses to save a review without a review record', () => {
     // The backstop if the routing above is ever changed back.
+    expect(NO_REVIEW_RECORD_MESSAGE).toBe('This document has no review record yet — generate draft labels for the test set first.');
     expect(() => requireReviewObjectKey(AUTHORED)).toThrow(NO_REVIEW_RECORD_MESSAGE);
     expect(() => requireReviewObjectKey(null)).toThrow(NO_REVIEW_RECORD_MESSAGE);
     expect(requireReviewObjectKey(WITH_REVIEW)).toBe('ts1/x.pdf');
@@ -240,7 +240,7 @@ describe('the Test Studio class list unavailable', () => {
   });
 
   it('says why, and who can do it instead', () => {
-    expect(CLASS_LIST_UNAVAILABLE_DESCRIPTION).toMatch(/valid classes could not be loaded/);
-    expect(CLASS_LIST_UNAVAILABLE_CONSTRAINT).toMatch(/An Admin or Author can change the class/);
+    expect(annotationEditMessages.classListUnavailableDescription.defaultMessage).toMatch(/valid classes could not be loaded/);
+    expect(annotationEditMessages.classListUnavailableConstraint.defaultMessage).toMatch(/An Admin or Author can change the class/);
   });
 });

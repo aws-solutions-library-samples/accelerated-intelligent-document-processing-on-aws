@@ -111,8 +111,9 @@ describe('AnnotationWorkspace version transition', () => {
     expect(SOURCE).toMatch(/searchParams\.get\('v'\)/);
     expect(SOURCE).toMatch(/staleVersionFor\(requestedVersion, draft\)/);
     expect(SOURCE).toMatch(
-      /\{staleLinkVersion && \(\s*<Alert type="warning" header=\{`This link refers to version \$\{staleLinkVersion\}, which is closed`\}>/,
+      /\{staleLinkVersion && draft && \(\s*<Alert type="warning" header=\{intl\.formatMessage\(messages\.staleHeader, \{ version: staleLinkVersion \}\)\}>/,
     );
+    expect(SOURCE).toContain("defaultMessage: 'This link refers to version {version, number, ::group-off}, which is closed'");
     // Compared against the open draft, not merely "is a version present".
     expect(staleLinkVersion('2', DRAFT)).toBeNull();
     expect(staleLinkVersion('1', null)).toBeNull();
@@ -124,7 +125,7 @@ describe('AnnotationWorkspace version transition', () => {
   it('shows the transition on the queue page and in the edit header, with one badge', () => {
     // Which version a correction lands in is asked while editing too, so the edit header
     // shows the same badge as the queue page while a draft version is open.
-    expect(SOURCE).toMatch(/<VersionBadge text=\{versionBadgeText\(draft\)\} hover=\{draftBadgeHover\(draft\)\} \/>/);
+    expect(SOURCE).toMatch(/<VersionBadge text=\{versionBadgeLabel\(intl, draft\)\} hover=\{draftBadgeHoverText\(intl, draft\)\} \/>/);
     expect(SCREEN).toMatch(/badge: draft \? \{ text: versionBadgeText\(draft\), hover: draftBadgeHover\(draft\) \} : undefined/);
   });
 

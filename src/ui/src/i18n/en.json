@@ -21879,6 +21879,466 @@
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
   },
+  "testStudio.annotationEditFlags.classListUnavailableConstraint": {
+    "defaultMessage": "Your role cannot read the configuration profile this set was labelled with, so the valid classes are unknown. An Admin or Author can change the class.",
+    "description": "Note under a document section's class field in the ground-truth editor, when the user's role cannot read the configuration profile. Admin and Author are role names."
+  },
+  "testStudio.annotationEditFlags.classListUnavailableDescription": {
+    "defaultMessage": "What this section is classified as. The list of valid classes could not be loaded, so it cannot be changed here.",
+    "description": "Help text of a document section's class field in the ground-truth editor, when the list of valid classes could not be loaded."
+  },
+  "testStudio.annotationEditFlags.draftBadgeHover": {
+    "defaultMessage": "Corrections go into version v{draftVersion, number, ::group-off}; v{baseVersion, number, ::group-off} is preserved.",
+    "description": "Shown on hover over the version badge (such as 'v1 → v2') on a test set's queue page and a document's edit page. {draftVersion} is the version the corrections go into; {baseVersion} is the version kept unchanged."
+  },
+  "testStudio.annotationEditFlags.draftPromptBody": {
+    "defaultMessage": "{processChanges} opens the next version of this set (the current version stays as it is) and writes these labels as reviewed ground truth. Publish version on the test set freezes it.",
+    "description": "Body of the notice on a test set document's edit page while no draft version is open, after the bold 'Save keeps a draft.'. {processChanges} is the name of the edit page's Process Changes button. 'Publish version' names the test set page's action of that name."
+  },
+  "testStudio.annotationEditFlags.draftPromptHeader": {
+    "defaultMessage": "Save keeps a draft",
+    "description": "Bold lead-in of the notice on a test set document's edit page while no draft version is open; a period and the notice body follow. Says that the Save button only keeps a draft."
+  },
+  "testStudio.annotationEditFlags.groundTruthCanSave": {
+    "defaultMessage": "Save keeps your changes; {processChanges} writes the ground truth and counts the document as reviewed.",
+    "description": "Closing sentence of the 'already ground truth' notice on a test set document's edit page, for a user who may save the document. {processChanges} is the name of the edit page's Process Changes button."
+  },
+  "testStudio.annotationEditFlags.groundTruthReadOnly": {
+    "defaultMessage": "Only its assignee, an Admin or an Author can change it — you can inspect the values below.",
+    "description": "Closing sentence of the 'already ground truth' notice on a test set document's edit page, for a user who may not save the document. Admin and Author are role names."
+  },
+  "testStudio.annotationEditFlags.noReviewRecord": {
+    "defaultMessage": "This document has no review record yet — generate draft labels for the test set first.",
+    "description": "Error for saving a review of a test set document that has no review record yet. 'Generate draft labels' names the test set page's action of that name."
+  },
+  "testStudio.annotationEditFlags.queueEmpty": {
+    "defaultMessage": "No documents to review.",
+    "description": "Empty state of a test set's queue table when no document is left to review."
+  },
+  "testStudio.annotationEditFlags.queueEmptyFiltered": {
+    "defaultMessage": "No document matches \"{filter}\".",
+    "description": "Empty state of a test set's queue table when the search matches no document. {filter} is the text the user searched for."
+  },
+  "testStudio.annotationEditFlags.reviewedHiddenHint": {
+    "defaultMessage": "Reviewed documents are hidden — show them to search those too.",
+    "description": "Hint under the empty state of a test set's queue table, when a search found nothing while the status filter hides reviewed documents."
+  },
+  "testStudio.annotationEditFlags.versionBadge": {
+    "defaultMessage": "v{baseVersion, number, ::group-off} → v{draftVersion, number, ::group-off}",
+    "description": "Badge on a test set's queue page and on a document's edit page while a draft version is open: the version being left, an arrow, and the version the corrections go into. {baseVersion} and {draftVersion} are version numbers. Keep it as short as the English."
+  },
+  "testStudio.annotationWorkspace.accuracyAfterReview": {
+    "defaultMessage": "{accuracy} after the recommended review",
+    "description": "Note under the Estimated label accuracy figure on a test set's queue page. {accuracy} is the accuracy expected after the recommended review, as a formatted percentage."
+  },
+  "testStudio.annotationWorkspace.accuracyRefine": {
+    "defaultMessage": "reviewing more will refine this",
+    "description": "Note under the Estimated label accuracy figure on a test set's queue page when the recommended review would not raise it."
+  },
+  "testStudio.annotationWorkspace.actionAssign": {
+    "defaultMessage": "assign the documents",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when assigning documents failed."
+  },
+  "testStudio.annotationWorkspace.actionClaim": {
+    "defaultMessage": "claim the document",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when claiming one document failed."
+  },
+  "testStudio.annotationWorkspace.actionListAnnotators": {
+    "defaultMessage": "list the Annotators",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the Annotators to assign to could not be listed. Annotator is a role name."
+  },
+  "testStudio.annotationWorkspace.actionLoadQueue": {
+    "defaultMessage": "load the annotation queue",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the queue could not be loaded."
+  },
+  "testStudio.annotationWorkspace.actionLoadSettings": {
+    "defaultMessage": "load the queue settings",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the queue settings could not be loaded."
+  },
+  "testStudio.annotationWorkspace.actionRemove": {
+    "defaultMessage": "remove the document",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when removing a document from the test set failed."
+  },
+  "testStudio.annotationWorkspace.actionUnassign": {
+    "defaultMessage": "unassign the documents",
+    "description": "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when unassigning documents failed."
+  },
+  "testStudio.annotationWorkspace.annotatorsNote": {
+    "defaultMessage": "Annotators with assigned documents",
+    "description": "Note under the Annotators figure on a test set's queue page. Annotator is a role name."
+  },
+  "testStudio.annotationWorkspace.assign": {
+    "defaultMessage": "Assign",
+    "description": "Row action in a test set's queue table that assigns the document to an Annotator. Short."
+  },
+  "testStudio.annotationWorkspace.assignDisabled": {
+    "defaultMessage": "Select documents that still need review",
+    "description": "Why the Assign to… button of a test set's queue table is disabled: no document is selected."
+  },
+  "testStudio.annotationWorkspace.assignTo": {
+    "defaultMessage": "Assign to…",
+    "description": "Button of a test set's queue table that opens the dialog assigning the selected documents, while none is selected. Short."
+  },
+  "testStudio.annotationWorkspace.assignToCount": {
+    "defaultMessage": "Assign to… ({count, number})",
+    "description": "Button of a test set's queue table that opens the dialog assigning the selected documents. {count} is the number selected. Short."
+  },
+  "testStudio.annotationWorkspace.assignedDocuments": {
+    "defaultMessage": "Assigned {count, plural, one {# document} other {# documents}} to {email}.",
+    "description": "Success notice on a test set's queue page after an Admin assigned documents. {count} is the number of documents assigned; {email} is the Annotator's email address."
+  },
+  "testStudio.annotationWorkspace.assignedNote": {
+    "defaultMessage": "assigned to an Annotator",
+    "description": "Note under the Assigned figure on a test set's queue page (the figure is a number of documents). Annotator is a role name."
+  },
+  "testStudio.annotationWorkspace.assignedTo": {
+    "defaultMessage": "Assigned to {email}",
+    "description": "Why a row's Claim action is disabled in a test set's queue table: someone holds the document. {email} is that Annotator's email address."
+  },
+  "testStudio.annotationWorkspace.assignedToYou": {
+    "defaultMessage": "This document is assigned to you",
+    "description": "Why a row's Claim action is disabled in a test set's queue table: the document is already the user's."
+  },
+  "testStudio.annotationWorkspace.bucketMissing": {
+    "defaultMessage": "TestSetBucket is not configured in settings.",
+    "description": "Error on a test set's queue page when the deployment's settings have no test set bucket. TestSetBucket is a setting name: keep it as is."
+  },
+  "testStudio.annotationWorkspace.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the delete dialog of a test set's queue page without deleting."
+  },
+  "testStudio.annotationWorkspace.claim": {
+    "defaultMessage": "Claim",
+    "description": "Button of a test set's queue table, and a row action, that assigns documents to the current Annotator. Short."
+  },
+  "testStudio.annotationWorkspace.claimCount": {
+    "defaultMessage": "Claim ({count, number})",
+    "description": "Button of a test set's queue table that claims the selected documents. {count} is the number of claimable documents selected. Short."
+  },
+  "testStudio.annotationWorkspace.claimDisabled": {
+    "defaultMessage": "Select documents nobody holds yet",
+    "description": "Why the Claim button of a test set's queue table is disabled: no claimable document is selected."
+  },
+  "testStudio.annotationWorkspace.claimFailed": {
+    "defaultMessage": "{count, plural, one {# document was not claimed, usually because another Annotator took it first: {keys}} other {# documents were not claimed, usually because another Annotator took them first: {keys}}}",
+    "description": "Error on a test set's queue page when some of the selected documents could not be claimed. {count} is the number not claimed; {keys} is their names, separated by commas. Annotator is a role name."
+  },
+  "testStudio.annotationWorkspace.claimedMany": {
+    "defaultMessage": "Claimed {count, plural, one {# document} other {# documents}}. Work them in Home › Tasks.",
+    "description": "Success notice on a test set's queue page after an Annotator claimed the selected documents. {count} is the number claimed. 'Home › Tasks' is the path to the Tasks page in the navigation."
+  },
+  "testStudio.annotationWorkspace.claimedOne": {
+    "defaultMessage": "Claimed {name}. Work it in Home › Tasks.",
+    "description": "Success notice on a test set's queue page after an Annotator claimed one document from its row. {name} is the document's name. 'Home › Tasks' is the path to the Tasks page in the navigation."
+  },
+  "testStudio.annotationWorkspace.claiming": {
+    "defaultMessage": "Claiming…",
+    "description": "Why a row's Claim action is disabled in a test set's queue table: another claim is in progress."
+  },
+  "testStudio.annotationWorkspace.colActions": {
+    "defaultMessage": "Actions",
+    "description": "Header of the actions column of a test set's queue table, read by screen readers only."
+  },
+  "testStudio.annotationWorkspace.colAnnotator": {
+    "defaultMessage": "Annotator",
+    "description": "Column header of a test set's queue table: who the document is assigned to. Annotator is a role name. Short."
+  },
+  "testStudio.annotationWorkspace.colConfidence": {
+    "defaultMessage": "Confidence",
+    "description": "Column header of a test set's queue table: the document's confidence alerts. Short."
+  },
+  "testStudio.annotationWorkspace.colDocument": {
+    "defaultMessage": "Document",
+    "description": "Column header of a test set's queue table: the document's name. Short."
+  },
+  "testStudio.annotationWorkspace.colLabels": {
+    "defaultMessage": "Labels",
+    "description": "Column header of a test set's queue table: where the document's labels come from. Short."
+  },
+  "testStudio.annotationWorkspace.completeBody": {
+    "defaultMessage": "Every document in this test set has been reviewed. Open a reviewed document to check or change its labels.",
+    "description": "Body of the notice on a test set's queue page when no document is left to review."
+  },
+  "testStudio.annotationWorkspace.completeHeader": {
+    "defaultMessage": "Queue complete",
+    "description": "Header of the notice on a test set's queue page when no document is left to review."
+  },
+  "testStudio.annotationWorkspace.copyFailed": {
+    "defaultMessage": "Could not copy the queue link",
+    "description": "Error shown briefly when the queue link could not be copied, on a test set's queue page."
+  },
+  "testStudio.annotationWorkspace.copyLink": {
+    "defaultMessage": "Copy queue link",
+    "description": "Button on a test set's queue page that copies a link to the queue."
+  },
+  "testStudio.annotationWorkspace.delete": {
+    "defaultMessage": "Delete",
+    "description": "Row action in a test set's queue table, and the confirm button of its dialog, that removes the document from the set. Short."
+  },
+  "testStudio.annotationWorkspace.deleteBody": {
+    "defaultMessage": "Remove {name} and its labels from this test set? Published versions are not changed.",
+    "description": "Body of the dialog on a test set's queue page that confirms removing a document. {name} is the document's name."
+  },
+  "testStudio.annotationWorkspace.deleteHeader": {
+    "defaultMessage": "Delete document",
+    "description": "Header of the dialog on a test set's queue page that confirms removing a document from the set."
+  },
+  "testStudio.annotationWorkspace.documentComplete": {
+    "defaultMessage": "This document is complete",
+    "description": "Why a row's Claim action is disabled in a test set's queue table: the document's review is complete."
+  },
+  "testStudio.annotationWorkspace.documents": {
+    "defaultMessage": "Documents",
+    "description": "Heading of a test set's queue table."
+  },
+  "testStudio.annotationWorkspace.edit": {
+    "defaultMessage": "Edit",
+    "description": "Row action in a test set's queue table that opens the document's edit page. Short."
+  },
+  "testStudio.annotationWorkspace.editTitle": {
+    "defaultMessage": "Edit",
+    "description": "Page title of a test set's queue page shown to a user whose role may not open it."
+  },
+  "testStudio.annotationWorkspace.emptyFiltered": {
+    "defaultMessage": "No documents match this filter. Choose All documents to see the rest of the set.",
+    "description": "Empty state of a test set's queue table when the status filter hides every document. 'All documents' names the filter's option of that name."
+  },
+  "testStudio.annotationWorkspace.emptyNoDocuments": {
+    "defaultMessage": "This test set has no documents yet.",
+    "description": "Empty state of a test set's queue table when the set has no document."
+  },
+  "testStudio.annotationWorkspace.evidenceMeasured": {
+    "defaultMessage": "measurements — measured on this set",
+    "description": "Note under the Evidence figure (a number of measurements) on a test set's queue page when the estimate is measured on this set."
+  },
+  "testStudio.annotationWorkspace.evidenceOther": {
+    "defaultMessage": "measurements — {confidence} on this set",
+    "description": "Note under the Evidence figure (a number of measurements) on a test set's queue page for an estimate confidence this version does not know. {confidence} is the server's value, shown as it is."
+  },
+  "testStudio.annotationWorkspace.evidencePartiallyMeasured": {
+    "defaultMessage": "measurements — partially measured on this set",
+    "description": "Note under the Evidence figure (a number of measurements) on a test set's queue page when the estimate is partly measured on this set."
+  },
+  "testStudio.annotationWorkspace.evidencePrior": {
+    "defaultMessage": "measurements — estimate still based on other sets",
+    "description": "Note under the Evidence figure (a number of measurements) on a test set's queue page while the estimate comes from other test sets."
+  },
+  "testStudio.annotationWorkspace.evidenceUnreliable": {
+    "defaultMessage": "measurements — unreliable on this set",
+    "description": "Note under the Evidence figure (a number of measurements) on a test set's queue page when confidence is not reliable on this set."
+  },
+  "testStudio.annotationWorkspace.filterByStatus": {
+    "defaultMessage": "Filter by status",
+    "description": "Screen-reader label of the status filter of a test set's queue table."
+  },
+  "testStudio.annotationWorkspace.findDocument": {
+    "defaultMessage": "Find a document",
+    "description": "Placeholder and screen-reader label of the search box of a test set's queue table."
+  },
+  "testStudio.annotationWorkspace.keyMetrics": {
+    "defaultMessage": "Key Metrics",
+    "description": "Heading of the panel of figures on a test set's queue page."
+  },
+  "testStudio.annotationWorkspace.labelingEmpty": {
+    "defaultMessage": "Nothing to annotate yet. The first documents usually take a couple of minutes.",
+    "description": "Note in the draft labeling notice on a test set's queue page while no document is ready yet."
+  },
+  "testStudio.annotationWorkspace.labelingHeader": {
+    "defaultMessage": "Draft labeling in progress",
+    "description": "Header of the notice on a test set's queue page while draft labels are being generated."
+  },
+  "testStudio.annotationWorkspace.labelingProgress": {
+    "defaultMessage": "{labeled, number} of {total, plural, one {# document} other {# documents}} labeled. Documents appear in the queue as they finish — this page refreshes itself, no need to reload.",
+    "description": "Body of the notice on a test set's queue page while draft labels are being generated. {labeled} is the number of documents labeled so far; {total} the number to label."
+  },
+  "testStudio.annotationWorkspace.linkCopied": {
+    "defaultMessage": "Queue link copied",
+    "description": "Confirmation shown briefly after the queue link was copied, on a test set's queue page."
+  },
+  "testStudio.annotationWorkspace.loadingQueue": {
+    "defaultMessage": "Loading the queue…",
+    "description": "Progress text beside a spinner on a test set's queue page before the queue has loaded."
+  },
+  "testStudio.annotationWorkspace.loadingReviewed": {
+    "defaultMessage": "Loading reviewed documents…",
+    "description": "Progress text beside a spinner on a test set's queue page while the reviewed documents are being loaded."
+  },
+  "testStudio.annotationWorkspace.matches": {
+    "defaultMessage": "{count, plural, one {# match} other {# matches}}",
+    "description": "Count beside the search box of a test set's queue table. {count} is the number of documents the search matches. Short."
+  },
+  "testStudio.annotationWorkspace.metricAccuracy": {
+    "defaultMessage": "Estimated label accuracy",
+    "description": "Label of the Key Metrics figure on a test set's queue page that shows the set's estimated label accuracy as a percentage."
+  },
+  "testStudio.annotationWorkspace.metricAnnotators": {
+    "defaultMessage": "Annotators",
+    "description": "Label of the Key Metrics figure on a test set's queue page that counts the Annotators holding documents. Annotator is a role name. Short."
+  },
+  "testStudio.annotationWorkspace.metricAssigned": {
+    "defaultMessage": "Assigned",
+    "description": "Label of the Key Metrics figure on a test set's queue page that counts the open documents assigned to an Annotator. Short."
+  },
+  "testStudio.annotationWorkspace.metricEvidence": {
+    "defaultMessage": "Evidence",
+    "description": "Label of the Key Metrics figure on a test set's queue page that counts the measurements the accuracy estimate rests on. Short."
+  },
+  "testStudio.annotationWorkspace.metricPending": {
+    "defaultMessage": "Pending",
+    "description": "Label of the Key Metrics figure on a test set's queue page that counts the open documents nobody holds. Short."
+  },
+  "testStudio.annotationWorkspace.metricStatus": {
+    "defaultMessage": "Status",
+    "description": "Label of the Key Metrics figure on a test set's queue page that shows the percentage of documents completed. Short."
+  },
+  "testStudio.annotationWorkspace.notAvailableBody": {
+    "defaultMessage": "Editing ground truth requires an Annotator, Author or Admin role.",
+    "description": "Body of the error on a test set's queue page for a user whose role may not open it. Annotator, Author and Admin are role names."
+  },
+  "testStudio.annotationWorkspace.notAvailableHeader": {
+    "defaultMessage": "Not available for your account",
+    "description": "Header of the error on a test set's queue page for a user whose role may not open it."
+  },
+  "testStudio.annotationWorkspace.orderingCovers": {
+    "defaultMessage": "Ordering covers the {inspected, number} documents examined so far, not all {total, number}.",
+    "description": "Note under Key Metrics on a test set's queue page when the worst-first order rests on part of the set. {inspected} is the number of documents examined; {total} the set's documents."
+  },
+  "testStudio.annotationWorkspace.pageDescription": {
+    "defaultMessage": "Review the documents with the most confidence alerts first — each one corrected removes the most likely errors.",
+    "description": "Description under the title of a test set's queue page."
+  },
+  "testStudio.annotationWorkspace.pendingNote": {
+    "defaultMessage": "not assigned yet",
+    "description": "Note under the Pending figure on a test set's queue page (the figure is a number of documents)."
+  },
+  "testStudio.annotationWorkspace.preparingBody": {
+    "defaultMessage": "Reading the labels of this test set's documents ({ready, number} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
+    "description": "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready; {total} the set's documents."
+  },
+  "testStudio.annotationWorkspace.preparingHeader": {
+    "defaultMessage": "Preparing this queue",
+    "description": "Header of the notice on a test set's queue page while the document summaries are being built."
+  },
+  "testStudio.annotationWorkspace.progressDescription": {
+    "defaultMessage": "Shared across everyone annotating this test set",
+    "description": "Description of the Queue Progress panel on a test set's queue page."
+  },
+  "testStudio.annotationWorkspace.queueDenied": {
+    "defaultMessage": "You do not have access to this test set. Ask an Admin to give your account access.",
+    "description": "Error on a test set's queue page when the user's account may not read the test set. Admin is a role name."
+  },
+  "testStudio.annotationWorkspace.queueMissing": {
+    "defaultMessage": "The annotation queue could not be loaded.",
+    "description": "Error on a test set's queue page when the server returned no queue."
+  },
+  "testStudio.annotationWorkspace.reassign": {
+    "defaultMessage": "Reassign",
+    "description": "Row action in a test set's queue table that assigns an assigned document to another Annotator. Short."
+  },
+  "testStudio.annotationWorkspace.removed": {
+    "defaultMessage": "Removed {name} from the test set.",
+    "description": "Success notice on a test set's queue page after an Admin deleted a document from the set. {name} is the document's name."
+  },
+  "testStudio.annotationWorkspace.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button of the error on a test set's queue page that loads the queue again."
+  },
+  "testStudio.annotationWorkspace.rowActions": {
+    "defaultMessage": "Actions for {name}",
+    "description": "Screen-reader label of a row's actions menu in a test set's queue table. {name} is the document's name."
+  },
+  "testStudio.annotationWorkspace.selectAll": {
+    "defaultMessage": "Select all documents on this page",
+    "description": "Screen-reader label of the select-all checkbox of a test set's queue table."
+  },
+  "testStudio.annotationWorkspace.selectItem": {
+    "defaultMessage": "Select {name}",
+    "description": "Screen-reader label of a row's checkbox in a test set's queue table. {name} is the document's name."
+  },
+  "testStudio.annotationWorkspace.selectionGroup": {
+    "defaultMessage": "Document selection",
+    "description": "Screen-reader label of the selection column of a test set's queue table."
+  },
+  "testStudio.annotationWorkspace.settings": {
+    "defaultMessage": "Settings",
+    "description": "Button on a test set's queue page that opens the queue settings dialog (Admin only)."
+  },
+  "testStudio.annotationWorkspace.settingsSaved": {
+    "defaultMessage": "Saved the queue settings.",
+    "description": "Success notice on a test set's queue page after the queue settings dialog was saved."
+  },
+  "testStudio.annotationWorkspace.showReviewed": {
+    "defaultMessage": "Show reviewed documents",
+    "description": "Button on a test set's queue page that also lists the documents already reviewed."
+  },
+  "testStudio.annotationWorkspace.staleBody": {
+    "defaultMessage": "That version has been published. You are now annotating toward version {version, number, ::group-off}; the link in your address bar is out of date.",
+    "description": "Body of the warning on a test set's queue page opened from a link to a published version, for a user who cannot copy the queue link. {version} is the number of the version now open."
+  },
+  "testStudio.annotationWorkspace.staleBodyWithCopy": {
+    "defaultMessage": "That version has been published. You are now annotating toward version {version, number, ::group-off}; the link in your address bar is out of date. Use Copy queue link for the current one.",
+    "description": "Body of the warning on a test set's queue page opened from a link to a published version. {version} is the number of the version now open. 'Copy queue link' names the page's button of that name."
+  },
+  "testStudio.annotationWorkspace.staleHeader": {
+    "defaultMessage": "This link refers to version {version, number, ::group-off}, which is closed",
+    "description": "Header of the warning on a test set's queue page opened from a link to a version that has since been published. {version} is the version number the link names."
+  },
+  "testStudio.annotationWorkspace.statusAll": {
+    "defaultMessage": "All documents",
+    "description": "Option of the status filter of a test set's queue table: list every document, reviewed ones included."
+  },
+  "testStudio.annotationWorkspace.statusAssigned": {
+    "defaultMessage": "Assigned",
+    "description": "Option of the status filter of a test set's queue table: list the documents assigned to an Annotator."
+  },
+  "testStudio.annotationWorkspace.statusNote": {
+    "defaultMessage": "{completed, number} of {total, number} documents completed",
+    "description": "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed; {total} the set's documents."
+  },
+  "testStudio.annotationWorkspace.statusUnassigned": {
+    "defaultMessage": "Not assigned",
+    "description": "Option of the status filter of a test set's queue table: list the open documents nobody holds yet."
+  },
+  "testStudio.annotationWorkspace.tableDescription": {
+    "defaultMessage": "Worst-first: the documents with the most confidence alerts come first.",
+    "description": "Description of a test set's queue table, for a user who neither assigns nor claims documents."
+  },
+  "testStudio.annotationWorkspace.tableDescriptionAdmin": {
+    "defaultMessage": "Worst-first: the documents with the most confidence alerts come first. Select documents to assign them to an Annotator.",
+    "description": "Description of a test set's queue table, for an Admin. Annotator is a role name."
+  },
+  "testStudio.annotationWorkspace.tableDescriptionClaim": {
+    "defaultMessage": "Worst-first: the documents with the most confidence alerts come first. Select documents nobody holds and Claim them to work them in Home › Tasks.",
+    "description": "Description of a test set's queue table, for an Annotator who claims documents. 'Claim' names the table's button of that name; 'Home › Tasks' is the path to the Tasks page in the navigation."
+  },
+  "testStudio.annotationWorkspace.tableLoading": {
+    "defaultMessage": "Loading the queue",
+    "description": "Loading text of the queue table on a test set's queue page while it reloads."
+  },
+  "testStudio.annotationWorkspace.title": {
+    "defaultMessage": "Test set: {name}",
+    "description": "Title of a test set's queue page. {name} is the test set's name (or its id until the name has loaded)."
+  },
+  "testStudio.annotationWorkspace.unassign": {
+    "defaultMessage": "Unassign",
+    "description": "Button of a test set's queue table that unassigns the selected documents, while none is selected. Short."
+  },
+  "testStudio.annotationWorkspace.unassignCount": {
+    "defaultMessage": "Unassign ({count, number})",
+    "description": "Button of a test set's queue table that unassigns the selected documents. {count} is the number of assigned documents selected. Short."
+  },
+  "testStudio.annotationWorkspace.unassignDisabled": {
+    "defaultMessage": "Select assigned documents",
+    "description": "Why the Unassign button of a test set's queue table is disabled: no assigned document is selected."
+  },
+  "testStudio.annotationWorkspace.unassignedDocuments": {
+    "defaultMessage": "Unassigned {count, plural, one {# document} other {# documents}}.",
+    "description": "Success notice on a test set's queue page after an Admin unassigned documents. {count} is the number of documents unassigned."
+  },
+  "testStudio.annotationWorkspace.view": {
+    "defaultMessage": "View",
+    "description": "Row action in a test set's queue table that opens the document to look at it. Short."
+  },
   "testStudio.classificationErrors.column.document": {
     "defaultMessage": "Document",
     "description": "Column header of the Classification errors panel of a test run: the document the error is in."

@@ -11,9 +11,108 @@
  * them without importing a page.
  */
 
-import { PROCESS_CHANGES_LABEL } from '../common/labels';
+import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+
+import { PROCESS_CHANGES_LABEL, sharedLabelMessages } from '../common/labels';
 import { formatPercent } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
+
+type Versions = { readonly baseVersion: number; readonly draftVersion: number };
+
+/**
+ * The copy that explains each state, for the queue page (AnnotationWorkspace) and the edit
+ * screen: worded with the caller's `intl` by the functions below, or formatted by the screen.
+ */
+export const annotationEditMessages = defineMessages<{
+  noReviewRecord: NoMessageValues;
+  versionBadge: Versions;
+  draftBadgeHover: Versions;
+  draftPromptHeader: NoMessageValues;
+  draftPromptBody: { readonly processChanges: string };
+  groundTruthCanSave: { readonly processChanges: string };
+  groundTruthReadOnly: NoMessageValues;
+  queueEmptyFiltered: { readonly filter: string };
+  queueEmpty: NoMessageValues;
+  reviewedHiddenHint: NoMessageValues;
+  classListUnavailableDescription: NoMessageValues;
+  classListUnavailableConstraint: NoMessageValues;
+}>({
+  noReviewRecord: {
+    id: 'testStudio.annotationEditFlags.noReviewRecord',
+    defaultMessage: 'This document has no review record yet — generate draft labels for the test set first.',
+    description:
+      "Error for saving a review of a test set document that has no review record yet. 'Generate draft labels' names the test set page's action of that name.",
+  },
+  versionBadge: {
+    id: 'testStudio.annotationEditFlags.versionBadge',
+    defaultMessage: 'v{baseVersion, number, ::group-off} → v{draftVersion, number, ::group-off}',
+    description:
+      "Badge on a test set's queue page and on a document's edit page while a draft version is open: the version being left, an arrow, and the version the corrections go into. {baseVersion} and {draftVersion} are version numbers. Keep it as short as the English.",
+  },
+  draftBadgeHover: {
+    id: 'testStudio.annotationEditFlags.draftBadgeHover',
+    defaultMessage: 'Corrections go into version v{draftVersion, number, ::group-off}; v{baseVersion, number, ::group-off} is preserved.',
+    description:
+      "Shown on hover over the version badge (such as 'v1 → v2') on a test set's queue page and a document's edit page. {draftVersion} is the version the corrections go into; {baseVersion} is the version kept unchanged.",
+  },
+  draftPromptHeader: {
+    id: 'testStudio.annotationEditFlags.draftPromptHeader',
+    defaultMessage: 'Save keeps a draft',
+    description:
+      "Bold lead-in of the notice on a test set document's edit page while no draft version is open; a period and the notice body follow. Says that the Save button only keeps a draft.",
+  },
+  draftPromptBody: {
+    id: 'testStudio.annotationEditFlags.draftPromptBody',
+    defaultMessage:
+      '{processChanges} opens the next version of this set (the current version stays as it is) and writes these labels as reviewed ground truth. Publish version on the test set freezes it.',
+    description:
+      "Body of the notice on a test set document's edit page while no draft version is open, after the bold 'Save keeps a draft.'. {processChanges} is the name of the edit page's Process Changes button. 'Publish version' names the test set page's action of that name.",
+  },
+  groundTruthCanSave: {
+    id: 'testStudio.annotationEditFlags.groundTruthCanSave',
+    defaultMessage: 'Save keeps your changes; {processChanges} writes the ground truth and counts the document as reviewed.',
+    description:
+      "Closing sentence of the 'already ground truth' notice on a test set document's edit page, for a user who may save the document. {processChanges} is the name of the edit page's Process Changes button.",
+  },
+  groundTruthReadOnly: {
+    id: 'testStudio.annotationEditFlags.groundTruthReadOnly',
+    defaultMessage: 'Only its assignee, an Admin or an Author can change it — you can inspect the values below.',
+    description:
+      "Closing sentence of the 'already ground truth' notice on a test set document's edit page, for a user who may not save the document. Admin and Author are role names.",
+  },
+  queueEmptyFiltered: {
+    id: 'testStudio.annotationEditFlags.queueEmptyFiltered',
+    defaultMessage: 'No document matches "{filter}".',
+    description: "Empty state of a test set's queue table when the search matches no document. {filter} is the text the user searched for.",
+  },
+  queueEmpty: {
+    id: 'testStudio.annotationEditFlags.queueEmpty',
+    defaultMessage: 'No documents to review.',
+    description: "Empty state of a test set's queue table when no document is left to review.",
+  },
+  reviewedHiddenHint: {
+    id: 'testStudio.annotationEditFlags.reviewedHiddenHint',
+    defaultMessage: 'Reviewed documents are hidden — show them to search those too.',
+    description:
+      "Hint under the empty state of a test set's queue table, when a search found nothing while the status filter hides reviewed documents.",
+  },
+  classListUnavailableDescription: {
+    id: 'testStudio.annotationEditFlags.classListUnavailableDescription',
+    defaultMessage: 'What this section is classified as. The list of valid classes could not be loaded, so it cannot be changed here.',
+    description:
+      "Help text of a document section's class field in the ground-truth editor, when the list of valid classes could not be loaded.",
+  },
+  classListUnavailableConstraint: {
+    id: 'testStudio.annotationEditFlags.classListUnavailableConstraint',
+    defaultMessage:
+      'Your role cannot read the configuration profile this set was labelled with, so the valid classes are unknown. An Admin or Author can change the class.',
+    description:
+      "Note under a document section's class field in the ground-truth editor, when the user's role cannot read the configuration profile. Admin and Author are role names.",
+  },
+});
+
+/** Words the English shims below, for the edit screen until it formats the messages itself. */
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /** The role flags these decisions read, as `useUserRole` reports them. */
 export interface AnnotationRoles {
@@ -130,7 +229,12 @@ export const annotationEditFlags = (
   };
 };
 
-export const NO_REVIEW_RECORD_MESSAGE = 'This document has no review record yet — generate draft labels for the test set first.';
+/**
+ * The English of the backstop's error, which is a `.message` for the log: no screen calls
+ * `requireReviewObjectKey` today. A screen that catches it words
+ * `annotationEditMessages.noReviewRecord` instead of showing this text.
+ */
+export const NO_REVIEW_RECORD_MESSAGE = String(annotationEditMessages.noReviewRecord.defaultMessage);
 
 /**
  * The review-save backstop: refuse to call `completeSectionReview` for a document with
@@ -178,6 +282,9 @@ export const estimateDecimals = (estimateConfidence: string | null | undefined):
 export const formatPct = (fraction: number, locale: Locale, decimals = 1): string =>
   Number.isFinite(fraction) ? formatPercent(fraction, locale, { fractionDigits: decimals }) : '—';
 
+/** The query parameter that names the transition in a queue link: technical, not text. */
+const VERSION_QUERY = '?v=';
+
 /**
  * The queue link, carrying the transition it belongs to.
  *
@@ -186,7 +293,7 @@ export const formatPct = (fraction: number, locale: Locale, decimals = 1): strin
  * `?v=` before a draft exists, because there is no transition yet to name.
  */
 export const annotationQueueLink = (origin: string, annotateHref: string, draft: AnnotationDraft | null): string =>
-  draft ? `${origin}/${annotateHref}?v=${draft.draftVersion}` : `${origin}/${annotateHref}`;
+  draft ? `${origin}/${annotateHref}${VERSION_QUERY}${draft.draftVersion}` : `${origin}/${annotateHref}`;
 
 /**
  * A link from a transition that has since closed, or null.
@@ -199,38 +306,60 @@ export const staleLinkVersion = (requestedVersion: string | null, draft: Annotat
   return draft && requested !== null && requested !== draft.draftVersion ? requested : null;
 };
 
+type Formatter = Pick<IntlShape, 'formatMessage'>;
+
 /** The `vN → vM` badge of an open transition, on the queue page and in the edit header. */
-export const versionBadgeText = (draft: AnnotationDraft): string => `v${draft.baseVersion} → v${draft.draftVersion}`;
+export const versionBadgeLabel = (intl: Formatter, draft: AnnotationDraft): string =>
+  intl.formatMessage(annotationEditMessages.versionBadge, { baseVersion: draft.baseVersion, draftVersion: draft.draftVersion });
 
 /** Hover text for the `vN → vM` badge: where corrections go while a draft version is open. */
-export const draftBadgeHover = (draft: AnnotationDraft): string =>
-  `Corrections go into version v${draft.draftVersion}; v${draft.baseVersion} is preserved.`;
+export const draftBadgeHoverText = (intl: Formatter, draft: AnnotationDraft): string =>
+  intl.formatMessage(annotationEditMessages.draftBadgeHover, { baseVersion: draft.baseVersion, draftVersion: draft.draftVersion });
+
+// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats versionBadgeLabel; drop it then.
+export const versionBadgeText = (draft: AnnotationDraft): string => versionBadgeLabel(englishIntl, draft);
+
+// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats draftBadgeHoverText; drop it then.
+export const draftBadgeHover = (draft: AnnotationDraft): string => draftBadgeHoverText(englishIntl, draft);
 
 /**
  * The edit screen's prompt while no draft version is open: what each step writes. No
  * version numbers, because the queue reports none until a draft version is open.
  */
-export const DRAFT_PROMPT_HEADER = 'Save keeps a draft';
-export const DRAFT_PROMPT_BODY = `${PROCESS_CHANGES_LABEL} opens the next version of this set (the current version stays as it is) and writes these labels as reviewed ground truth. Publish version on the test set freezes it.`;
+// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats annotationEditMessages.draftPromptHeader; drop it then.
+export const DRAFT_PROMPT_HEADER = String(annotationEditMessages.draftPromptHeader.defaultMessage);
+// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats annotationEditMessages.draftPromptBody; drop it then.
+export const DRAFT_PROMPT_BODY = String(annotationEditMessages.draftPromptBody.defaultMessage).replace(
+  '{processChanges}',
+  PROCESS_CHANGES_LABEL,
+);
 
 /**
  * The closing sentence of the "Already ground truth" alert, by whether this user may save
- * it. The direct save counts as a review, so copy denying that would be false.
+ * it, with the space that joins it to the alert's first sentence. The direct save counts
+ * as a review, so copy denying that would be false.
  */
+export const groundTruthAlertSuffixText = (intl: Formatter, canSaveDirectToBaseline: boolean): string =>
+  ` ${
+    canSaveDirectToBaseline
+      ? intl.formatMessage(annotationEditMessages.groundTruthCanSave, {
+          processChanges: intl.formatMessage(sharedLabelMessages.processChanges),
+        })
+      : intl.formatMessage(annotationEditMessages.groundTruthReadOnly)
+  }`;
+
+// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats groundTruthAlertSuffixText; drop it then.
 export const groundTruthAlertSuffix = (canSaveDirectToBaseline: boolean): string =>
-  canSaveDirectToBaseline
-    ? ` Save keeps your changes; ${PROCESS_CHANGES_LABEL} writes the ground truth and counts the document as reviewed.`
-    : ' Only its assignee, an Admin or an Author can change it — you can inspect the values below.';
+  groundTruthAlertSuffixText(englishIntl, canSaveDirectToBaseline);
 
 /**
  * The queue rail's empty text. "No documents to review" is wrong when a filter is what
  * emptied the list — the documents are there, the text just does not match one.
  */
-export const queueEmptyText = (queueFilter: string): string =>
-  queueFilter ? `No document matches "${queueFilter}".` : 'No documents to review.';
-
-/** Why a search can come up empty: the likeliest reason is hidden by default. */
-export const REVIEWED_HIDDEN_HINT = 'Reviewed documents are hidden — show them to search those too.';
+export const queueEmptyText = (intl: Formatter, queueFilter: string): string =>
+  queueFilter
+    ? intl.formatMessage(annotationEditMessages.queueEmptyFiltered, { filter: queueFilter })
+    : intl.formatMessage(annotationEditMessages.queueEmpty);
 
 /**
  * Whether the editor may change the CLASS. Defaults to `!isReadOnly`, so a caller that
@@ -242,12 +371,9 @@ export const mayChangeClassFor = (canChangeClass: boolean | undefined, isReadOnl
  * True when the class list could not be read, as opposed to being genuinely empty. A
  * denied or failed fetch must not be mistaken for a config that defines no classes: the
  * free-text fallback would hand the role most in need of a constrained vocabulary an
- * unconstrained box, and a typed class no config defines extracts nothing.
+ * unconstrained box, and a typed class no config defines extracts nothing. The field then
+ * says `annotationEditMessages.classListUnavailableDescription` and
+ * `classListUnavailableConstraint`.
  */
 export const isClassListUnavailable = (classOptionCount: number, configError: unknown, configLoading: boolean): boolean =>
   classOptionCount === 0 && (Boolean(configError) || configLoading);
-
-export const CLASS_LIST_UNAVAILABLE_DESCRIPTION =
-  'What this section is classified as. The list of valid classes could not be loaded, so it cannot be changed here.';
-export const CLASS_LIST_UNAVAILABLE_CONSTRAINT =
-  'Your role cannot read the configuration profile this set was labelled with, so the valid classes are unknown. An Admin or Author can change the class.';
