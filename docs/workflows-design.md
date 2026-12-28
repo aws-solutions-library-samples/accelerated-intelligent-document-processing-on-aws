@@ -76,7 +76,8 @@ The engine is `nested/workflows/src/dmn_engine`, a Maven project around Apache K
 DMN 10.2.0 (Apache-2.0). It evaluates every hit policy, full FEEL, literal expressions,
 business knowledge models and decision requirement graphs. It runs in a Java 21 Lambda
 with SnapStart. A static initializer compiles and evaluates a small model, so the snapshot
-holds a warmed engine.
+holds a warmed engine. In Asia Pacific (New Zealand) and Asia Pacific (Taipei), which have no
+SnapStart, the stack leaves it off.
 
 It is registered as `kie` in `idp_common.decision_tables.ENGINES`, beside `builtin`, and
 implements the same `Engine` protocol. The client is

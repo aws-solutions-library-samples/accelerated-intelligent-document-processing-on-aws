@@ -161,7 +161,11 @@ ALL_TARGETS = (*generator.TARGETS, *generator.ROUTING_INPUT_TARGETS)
 @pytest.fixture
 def checkout(tmp_path):
     """A directory with this checkout's source modules and no generated copy."""
-    for source in (generator.STEPS_MODULE, generator.ROUTING_MODULE):
+    for source in (
+        generator.STEPS_MODULE,
+        generator.ROUTING_MODULE,
+        generator.ROUTING_DEFAULTS,
+    ):
         module = tmp_path / source
         module.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / source, module)
@@ -542,6 +546,16 @@ def test_the_routing_inputs_read_from_source_are_the_modules_own():
         "max_reason_bytes": module.MAX_REASON_BYTES,
         "max_reason_placeholders": module.MAX_REASON_PLACEHOLDERS,
     }
+
+
+def test_the_built_in_table_is_the_one_the_server_runs():
+    """The tab shows it for a profile with no table at the Review Routing step, so it
+    has to be the table the step evaluates then."""
+    from idp_common.config.routing_models import RoutingTable
+
+    shown = RoutingTable.model_validate(ROUTING_INPUTS["builtin_table"])
+    assert shown == RoutingTable()
+    assert [rule.id for rule in shown.rules]
 
 
 def test_the_routing_input_catalogue_has_every_kind_of_input():
