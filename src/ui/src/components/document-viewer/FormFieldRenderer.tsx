@@ -22,12 +22,12 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 import { getFieldConfidenceInfo } from '../common/confidence-alerts-utils';
 import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
-import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
+import { hasAnyDrawableGeometry, summariseGeometryCoverage, type GeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
 import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
 
 /** Stands in at every level below the root, which does not render the count. */
-const EMPTY_COVERAGE = { located: 0, total: 0, unlocatedWithValue: 0 };
+const EMPTY_COVERAGE: GeometryCoverage = { located: 0, total: 0, unlocatedWithValue: 0 };
 /** Where a list's structure controls are found again, to move focus after a remove. */
 const STRUCTURE_LIST_SELECTOR = '[data-structure-list]';
 const STRUCTURE_REMOVE_SELECTOR = '[data-structure-remove]';

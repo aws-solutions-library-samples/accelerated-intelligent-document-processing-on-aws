@@ -244,6 +244,11 @@ export interface GeometryCoverage {
    * control applies, so a field counted here never shows "No value extracted".
    * It is read from the values shown, so a value typed into an empty field in
    * the editor counts until the section is processed again, as its row does.
+   *
+   * A value the assessment recorded nothing for counts too: it is a value that
+   * is not highlighted, and its row names its own cause ("the assessment step
+   * skipped this field"), as an unmatched value's row does. What the line is
+   * kept off is a cause shared by the whole section, which the renderer gates.
    */
   unlocatedWithValue: number;
 }

@@ -208,6 +208,21 @@ describe('a section that can only partly be shown on the page', () => {
     expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
   });
 
+  it('counts a value the assessment skipped, whose row names that cause', async () => {
+    // Ten fields displayed and entries for three is an ordinary packet shape.
+    // The values with no entry are still values that are not highlighted, and
+    // each row says why, so they are counted.
+    renderSection({
+      value: { A: 'ACME', B: '42', C: 'None' },
+      explainabilityInfo: [{ A: { confidence: 0.9, geometry: box() } }],
+    });
+
+    expect(screen.getByText(/^1 of 3 fields have a bounding box$/)).toBeInTheDocument();
+    expect(screen.getByText('Fields with a value but no bounding box: 1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Why B has no bounding box/i }));
+    expect(screen.getByText(/the assessment step skipped this field/i)).toBeInTheDocument();
+  });
+
   it('leaves out the value count when no assessment data was recorded', () => {
     // With no explainability_info at all the coverage line reads 0 of 10, and
     // each valued row says the assessment step skipped it. Counting the six
