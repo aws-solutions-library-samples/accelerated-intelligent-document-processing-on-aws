@@ -5728,7 +5728,7 @@
     "sourceHash": "7b7ee93f707630e6"
   },
   "configSchema.postprocessing.enabled.description": {
-    "message": "Exécuter le point d’ancrage de post-traitement pour cette version de la configuration.",
+    "message": "Exécuter le point d’ancrage de post-traitement pour ce profil de configuration.",
     "sourceHash": "a99b910a9cbcf481"
   },
   "configSchema.postprocessing.enabled.label": {
@@ -5816,7 +5816,7 @@
     "sourceHash": "46d1ac6c34063b68"
   },
   "configSchema.preprocessing.enabled.description": {
-    "message": "Exécuter le point d’ancrage de prétraitement pour cette version de la configuration.",
+    "message": "Exécuter le point d’ancrage de prétraitement pour ce profil de configuration.",
     "sourceHash": "9064af099c0ad3be"
   },
   "configSchema.preprocessing.enabled.label": {
@@ -6312,7 +6312,7 @@
     "sourceHash": "99480d78b930c755"
   },
   "configuration.bdaSync.activateBody": {
-    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
+    "message": "L’activation du profil <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
     "sourceHash": "d7c26447133433d7"
   },
   "configuration.bdaSync.activateHeader": {
@@ -6320,7 +6320,7 @@
     "sourceHash": "11cf0748231cbf5b"
   },
   "configuration.bdaSync.activateNoProfile": {
-    "message": "Aucune version n’est sélectionnée. Sélectionnez une version à activer.",
+    "message": "Aucun profil n’est sélectionné. Sélectionnez un profil à activer.",
     "sourceHash": "af621dfc40168240"
   },
   "configuration.bdaSync.arnDescription": {
@@ -6380,7 +6380,7 @@
     "sourceHash": "d319f47773f33d20"
   },
   "configuration.bdaSync.noLinkedProject": {
-    "message": "Aucun projet de plans n’est lié à cette version.",
+    "message": "Aucun projet de plans n’est lié à ce profil.",
     "sourceHash": "7e75f1fe2a916a79"
   },
   "configuration.bdaSync.projectDescription": {
@@ -6392,7 +6392,7 @@
     "sourceHash": "144d038d3c860b01"
   },
   "configuration.bdaSync.syncBody": {
-    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour la version <strong>{profile}</strong>.",
+    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour le profil <strong>{profile}</strong>.",
     "sourceHash": "3d7ec21eb913f84f"
   },
   "configuration.bdaSync.syncHeader": {
@@ -6452,7 +6452,7 @@
     "sourceHash": "41b7d2112ca18e7d"
   },
   "configuration.blueprints.fromNoLinkedProject": {
-    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à cette version pour les synchronisations futures.",
+    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à ce profil pour les synchronisations futures.",
     "sourceHash": "a66c347d80062391"
   },
   "configuration.blueprints.fromReplaceDescription": {
@@ -6496,7 +6496,7 @@
     "sourceHash": "a3f7869ef6264349"
   },
   "configuration.blueprints.noProjectBody": {
-    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à cette version. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
+    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à ce profil. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
     "sourceHash": "6d025391ef2418bd"
   },
   "configuration.blueprints.noProjectHeader": {
@@ -6708,7 +6708,7 @@
     "sourceHash": "b72e86288cdf889e"
   },
   "configuration.comparison.header": {
-    "message": "Différences de configuration entre les versions : [{versions}]",
+    "message": "Différences de configuration entre les profils ou versions : [{versions}]",
     "sourceHash": "aef3f3dc719eee23"
   },
   "configuration.comparison.identical": {
@@ -7068,7 +7068,7 @@
     "sourceHash": "942087cc2d41e013"
   },
   "configuration.layout.saveAsFailed": {
-    "message": "Impossible d’enregistrer comme version. Veuillez réessayer.",
+    "message": "Impossible d’enregistrer comme profil. Veuillez réessayer.",
     "sourceHash": "bff42b25d20e0847"
   },
   "configuration.layout.saveAsProfile": {
@@ -7148,11 +7148,11 @@
     "sourceHash": "794afbae6aaa7f9c"
   },
   "configuration.layout.tooltipActive": {
-    "message": "Actif : la version utilisée pour traiter les documents nouvellement téléversés.",
+    "message": "Actif : le profil utilisé pour traiter les documents nouvellement téléversés.",
     "sourceHash": "99aefb032befd49f"
   },
   "configuration.layout.tooltipCustom": {
-    "message": "Personnalisé : une version créée par un utilisateur, que vous pouvez librement modifier, enregistrer et supprimer.",
+    "message": "Personnalisé : un profil créé par un utilisateur, que vous pouvez librement modifier, enregistrer et supprimer.",
     "sourceHash": "9b7ca1e635377bcd"
   },
   "configuration.layout.tooltipManaged": {
@@ -7176,7 +7176,7 @@
     "sourceHash": "729a0f2cdafb9edc"
   },
   "configuration.layout.unsavedManaged": {
-    "message": "Vous avez des modifications non enregistrées dans cette version gérée par la pile, qui ne peut pas être enregistrée directement. Utilisez <strong>Enregistrer comme profil</strong> pour les conserver dans une copie modifiable, ou <strong>Abandonner les modifications</strong> pour les annuler.",
+    "message": "Vous avez des modifications non enregistrées dans ce profil géré par la pile, qui ne peut pas être enregistré directement. Utilisez <strong>Enregistrer comme profil</strong> pour les conserver dans une copie modifiable, ou <strong>Abandonner les modifications</strong> pour les annuler.",
     "sourceHash": "d56575392dc24f27"
   },
   "configuration.layout.upgradeWarningBody": {
@@ -7268,7 +7268,7 @@
     "sourceHash": "61d30d997d13f63d"
   },
   "configuration.profiles.createFailed": {
-    "message": "Impossible de créer la version à partir de l’importation",
+    "message": "Impossible de créer le profil à partir de l’importation",
     "sourceHash": "f7a941d8b2456a53"
   },
   "configuration.profiles.createHeader": {
@@ -7380,7 +7380,7 @@
     "sourceHash": "23ad09a57af04a6b"
   },
   "configuration.profiles.loadedBody": {
-    "message": "La configuration a été chargée et peut être enregistrée comme nouvelle version.",
+    "message": "La configuration a été chargée et peut être enregistrée comme nouveau profil.",
     "sourceHash": "cd61ac72c36a9715"
   },
   "configuration.profiles.loadedHeader": {
@@ -7428,7 +7428,7 @@
     "sourceHash": "d5b898262c7c784f"
   },
   "configuration.profiles.nameInvalid": {
-    "message": "Le nom de version ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement",
+    "message": "Le nom du profil ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement",
     "sourceHash": "ee7c6a584bf2cb35"
   },
   "configuration.profiles.nameLabel": {
@@ -7440,7 +7440,7 @@
     "sourceHash": "d3663280e101b56d"
   },
   "configuration.profiles.nameTooLong": {
-    "message": "Le nom de version ne peut pas dépasser 50 caractères",
+    "message": "Le nom du profil ne peut pas dépasser 50 caractères",
     "sourceHash": "2e6ff025d2ab99c5"
   },
   "configuration.profiles.patternNotConfigured": {
@@ -8168,7 +8168,7 @@
     "sourceHash": "66737ea16ecd5466"
   },
   "configuration.toolsPanel.savingAndActions": {
-    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
+    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans un profil modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
   },
   "configuration.toolsPanel.versionsBody": {
@@ -8176,7 +8176,7 @@
     "sourceHash": "cde4fe287713c170"
   },
   "configuration.toolsPanel.versionsHeading": {
-    "message": "Versions",
+    "message": "Profils",
     "sourceHash": "f89ea27036ac1d31"
   },
   "configuration.unrecordedChanges.bodyPublished": {
@@ -14080,7 +14080,7 @@
     "sourceHash": "29a9dfc22c07c3b6"
   },
   "documents.upload.autoImport.alreadyImported": {
-    "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
+    "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir un autre profil si vous préférez.",
     "sourceHash": "cdafd2d3865b8908"
   },
   "documents.upload.autoImport.hint": {
@@ -14092,7 +14092,7 @@
     "sourceHash": "11747ad41d7a7323"
   },
   "documents.upload.autoImport.unavailable": {
-    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
+    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez un profil de configuration que vous pouvez utiliser.",
     "sourceHash": "193d748e41d7447d"
   },
   "documents.upload.errorNoFiles": {
@@ -27528,7 +27528,7 @@
     "sourceHash": "0bcecf6650e5fa35"
   },
   "userManagement.emptyScope.off": {
-    "message": "Laissez vide pour un accès sans restriction à toutes les versions.",
+    "message": "Laissez vide pour un accès sans restriction à tous les profils.",
     "sourceHash": "deafa7ef1baae145"
   },
   "userManagement.emptyScope.strict": {
@@ -27716,7 +27716,7 @@
     "sourceHash": "ff8059dc6752afdd"
   },
   "userManagement.table.allVersions": {
-    "message": "Toutes les versions",
+    "message": "Tous les profils",
     "sourceHash": "6473ccf96fd69ec9"
   },
   "userManagement.table.configScopeColumn": {

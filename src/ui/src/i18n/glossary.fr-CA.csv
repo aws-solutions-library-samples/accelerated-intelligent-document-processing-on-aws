@@ -57,7 +57,7 @@ confidence score,score de confiance,Noun phrase; OQLF often prefers cote de conf
 confidence threshold,seuil de confiance,Noun phrase.
 configuration profile,profil de configuration,Noun phrase.
 configuration profiles,profils de configuration,"Noun phrase, plural."
-configuration version,version de la configuration,Noun phrase.
+configuration version,profil de configuration,"Noun phrase, masculine; the older English name of a configuration profile (config version, or version alone on some screens). Never version, which is a revision."
 conflict mode,mode de conflit,Noun phrase.
 credential,identifiant,"Noun, singular; alternative: justificatif d’identité (Termium)."
 credentials,identifiants,"Noun, plural; alternative: justificatifs d’identité."
