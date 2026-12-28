@@ -179,6 +179,17 @@ describe('Custom Models page under fr-CA', () => {
     expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
+  it('keeps the deleted job in the delete dialog while it closes', async () => {
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('receipts-v2');
+    act(() => table().findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    act(() => dialog.findFooter()!.findAllButtons()[1].click());
+    await waitFor(() => expect(dialog.isVisible()).toBe(false));
+    // Emptied on close, the question would read a blank name (and "0 jobs" in English) during the transition.
+    expect(dialog.getElement().textContent).toContain('⟦the fine-tuning job "⟧invoice-extraction-v1⟦"⟧');
+  });
+
   it('falls back to a catalog sentence when a refused delete gives no reason', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const listed = [job('j1', 'invoice-extraction-v1', 'COMPLETED', { customModelDeploymentArn: ARN })];

@@ -930,7 +930,8 @@ const CustomModelsLayout = (): React.JSX.Element => {
                     await handleDeleteJob(job.jobId);
                   }
                   setShowDeleteModal(false);
-                  setJobsToDelete([]);
+                  // The list stays until the next open sets it, so the dialog keeps its title and
+                  // question while it closes (emptied, they read "0 jobs" and a blank name).
                   setSelectedJobs([]);
                 }}
               >
