@@ -59,9 +59,6 @@ const ALLOWED = [
   'ts1',
   ...DOCS.map((d) => d.objectKey),
   ...PROFILES.flatMap((p) => [p.versionName, p.description]),
-  // Label-source badges from components/common/labels.ts, English until the lead converts it.
-  'Draft (machine)',
-  'Reviewed',
   // Cloudscape's French built-ins: the modal close button, the Alert icons and dismiss
   // button, the pagination, the table's selection controls and the Select's own labels.
   'Fermer le modal',

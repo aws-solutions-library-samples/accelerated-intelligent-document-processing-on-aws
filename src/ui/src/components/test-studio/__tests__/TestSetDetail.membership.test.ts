@@ -148,7 +148,7 @@ describe('an empty set', () => {
 
   it('cannot be annotated from the table', () => {
     expect(TEST_SETS).toMatch(
-      /id: 'annotate', text: EDIT_GROUND_TRUTH_LABEL, disabled: selectedItems\.length !== 1 \|\| !selectedItems\[0\]\?\.fileCount/,
+      /id: 'annotate',\n\s+text: intl\.formatMessage\(editGroundTruthMessages\.label\),\n\s+disabled: selectedItems\.length !== 1 \|\| !selectedItems\[0\]\?\.fileCount,/,
     );
   });
 

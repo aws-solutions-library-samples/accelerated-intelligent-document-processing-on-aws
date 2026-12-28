@@ -169,12 +169,6 @@ const ALLOWED = [
   SET_ID,
   ...DOCS.map((d) => d.objectKey),
   formatDateTime(new Date(MODIFIED), 'fr-CA'),
-  // Shared labels of components/common/labels.ts, still English until the lead converts it:
-  // the Edit ground truth button and the label-source badges.
-  'Edit ground truth',
-  'Draft (machine)',
-  'Reviewed',
-  'Uploaded',
   // Cloudscape's own French built-ins: the Alert status icons and dismiss button, the modal
   // close button, the breadcrumb's path button, and the pagination controls.
   'Afficher le chemin',

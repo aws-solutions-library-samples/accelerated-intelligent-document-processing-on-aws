@@ -33,7 +33,7 @@ import CreateTestSetWizard from './CreateTestSetWizard';
 import AddDocumentsModals, { type AddDocumentsMode } from './AddDocumentsModals';
 import { LabelAccuracyLegend, renderLabelAccuracy } from './TestSetDetail';
 import { testSetDetailHref, testSetAnnotateHref, testSetReviewedHref } from '../../routes/constants';
-import { EDIT_GROUND_TRUTH_LABEL } from '../common/labels';
+import { editGroundTruthMessages } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
 import { compareByShownText } from '../../i18n/collate';
@@ -1336,7 +1336,11 @@ const TestSets = (): React.JSX.Element => {
               <ButtonDropdown
                 disabled={selectedItems.length === 0 || loading}
                 items={[
-                  { id: 'annotate', text: EDIT_GROUND_TRUTH_LABEL, disabled: selectedItems.length !== 1 || !selectedItems[0]?.fileCount },
+                  {
+                    id: 'annotate',
+                    text: intl.formatMessage(editGroundTruthMessages.label),
+                    disabled: selectedItems.length !== 1 || !selectedItems[0]?.fileCount,
+                  },
                   { id: 'browse', text: intl.formatMessage(messages.browseDocuments), disabled: selectedItems.length !== 1 },
                   {
                     // Exactly COMPLETED here, deliberately not `!isInFlux`: this

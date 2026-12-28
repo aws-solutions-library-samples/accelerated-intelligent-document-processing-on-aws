@@ -64,7 +64,7 @@ import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import Navigation from '../genaiidp-layout/navigation';
-import { EDIT_GROUND_TRUTH_LABEL, LABEL_SOURCE_BADGES, useAppLayoutLabels } from '../common/labels';
+import { LABEL_SOURCE_BADGES, editGroundTruthMessages, useAppLayoutLabels } from '../common/labels';
 import { TEST_STUDIO_PATH, testSetAnnotateHref, testSetReviewedHref } from '../../routes/constants';
 import TestDocThumbnail from './TestDocThumbnail';
 import ReviewEffortModal from './ReviewEffortModal';
@@ -907,7 +907,13 @@ export const renderLabelSource = (labelSource?: string | null): React.JSX.Elemen
       </Badge>
     );
   const badge = LABEL_SOURCE_BADGES[labelSource];
-  return badge ? <Badge color={badge.color}>{badge.text}</Badge> : <Badge color="grey">{labelSource}</Badge>;
+  return badge ? (
+    <Badge color={badge.color}>
+      <FormattedMessage {...badge.label} />
+    </Badge>
+  ) : (
+    <Badge color="grey">{labelSource}</Badge>
+  );
 };
 
 /**
@@ -2174,7 +2180,7 @@ const TestSetDetail = (): React.JSX.Element => {
                           the queue, so "how much to review" is decided before
                           committing a team. */}
                       <Button onClick={() => setShowEffortModal(true)} iconName="user-profile">
-                        {EDIT_GROUND_TRUTH_LABEL}
+                        <FormattedMessage {...editGroundTruthMessages.label} />
                       </Button>
                       {/* Needed because the harvest only replaces a draft when the
                           new run produces a section for it: a run that splits

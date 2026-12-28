@@ -4,9 +4,8 @@
 /**
  * The Test Sets page under `fr-CA`, rendered from the marked catalog: every text it shows
  * comes from the catalog, apart from fixture data (set names, ids, descriptions, patterns,
- * server reasons, a status or source this page does not know), the dates `Intl` formats,
- * the lead's EDIT_GROUND_TRUTH_LABEL (components/common/labels.ts, converted in its own
- * commit) and Cloudscape's own French built-ins. Checked for the table with every badge,
+ * server reasons, a status or source this page does not know), the dates `Intl` formats
+ * and Cloudscape's own French built-ins. Checked for the table with every badge,
  * status and version state, the Actions menu and its Add documents submenu, the failure
  * reason popover, the Edit Test Set and delete dialogs with their errors and outcomes, the
  * updated notice, the load error (which follows a switch to English), the loading state and
@@ -22,7 +21,6 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { formatDate } from '../../../i18n/format';
-import { EDIT_GROUND_TRUTH_LABEL } from '../../common/labels';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
@@ -117,8 +115,6 @@ const ALLOWED = [
   'No files in baseline/',
   SERVER_REASON,
   formatDate(new Date(CREATED), 'fr-CA'),
-  // components/common/labels.ts, the lead's file, converted in its own commit.
-  EDIT_GROUND_TRUTH_LABEL,
   // Cloudscape's own French built-ins: Alert and status icons, the Modal close button, the
   // table's selection labels and the "selected" label of a drop-down option.
   'Informations',

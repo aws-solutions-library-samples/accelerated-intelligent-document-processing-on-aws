@@ -1355,6 +1355,26 @@
     "defaultMessage": "Info",
     "description": "Link beside the Documents table's title that opens the help panel."
   },
+  "common.labels.editGroundTruth": {
+    "defaultMessage": "Edit ground truth",
+    "description": "Action on Test Studio’s Test Sets list (Actions menu) and button on a test set’s page that opens the set’s ground truth for editing, after sizing the review. Short."
+  },
+  "common.labels.labelSource.draftMachine": {
+    "defaultMessage": "Draft (machine)",
+    "description": "Badge in the Labels column of a test set’s documents (Test Studio, and the test set’s queue page): a model drafted the labels and nobody has reviewed them yet. Short."
+  },
+  "common.labels.labelSource.reviewedHuman": {
+    "defaultMessage": "Reviewed",
+    "description": "Badge in the Labels column of a test set’s documents: a person reviewed the labels. Short."
+  },
+  "common.labels.labelSource.synthetic": {
+    "defaultMessage": "Synthetic",
+    "description": "Badge in the Labels column of a test set’s documents: the document and its labels were generated (synthetic data). Short."
+  },
+  "common.labels.labelSource.uploaded": {
+    "defaultMessage": "Uploaded",
+    "description": "Badge in the Labels column of a test set’s documents: the labels were uploaded with the document. Short."
+  },
   "common.labels.nextAlert": {
     "defaultMessage": "Next alert",
     "description": "Button that moves to the next field with a confidence alert."
