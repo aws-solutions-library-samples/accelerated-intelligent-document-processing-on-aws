@@ -3,6 +3,7 @@ import { IntlContext, defineMessages, type IntlShape, type NoMessageValues } fro
 
 type IntlShapeOrNull = IntlShape | null;
 import { SchemaValidationError } from '../types/common';
+import { getErrorMessage } from '../utils/errorUtils';
 import { english, validateIdpClassExtensions } from '../utils/idpSchemaExtensions';
 
 /**
@@ -240,7 +241,8 @@ export const useSchemaValidation = (): UseSchemaValidationReturn => {
 
         return { valid: true, errors: [] };
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : (intl ?? english()).formatMessage(messages.unknownError);
+        const f = intl ?? english();
+        const errorMessage = error instanceof Error ? getErrorMessage(error, f) : f.formatMessage(messages.unknownError);
         const errors = [{ path: '/', message: errorMessage }];
         return { valid: false, errors };
       }

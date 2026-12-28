@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT-0
 
 import { useContext, useMemo, useState } from 'react';
-import { createIntl, defineMessages, IntlContext, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
   listConfigurationLibrary as listConfigurationLibraryOp,
   getConfigurationLibraryFile as getConfigurationLibraryFileOp,
 } from '../graphql/generated';
+import { describeServerText, extractGraphQLErrorMessage, UiError } from './utils/graphql-error';
 
 interface ConfigLibraryItem {
   name: string;
@@ -46,29 +47,22 @@ const messages = defineMessages<{ listFailed: NoMessageValues; getFileFailed: No
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /**
- * What the hook has to say about a failure: the server's own text, shown as it is, or one of the
- * messages above. Kept unformatted in state and worded where `error` is read, so the text follows a
- * language switch and a switch reads nothing again.
+ * What the hook has to say about a failure: the server's own text, or one of the messages above (a
+ * `UiError`). Kept unworded in state and worded where `error` is read, so the text follows a language
+ * switch and a switch reads nothing again.
  */
-type Failure = string | MessageDescriptor;
+type Failure = string | UiError;
 
-/** A failure this hook words itself, carried to the catch block unformatted. */
-class LibraryFailure extends Error {
-  constructor(readonly said: MessageDescriptor) {
-    super(englishIntl.formatMessage(said));
-  }
-}
-
-const failureOf = (err: unknown): Failure => {
-  if (err instanceof LibraryFailure) return err.said;
-  return err instanceof Error ? err.message : String(err);
-};
+const failureOf = (err: unknown): Failure => (err instanceof UiError ? err : extractGraphQLErrorMessage(err));
 
 const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
   const intl: IntlShape = (useContext(IntlContext) as IntlShape | null) ?? englishIntl;
   const [loading, setLoading] = useState(false);
   const [failure, setError] = useState<Failure | null>(null);
-  const error = useMemo(() => (failure === null || typeof failure === 'string' ? failure : intl.formatMessage(failure)), [failure, intl]);
+  const error = useMemo(
+    () => (failure === null ? null : typeof failure === 'string' ? describeServerText(failure, intl) : failure.wordedWith(intl)),
+    [failure, intl],
+  );
 
   const listConfigurations = async (pattern: string): Promise<ConfigLibraryItem[]> => {
     setLoading(true);
@@ -85,7 +79,7 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
 
       if (!response?.success) {
         if (response?.error) throw new Error(response.error);
-        throw new LibraryFailure(messages.listFailed);
+        throw new UiError(messages.listFailed);
       }
 
       logger.debug('Configurations listed successfully:', response.items);
@@ -121,7 +115,7 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
 
       if (!response?.success) {
         if (response?.error) throw new Error(response.error);
-        throw new LibraryFailure(messages.getFileFailed);
+        throw new UiError(messages.getFileFailed);
       }
 
       logger.debug('File retrieved successfully');

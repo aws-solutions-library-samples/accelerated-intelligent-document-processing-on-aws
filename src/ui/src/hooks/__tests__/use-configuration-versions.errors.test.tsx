@@ -10,6 +10,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { I18n } from 'aws-amplify/utils';
+import { createIntl, type IntlShape } from 'react-intl';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { renderHookWithIntl } from '../../test-utils/renderWithIntl';
 import { markedCatalog } from '../../test-utils/markedCatalog';
 
@@ -44,14 +46,16 @@ afterEach(() => {
   I18n.setLanguage('');
 });
 
-const message = async (run: () => Promise<unknown>): Promise<string> => {
+/** The error's message: its English as raised, or, given `intl`, as the screen words it (a `UiError` is worded where shown). */
+const message = async (run: () => Promise<unknown>, intl?: IntlShape): Promise<string> => {
   try {
     await run();
   } catch (err) {
-    return (err as Error).message;
+    return getErrorMessage(err, intl);
   }
   return '';
 };
+const frIntl = () => createIntl({ locale: 'fr-CA', messages: markedCatalog() as Record<string, string> });
 
 describe('useConfigurationVersions errors', () => {
   it('words the refusals of a new profile name', async () => {
@@ -112,7 +116,7 @@ describe('useConfigurationVersions errors', () => {
     const fr = renderHookWithIntl(() => useConfigurationVersions(), FR_CA);
     await waitFor(() => expect(fr.result.current.versions).toHaveLength(1));
     await vi.waitFor(async () => {
-      expect(await message(() => (fr.result.current[fn] as (...a: unknown[]) => Promise<unknown>)(...args))).toBe(`⟦${english}⟧`);
+      expect(await message(() => (fr.result.current[fn] as (...a: unknown[]) => Promise<unknown>)(...args), frIntl())).toBe(`⟦${english}⟧`);
     });
   });
 
@@ -131,7 +135,7 @@ describe('useConfigurationVersions errors', () => {
       });
       expect(fr.result.current.error).toBe('⟦No response received from fetch versions operation⟧');
     });
-    expect(await message(() => fr.result.current.deleteVersion('lending'))).toBe('⟦No response received from delete operation⟧');
+    expect(await message(() => fr.result.current.deleteVersion('lending'), frIntl())).toBe('⟦No response received from delete operation⟧');
   });
 
   it('words a list that failed with no reason', async () => {

@@ -12,6 +12,7 @@ import {
   labelConfigProfileRevision,
   deleteConfigProfileRevision,
 } from '../graphql/generated';
+import { describeServerText } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useConfigProfileRevisions');
 const client = generateClient();
@@ -97,7 +98,8 @@ const useConfigProfileRevisions = () => {
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const error = useMemo((): string | null => {
-    if (failure === null || typeof failure === 'string') return failure;
+    if (failure === null) return null;
+    if (typeof failure === 'string') return describeServerText(failure, intl);
     return failure.revision === undefined
       ? intl.formatMessage(failure.message)
       : intl.formatMessage(failure.message, { revision: revisionLabel(failure.revision) });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import { useState, useEffect, useContext, useMemo } from 'react';
-import { createIntl, defineMessages, IntlContext, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -12,6 +12,7 @@ import {
   deleteConfigVersion as deleteConfigVersionOp,
 } from '../graphql/generated';
 import useConfiguration from './use-configuration';
+import { describeServerText, UiError } from './utils/graphql-error';
 import useUserRole from './use-user-role';
 import { publishConfigVersions } from './use-active-profile-hook-only';
 import { scopeAllows } from '../utils/config-scope';
@@ -95,13 +96,6 @@ const errorMessages = defineMessages<{
 
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
-/** A list failure this hook words itself, carried to the catch block unformatted. */
-class ListFailure extends Error {
-  constructor(readonly said: MessageDescriptor) {
-    super(englishIntl.formatMessage(said));
-  }
-}
-
 /**
  * The label of the active profile in a profile list, in the UI's language. Without an
  * `IntlProvider` (a bare hook test) it is the English.
@@ -141,10 +135,13 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
   const [allVersions, setAllVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  // The list's error: the server's text, or one of this hook's messages worded where `error` is
-  // read, so it follows a language switch without the list being read again.
-  const [failure, setError] = useState<string | MessageDescriptor | null>(null);
-  const error = useMemo(() => (failure === null || typeof failure === 'string' ? failure : t.formatMessage(failure)), [failure, t]);
+  // The list's error: the server's text, or one of this hook's messages (a `UiError`), worded where
+  // `error` is read, so it follows a language switch without the list being read again.
+  const [failure, setError] = useState<string | UiError | null>(null);
+  const error = useMemo(
+    () => (failure === null ? null : typeof failure === 'string' ? describeServerText(failure, t) : failure.wordedWith(t)),
+    [failure, t],
+  );
 
   // Get updateConfiguration from useConfiguration hook
   const { updateConfiguration } = useConfiguration(null);
@@ -175,12 +172,12 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
 
       // Handle null response
       if (!response) {
-        throw new ListFailure(errorMessages.noFetchResponse);
+        throw new UiError(errorMessages.noFetchResponse);
       }
 
       if (!response.success) {
         if (response.error?.message) throw new Error(response.error.message);
-        throw new ListFailure(errorMessages.fetchFailed);
+        throw new UiError(errorMessages.fetchFailed);
       }
 
       const fetchedVersions = (response.versions || []).filter(Boolean) as ConfigVersion[];
@@ -202,7 +199,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
           console.error(`Error ${index + 1}:`, gqlError.message);
         });
       }
-      setError(err instanceof ListFailure ? err.said : graphqlErr.message || errorMessages.fetchFailed);
+      setError(err instanceof UiError ? err : graphqlErr.message || new UiError(errorMessages.fetchFailed));
       return null;
     } finally {
       setLoading(false);
@@ -219,7 +216,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.getConfigVersion;
 
       if (!response?.success) {
-        throw new Error(response?.error?.message || t.formatMessage(errorMessages.fetchOneFailed));
+        throw response?.error?.message ? new Error(response.error.message) : new UiError(errorMessages.fetchOneFailed);
       }
 
       return {
@@ -242,7 +239,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.setActiveVersion;
 
       if (!response?.success) {
-        throw new Error(response?.error?.message || t.formatMessage(errorMessages.setActiveFailed));
+        throw response?.error?.message ? new Error(response.error.message) : new UiError(errorMessages.setActiveFailed);
       }
 
       // Refresh versions list after setting active
@@ -335,11 +332,11 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
       const response = result.data.deleteConfigVersion;
 
       if (!response) {
-        throw new Error(t.formatMessage(errorMessages.noDeleteResponse));
+        throw new UiError(errorMessages.noDeleteResponse);
       }
 
       if (!response.success) {
-        throw new Error(response.error?.message || t.formatMessage(errorMessages.deleteFailed));
+        throw response.error?.message ? new Error(response.error.message) : new UiError(errorMessages.deleteFailed);
       }
 
       // Only refresh if not skipping

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import { useState, useEffect, useRef, useContext, useMemo } from 'react';
-import { createIntl, defineMessages, IntlContext, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { getConfigVersion, updateConfiguration as updateConfigurationOp } from '../graphql/generated';
@@ -10,7 +10,7 @@ import { parsePolicyRuleFindings, type PolicyRuleFindings } from '../components/
 import { deepMerge } from '../utils/configUtils';
 import { parseConfigurationData } from '../graphql/awsjson-parsers';
 import { AppContext } from '../contexts/app';
-import { describeApiError, isAuthorizationError } from './utils/graphql-error';
+import { describeApiError, describeServerText, isAuthorizationError, UiError } from './utils/graphql-error';
 
 const client = generateClient();
 const logger = new ConsoleLogger('useConfiguration');
@@ -83,35 +83,21 @@ const messages = defineMessages<{
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /**
- * Why a load or save failed: the server's own text (shown as it is), one of this hook's messages,
- * or several of those joined, as an API error with several entries is.
+ * Why a load or save failed, in the language of `intl`: one of this hook's own messages (a `UiError`),
+ * or the server's text, whose codes and generic error `describeServerText` words. An API error with
+ * several entries gives one reason per entry, joined with "; ".
  */
-type Reason = string | { readonly message: MessageDescriptor; readonly values?: Record<string, string> } | readonly Reason[];
-
-const sayReason = (intl: IntlShape, reason: Reason): string => {
-  if (typeof reason === 'string') return reason;
-  if (Array.isArray(reason)) return (reason as readonly Reason[]).map((part) => sayReason(intl, part)).join('; ');
-  const said = reason as { message: MessageDescriptor; values?: Record<string, string> };
-  return intl.formatMessage(said.message, said.values);
-};
-
-/** A failure this hook words itself, carried to the catch block with its reason unformatted. */
-class ReasonedError extends Error {
-  constructor(readonly reason: Reason) {
-    super(sayReason(englishIntl, reason));
-  }
-}
-
-/** The reason out of whatever was thrown: Error instances, Amplify GraphQL errors, plain objects. */
-const reasonOf = (err: unknown): Reason => {
-  if (err instanceof ReasonedError) return err.reason;
-  if (err instanceof Error) return err.message;
+const reasonOf = (intl: IntlShape, err: unknown): string => {
+  if (err instanceof UiError) return err.wordedWith(intl);
+  if (err instanceof Error) return describeServerText(err.message, intl);
   if (err && typeof err === 'object' && 'errors' in err && Array.isArray((err as Record<string, unknown>).errors)) {
     const gqlErrors = (err as Record<string, unknown>).errors as Array<Record<string, unknown>>;
-    return gqlErrors.map((e): Reason => (e.message as string) || { message: messages.unknownGraphqlError });
+    return gqlErrors
+      .map((e) => (e.message ? describeServerText(e.message as string, intl) : intl.formatMessage(messages.unknownGraphqlError)))
+      .join('; ');
   }
   if (err && typeof err === 'object') return JSON.stringify(err);
-  return String(err);
+  return describeServerText(String(err), intl);
 };
 
 /**
@@ -119,8 +105,8 @@ const reasonOf = (err: unknown): Reason => {
  * switch without anything being fetched again.
  */
 type Failure =
-  | { readonly kind: 'load'; readonly reason: Reason }
-  | { readonly kind: 'update'; readonly versionName: string; readonly reason: Reason };
+  | { readonly kind: 'load'; readonly cause: unknown }
+  | { readonly kind: 'update'; readonly versionName: string; readonly cause: unknown };
 
 /**
  * Receives what a save reported. `error` holds a failure's reason too, but only
@@ -381,7 +367,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
   const intl: IntlShape = (useContext(IntlContext) as IntlShape | null) ?? englishIntl;
   const error = useMemo((): string | null => {
     if (!failure) return null;
-    const reason = sayReason(intl, failure.reason);
+    const reason = reasonOf(intl, failure.cause);
     return failure.kind === 'load'
       ? intl.formatMessage(messages.loadFailed, { error: reason })
       : intl.formatMessage(messages.updateFailed, { versionName: failure.versionName, error: reason });
@@ -413,7 +399,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       const response = result.data.getConfigVersion;
 
       if (!response?.success) {
-        throw new ReasonedError(response?.error?.message || { message: messages.loadFailedNoReason });
+        throw response?.error?.message ? new Error(response.error.message) : new UiError(messages.loadFailedNoReason);
       }
 
       const { Schema, Default, Custom } = response;
@@ -451,11 +437,11 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
 
       // Validate the parsed objects
       if (!schemaObj || typeof schemaObj !== 'object') {
-        throw new ReasonedError({ message: messages.invalidSchema, values: { type: typeof schemaObj } });
+        throw new UiError(messages.invalidSchema, { type: typeof schemaObj });
       }
 
       if (!defaultObj || typeof defaultObj !== 'object') {
-        throw new ReasonedError({ message: messages.invalidDefault });
+        throw new UiError(messages.invalidDefault);
       }
 
       setSchema(schemaObj);
@@ -497,8 +483,8 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
         return;
       }
       logger.error('Error fetching configuration', err);
-      // Extract meaningful error message from various error shapes (see `reasonOf`).
-      setError({ kind: 'load', reason: reasonOf(err) });
+      // Extract meaningful error message from various error shapes (see `reasonOf`, worded where `error` is read).
+      setError({ kind: 'load', cause: err });
     } finally {
       if (isLatest()) {
         setLoading(false);
@@ -549,7 +535,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       }
 
       if (!response?.success) {
-        throw new ReasonedError(response?.error?.message || { message: messages.updateFailedNoReason });
+        throw response?.error?.message ? new Error(response.error.message) : new UiError(messages.updateFailedNoReason);
       }
 
       // Refetch silently to ensure backend and frontend are in sync
@@ -568,16 +554,15 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
         report.onError?.(message);
         return false;
       }
-      const reason = reasonOf(err);
       // A caller that shows the reason itself keeps its editor: `error` is the page's
       // load error, which replaces the whole configuration page, so a refused save
       // (a hook-only profile naming a Bedrock model, a routing rule) set there took the
       // editor away and the reason with it.
       if (report.onError) {
         // A one-off callback: the caller keeps the text, worded in the language of the moment.
-        report.onError(sayReason(intl, reason));
+        report.onError(reasonOf(intl, err));
       } else {
-        setError({ kind: 'update', versionName: targetVersionName, reason });
+        setError({ kind: 'update', versionName: targetVersionName, cause: err });
       }
       return false;
     }
