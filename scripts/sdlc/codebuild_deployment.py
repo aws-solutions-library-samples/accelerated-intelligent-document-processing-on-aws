@@ -518,8 +518,8 @@ STARTUP_SWEEPS = (
         fails_run=True,
         why=(
             "Fatal. The ceiling is five VPCs per region and this sweep is the "
-            "only thing that removes the `*-apigw-vpc` stacks a failed manual "
-            "VPC test leaves behind, so an inert sweep walks the account into a "
+            "only thing that removes the `<run stack>-apigw-vpc` stacks a failed "
+            "run's VPC test leaves behind, so an inert sweep walks the account into a "
             "bound that fails every VPC-requiring deploy — and VPC teardown has "
             "its own orphaned-ENI mode, so what it leaves gets harder to remove "
             "the longer it sits. The limit is stated in this reaper's own stuck- "
@@ -746,12 +746,12 @@ def _is_exempt_stack_or_pre_stack(name: str) -> bool:
     `_named_for_exempt_stack` takes every `<stack>-…`, and kept to those two on
     purpose. That sweep reaches it only for top-level stacks, having passed over
     every nested stack first, so the long-lived stack's nested stacks never
-    depend on it. Any other top-level stack named `<stack>-…` is a stack of its
-    own, which, were it spared, would hold its IAM roles until somebody removed
-    it by hand, so it is reaped like the rest once it passes the age gate: a
-    throwaway somebody named after the long-lived stack, and equally a feature
-    extension installed into it under the default stack name
-    `<stack>-feature-<id>`.
+    depend on it. These two are the names counted as long-lived. Any other
+    top-level stack named `<stack>-…` is a stack of its own, such as a throwaway
+    somebody named after the long-lived stack, or a feature extension installed
+    into it under the default stack name `<stack>-feature-<id>`. It carries no
+    run prefix, so the stack sweep keeps it too, and counts it as not named for
+    a test run rather than as the long-lived stack's.
     """
     return any(name in (stack, f"{stack}-iam") for stack in SWEEP_EXEMPT_STACK_NAMES)
 
@@ -10774,8 +10774,10 @@ def cleanup_stale_apigw_test_vpcs():
     """Reap OLD leftover apigw test VPC stacks (defense in depth).
 
     Routine CI no longer creates test VPCs (the every-run apigw test is the
-    no-VPC GLOBAL variant), so this exists to clean up historical `*-apigw-vpc`
-    stragglers and any left by a manual PRIVATE-VPC test whose teardown failed.
+    no-VPC GLOBAL variant), so this exists to clean up historical
+    `<run stack>-apigw-vpc` stragglers, named for a run (`_IDP_RUN_PREFIX_RE`), whose
+    teardown failed. A VPC stack with any other name, a manual test's included,
+    is not one this harness created and is left for whoever deployed it.
     Left unchecked these hold VPCs until the account hits its quota.
 
     Age-gated (APIGW_VPC_STALE_AGE_SECONDS): a manual VPC test could be running
@@ -11586,9 +11588,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         }
         kept_terraform_runs = set(terraform_runs or ())
         if terraform_runs is None:
+            # A label with no run prefix is never selected below, so only a
+            # run's label has a run to keep.
             for label in labels:
-                label_match = _IDP_RUN_PREFIX_RE.match(label)
-                kept_terraform_runs.add(label_match.group(1) if label_match else label)
+                label_run = _run_prefix_of(label)
+                if label_run is not None:
+                    kept_terraform_runs.add(label_run)
         skipped_terraform = 0
         directory_sweeps = []
         for s in summaries:
@@ -15026,9 +15031,8 @@ def update_ux_nightly_stack(template_url: str, stack_name: str | None = None) ->
     would otherwise never gain a permission granted after the stack was first
     deployed.
 
-    The deploy passes no --custom-config, which would upload a local file to an
-    idp-cli-config-* bucket the bucket sweep reaps, and no --admin-email, which the
-    update path does not need; parameters keep their previous values. Success is
+    The deploy passes no --custom-config and no --admin-email, which the update
+    path does not need; parameters keep their previous values. Success is
     read back off the stack, by status and by LastUpdatedTime, rather than off the
     exit code, since an exit of 0 alone can mean nothing was applied.
     """

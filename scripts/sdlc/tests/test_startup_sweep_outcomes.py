@@ -2203,8 +2203,9 @@ def _sweeps_that_never_read_the_set():
     """
     return {
         "cleanup_stale_apigw_test_vpcs": (
-            "takes only idp-*-apigw-vpc stacks, which a manual private-VPC test "
-            "leaves behind and nothing creates for the long-lived stack"
+            "takes only <run stack>-apigw-vpc stacks, whose names open with a "
+            "run's idp-MMDD-HHMMSS, and no name derived from a long-lived stack "
+            "carries one"
         ),
         "cleanup_stale_bda_blueprints": (
             "reaps only names whose leading idp-MMDD-HHMMSS has no surviving "
@@ -2264,6 +2265,17 @@ def _long_lived_sweeps():
     """
     never = _sweeps_that_never_read_the_set()
     return [sweep for sweep in _sweep_names() if sweep not in never]
+
+
+def _no_run_live(sweep):
+    """The `stacks` an `_install` passes for an account with no run live.
+
+    The live-stack sweeps read the account's stacks through `_StackListing`, so
+    an empty one is no run live. The apigw test-VPC sweep reads no live runs at
+    all: its targets are themselves the `list_stacks` it reads, which
+    `_listing_of` fills, so it gets the listing rather than an empty one.
+    """
+    return None if sweep == "cleanup_stale_apigw_test_vpcs" else {}
 
 
 def _run_prefix_only_sweeps():
@@ -2360,6 +2372,8 @@ def _resources_of(sweep, owner):
     """
     if sweep == "cleanup_stale_idp_stacks":
         return [owner, f"{owner}-iam"]
+    if sweep == "cleanup_stale_apigw_test_vpcs":
+        return [f"{owner}-apigw-vpc"]
     if sweep == "cleanup_stale_idp_buckets":
         return [_bucket_of(owner)]
     if sweep == "cleanup_stale_idp_roles":
@@ -2423,6 +2437,10 @@ def _as_listed(sweep, name):
         return [f"arn:fake:blueprint/{name}", f"arn:fake:project/{name}"]
     if sweep == "cleanup_stale_idp_kms_keys":
         return [_kms_key_of(name)]
+    if sweep == "cleanup_stale_apigw_test_vpcs":
+        # The only shape that sweep lists, so a name without the suffix would be
+        # passed over for that reason alone and measure nothing.
+        return [f"{name}-apigw-vpc"]
     return [name]
 
 
@@ -2440,7 +2458,7 @@ def _listing_of(sweep, found):
     old = datetime.now(tz=timezone.utc) - timedelta(seconds=STALE_AGE_SECONDS)
     up = [{"StackName": n} for n in (LONG_LIVED_STACK, f"{LONG_LIVED_STACK}-iam")]
 
-    if sweep == "cleanup_stale_idp_stacks":
+    if sweep in ("cleanup_stale_idp_stacks", "cleanup_stale_apigw_test_vpcs"):
         return {
             "list_stacks": [
                 {
@@ -3323,7 +3341,7 @@ def test_no_run_prefix_only_sweep_reaps_a_long_lived_name_with_no_run_live(
         sweep,
         with_target=True,
         contents=_listing_of(sweep, [*names, *dead]),
-        stacks={},
+        stacks=_no_run_live(sweep),
     )
 
     findings = _run(cbd, sweep)
@@ -3361,7 +3379,12 @@ def test_a_long_lived_name_never_reaches_a_run_prefix_only_sweeps_age_gate(
         _listing_of(sweep, [*names, *dead]), field, value, LONG_LIVED_STACK
     )
     aws = _install(
-        cbd, monkeypatch, sweep, with_target=True, contents=contents, stacks={}
+        cbd,
+        monkeypatch,
+        sweep,
+        with_target=True,
+        contents=contents,
+        stacks=_no_run_live(sweep),
     )
 
     findings = _run(cbd, sweep)
@@ -3382,16 +3405,18 @@ def test_every_run_prefix_reason_is_about_a_sweep_that_selects_by_it():
     that of each such sweep with an age gate by the age-gate case as well; the
     BDA sweep has no age gate, so the first case alone measures it. What keeps
     those reasons true is that each such sweep selects by `_IDP_RUN_PREFIX_RE`
-    itself: one that stopped would be measured against a rule it no longer
-    applies, and one that never read the set and selected by it without saying
-    so would have a reason nothing measures.
+    itself, or through `_run_prefix_of`, which reads it: one that stopped would
+    be measured against a rule it no longer applies, and one that never read the
+    set and selected by it without saying so would have a reason nothing
+    measures.
     """
     functions = _top_level_functions(ast.parse(HARNESS.read_text(encoding="utf-8")))
+    selectors = {"_IDP_RUN_PREFIX_RE", "_run_prefix_of"}
     selecting = {
         sweep
         for sweep in _sweeps_that_never_read_the_set()
         if any(
-            isinstance(node, ast.Name) and node.id == "_IDP_RUN_PREFIX_RE"
+            isinstance(node, ast.Name) and node.id in selectors
             for node in ast.walk(functions[sweep])
         )
     }
