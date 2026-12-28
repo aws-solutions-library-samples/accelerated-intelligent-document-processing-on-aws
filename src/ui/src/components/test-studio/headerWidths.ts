@@ -5,7 +5,9 @@
  * Column widths that fit a table's header in the language it is shown in. Cloudscape sizes a column from its
  * `width` and `minWidth`, never from its header, so a header longer than its column is cut to « No… » (with
  * `wrapLines` off) or broken inside a word, « Identifia / nt » (with it on). French headers are the longest the
- * Test Studio tables show, and the widths follow whichever language is shown.
+ * Test Studio tables show. A resizable `Table` reads its columns' widths once, when it mounts, so a table that
+ * takes these widths is keyed by `columnWidthsKey`: it mounts again when one of them changes, after a language
+ * switch too, and the widths follow whichever language is shown.
  *
  * shortcut: the text's width is estimated from its length at Cloudscape's 14 px bold header font (about 7 px a
  * character, counted as 8 for margin) plus the cell's padding, sort icon and resize handle; measure the rendered
@@ -27,3 +29,34 @@ export const headerMinWidth = (header: string): number => {
 
 /** A width that shows a header that does not wrap on one line, and never less than `width`. */
 export const headerWidth = (header: string, width: number): number => Math.max(width, header.length * CHARACTER_PX + HEADER_CELL_PX);
+
+/**
+ * An instant whose date and time are at their longest in a numeric format: two-digit month, day, minute and
+ * second, and a two-digit hour on a 12-hour clock as on a 24-hour one (10 PM, 22 h).
+ */
+export const LONGEST_DATE_TIME = new Date(2026, 11, 28, 22, 58, 58);
+
+/**
+ * A width that shows, on one line, a date and time column's header and its dates as `formatDateTime` writes them
+ * (the UI's language), and never less than `width`. A date's text is estimated as a header's is, which is
+ * generous for a cell's lighter font.
+ */
+export const dateTimeColumnWidth = (header: string, formatDateTime: (date: Date) => string, width: number): number =>
+  Math.max(headerWidth(header, width), headerWidth(formatDateTime(LONGEST_DATE_TIME), width));
+
+/** The widths a resizable `Table` reads when it mounts. */
+interface ColumnWidths {
+  readonly id?: string;
+  readonly width?: number | string;
+  readonly minWidth?: number | string;
+}
+
+/**
+ * A `key` for a resizable Cloudscape `Table` that changes when one of its columns' `width` or `minWidth` does.
+ * The table reads those once, when it mounts, and keeps them in its own state, so after a language switch (or a
+ * catalog that arrives after its first render) it would keep the widths of the language it mounted in; keyed by
+ * this, it mounts again and takes the new ones. A width the user dragged takes its computed value again then;
+ * selection, sorting and filtering are the page's and stay.
+ */
+export const columnWidthsKey = (columns: ReadonlyArray<ColumnWidths>): string =>
+  columns.map(({ id, width, minWidth }) => `${id ?? ''}:${width ?? ''}:${minWidth ?? ''}`).join(',');
