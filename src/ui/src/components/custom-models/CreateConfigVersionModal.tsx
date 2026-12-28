@@ -1,11 +1,233 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect, useCallback, useContext } from 'react';
-import { IntlContext, type IntlShape } from 'react-intl';
+import React, { useState, useEffect, useCallback } from 'react';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Checkbox, Alert } from '@cloudscape-design/components';
 import { activeProfileLabel } from '../../hooks/use-configuration-versions';
 import { setClassificationModel } from '../../utils/classification-config';
+
+const messages = defineMessages<{
+  fetchProfilesFailed: NoMessageValues;
+  selectSource: NoMessageValues;
+  enterName: NoMessageValues;
+  nameInvalidChars: NoMessageValues;
+  nameTooLong: NoMessageValues;
+  nameReserved: NoMessageValues;
+  nameExists: { readonly name: string };
+  selectOneStage: NoMessageValues;
+  fetchSourceFailed: NoMessageValues;
+  validationFailed: { readonly details: string };
+  createFailed: NoMessageValues;
+  unexpectedError: NoMessageValues;
+  title: NoMessageValues;
+  cancel: NoMessageValues;
+  create: NoMessageValues;
+  intro: NoMessageValues;
+  sourceLabel: NoMessageValues;
+  sourceDescription: NoMessageValues;
+  sourcePlaceholder: NoMessageValues;
+  sourceLoading: NoMessageValues;
+  sourceEmpty: NoMessageValues;
+  nameLabel: NoMessageValues;
+  nameDescription: NoMessageValues;
+  nameConstraint: NoMessageValues;
+  namePlaceholder: NoMessageValues;
+  descriptionLabel: NoMessageValues;
+  descriptionHelp: NoMessageValues;
+  descriptionPlaceholder: { readonly jobName: string };
+  applyLabel: NoMessageValues;
+  applyDescription: NoMessageValues;
+  extractionOption: { readonly strong: MessageTag; readonly code: MessageTag };
+  classificationOption: { readonly strong: MessageTag };
+  noStage: NoMessageValues;
+  arnLabel: NoMessageValues;
+}>({
+  fetchProfilesFailed: {
+    id: 'customModels.createConfigVersion.fetchProfilesFailed',
+    defaultMessage: 'Failed to fetch configuration profiles.',
+    description: 'Error in the Create Configuration Profile dialog when the list of existing profiles could not be loaded.',
+  },
+  selectSource: {
+    id: 'customModels.createConfigVersion.selectSource',
+    defaultMessage: 'Please select a source configuration profile.',
+    description: 'Validation error: no source profile chosen.',
+  },
+  enterName: {
+    id: 'customModels.createConfigVersion.enterName',
+    defaultMessage: 'Please enter a name for the new configuration profile.',
+    description: "Validation error: the new profile's name is empty.",
+  },
+  nameInvalidChars: {
+    id: 'customModels.createConfigVersion.nameInvalidChars',
+    defaultMessage: 'Profile name can only contain letters, numbers, periods, hyphens, and underscores.',
+    description: "Validation error: the new profile's name has a character that is not allowed.",
+  },
+  nameTooLong: {
+    id: 'customModels.createConfigVersion.nameTooLong',
+    defaultMessage: 'Profile name cannot exceed 50 characters.',
+    description: "Validation error: the new profile's name is longer than 50 characters.",
+  },
+  nameReserved: {
+    id: 'customModels.createConfigVersion.nameReserved',
+    defaultMessage: 'Cannot use "default" as a profile name — it is reserved.',
+    description: 'Validation error: the new profile is named default. "default" is the reserved profile name and stays as is.',
+  },
+  nameExists: {
+    id: 'customModels.createConfigVersion.nameExists',
+    defaultMessage: 'A configuration profile named "{name}" already exists. Please choose a different name.',
+    description: 'Validation error: a profile with this name exists. {name} is the name typed, for example my-config-custom.',
+  },
+  selectOneStage: {
+    id: 'customModels.createConfigVersion.selectOneStage',
+    defaultMessage: 'Please select at least one option: Extraction or Classification.',
+    description: 'Validation error: neither the Extraction nor the Classification checkbox is ticked.',
+  },
+  fetchSourceFailed: {
+    id: 'customModels.createConfigVersion.fetchSourceFailed',
+    defaultMessage: 'Failed to fetch source configuration.',
+    description: "Error when the chosen source profile's configuration could not be read and the server gave no reason.",
+  },
+  validationFailed: {
+    id: 'customModels.createConfigVersion.validationFailed',
+    defaultMessage: 'Configuration validation failed: {details}',
+    description:
+      "Error when the server rejects the new profile. {details} is the server's list of problems, such as extraction.model: invalid value; separated by semicolons. It is not translated.",
+  },
+  createFailed: {
+    id: 'customModels.createConfigVersion.createFailed',
+    defaultMessage: 'Failed to create configuration profile.',
+    description: 'Error when the new profile could not be saved and the server gave no reason.',
+  },
+  unexpectedError: {
+    id: 'customModels.createConfigVersion.unexpectedError',
+    defaultMessage: 'An unexpected error occurred.',
+    description: 'Error when something unexpected failed while creating the profile.',
+  },
+  title: {
+    id: 'customModels.createConfigVersion.title',
+    defaultMessage: 'Create Configuration Profile with Custom Model',
+    description: 'Title of the dialog opened by Create Config Profile on the fine-tuning job page.',
+  },
+  cancel: {
+    id: 'customModels.createConfigVersion.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the dialog without creating. Short.',
+  },
+  create: {
+    id: 'customModels.createConfigVersion.create',
+    defaultMessage: 'Create profile',
+    description: 'Button that creates the configuration profile. Short.',
+  },
+  intro: {
+    id: 'customModels.createConfigVersion.intro',
+    defaultMessage:
+      'This will create a new configuration profile based on an existing one, with the custom model deployment ARN automatically set for the selected pipeline stages.',
+    description: 'Information alert at the top of the dialog. ARN is the AWS term and stays.',
+  },
+  sourceLabel: {
+    id: 'customModels.createConfigVersion.sourceLabel',
+    defaultMessage: 'Source Configuration Profile',
+    description: 'Field label: the existing profile to copy.',
+  },
+  sourceDescription: {
+    id: 'customModels.createConfigVersion.sourceDescription',
+    defaultMessage: 'Select the existing configuration profile to copy as the base for the new profile',
+    description: 'Help text under the Source Configuration Profile field.',
+  },
+  sourcePlaceholder: {
+    id: 'customModels.createConfigVersion.sourcePlaceholder',
+    defaultMessage: 'Select a configuration profile',
+    description: 'Placeholder of the source profile drop-down.',
+  },
+  sourceLoading: {
+    id: 'customModels.createConfigVersion.sourceLoading',
+    defaultMessage: 'Loading configuration profiles...',
+    description: 'Text shown in the source profile drop-down while profiles load.',
+  },
+  sourceEmpty: {
+    id: 'customModels.createConfigVersion.sourceEmpty',
+    defaultMessage: 'No configuration profiles available',
+    description: 'Text shown in the source profile drop-down when there are no profiles.',
+  },
+  nameLabel: {
+    id: 'customModels.createConfigVersion.nameLabel',
+    defaultMessage: 'New Profile Name',
+    description: 'Field label: the name of the profile to create.',
+  },
+  nameDescription: {
+    id: 'customModels.createConfigVersion.nameDescription',
+    defaultMessage: 'A unique name for the new configuration profile (letters, numbers, hyphens, underscores)',
+    description: 'Help text under the New Profile Name field.',
+  },
+  nameConstraint: {
+    id: 'customModels.createConfigVersion.nameConstraint',
+    defaultMessage: "Max 50 characters. Cannot be 'default'.",
+    description: "Constraint text under the New Profile Name field. 'default' is the reserved profile name and stays as is.",
+  },
+  namePlaceholder: {
+    id: 'customModels.createConfigVersion.namePlaceholder',
+    defaultMessage: 'e.g., my-config-with-custom-model',
+    description: 'Example shown inside the empty New Profile Name field. The name is an example identifier.',
+  },
+  descriptionLabel: {
+    id: 'customModels.createConfigVersion.descriptionLabel',
+    defaultMessage: 'Description',
+    description: 'Field label: the description of the new profile. Short.',
+  },
+  descriptionHelp: {
+    id: 'customModels.createConfigVersion.descriptionHelp',
+    defaultMessage: 'Optional description for the new configuration profile',
+    description: 'Help text under the Description field.',
+  },
+  descriptionPlaceholder: {
+    id: 'customModels.createConfigVersion.descriptionPlaceholder',
+    defaultMessage: 'Created from source config with custom model from "{jobName}"',
+    description:
+      "Example shown inside the empty Description field. {jobName} is the fine-tuning job's name, for example invoice-extraction-v1.",
+  },
+  applyLabel: {
+    id: 'customModels.createConfigVersion.applyLabel',
+    defaultMessage: 'Apply Custom Model To',
+    description: 'Field label above the Extraction and Classification checkboxes.',
+  },
+  applyDescription: {
+    id: 'customModels.createConfigVersion.applyDescription',
+    defaultMessage: 'Select which pipeline stages should use the custom model deployment ARN',
+    description: 'Help text under the Apply Custom Model To field. ARN is the AWS term and stays.',
+  },
+  extractionOption: {
+    id: 'customModels.createConfigVersion.extractionOption',
+    defaultMessage: '<strong>Extraction</strong> — Set <code>extraction.model</code> to the custom model deployment ARN',
+    description:
+      'Label of the Extraction checkbox. The strong tag makes the first word bold; the code tag wraps a configuration key that must stay exactly extraction.model. ARN is the AWS term.',
+  },
+  classificationOption: {
+    id: 'customModels.createConfigVersion.classificationOption',
+    defaultMessage:
+      '<strong>Classification</strong> — Use the custom model deployment ARN for the call that assigns the class (Split and classify together, or Split first, then classify each section → Section classification)',
+    description:
+      "Label of the Classification checkbox. The strong tag makes the first word bold. The names in the parentheses are the Classification setting's choices and must match their translations in the configuration editor.",
+  },
+  noStage: {
+    id: 'customModels.createConfigVersion.noStage',
+    defaultMessage: 'Please select at least one pipeline stage (Extraction or Classification).',
+    description: 'Warning shown when neither checkbox is ticked.',
+  },
+  arnLabel: {
+    id: 'customModels.createConfigVersion.arnLabel',
+    defaultMessage: 'Custom Model Deployment ARN',
+    description: 'Label above the deployment ARN shown in the dialog. ARN is the AWS term and stays.',
+  },
+});
+
+// An error that is already the element to show, so a text this dialog wrote follows the language
+// chosen after it was raised, while a server text stays as the server sent it.
+class ShownError extends Error {
+  constructor(readonly shown: React.ReactNode) {
+    super(typeof shown === 'string' ? shown : 'ShownError');
+  }
+}
 
 interface SelectOption {
   label: string;
@@ -34,8 +256,8 @@ const CreateConfigVersionModal = ({
   jobName,
   onSuccess,
 }: CreateConfigVersionModalProps): React.JSX.Element => {
-  // The active profile's label in the UI's language; English without a provider.
-  const intl = useContext(IntlContext) as IntlShape | null;
+  const intl = useIntl();
+  const { formatMessage } = intl;
   const [configVersions, setConfigVersions] = useState<ConfigVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [selectedSourceVersion, setSelectedSourceVersion] = useState<SelectOption | null>(null);
@@ -43,7 +265,8 @@ const CreateConfigVersionModal = ({
   const [useForExtraction, setUseForExtraction] = useState(true);
   const [useForClassification, setUseForClassification] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // An element or a server's text, formatted when rendered.
+  const [error, setError] = useState<React.ReactNode>(null);
   const [description, setDescription] = useState('');
 
   // Fetch configuration profiles when modal opens
@@ -74,11 +297,11 @@ const CreateConfigVersionModal = ({
       if (data?.success && data.versions) {
         setConfigVersions(data.versions);
       } else {
-        setError(data?.error?.message || 'Failed to fetch configuration profiles.');
+        setError(data?.error?.message || <FormattedMessage {...messages.fetchProfilesFailed} />);
       }
     } catch (err) {
       console.error('Error fetching configuration profiles:', err);
-      setError('Failed to fetch configuration profiles.');
+      setError(<FormattedMessage {...messages.fetchProfilesFailed} />);
     } finally {
       setVersionsLoading(false);
     }
@@ -111,28 +334,28 @@ const CreateConfigVersionModal = ({
     }
   }, [visible, jobName]);
 
-  const validateForm = (): string | null => {
+  const validateForm = (): React.ReactNode => {
     if (!selectedSourceVersion) {
-      return 'Please select a source configuration profile.';
+      return <FormattedMessage {...messages.selectSource} />;
     }
     if (!newVersionName.trim()) {
-      return 'Please enter a name for the new configuration profile.';
+      return <FormattedMessage {...messages.enterName} />;
     }
     if (!/^[a-zA-Z0-9._-]+$/.test(newVersionName)) {
-      return 'Profile name can only contain letters, numbers, periods, hyphens, and underscores.';
+      return <FormattedMessage {...messages.nameInvalidChars} />;
     }
     if (newVersionName.length > 50) {
-      return 'Profile name cannot exceed 50 characters.';
+      return <FormattedMessage {...messages.nameTooLong} />;
     }
     if (newVersionName === 'default') {
-      return 'Cannot use "default" as a profile name — it is reserved.';
+      return <FormattedMessage {...messages.nameReserved} />;
     }
     // Check if version name already exists
     if (configVersions.some((v) => v.versionName === newVersionName)) {
-      return `A configuration profile named "${newVersionName}" already exists. Please choose a different name.`;
+      return <FormattedMessage {...messages.nameExists} values={{ name: newVersionName }} />;
     }
     if (!useForExtraction && !useForClassification) {
-      return 'Please select at least one option: Extraction or Classification.';
+      return <FormattedMessage {...messages.selectOneStage} />;
     }
     return null;
   };
@@ -180,7 +403,7 @@ const CreateConfigVersionModal = ({
 
       const configData = configResponse.data.getConfigVersion;
       if (!configData?.success) {
-        throw new Error(configData?.error?.message || 'Failed to fetch source configuration.');
+        throw new ShownError(configData?.error?.message || <FormattedMessage {...messages.fetchSourceFailed} />);
       }
 
       // Parse the Default and Custom configs
@@ -251,16 +474,17 @@ const CreateConfigVersionModal = ({
         const validationErrors = updateData?.error?.validationErrors;
         if (validationErrors && validationErrors.length > 0) {
           const errorDetails = validationErrors.map((e) => `${e.field}: ${e.message}`).join('; ');
-          throw new Error(`Configuration validation failed: ${errorDetails}`);
+          throw new ShownError(<FormattedMessage {...messages.validationFailed} values={{ details: errorDetails }} />);
         }
-        throw new Error(updateData?.error?.message || 'Failed to create configuration profile.');
+        throw new ShownError(updateData?.error?.message || <FormattedMessage {...messages.createFailed} />);
       }
 
       onSuccess(newVersionName);
     } catch (err) {
       console.error('Error creating configuration profile:', err);
-      const errorMessage = err instanceof Error ? err.message : 'An unexpected error occurred.';
-      setError(errorMessage);
+      setError(
+        err instanceof ShownError ? err.shown : err instanceof Error ? err.message : <FormattedMessage {...messages.unexpectedError} />,
+      );
     } finally {
       setCreating(false);
     }
@@ -280,12 +504,12 @@ const CreateConfigVersionModal = ({
     <Modal
       visible={visible}
       onDismiss={onDismiss}
-      header="Create Configuration Profile with Custom Model"
+      header={formatMessage(messages.title)}
       footer={
         <Box float="right">
           <SpaceBetween direction="horizontal" size="xs">
             <Button variant="link" onClick={onDismiss} disabled={creating}>
-              Cancel
+              {formatMessage(messages.cancel)}
             </Button>
             <Button
               variant="primary"
@@ -293,7 +517,7 @@ const CreateConfigVersionModal = ({
               loading={creating}
               disabled={!selectedSourceVersion || !newVersionName.trim() || !atLeastOneChecked}
             >
-              Create profile
+              {formatMessage(messages.create)}
             </Button>
           </SpaceBetween>
         </Box>
@@ -306,62 +530,58 @@ const CreateConfigVersionModal = ({
           </Alert>
         )}
 
-        <Alert type="info">
-          This will create a new configuration profile based on an existing one, with the custom model deployment ARN automatically set for
-          the selected pipeline stages.
-        </Alert>
+        <Alert type="info">{formatMessage(messages.intro)}</Alert>
 
-        <FormField
-          label="Source Configuration Profile"
-          description="Select the existing configuration profile to copy as the base for the new profile"
-        >
+        <FormField label={formatMessage(messages.sourceLabel)} description={formatMessage(messages.sourceDescription)}>
           <Select
             selectedOption={selectedSourceVersion}
             onChange={({ detail }) => setSelectedSourceVersion(detail.selectedOption as SelectOption)}
             options={versionOptions}
-            placeholder="Select a configuration profile"
-            loadingText="Loading configuration profiles..."
+            placeholder={formatMessage(messages.sourcePlaceholder)}
+            loadingText={formatMessage(messages.sourceLoading)}
             statusType={versionsLoading ? 'loading' : 'finished'}
-            empty="No configuration profiles available"
+            empty={formatMessage(messages.sourceEmpty)}
             filteringType="auto"
           />
         </FormField>
 
         <FormField
-          label="New Profile Name"
-          description="A unique name for the new configuration profile (letters, numbers, hyphens, underscores)"
-          constraintText="Max 50 characters. Cannot be 'default'."
+          label={formatMessage(messages.nameLabel)}
+          description={formatMessage(messages.nameDescription)}
+          constraintText={formatMessage(messages.nameConstraint)}
         >
           <Input
             value={newVersionName}
             onChange={({ detail }) => setNewVersionName(detail.value)}
-            placeholder="e.g., my-config-with-custom-model"
+            placeholder={formatMessage(messages.namePlaceholder)}
           />
         </FormField>
 
-        <FormField label="Description" description="Optional description for the new configuration profile">
+        <FormField label={formatMessage(messages.descriptionLabel)} description={formatMessage(messages.descriptionHelp)}>
           <Input
             value={description}
             onChange={({ detail }) => setDescription(detail.value)}
-            placeholder={`Created from source config with custom model from "${jobName}"`}
+            placeholder={formatMessage(messages.descriptionPlaceholder, { jobName })}
           />
         </FormField>
 
-        <FormField label="Apply Custom Model To" description="Select which pipeline stages should use the custom model deployment ARN">
+        <FormField label={formatMessage(messages.applyLabel)} description={formatMessage(messages.applyDescription)}>
           <SpaceBetween size="xs">
             <Checkbox checked={useForExtraction} onChange={({ detail }) => setUseForExtraction(detail.checked)}>
-              <strong>Extraction</strong> — Set <code>extraction.model</code> to the custom model deployment ARN
+              <FormattedMessage
+                {...messages.extractionOption}
+                values={{ strong: (chunks) => <strong>{chunks}</strong>, code: (chunks) => <code>{chunks}</code> }}
+              />
             </Checkbox>
             <Checkbox checked={useForClassification} onChange={({ detail }) => setUseForClassification(detail.checked)}>
-              <strong>Classification</strong> — Use the custom model deployment ARN for the call that assigns the class (Split and classify
-              together, or Split first, then classify each section &rarr; Section classification)
+              <FormattedMessage {...messages.classificationOption} values={{ strong: (chunks) => <strong>{chunks}</strong> }} />
             </Checkbox>
           </SpaceBetween>
         </FormField>
 
-        {!atLeastOneChecked && <Alert type="warning">Please select at least one pipeline stage (Extraction or Classification).</Alert>}
+        {!atLeastOneChecked && <Alert type="warning">{formatMessage(messages.noStage)}</Alert>}
 
-        <FormField label="Custom Model Deployment ARN">
+        <FormField label={formatMessage(messages.arnLabel)}>
           <Box variant="code" fontSize="body-s">
             {deploymentArn}
           </Box>

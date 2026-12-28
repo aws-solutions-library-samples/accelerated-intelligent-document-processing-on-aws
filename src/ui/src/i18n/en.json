@@ -8279,6 +8279,394 @@
     "defaultMessage": "Select to wrap long text in table cells",
     "description": "Configuration Profiles table preferences dialog: explanation under \"Wrap lines\"."
   },
+  "customModels.createConfigVersion.applyDescription": {
+    "defaultMessage": "Select which pipeline stages should use the custom model deployment ARN",
+    "description": "Help text under the Apply Custom Model To field. ARN is the AWS term and stays."
+  },
+  "customModels.createConfigVersion.applyLabel": {
+    "defaultMessage": "Apply Custom Model To",
+    "description": "Field label above the Extraction and Classification checkboxes."
+  },
+  "customModels.createConfigVersion.arnLabel": {
+    "defaultMessage": "Custom Model Deployment ARN",
+    "description": "Label above the deployment ARN shown in the dialog. ARN is the AWS term and stays."
+  },
+  "customModels.createConfigVersion.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the dialog without creating. Short."
+  },
+  "customModels.createConfigVersion.classificationOption": {
+    "defaultMessage": "<strong>Classification</strong> — Use the custom model deployment ARN for the call that assigns the class (Split and classify together, or Split first, then classify each section → Section classification)",
+    "description": "Label of the Classification checkbox. The strong tag makes the first word bold. The names in the parentheses are the Classification setting's choices and must match their translations in the configuration editor."
+  },
+  "customModels.createConfigVersion.create": {
+    "defaultMessage": "Create profile",
+    "description": "Button that creates the configuration profile. Short."
+  },
+  "customModels.createConfigVersion.createFailed": {
+    "defaultMessage": "Failed to create configuration profile.",
+    "description": "Error when the new profile could not be saved and the server gave no reason."
+  },
+  "customModels.createConfigVersion.descriptionHelp": {
+    "defaultMessage": "Optional description for the new configuration profile",
+    "description": "Help text under the Description field."
+  },
+  "customModels.createConfigVersion.descriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Field label: the description of the new profile. Short."
+  },
+  "customModels.createConfigVersion.descriptionPlaceholder": {
+    "defaultMessage": "Created from source config with custom model from \"{jobName}\"",
+    "description": "Example shown inside the empty Description field. {jobName} is the fine-tuning job's name, for example invoice-extraction-v1."
+  },
+  "customModels.createConfigVersion.enterName": {
+    "defaultMessage": "Please enter a name for the new configuration profile.",
+    "description": "Validation error: the new profile's name is empty."
+  },
+  "customModels.createConfigVersion.extractionOption": {
+    "defaultMessage": "<strong>Extraction</strong> — Set <code>extraction.model</code> to the custom model deployment ARN",
+    "description": "Label of the Extraction checkbox. The strong tag makes the first word bold; the code tag wraps a configuration key that must stay exactly extraction.model. ARN is the AWS term."
+  },
+  "customModels.createConfigVersion.fetchProfilesFailed": {
+    "defaultMessage": "Failed to fetch configuration profiles.",
+    "description": "Error in the Create Configuration Profile dialog when the list of existing profiles could not be loaded."
+  },
+  "customModels.createConfigVersion.fetchSourceFailed": {
+    "defaultMessage": "Failed to fetch source configuration.",
+    "description": "Error when the chosen source profile's configuration could not be read and the server gave no reason."
+  },
+  "customModels.createConfigVersion.intro": {
+    "defaultMessage": "This will create a new configuration profile based on an existing one, with the custom model deployment ARN automatically set for the selected pipeline stages.",
+    "description": "Information alert at the top of the dialog. ARN is the AWS term and stays."
+  },
+  "customModels.createConfigVersion.nameConstraint": {
+    "defaultMessage": "Max 50 characters. Cannot be 'default'.",
+    "description": "Constraint text under the New Profile Name field. 'default' is the reserved profile name and stays as is."
+  },
+  "customModels.createConfigVersion.nameDescription": {
+    "defaultMessage": "A unique name for the new configuration profile (letters, numbers, hyphens, underscores)",
+    "description": "Help text under the New Profile Name field."
+  },
+  "customModels.createConfigVersion.nameExists": {
+    "defaultMessage": "A configuration profile named \"{name}\" already exists. Please choose a different name.",
+    "description": "Validation error: a profile with this name exists. {name} is the name typed, for example my-config-custom."
+  },
+  "customModels.createConfigVersion.nameInvalidChars": {
+    "defaultMessage": "Profile name can only contain letters, numbers, periods, hyphens, and underscores.",
+    "description": "Validation error: the new profile's name has a character that is not allowed."
+  },
+  "customModels.createConfigVersion.nameLabel": {
+    "defaultMessage": "New Profile Name",
+    "description": "Field label: the name of the profile to create."
+  },
+  "customModels.createConfigVersion.namePlaceholder": {
+    "defaultMessage": "e.g., my-config-with-custom-model",
+    "description": "Example shown inside the empty New Profile Name field. The name is an example identifier."
+  },
+  "customModels.createConfigVersion.nameReserved": {
+    "defaultMessage": "Cannot use \"default\" as a profile name — it is reserved.",
+    "description": "Validation error: the new profile is named default. \"default\" is the reserved profile name and stays as is."
+  },
+  "customModels.createConfigVersion.nameTooLong": {
+    "defaultMessage": "Profile name cannot exceed 50 characters.",
+    "description": "Validation error: the new profile's name is longer than 50 characters."
+  },
+  "customModels.createConfigVersion.noStage": {
+    "defaultMessage": "Please select at least one pipeline stage (Extraction or Classification).",
+    "description": "Warning shown when neither checkbox is ticked."
+  },
+  "customModels.createConfigVersion.selectOneStage": {
+    "defaultMessage": "Please select at least one option: Extraction or Classification.",
+    "description": "Validation error: neither the Extraction nor the Classification checkbox is ticked."
+  },
+  "customModels.createConfigVersion.selectSource": {
+    "defaultMessage": "Please select a source configuration profile.",
+    "description": "Validation error: no source profile chosen."
+  },
+  "customModels.createConfigVersion.sourceDescription": {
+    "defaultMessage": "Select the existing configuration profile to copy as the base for the new profile",
+    "description": "Help text under the Source Configuration Profile field."
+  },
+  "customModels.createConfigVersion.sourceEmpty": {
+    "defaultMessage": "No configuration profiles available",
+    "description": "Text shown in the source profile drop-down when there are no profiles."
+  },
+  "customModels.createConfigVersion.sourceLabel": {
+    "defaultMessage": "Source Configuration Profile",
+    "description": "Field label: the existing profile to copy."
+  },
+  "customModels.createConfigVersion.sourceLoading": {
+    "defaultMessage": "Loading configuration profiles...",
+    "description": "Text shown in the source profile drop-down while profiles load."
+  },
+  "customModels.createConfigVersion.sourcePlaceholder": {
+    "defaultMessage": "Select a configuration profile",
+    "description": "Placeholder of the source profile drop-down."
+  },
+  "customModels.createConfigVersion.title": {
+    "defaultMessage": "Create Configuration Profile with Custom Model",
+    "description": "Title of the dialog opened by Create Config Profile on the fine-tuning job page."
+  },
+  "customModels.createConfigVersion.unexpectedError": {
+    "defaultMessage": "An unexpected error occurred.",
+    "description": "Error when something unexpected failed while creating the profile."
+  },
+  "customModels.createConfigVersion.validationFailed": {
+    "defaultMessage": "Configuration validation failed: {details}",
+    "description": "Error when the server rejects the new profile. {details} is the server's list of problems, such as extraction.model: invalid value; separated by semicolons. It is not translated."
+  },
+  "customModels.jobDetail.backToList": {
+    "defaultMessage": "Back to Custom Models",
+    "description": "Button on the not-found page that goes back to the Custom Models page."
+  },
+  "customModels.jobDetail.baseModel": {
+    "defaultMessage": "Base Model",
+    "description": "Label of a value in the Job Details section: the model that was fine-tuned. Short."
+  },
+  "customModels.jobDetail.breadcrumbCustomModels": {
+    "defaultMessage": "Custom Models",
+    "description": "Second item of the breadcrumb trail; links to the Custom Models page."
+  },
+  "customModels.jobDetail.breadcrumbDocuments": {
+    "defaultMessage": "Documents",
+    "description": "First item of the breadcrumb trail at the top of the fine-tuning job page."
+  },
+  "customModels.jobDetail.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the delete confirmation dialog without deleting. Short."
+  },
+  "customModels.jobDetail.completed": {
+    "defaultMessage": "Completed",
+    "description": "Label of a value in the Job Details section: when the job finished. Short."
+  },
+  "customModels.jobDetail.configCreatedContent": {
+    "defaultMessage": "Configuration profile <strong>{versionName}</strong> created successfully with the custom model deployment ARN. You can view and edit it in the <link>Configuration</link> page.",
+    "description": "Body of the success notification. {versionName} is the new profile's name, for example my-config-custom. The strong tag makes it bold; the link tag wraps the words that link to the Configuration page."
+  },
+  "customModels.jobDetail.configCreatedHeader": {
+    "defaultMessage": "Config Profile Created",
+    "description": "Header of the success notification after a configuration profile is created from the job."
+  },
+  "customModels.jobDetail.createConfigProfile": {
+    "defaultMessage": "Create Config Profile",
+    "description": "Button that opens the Create Configuration Profile with Custom Model dialog."
+  },
+  "customModels.jobDetail.created": {
+    "defaultMessage": "Created",
+    "description": "Label of a value in the Job Details section: when the job was created. Short."
+  },
+  "customModels.jobDetail.customModelArn": {
+    "defaultMessage": "Custom Model ARN",
+    "description": "Label of the fine-tuned model's ARN. ARN is the AWS term and stays."
+  },
+  "customModels.jobDetail.customModelHeader": {
+    "defaultMessage": "Custom Model",
+    "description": "Heading of the section about the fine-tuned model."
+  },
+  "customModels.jobDetail.customModelName": {
+    "defaultMessage": "Custom Model Name",
+    "description": "Label of a value, shown in the Job Details and Custom Model sections: the name of the fine-tuned model."
+  },
+  "customModels.jobDetail.dataConfigHeader": {
+    "defaultMessage": "Data Configuration",
+    "description": "Heading of the section listing the data locations on the Configuration tab."
+  },
+  "customModels.jobDetail.delete": {
+    "defaultMessage": "Delete",
+    "description": "Button that opens the delete confirmation dialog, and the confirm button inside it. Short."
+  },
+  "customModels.jobDetail.deleteConfirm": {
+    "defaultMessage": "Are you sure you want to delete the fine-tuning job \"{jobName}\"?",
+    "description": "Question in the delete confirmation dialog. {jobName} is the job's name, for example invoice-extraction-v1."
+  },
+  "customModels.jobDetail.deleteFailed": {
+    "defaultMessage": "Failed to delete fine-tuning job.",
+    "description": "Error notification when deleting the job failed and the server gave no reason."
+  },
+  "customModels.jobDetail.deleteTitle": {
+    "defaultMessage": "Delete Fine-tuning Job",
+    "description": "Title of the delete confirmation dialog."
+  },
+  "customModels.jobDetail.deleteWarning": {
+    "defaultMessage": "This action cannot be undone. Any associated custom model deployments will also be deleted. Fine-tuning jobs can take hours and incur costs — please confirm this is intentional.",
+    "description": "Warning in the delete confirmation dialog."
+  },
+  "customModels.jobDetail.deployed": {
+    "defaultMessage": "Deployed",
+    "description": "Status indicator in the On-Demand Deployment section: the model is deployed. Short."
+  },
+  "customModels.jobDetail.deploying": {
+    "defaultMessage": "Deploying",
+    "description": "Status indicator in the On-Demand Deployment section: the deployment is in progress. Short."
+  },
+  "customModels.jobDetail.deploymentArn": {
+    "defaultMessage": "Custom Model Deployment ARN",
+    "description": "Label of the deployment's ARN. ARN is the AWS term and stays."
+  },
+  "customModels.jobDetail.deploymentHeader": {
+    "defaultMessage": "On-Demand Deployment",
+    "description": "Heading of the section about the on-demand deployment of the fine-tuned model."
+  },
+  "customModels.jobDetail.deploymentName": {
+    "defaultMessage": "Deployment Name",
+    "description": "Label of the deployment's name, taken from the end of its ARN."
+  },
+  "customModels.jobDetail.deploymentStatus": {
+    "defaultMessage": "Deployment Status",
+    "description": "Label of the deployment's state in the On-Demand Deployment section."
+  },
+  "customModels.jobDetail.deploymentType": {
+    "defaultMessage": "Deployment Type",
+    "description": "Label of the deployment's type in the On-Demand Deployment section."
+  },
+  "customModels.jobDetail.deploymentTypeValue": {
+    "defaultMessage": "On-Demand (pay-per-token)",
+    "description": "Value of Deployment Type: the model is billed per token used, with no hourly charge."
+  },
+  "customModels.jobDetail.errorHeader": {
+    "defaultMessage": "Error",
+    "description": "Header of an error notification on the fine-tuning job page."
+  },
+  "customModels.jobDetail.fetchFailed": {
+    "defaultMessage": "Failed to fetch fine-tuning job details.",
+    "description": "Error notification when the job's details could not be loaded."
+  },
+  "customModels.jobDetail.hyperparametersHeader": {
+    "defaultMessage": "Hyperparameters",
+    "description": "Heading of the section listing the training hyperparameters on the Configuration tab."
+  },
+  "customModels.jobDetail.inProgressBody": {
+    "defaultMessage": "This fine-tuning job is currently running. The page will automatically refresh every 30 seconds.",
+    "description": "Body of the information alert shown while the job is running."
+  },
+  "customModels.jobDetail.inProgressHeader": {
+    "defaultMessage": "Job In Progress",
+    "description": "Header of the information alert shown while the fine-tuning job is running."
+  },
+  "customModels.jobDetail.jobDeletedContent": {
+    "defaultMessage": "Fine-tuning job deleted successfully.",
+    "description": "Body of the success notification after the job is deleted."
+  },
+  "customModels.jobDetail.jobDeletedHeader": {
+    "defaultMessage": "Job Deleted",
+    "description": "Header of the success notification after the job is deleted."
+  },
+  "customModels.jobDetail.jobDetailsHeader": {
+    "defaultMessage": "Job Details",
+    "description": "Heading of the first section of the Overview tab."
+  },
+  "customModels.jobDetail.jobFailedHeader": {
+    "defaultMessage": "Job Failed",
+    "description": "Header of the error alert that shows why the fine-tuning job failed."
+  },
+  "customModels.jobDetail.jobId": {
+    "defaultMessage": "Job ID",
+    "description": "Label of a value in the Job Details section: the job's identifier. Short."
+  },
+  "customModels.jobDetail.jobName": {
+    "defaultMessage": "Job Name",
+    "description": "Label of a value in the Job Details section. Short."
+  },
+  "customModels.jobDetail.jobNotFound": {
+    "defaultMessage": "Fine-tuning job not found.",
+    "description": "Error notification on the fine-tuning job page when the server has no job with the requested ID."
+  },
+  "customModels.jobDetail.lastUpdated": {
+    "defaultMessage": "Last Updated",
+    "description": "Label of a value in the Job Details section: when the job last changed. Short."
+  },
+  "customModels.jobDetail.loading": {
+    "defaultMessage": "Loading fine-tuning job details...",
+    "description": "Text shown with a spinner while the fine-tuning job page loads."
+  },
+  "customModels.jobDetail.noHyperparameters": {
+    "defaultMessage": "No hyperparameters configured.",
+    "description": "Text shown in the Hyperparameters section when the job records none."
+  },
+  "customModels.jobDetail.notFoundBody": {
+    "defaultMessage": "The fine-tuning job with ID \"{jobId}\" was not found. It may have been deleted or the ID is incorrect.",
+    "description": "Error alert on the not-found page. {jobId} is the job ID from the address, for example 3f2a9c1e."
+  },
+  "customModels.jobDetail.notFoundTitle": {
+    "defaultMessage": "Fine-tuning Job Not Found",
+    "description": "Heading of the fine-tuning job page when the job does not exist."
+  },
+  "customModels.jobDetail.outputDataConfig": {
+    "defaultMessage": "Output Data Config",
+    "description": "Label of the output data configuration value."
+  },
+  "customModels.jobDetail.pending": {
+    "defaultMessage": "Pending",
+    "description": "Status indicator in the On-Demand Deployment section: the deployment has not started. Short."
+  },
+  "customModels.jobDetail.refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Button that reloads the fine-tuning job's details. Short."
+  },
+  "customModels.jobDetail.status": {
+    "defaultMessage": "Status",
+    "description": "Label of a value in the Job Details section: the job's status. Short."
+  },
+  "customModels.jobDetail.tabConfiguration": {
+    "defaultMessage": "Configuration",
+    "description": "Label of the second tab of the fine-tuning job page. Short."
+  },
+  "customModels.jobDetail.tabOverview": {
+    "defaultMessage": "Overview",
+    "description": "Label of the first tab of the fine-tuning job page. Short."
+  },
+  "customModels.jobDetail.trainingData": {
+    "defaultMessage": "Training Data",
+    "description": "Label of a value in the Job Details section: the test set used for training. Short."
+  },
+  "customModels.jobDetail.trainingDataConfig": {
+    "defaultMessage": "Training Data Config",
+    "description": "Label of the training data configuration value."
+  },
+  "customModels.jobDetail.usingModel": {
+    "defaultMessage": "<strong>Using this model:</strong> You can invoke this custom model using the deployment ARN above with the Bedrock InvokeModel API. The model is billed on-demand (pay-per-token) with no hourly charges.",
+    "description": "Information alert in the On-Demand Deployment section. The strong tag wraps the bold lead-in. Bedrock InvokeModel is an AWS API name and stays."
+  },
+  "customModels.jobDetail.validationDataConfig": {
+    "defaultMessage": "Validation Data Config",
+    "description": "Label of the validation data configuration value."
+  },
+  "customModels.jobToolsPanel.detail1": {
+    "defaultMessage": "View training job status, progress, and configuration",
+    "description": "First item of the Details list."
+  },
+  "customModels.jobToolsPanel.detail2": {
+    "defaultMessage": "Monitor training metrics such as loss and accuracy",
+    "description": "Second item of the Details list."
+  },
+  "customModels.jobToolsPanel.detail3": {
+    "defaultMessage": "Review training data details and hyperparameters used",
+    "description": "Third item of the Details list."
+  },
+  "customModels.jobToolsPanel.detail4": {
+    "defaultMessage": "Access the fine-tuned model output for deployment",
+    "description": "Fourth item of the Details list."
+  },
+  "customModels.jobToolsPanel.detailsTitle": {
+    "defaultMessage": "Details",
+    "description": "Subheading of the list in the help panel."
+  },
+  "customModels.jobToolsPanel.docsCustomModel": {
+    "defaultMessage": "Custom Model Fine-Tuning",
+    "description": "Link to the custom model fine-tuning documentation."
+  },
+  "customModels.jobToolsPanel.intro": {
+    "defaultMessage": "View detailed information about a specific fine-tuning job.",
+    "description": "First paragraph of the help panel."
+  },
+  "customModels.jobToolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Subheading of the links at the bottom of the help panel; an external-link icon follows it."
+  },
+  "customModels.jobToolsPanel.title": {
+    "defaultMessage": "Fine-Tuning Job Details",
+    "description": "Heading of the help panel of the fine-tuning job page."
+  },
   "customModels.layout.baseModelDescription": {
     "defaultMessage": "The Amazon Nova model to fine-tune",
     "description": "Help text under the Base Model field. Amazon Nova is a product name."
