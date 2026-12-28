@@ -16,6 +16,7 @@ import { classNames, fieldPathsByClass, fieldType, pathsFor, policyRuleIds, poli
 import { STAGES } from '../routing-stages';
 import {
   AGGREGATES,
+  BUILT_IN_RULES,
   MAX_CONDITIONS,
   MAX_REASON_BYTES,
   MAX_REASON_PLACEHOLDERS,
@@ -166,6 +167,22 @@ describe('a section with tables at hook points', () => {
     const routing = readRouting({ tables: [AFTER_OCR] });
 
     expect(routing.tables.map((table) => table.id)).toEqual(['ocr-quality']);
+  });
+
+  it.each(['after_policy_rule_validation', 'post_ocr'])('reads a table at %s that names no rules as the built-in ones', (stage) => {
+    const [table] = readRouting({ tables: [{ id: 'mine', stage }] }).tables;
+
+    expect(table.id).toBe('mine');
+    expect(table.rules).toEqual(BUILT_IN_RULES);
+    expect(table.rules.map((rule) => rule.id)).toEqual([
+      'builtin-extraction-failed',
+      'builtin-confidence-alerts',
+      'builtin-missing-required',
+    ]);
+  });
+
+  it('keeps a table an Admin emptied empty', () => {
+    expect(readRouting({ tables: [{ id: 'mine', rules: [] }] }).tables[0].rules).toEqual([]);
   });
 
   it('keeps the label, switch and order of each table', () => {
@@ -361,7 +378,19 @@ describe('the built-in rules', () => {
       'builtin-confidence-alerts',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules({ rules: [] }, undefined)).toEqual([]);
+    // `default` with no table at the Review Routing step runs the built-in rules too.
+    expect(missingBuiltInRules({ rules: [] }, undefined)).toHaveLength(3);
+  });
+
+  it("reads `default`'s table at the Review Routing step, wherever it is listed", () => {
+    const hook = { id: 'ocr', stage: 'post_ocr', rules: [] };
+    const off = { id: 'off', enabled: false, rules: [] };
+    const mine = { id: 'mine', rules: [BUILT_IN_RULES[1]] };
+
+    const missing = (tables: unknown[]) => missingBuiltInRules({ rules: [] }, { tables }).map((rule) => rule.id);
+
+    expect(missing([hook])).toHaveLength(3);
+    expect(missing([hook, off, mine])).toEqual(['builtin-confidence-alerts']);
   });
 });
 

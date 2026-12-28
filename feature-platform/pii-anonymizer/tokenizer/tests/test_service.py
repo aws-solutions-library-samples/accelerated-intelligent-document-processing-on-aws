@@ -875,6 +875,60 @@ def test_a_profile_this_mode_cannot_protect_is_refused(document, config, reason)
     assert any(reason in p for p in problems), problems
 
 
+_RERUN = [{"type": "run_from", "start_at": "classification", "profile": "careful"}]
+
+
+def _with_table(**over):
+    table = {
+        "id": "ocr-quality",
+        "stage": "post_ocr",
+        "order": 20,
+        "rules": [{"id": "long", "actions": _RERUN}],
+        **over,
+    }
+    return {**_GOOD_CONFIG, "routing": {"tables": [table]}}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"order": "20"},
+        {"rules": [], "default_outcome": {"actions": _RERUN}},
+    ],
+)
+def test_a_table_that_can_run_the_document_again_first_is_refused(over):
+    problems = check_configuration({}, _with_table(**over), "arn:hook")
+    assert len(problems) == 1 and "routing table ocr-quality" in problems[0], problems
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"order": 100},
+        {"order": None},
+        {"enabled": False},
+        {"stage": "post_classification"},
+        {"rules": [{"id": "long", "enabled": False, "actions": _RERUN}]},
+        {"rules": [{"id": "long", "actions": []}]},
+    ],
+)
+def test_a_table_that_cannot_skip_the_tokenizer_is_not_refused(over):
+    assert check_configuration({}, _with_table(**over), "arn:hook") == []
+
+
+@pytest.mark.parametrize("own", [{}, {"routing": {"max_consecutive_placements": 2}}])
+def test_the_tables_of_default_count_for_a_profile_that_stores_none(aws, own):
+    s3, vault, config = aws
+    ref = _seed_document(s3, {"1": ["x"]})
+    config.put_item(Item=_config_item({**_GOOD_CONFIG, **own}))
+    config.put_item(
+        Item={**_config_item(_with_table()), "Configuration": "Config#default"}
+    )
+    with pytest.raises(RefusedConfiguration, match="routing table ocr-quality"):
+        run_preprocessing({"document": ref}, _clients(s3, vault, config), "arn:hook")
+
+
 def test_preprocessing_refuses_when_the_profile_cannot_be_read(aws):
     s3, vault, config = aws
     ref = _seed_document(s3, {"1": ["x"]})

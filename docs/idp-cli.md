@@ -3835,7 +3835,9 @@ only the `routing` section (YAML, or JSON when the name ends in `.json`; `-` wri
 YAML to stdout). The table keeps the id in the file, or takes the one `--table-id`
 gives. Uploading the file replaces the profile's routing section. With
 `--config-file`, the section is that file's, with the imported table in place of the
-one with its id, so the profile keeps its other tables. The queues the rules name
+one with its id, so the profile keeps its other tables. A section with no table at the
+Review Routing step runs the
+[built-in routing rules](./review-routing.md#the-built-in-routing-rules) there. The queues the rules name
 are checked when the file is uploaded. A DMN file the importer cannot represent is
 refused with the construct it stopped at; see
 [DMN XML export and import](./review-routing.md#dmn-xml-export-and-import).

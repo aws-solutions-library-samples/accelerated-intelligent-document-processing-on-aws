@@ -346,20 +346,22 @@ _RESULT_POINTS = ("preprocessing", "postOcr", "postClassification", "postRuleVal
 # did not complete (throttled, a service fault) raises in the client. Anything
 # else is an answer, and a table that cannot be evaluated fails closed.
 #
-# The schedule is PostExtractionRoutingStep's TransientError retrier in
-# statemachine/workflow.asl.json (10 s, then 2.5 times longer each time, 8 times),
-# so a table at a hook point is not given up on sooner than one after the section
+# The schedule is PostExtractionRoutingStep's in statemachine/workflow.asl.json (its
+# transient_retry_limit of 5 tries more, waiting 10 s and then 2.5 times longer each
+# time, about 11 minutes), so a table at a hook point is not given up on sooner than one after the section
 # map. The dispatcher waits between attempts itself rather than raising for the
 # hook state to retry: a state retry would run the point's Lambda hooks again,
 # and they are not guaranteed idempotent. So the dispatcher's own 15 minutes bound
 # it, and it stops waiting once a wait would leave less than the reserve.
 # patterns/unified/tests/test_workflow_transient_retry.py holds the two equal.
-_TABLE_RETRIES = 8
+_TABLE_RETRIES = 5
 _TABLE_ATTEMPTS = 1 + _TABLE_RETRIES
 _TABLE_RETRY_SECONDS = 10.0
 _TABLE_RETRY_BACKOFF = 2.5
 _TABLE_RETRY_RESERVE_SECONDS = 60.0
 _TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
+# How the codes of the invoke errors that every try repeats start.
+_REFUSED_INVOKE_CODES = ("AccessDenied", "KMS", "Invalid", "RequestTooLarge")
 # The table was evaluated, and the document cannot follow its outcome: a refused
 # run_from, or a review queue (idp_common.review_queues.routing_step.
 # RoutingOutcomeRefused, by the name the function's error carries).
@@ -1765,6 +1767,19 @@ def _table_wait(attempt: int) -> float:
     return _TABLE_RETRY_SECONDS * _TABLE_RETRY_BACKOFF ** (attempt - 1)
 
 
+def _invoke_can_pass(exc: Exception) -> bool:
+    """Whether an invoke that did not complete can succeed on another try.
+
+    Anything but a refusal can: a dropped connection, a throttle, a service fault.
+    A refusal (a missing permission, a KMS key Lambda cannot use, a request that is
+    invalid or too large) fails the same way every time.
+    """
+    response = getattr(exc, "response", None)
+    error = response.get("Error") if isinstance(response, dict) else None
+    code = (error or {}).get("Code")
+    return not str(code or "").startswith(_REFUSED_INVOKE_CODES)
+
+
 def _seconds_left(context: Any) -> Optional[float]:
     """The invocation's time left, or None when there is no Lambda context."""
     remaining = getattr(context, "get_remaining_time_in_millis", None)
@@ -1814,7 +1829,7 @@ def _invoke_table(
                 Payload=body,
             )
         except Exception as exc:  # noqa: BLE001 — the invoke did not complete
-            why, transient = f"{type(exc).__name__}: {exc}", True
+            why, transient = f"{type(exc).__name__}: {exc}", _invoke_can_pass(exc)
         else:
             raw = resp.get("Payload")
             try:

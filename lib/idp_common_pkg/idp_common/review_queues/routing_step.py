@@ -111,7 +111,12 @@ from .routing_dmn import (
     overrides_of,
     to_decision_table,
 )
-from .routing_inputs import MAX_WORKERS, InputReader, build_inputs
+from .routing_inputs import (
+    MAX_WORKERS,
+    InputReader,
+    UnreadableInput,
+    build_inputs,
+)
 from .statuses import LIVE_ITEM_STATES, MACHINE_RESULT_DISPOSITIONS, QueueItemState
 
 logger = logging.getLogger(__name__)
@@ -1302,8 +1307,10 @@ def _hook_evaluation_failure(
     answer for a moment (``EngineError.retry_later``: the call failed, or the
     engine's environment did) raises ``TransientError`` instead, as the Review
     Routing step does (``_transient_engine_error``), so the dispatcher or the state
-    tries again before the document stops. No message of the error is logged or
-    kept: an engine's can quote a value the table read.
+    tries again before the document stops, and so does a section result or a policy
+    summary that could not be read for a cause that passes (``UnreadableInput``). No
+    message of any other error is logged or kept: an engine's can quote a value the
+    table read.
     """
     if isinstance(error, EngineError):
         logger.error(
@@ -1334,6 +1341,19 @@ def _hook_evaluation_failure(
         table.id,
         type(error).__name__,
     )
+    if isinstance(error, UnreadableInput):
+        from idp_common.utils.transient_errors import (
+            TransientError,
+            is_transient_error,
+        )
+
+        if is_transient_error(error):
+            return TransientError(
+                RuntimeError(str(error)), where=f"routing table '{table.id}' at {stage}"
+            )
+        return RoutingTableError(
+            f"Routing table '{table.id}' at {stage} could not be evaluated ({error})"
+        )
     return RoutingTableError(
         f"Routing table '{table.id}' at {stage} could not be evaluated "
         f"({type(error).__name__})"
@@ -1444,9 +1464,12 @@ def decide_at_hook(
        ``rule`` when any table's rule matched.
 
     Raises:
-        RoutingTableError: a table could not be evaluated, its outcome names a
-            review queue, or ``rerun_check`` refuses the step and the profile.
-            The message names no value the table read.
+        RoutingTableError: a table could not be evaluated, a result it needs could
+            not be read, its outcome names a review queue, or ``rerun_check``
+            refuses the step and the profile. The message names no value the table
+            read.
+        TransientError: the engine or a read failed for a cause that passes; the
+            caller tries again.
     """
     if is_test_studio_document(document):
         return _done_at_hook(
@@ -1479,7 +1502,13 @@ def decide_at_hook(
         run_plan, finalizing=_is_finalize_run(item, execution_arn)
     )
     reader = InputReader(
-        document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
+        document,
+        config,
+        mode,
+        s3,
+        MAX_WORKERS,
+        hook_results=hook_results,
+        strict=True,
     )
     decided: List[TableDecision] = []
     for table in tables:

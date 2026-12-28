@@ -3368,6 +3368,26 @@ class TestATableOnTheKieEngine:
             "default",
         )
 
+    def test_a_denied_engine_call_falls_back_even_with_retries_left(
+        self, store, s3, monkeypatch
+    ):
+        self._engine(
+            monkeypatch,
+            ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Invoke"
+            ),
+        )
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        decision = self._decide_with_retries_left(document, store, s3)
+
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "evaluation_error",
+            "default",
+        )
+
     def test_after_a_review_a_failed_engine_call_is_retried_not_continued(
         self, store, s3, monkeypatch
     ):

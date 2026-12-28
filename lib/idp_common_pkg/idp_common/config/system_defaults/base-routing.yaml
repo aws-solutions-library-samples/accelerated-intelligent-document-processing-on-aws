@@ -4,19 +4,20 @@
 # =============================================================================
 # REVIEW ROUTING
 # =============================================================================
-# One routing table decides, for each processed document, whether it is reviewed
-# and in which review queue. It is evaluated once per run, after policy rule
+# The table at the Review Routing step decides, for each processed document,
+# whether it is reviewed and in which review queue. It is evaluated once per run, after policy rule
 # validation, in Pipeline mode and Blueprint mode alike. Routing rules are tried in
 # order and the first one whose conditions all hold decides the outcome.
 #
-# A routing rule has a list of actions and a reason. The only action type sends
-# the document to a review queue; an empty list means the document is not
+# A routing rule has a list of actions and a reason. An action sends the document
+# to a review queue or runs it again; an empty list means the document is not
 # reviewed. The reason is what the reviewer reads: an {input} placeholder in it
 # takes the document's value, and an empty reason shows a generated text.
 #
 # The three routing rules below are the built-in routing rules. They hold a
 # document exactly when review queues held it before routing tables existed, so
-# a profile that never changes this section routes as it always did.
+# a profile that never changes this section routes as it always did. A profile
+# whose `routing` section has no table at the Review Routing step runs them too.
 #
 # Routing holds a document only when `hitl.enabled` is on and the Default review
 # queue is enabled. Only an Admin can change this section. A profile is checked
@@ -27,10 +28,10 @@
 
 routing:
   tables:
-    - id: review-routing                    # The table's id (a profile holds exactly one table)
-      stage: after_policy_rule_validation   # Where the table is evaluated (the only stage)
+    - id: review-routing                    # The table's id, unique in the profile
+      stage: after_policy_rule_validation   # Where the table is evaluated: here the Review Routing step
       hit_policy: FIRST                     # The first matching routing rule wins (the only hit policy)
-      engine: builtin                       # The decision-table engine (the only engine)
+      engine: builtin                       # The decision-table engine: builtin or kie
       rules:
         - id: builtin-extraction-failed     # Routing rule id, unique in the table
           label: Failed extractions         # Name shown to people
@@ -45,7 +46,7 @@ routing:
               aggregate: any
               test: "> 0"
           actions:                          # What happens to a matching document, in order; [] = not reviewed
-            - type: review_queue            # The only action type: send to a review queue
+            - type: review_queue            # Send to a review queue
               queue: default                # Review queue id
           reason: "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document."   # Shown to the reviewer; {input} takes the document's value
         - id: builtin-confidence-alerts

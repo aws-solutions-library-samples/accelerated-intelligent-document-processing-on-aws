@@ -216,7 +216,7 @@ flowchart TD
 | **Four-artifact rewrite with residual scan** | One detection pass rewrites every OCR artifact; a surviving detected value fails the document | PII.T07 |
 | **Prior-version purge** | Rewritten Output-bucket objects lose their earlier versions | PII.T07 |
 | **Failure cleanup** | A tokenizer failure, or a run reaching 90 seconds before its timeout, deletes the run's page artifacts from the Output bucket before the document fails | PII.T07 |
-| **Tokenize-mode configuration check** | `preprocessing` refuses Blueprint mode, a non-Textract OCR backend and a tokenizer hook without `onError: fail` | PII.T07 |
+| **Tokenize-mode configuration check** | `preprocessing` refuses Blueprint mode, a non-Textract OCR backend, a tokenizer hook without `onError: fail`, and a hook or a routing table at `post_ocr` that would read the text or run the document again before the tokenizer. A save refuses such a table too | PII.T07 |
 | **Fail-closed dispatch faults** | A dispatcher timeout or unreadable configuration at a point with an `onError: fail` hook fails the document | PII.T03, PII.T07 |
 | **Feature-owned restricted stores** | Vault and restricted bucket outside host buckets, CMK-encrypted, expiring together, no PITR on the vault | PII.T06 |
 | **Live tokenize check** | `make stacktest-pii-tokenize` and the weekly `piitok` probe: synthetic values through real Textract and Comprehend; fails on a surviving value, a missing or mistyped token, or a mis-restored field | PII.T07 |

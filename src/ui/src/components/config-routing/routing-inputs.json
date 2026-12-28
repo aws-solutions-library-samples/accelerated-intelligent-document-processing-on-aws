@@ -270,5 +270,101 @@
     "max_test_bytes": 256,
     "max_reason_bytes": 500,
     "max_reason_placeholders": 10
+  },
+  "builtin_table": {
+    "id": "review-routing",
+    "stage": "after_policy_rule_validation",
+    "hit_policy": "FIRST",
+    "engine": "builtin",
+    "rules": [
+      {
+        "id": "builtin-extraction-failed",
+        "label": "Failed extractions",
+        "enabled": true,
+        "conditions": [
+          {
+            "input": "reviewed",
+            "path": "",
+            "aggregate": "any",
+            "test": "false"
+          },
+          {
+            "input": "extraction_failed_count",
+            "path": "",
+            "aggregate": "any",
+            "test": "> 0"
+          }
+        ],
+        "actions": [
+          {
+            "type": "review_queue",
+            "queue": "default"
+          }
+        ],
+        "reason": "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document."
+      },
+      {
+        "id": "builtin-confidence-alerts",
+        "label": "Confidence alerts",
+        "enabled": true,
+        "conditions": [
+          {
+            "input": "reviewed",
+            "path": "",
+            "aggregate": "any",
+            "test": "false"
+          },
+          {
+            "input": "confidence_alert_count",
+            "path": "",
+            "aggregate": "any",
+            "test": "> 0"
+          }
+        ],
+        "actions": [
+          {
+            "type": "review_queue",
+            "queue": "default"
+          }
+        ],
+        "reason": "Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them."
+      },
+      {
+        "id": "builtin-missing-required",
+        "label": "Missing required fields",
+        "enabled": true,
+        "conditions": [
+          {
+            "input": "reviewed",
+            "path": "",
+            "aggregate": "any",
+            "test": "false"
+          },
+          {
+            "input": "route_missing_required_fields",
+            "path": "",
+            "aggregate": "any",
+            "test": "true"
+          },
+          {
+            "input": "missing_required_field_count",
+            "path": "",
+            "aggregate": "any",
+            "test": "> 0"
+          }
+        ],
+        "actions": [
+          {
+            "type": "review_queue",
+            "queue": "default"
+          }
+        ],
+        "reason": "Required fields with no value: {missing_required_field_count}. Fill them in from the document."
+      }
+    ],
+    "default_outcome": {
+      "actions": [],
+      "reason": ""
+    }
   }
 }
