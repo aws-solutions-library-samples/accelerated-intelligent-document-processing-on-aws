@@ -23460,7 +23460,7 @@
     "sourceHash": "b21918c66b49536d"
   },
   "schemaBuilder.builder.wipeConfirm": {
-    "message": "{kind, select, policy {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de politique</strong>} other {<strong>les # classes de politique</strong>}}? Cette action est irréversible.} other {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de document</strong>} other {<strong>les # classes de document</strong>}}? Cette action est irréversible.}}",
+    "message": "{kind, select, policy {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de politique</strong>} one {<strong>les # classes de politique</strong>} other {<strong>les # classes de politique</strong>}}? Cette action est irréversible.} other {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de document</strong>} one {<strong>les # classes de document</strong>} other {<strong>les # classes de document</strong>}}? Cette action est irréversible.}}",
     "sourceHash": "7311efd31b6ced95"
   },
   "schemaBuilder.builder.wipeTitle": {
