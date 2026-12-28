@@ -37,13 +37,13 @@ describe('the page board’s drag sentences in French (Canada)', () => {
     ['common.pageGrouping.dragStart', 'Page 3 saisie.', 'se déplace avec elle.', 'se déplacent avec elle.'],
     [
       'common.pageGrouping.dragOverBefore',
-      'La page 3 est sur la page 5 dans la section 2. La déposer ici la place avant la page 5.',
+      'La page 3 est au-dessus de la page 5 dans la section 2. La déposer ici la place avant la page 5.',
       'se déplace avec elle.',
       'se déplacent avec elle.',
     ],
     [
       'common.pageGrouping.dragOverInOrder',
-      'La page 3 est sur la section 2. La déposer ici la place dans cette section, dans l’ordre du document.',
+      'La page 3 est au-dessus de la section 2. La déposer ici la place dans cette section, dans l’ordre du document.',
       'se déplace avec elle.',
       'se déplacent avec elle.',
     ],
