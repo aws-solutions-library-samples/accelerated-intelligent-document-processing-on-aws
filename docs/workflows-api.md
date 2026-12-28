@@ -518,7 +518,8 @@ one imports is never evaluated in its place. The engine is sent the namespace an
 on that model's `<definitions>` element rather than the key, as a decision step's is. A
 `modelName` that is not a key of `models` answers `BadRequest`, and a model with no
 definitions name, or two models with the same namespace and definitions name, answer
-`ModelRefused` with `dmn.NO_MODEL_NAME` or `dmn.DUPLICATE_MODEL_NAME`.
+`errorType: "ModelRefused"` with `NO_MODEL_NAME` or `DUPLICATE_MODEL_NAME` named in the
+message (for example `DMN model 'cover': NO_MODEL_NAME: …`).
 
 Every decimal string in the context (`"640.00"`, at any depth) becomes a FEEL number,
 whatever the input's type, so text that looks like a number (a ZIP code) arrives as a

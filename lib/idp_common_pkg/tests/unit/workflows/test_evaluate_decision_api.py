@@ -77,3 +77,19 @@ def test_a_model_name_that_is_not_a_key_is_refused(name):
     with pytest.raises(wf.BadRequest, match="modelName must be one of the keys"):
         _evaluate(recorded, models={"payable": model("payable.dmn")}, modelName=name)
     assert recorded.requests == []
+
+
+def test_a_model_with_no_definitions_name_is_refused_naming_the_code():
+    nameless = model("payable.dmn").replace(' name="payable"', "", 1)
+    recorded = RecordedEngine({"ok": True})
+    with pytest.raises(wf.ModelRefused, match="DMN model 'cover': NO_MODEL_NAME: "):
+        _evaluate(recorded, models={"cover": nameless})
+    assert recorded.requests == []
+
+
+def test_two_models_sharing_an_identity_are_refused_naming_the_code():
+    xml = model("payable.dmn")
+    recorded = RecordedEngine({"ok": True})
+    with pytest.raises(wf.ModelRefused, match="'b': DUPLICATE_MODEL_NAME: "):
+        _evaluate(recorded, models={"a": xml, "b": xml}, modelName="a")
+    assert recorded.requests == []

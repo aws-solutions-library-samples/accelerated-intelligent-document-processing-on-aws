@@ -1385,7 +1385,7 @@ class Api:
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
         from ..decision_tables.kie import EngineRefusal
-        from .dmn_guard import ModelNotIdentified, check_models, engine_identity
+        from .dmn_guard import check_models, engine_identity
 
         models = args.get("models")
         if (
@@ -1408,15 +1408,12 @@ class Api:
             model_key = next(iter(models))
         elif not isinstance(model_key, str) or model_key not in models:
             raise BadRequest("modelName must be one of the keys of models")
+        # A model with no definitions name, or two that share one, is refused here
+        # (NO_MODEL_NAME, DUPLICATE_MODEL_NAME), so engine_identity cannot raise below.
         findings = check_models(models)
         if findings:
             raise ModelRefused("; ".join(f.message for f in findings))
-        try:
-            namespace, engine_name = engine_identity(models, model_key)
-        except ModelNotIdentified as error:
-            raise ModelRefused(
-                f"DMN model {model_key!r}: {error.code}: {error}"
-            ) from error
+        namespace, engine_name = engine_identity(models, model_key)
         context = args.get("context") or {}
         if not isinstance(context, Mapping):
             raise BadRequest("context must be an object")
