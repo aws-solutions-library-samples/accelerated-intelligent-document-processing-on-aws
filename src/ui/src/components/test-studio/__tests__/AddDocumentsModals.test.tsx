@@ -327,6 +327,12 @@ describe('AddDocumentsModals, zip dialog', () => {
     expect(onSubmitted.mock.calls[0][0]).toMatchObject({ kind: 'upload', testSet: { id: 'invoices', status: 'UPDATING' } });
   });
 
+  it('shows the chosen zip’s size as before', () => {
+    render(<AddDocumentsModals testSet={target} mode="upload" onDismiss={vi.fn()} onSubmitted={vi.fn()} />, { wrapper: English });
+    chooseZip(new File([new Uint8Array(1_500_000)], 'documents.zip', { type: 'application/zip' }));
+    expect(createWrapper(document.body).findFileUpload()!.findFileToken(1)!.getElement().textContent).toContain('1.50 MB');
+  });
+
   it('refuses a zip over the size limit without calling the server', () => {
     render(<AddDocumentsModals testSet={target} mode="upload" onDismiss={vi.fn()} onSubmitted={vi.fn()} />, { wrapper: English });
     const big = new File([], 'huge.zip');

@@ -52,6 +52,7 @@ const FR = {
   [`${A}.zipChoose`]: 'Choisir un fichier zip',
   [`${A}.zipDrop`]: 'Déposez un fichier zip à téléverser',
   [`${A}.zipRemove`]: 'Retirer le fichier {index}',
+  'common.fileSize.mb': '{size} Mo',
   [`${A}.structureHeader`]: 'Voir la structure de fichiers requise',
   [`${A}.structureOptionalNote`]: '(facultatif : omettez-le pour ajouter des documents sans étiquette)',
   [`${A}.structureNote`]: 'Incluez un dossier <b>baseline/</b> pour apporter les étiquettes.',
@@ -216,7 +217,7 @@ describe('AddDocumentsModals under fr-CA, pattern dialog', () => {
     expect(await screen.findByText('Échec de l’ajout : aucune donnée renvoyée')).toBeInTheDocument();
   });
 
-  it('asks for a pattern in French when the pattern was emptied', async () => {
+  it('disables Add once the pattern is emptied after a check', async () => {
     listing(['inv-1.pdf']);
     renderFr(dialog({}));
     fireEvent.click(await screen.findByRole('button', { name: 'Vérifier les fichiers' }));
@@ -251,12 +252,25 @@ describe('AddDocumentsModals under fr-CA, zip dialog', () => {
     expect(screen.getByText('Voir la structure de fichiers requise')).toBeInTheDocument();
     // The drawing keeps its file names and takes the optional note from the catalog.
     const drawing = document.querySelector('pre')!.textContent!;
-    expect(drawing).toContain('└── baseline/                 (facultatif : omettez-le pour ajouter des documents sans étiquette)');
+    // The note has a line of its own under baseline/, so a longer translation does not run out of the box.
+    expect(drawing).toContain(
+      '└── baseline/\n        (facultatif : omettez-le pour ajouter des documents sans étiquette)\n        ├── document1.pdf/',
+    );
     expect(drawing).toContain('document1.pdf');
     expect(screen.getByText(/Incluez un dossier/)).toBeInTheDocument();
     expect(document.querySelector('b')!.textContent).toBe('baseline/');
     expect(screen.getByRole('button', { name: 'Téléverser et ajouter les documents' })).toBeDisabled();
     expectNoEnglish();
+  });
+
+  it('shows the chosen zip’s size in French', async () => {
+    renderFr(dialog({ mode: 'upload' }));
+    await screen.findByText('Fichier zip');
+    chooseZip(new File([new Uint8Array(1_500_000)], 'documents.zip', { type: 'application/zip' }));
+    const token = createWrapper(document.body).findFileUpload()!.findFileToken(1)!.getElement().textContent;
+    expect(token).toContain('documents.zip');
+    expect(token).toContain('1,50 Mo');
+    expect(token).not.toContain('MB');
   });
 
   it('uploads the chosen zip and reports it in French', async () => {
@@ -319,7 +333,8 @@ describe('AddDocumentsModals English for the same messages', () => {
   it('keeps the literals it replaced: rich note, tree note, list header, calendar label, zip size error', async () => {
     render(dialog({ mode: 'upload' }), { wrapper: English });
     expect(document.querySelector('pre')!.textContent).toContain(
-      '└── baseline/                 (optional — omit to add unlabeled documents)',
+      // The note sits on its own line under baseline/ (review C5); the file names are unchanged.
+      '└── baseline/\n        (optional — omit to add unlabeled documents)\n        ├── document1.pdf/',
     );
     expect(document.querySelector('b')!.parentElement!.textContent).toBe(
       'Include a baseline/ folder to bring labels with the documents; a zip with only input/ adds unlabeled documents, which you can draft-label afterwards. When baseline/ is present, every document must have a folder of the same name.',
