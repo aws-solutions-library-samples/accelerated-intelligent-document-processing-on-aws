@@ -24987,6 +24987,18 @@
     "defaultMessage": "Show only selected",
     "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
   },
+  "testStudio.testDocPages.fetchFailed": {
+    "defaultMessage": "S3 fetch failed: {status} {statusText}",
+    "description": "The reason in \"Failed to load document preview: {error}\" when downloading the document from S3 failed. {status} is the HTTP status code and {statusText} its text, as S3 sent them (for example 403 Forbidden)."
+  },
+  "testStudio.testDocPages.loadFailed": {
+    "defaultMessage": "Failed to load document preview: {error}",
+    "description": "Error above a test set document's page images on its ground truth edit screen, when the pages could not be loaded. {error} is the reason: one of the other messages here, or the text the browser or PDF reader gave."
+  },
+  "testStudio.testDocPages.noPresignedUrl": {
+    "defaultMessage": "No presigned URL returned by server",
+    "description": "The reason in \"Failed to load document preview: {error}\" when the server returned no download link for the document. \"Presigned URL\" is the S3 term for a time-limited download link."
+  },
   "testStudio.testSetDetail.accuracyGroundTruth": {
     "defaultMessage": "Ground truth",
     "description": "Test Sets list, estimated label accuracy cell: badge of a set whose labels are hand-made ground truth, so there is nothing to estimate. Short."
