@@ -11076,7 +11076,7 @@
     "sourceHash": "2fc4ebcedfe59426"
   },
   "documentActions.baseline.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documentActions.baseline.useFailed": {
@@ -12088,7 +12088,7 @@
     "sourceHash": "c9b3c38247f744e1"
   },
   "documents.estimatedCost.unpricedCost": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.estimatedCost.unpricedUnitCost": {
@@ -13652,7 +13652,7 @@
     "sourceHash": "1fe6e4ba7895ef37"
   },
   "documents.panel.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.panel.summaryAvailable": {
@@ -13776,7 +13776,7 @@
     "sourceHash": "9216851208add585"
   },
   "documents.processingFlow.notAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.processingFlow.notEnabled": {
@@ -14336,7 +14336,7 @@
     "sourceHash": "49f645edd85a7cd9"
   },
   "documents.processingReport.path.batchSizeUnset": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "a683c5c5349f6f7f"
   },
   "documents.processingReport.path.batchesConcurrent": {
@@ -14520,7 +14520,7 @@
     "sourceHash": "f5162206318ee964"
   },
   "documents.processingReport.valueNotAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.reprocessModal.bdaNote": {
@@ -14644,7 +14644,7 @@
     "sourceHash": "f30c66ca968c61e4"
   },
   "documents.reviewStatus.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.reviewStatus.pending": {
@@ -15112,7 +15112,7 @@
     "sourceHash": "fc52302764758e98"
   },
   "documents.table.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.table.preferences.cancel": {
@@ -15612,7 +15612,7 @@
     "sourceHash": "c43abc1c06b07705"
   },
   "documents.versions.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.versions.refresh": {
@@ -25372,7 +25372,7 @@
     "sourceHash": "d0bd5ada9b5e356c"
   },
   "testStudio.comparison.notAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "testStudio.comparison.omittedDetail.header": {
@@ -26368,7 +26368,7 @@
     "sourceHash": "9e64ae1c39629f28"
   },
   "testStudio.results.notAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "testStudio.results.olderSectionsNotScored": {
@@ -26696,7 +26696,7 @@
     "sourceHash": "e8bb68f2c05c06ab"
   },
   "testStudio.resultsList.notAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "testStudio.resultsList.preferences.cancel": {
@@ -27432,7 +27432,7 @@
     "sourceHash": "9f1b9ec66ed047c0"
   },
   "userManagement.table.notAvailable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "userManagement.table.roleColumn": {
