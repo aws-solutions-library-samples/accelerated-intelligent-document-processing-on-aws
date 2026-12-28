@@ -713,3 +713,17 @@ def test_the_summary_is_plain_data_for_the_findings_file() -> None:
     assert json.loads(json.dumps(refused)) == refused
     assert refused[0]["reason"] == _FLOW
     assert refused[0]["item"]["flow"] == "9.9"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("locale", ["fr-CA", "ko"])
+def test_the_committed_glossary_is_one_the_screen_review_reads(locale: str) -> None:
+    """The committed glossary passes read_glossary, as `make ai-ux-translation-review` reads it.
+
+    The screen review refuses a glossary with a cell over TERM_CHARS characters, or with any
+    other rule broken, before it reviews anything. This keeps the committed files within those
+    rules, so a long note fails here rather than at the start of a review run.
+    """
+    path = REPO / "src" / "ui" / "src" / "i18n" / f"glossary.{locale}.csv"
+    assert path.is_file(), f"{path} is missing"
+    assert translation_prompt.read_glossary(path, locale), f"{path} has no terms"

@@ -8,8 +8,59 @@
  */
 
 import React from 'react';
+import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 import { Alert, Box, Button, Modal, SpaceBetween } from '@cloudscape-design/components';
 import type { TestSetDocumentItem } from './TestSetDetail';
+
+const messages = defineMessages<{
+  header: { readonly count: number };
+  cancel: NoMessageValues;
+  confirm: { readonly count: number };
+  body: { readonly count: number };
+  more: { readonly count: number };
+  reviewedWarning: { readonly reviewed: number };
+  emptiesSet: NoMessageValues;
+}>({
+  header: {
+    id: 'testStudio.removeDocuments.header',
+    defaultMessage: 'Remove {count, plural, one {# document} other {# documents}}',
+    description:
+      "Header of the dialog, opened from a test set's page, that removes the selected documents. {count} is how many are selected.",
+  },
+  cancel: {
+    id: 'testStudio.removeDocuments.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Remove documents dialog: closes it without removing anything. Short.',
+  },
+  confirm: {
+    id: 'testStudio.removeDocuments.confirm',
+    defaultMessage: 'Remove {count, plural, one {# document} other {# documents}}',
+    description: 'Confirm button of the Remove documents dialog. {count} is how many documents it removes. Short.',
+  },
+  body: {
+    id: 'testStudio.removeDocuments.body',
+    defaultMessage:
+      'Removes {count, plural, one {this document} other {these # documents}} from the test set: the file and every label it carries are deleted. Versions you have already published are not affected.',
+    description:
+      'Body of the Remove documents dialog: what removing does. {count} is how many documents are selected (at least one; the dialog does not open without a selection).',
+  },
+  more: {
+    id: 'testStudio.removeDocuments.more',
+    defaultMessage: '+ {count, number} more',
+    description: 'Last line of the list of documents in the Remove documents dialog, after the first ten names: {count} more are selected.',
+  },
+  reviewedWarning: {
+    id: 'testStudio.removeDocuments.reviewedWarning',
+    defaultMessage:
+      '{reviewed, plural, one {# of these carries reviewed labels.} other {# of these carry reviewed labels.}} That review work cannot be recovered.',
+    description: 'Warning in the Remove documents dialog: {reviewed} of the selected documents carry labels a person reviewed.',
+  },
+  emptiesSet: {
+    id: 'testStudio.removeDocuments.emptiesSet',
+    defaultMessage: 'This removes every document. The set stays, empty, and you can add documents to it later.',
+    description: 'Note in the Remove documents dialog when the selection is every document of the set.',
+  },
+});
 
 /** Names shown in full before the list collapses to a count. */
 const MAX_LISTED = 10;
@@ -36,21 +87,20 @@ const RemoveDocumentsModal = ({
   const reviewed = documents.filter((d) => d.labelSource === 'reviewed-human').length;
   const listed = documents.slice(0, MAX_LISTED);
   const unlisted = count - listed.length;
-  const noun = count === 1 ? 'document' : 'documents';
 
   return (
     <Modal
       visible={visible}
       onDismiss={onDismiss}
-      header={`Remove ${count} ${noun}`}
+      header={<FormattedMessage {...messages.header} values={{ count }} />}
       footer={
         <Box float="right">
           <SpaceBetween direction="horizontal" size="xs">
             <Button variant="link" onClick={onDismiss} disabled={submitting}>
-              Cancel
+              <FormattedMessage {...messages.cancel} />
             </Button>
             <Button variant="primary" iconName="remove" onClick={onConfirm} loading={submitting} disabled={count === 0}>
-              Remove {count} {noun}
+              <FormattedMessage {...messages.confirm} values={{ count }} />
             </Button>
           </SpaceBetween>
         </Box>
@@ -58,8 +108,7 @@ const RemoveDocumentsModal = ({
     >
       <SpaceBetween size="s">
         <Box>
-          Removes {count === 1 ? 'this document' : `these ${count} documents`} from the test set: the file and every label it carries are
-          deleted. Versions you have already published are not affected.
+          <FormattedMessage {...messages.body} values={{ count }} />
         </Box>
         <ul style={{ margin: 0, paddingLeft: 20 }}>
           {listed.map((d) => (
@@ -68,18 +117,20 @@ const RemoveDocumentsModal = ({
           {unlisted > 0 && (
             <li>
               <Box variant="span" color="text-body-secondary">
-                + {unlisted} more
+                <FormattedMessage {...messages.more} values={{ count: unlisted }} />
               </Box>
             </li>
           )}
         </ul>
         {reviewed > 0 && (
           <Alert type="warning">
-            {reviewed} of these {reviewed === 1 ? 'carries' : 'carry'} reviewed labels. That review work cannot be recovered.
+            <FormattedMessage {...messages.reviewedWarning} values={{ reviewed }} />
           </Alert>
         )}
         {count > 0 && remaining === 0 && (
-          <Alert type="info">This removes every document. The set stays, empty, and you can add documents to it later.</Alert>
+          <Alert type="info">
+            <FormattedMessage {...messages.emptiesSet} />
+          </Alert>
         )}
       </SpaceBetween>
     </Modal>

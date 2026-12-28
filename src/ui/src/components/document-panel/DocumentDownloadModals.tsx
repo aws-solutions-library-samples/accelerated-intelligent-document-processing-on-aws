@@ -376,11 +376,16 @@ export const DownloadProgressModal = ({
               <FormattedMessage {...progressMessages.errorsBody} values={{ code }} />
             </Box>
             <ul style={{ marginTop: '8px', maxHeight: '160px', overflow: 'auto' }}>
-              {errors.slice(0, 25).map((e) => (
-                <li key={`${e.document ?? ''}-${e.path}-${e.message}`}>
-                  <code>{e.document ? `${e.document} → ${e.path}` : e.path}</code>: {e.message}
-                </li>
-              ))}
+              {errors.slice(0, 25).map((e) => {
+                // The UI's own text is shown in the UI's language; the manifest keeps the English.
+                const path = e.shown?.path ? intl.formatMessage(e.shown.path) : e.path;
+                const message = e.shown?.message ? intl.formatMessage(e.shown.message, e.shown.values) : e.message;
+                return (
+                  <li key={`${e.document ?? ''}-${e.path}-${e.message}`}>
+                    <code>{e.document ? `${e.document} → ${path}` : path}</code>: {message}
+                  </li>
+                );
+              })}
               {errors.length > 25 && (
                 <li>
                   <FormattedMessage {...progressMessages.more} values={{ count: errors.length - 25 }} />

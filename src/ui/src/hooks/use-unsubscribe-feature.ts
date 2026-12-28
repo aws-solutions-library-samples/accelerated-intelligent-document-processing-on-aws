@@ -7,7 +7,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { UNSUBSCRIBE_FEATURE } from '../graphql/feature-platform';
 import type { FeatureEntitlement } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, raisedErrorMessages, UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useUnsubscribeFeature');
 
@@ -41,7 +41,7 @@ export default function useUnsubscribeFeature(): UseUnsubscribeFeatureReturn {
       })) as { data?: { unsubscribeFeature?: FeatureEntitlement } };
       const entitlement = resp.data?.unsubscribeFeature;
       if (!entitlement) {
-        throw new Error('unsubscribeFeature returned no payload');
+        throw new UiError(raisedErrorMessages.noPayload, { operation: 'unsubscribeFeature' });
       }
       return entitlement;
     } catch (e) {
@@ -49,7 +49,8 @@ export default function useUnsubscribeFeature(): UseUnsubscribeFeatureReturn {
       // message instead of "[object Object]".
       const message = extractGraphQLErrorMessage(e);
       logger.error(`unsubscribeFeature failed for ${featureId}: ${message}`, e);
-      const err = new Error(message);
+      // An error raised here is kept as it is, so the screen words it in the UI's language.
+      const err = e instanceof UiError ? e : new Error(message);
       setError(err);
       throw err;
     } finally {

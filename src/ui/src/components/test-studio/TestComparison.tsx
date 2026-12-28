@@ -17,6 +17,7 @@ import {
 } from '@cloudscape-design/components';
 import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
+import { getErrorMessage } from '../../utils/errorUtils';
 import TestStudioHeader from './TestStudioHeader';
 import { ComparisonOmittedDetailNotice } from './OmittedDetailNotice';
 import useLocalStorage from '../common/local-storage';
@@ -24,7 +25,10 @@ import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as UtilsConfigVersion } from './utils/configVersionUtils';
-import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
+import MetricInfo, { ACCURACY_BREAKDOWN_METRIC_MAP, SPLIT_METRIC_MAP, metricRowName } from './utils/MetricInfo';
+import { comparisonCsv } from './TestComparison.export';
+import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import {
   averageWeightedScoreOf,
   calculateAvgCostPerPage,
@@ -42,8 +46,8 @@ import { colorTextBodySecondary, colorTextLinkDefault } from '@cloudscape-design
 const client = generateClient();
 
 /**
- * The page's text. The CSV export keeps its English headings, so that tools reading
- * the file keep working, and the JSON export has no text of its own.
+ * The page's text. The CSV export (TestComparison.export.ts) keeps its English headings,
+ * so that tools reading the file keep working, and the JSON export has no text of its own.
  */
 const messages = defineMessages<{
   title: NoMessageValues;
@@ -87,6 +91,7 @@ const messages = defineMessages<{
   comparatorHeader: NoMessageValues;
   comparatorDescription: NoMessageValues;
   comparatorColumnAttribute: NoMessageValues;
+  comparatorUnknown: NoMessageValues;
   accuracyHeader: NoMessageValues;
   accuracyEmpty: NoMessageValues;
   additionalMetrics: NoMessageValues;
@@ -324,6 +329,12 @@ const messages = defineMessages<{
     defaultMessage: 'Attribute',
     description: 'Header of the first column of the Comparator Changes table: the name of a document attribute.',
   },
+  comparatorUnknown: {
+    id: 'testStudio.comparison.comparator.unknown',
+    defaultMessage: 'unknown',
+    description:
+      "Shown in a run's cell of the Comparator Changes table in place of the comparator's name, when the run recorded none. Lowercase, like the comparator names it stands in for.",
+  },
   accuracyHeader: {
     id: 'testStudio.comparison.accuracy.header',
     defaultMessage: 'Average Accuracy and Split Metrics Comparison',
@@ -464,7 +475,7 @@ const messages = defineMessages<{
     id: 'testStudio.comparison.cost.subtotal',
     defaultMessage: '{context} Subtotal',
     description:
-      'Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, such as OCR, shown as it is.',
+      'Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, as the Context column names it, such as OCR.',
   },
   costTotal: {
     id: 'testStudio.comparison.cost.total',
@@ -714,8 +725,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           const typedError = error as { errors?: Array<{ message: string }>; message?: string };
           const errorMessage =
             typedError.errors?.length && typedError.errors.length > 0
-              ? typedError.errors.map((e: { message: string }) => e.message).join('; ')
-              : typedError.message || '';
+              ? typedError.errors.map((e: { message: string }) => getErrorMessage(e, intl)).join('; ')
+              : typedError.message
+                ? getErrorMessage(typedError, intl)
+                : '';
           // An empty error shows the page's own fallback text, in the UI's language.
           setComparisonData({ error: errorMessage });
         } finally {
@@ -782,474 +795,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
         .filter(([, testRun]) => testRun.status === 'COMPLETE' || testRun.status === 'PARTIAL_COMPLETE'),
     );
 
-    // Create headers
-    const headers = ['Metric', ...Object.keys(completeTestRuns)];
-
-    // Create rows for performance metrics
-    const performanceRows = [
-      ['Test Set', ...Object.values(completeTestRuns).map((run) => run.testSetName || 'N/A')],
-      ['Context', ...Object.values(completeTestRuns).map((run) => run.context || 'N/A')],
-      [
-        'Config Profile',
-        ...Object.values(completeTestRuns).map((run) =>
-          formatConfigVersionText(
-            run.configVersion as string | undefined,
-            versions as unknown as UtilsConfigVersion[],
-            run.configRevision as number | undefined,
-          ),
-        ),
-      ],
-      ['Files Processed', ...Object.values(completeTestRuns).map((run) => run.filesCount ?? 'N/A')],
-      ['Files Completed', ...Object.values(completeTestRuns).map((run) => run.completedFiles ?? 'N/A')],
-      ['Files Failed', ...Object.values(completeTestRuns).map((run) => run.failedFiles ?? 'N/A')],
-      [
-        'Total Cost',
-        ...Object.values(completeTestRuns).map((run) =>
-          run.totalCost !== null && run.totalCost !== undefined ? `$${Number(run.totalCost).toFixed(4)}` : 'N/A',
-        ),
-      ],
-      [
-        'Avg Cost/Page',
-        ...Object.values(completeTestRuns).map((run) => {
-          const avg = calculateAvgCostPerPage(run.totalCost as number, run.costBreakdown as CostBreakdown);
-          return avg !== null ? `$${avg.toFixed(4)}` : 'N/A';
-        }),
-      ],
-      [
-        <>
-          Average Accuracy
-          <MetricInfo metric="Avg Accuracy" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) =>
-          run.overallAccuracy !== null && run.overallAccuracy !== undefined ? Number(run.overallAccuracy).toFixed(3) : 'N/A',
-        ),
-      ],
-      [
-        <>
-          Average Confidence
-          <MetricInfo metric="Avg Confidence" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) =>
-          run.averageConfidence !== null && run.averageConfidence !== undefined
-            ? `${(Number(run.averageConfidence) * 100).toFixed(1)}%`
-            : 'N/A',
-        ),
-      ],
-      [
-        <>
-          Confidence AUROC
-          <MetricInfo metric="AUROC" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.confidenceMetrics) {
-            const parsed = parseConfidenceMetrics(run.confidenceMetrics);
-            const auroc = parsed?.overall?.auroc?.value;
-            return auroc !== null && auroc !== undefined ? Number(auroc).toFixed(3) : 'N/A';
-          }
-          return 'N/A';
-        }),
-      ],
-      [
-        <>
-          Confidence ECE
-          <MetricInfo metric="ECE" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.confidenceMetrics) {
-            const parsed = parseConfidenceMetrics(run.confidenceMetrics);
-            const ece = parsed?.overall?.ece?.value;
-            return ece !== null && ece !== undefined ? Number(ece).toFixed(3) : 'N/A';
-          }
-          return 'N/A';
-        }),
-      ],
-      [
-        <>
-          Confidence Brier
-          <MetricInfo metric="Brier" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.confidenceMetrics) {
-            const parsed = parseConfidenceMetrics(run.confidenceMetrics);
-            const brier = parsed?.overall?.brier?.value;
-            return brier !== null && brier !== undefined ? Number(brier).toFixed(3) : 'N/A';
-          }
-          return 'N/A';
-        }),
-      ],
-      [
-        <>
-          ECARB@30
-          <MetricInfo metric="ECARB@30" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.confidenceMetrics) {
-            const parsed = parseConfidenceMetrics(run.confidenceMetrics);
-            const ecab = (
-              parsed?.overall?.error_capture_at_budget as { budgets?: Record<string, { pct_errors_caught?: number; gain?: number }> }
-            )?.budgets?.['0.30'];
-            if (
-              ecab &&
-              ecab.pct_errors_caught !== null &&
-              ecab.pct_errors_caught !== undefined &&
-              ecab.gain !== null &&
-              ecab.gain !== undefined
-            ) {
-              return `${(ecab.pct_errors_caught * 100).toFixed(0)}% (${ecab.gain.toFixed(1)}x)`;
-            }
-          }
-          return 'N/A';
-        }),
-      ],
-      [
-        'Confidence Coverage',
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.confidenceMetrics) {
-            const parsed = parseConfidenceMetrics(run.confidenceMetrics);
-            const coverage = parsed?.coverage;
-            if (coverage && coverage.ratio !== null && coverage.ratio !== undefined) {
-              return `${(coverage.ratio * 100).toFixed(1)}% (${coverage.fields_with_confidence}/${coverage.fields_total})`;
-            }
-          }
-          return 'N/A';
-        }),
-      ],
-      [
-        <>
-          Average Weighted Overall Score
-          <MetricInfo metric="Avg Weighted Score" />
-        </>,
-        ...Object.values(completeTestRuns).map((run) => {
-          // The resolver's mean first, so a run whose per-document scores were not
-          // stored still shows it (#2687); see averageWeightedScoreOf.
-          const avg = averageWeightedScoreOf(run);
-          return avg !== null ? avg.toFixed(3) : 'N/A';
-        }),
-      ],
-      [
-        'Duration',
-        ...Object.values(completeTestRuns).map((run) => {
-          if (run.createdAt && run.completedAt) {
-            const duration = new Date(run.completedAt as string).getTime() - new Date(run.createdAt as string).getTime();
-            const minutes = Math.floor(duration / 60000);
-            const seconds = Math.floor((duration % 60000) / 1000);
-            return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
-          }
-          return 'N/A';
-        }),
-      ],
-    ];
-
-    // Add cost breakdown rows
-    const costRows: string[][] = [];
-    const allCostItems = new Set<string>();
-
-    Object.values(completeTestRuns).forEach((testRun) => {
-      if (testRun.costBreakdown) {
-        Object.entries(testRun.costBreakdown as Record<string, Record<string, unknown>>).forEach(([context, services]) => {
-          Object.keys(services).forEach((serviceUnit) => {
-            // Parse service/api_unit format: find last underscore to separate unit
-            const lastUnderscoreIndex = serviceUnit.lastIndexOf('_');
-            const serviceApi = serviceUnit.substring(0, lastUnderscoreIndex);
-            const unit = serviceUnit.substring(lastUnderscoreIndex + 1);
-            const [service, ...apiParts] = serviceApi.split('/');
-            const api = apiParts.join('/');
-            allCostItems.add(`${context}|${service}/${api}|${unit}`);
-          });
-        });
-      }
-    });
-
-    // Add cost breakdown header
-    costRows.push(['Context', 'Service/Api', 'Unit', ...Object.keys(completeTestRuns)]);
-
-    const sortedCostItems = Array.from(allCostItems).sort();
-    const contexts = [...new Set(sortedCostItems.map((item) => String(item).split('|')[0]))];
-
-    contexts.forEach((context) => {
-      const contextItems = sortedCostItems.filter((item) => String(item).startsWith(`${context}|`));
-
-      // Add context items
-      contextItems.forEach((itemKey) => {
-        const [ctx, serviceApi, unit] = String(itemKey).split('|');
-        const row = [ctx, serviceApi, unit];
-
-        Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
-          const costBd = testRun.costBreakdown as Record<string, Record<string, Record<string, unknown>>> | undefined;
-          const services = costBd?.[ctx] || {};
-          const serviceKey = Object.keys(services).find((key) => {
-            const lastUnderscoreIndex = key.lastIndexOf('_');
-            const keyServiceApi = key.substring(0, lastUnderscoreIndex);
-            const keyUnit = key.substring(lastUnderscoreIndex + 1);
-            return keyServiceApi === serviceApi && keyUnit === unit;
-          });
-
-          const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
-          const estimatedCost = Number(details.estimated_cost) || 0;
-          row.push(estimatedCost > 0 ? `$${estimatedCost.toFixed(4)}` : 'N/A');
-        });
-
-        costRows.push(row);
-      });
-
-      // Add subtotal row
-      const subtotalRow = ['', `${context} Subtotal`, ''];
-      Object.keys(completeTestRuns).forEach((testRunId) => {
-        const contextTotal = contextItems.reduce((sum, itemKey) => {
-          const [ctx, serviceApi, unit] = String(itemKey).split('|');
-          const costBd = completeTestRuns[testRunId].costBreakdown as Record<string, Record<string, Record<string, unknown>>> | undefined;
-          const services = costBd?.[ctx] || {};
-          const serviceKey = Object.keys(services).find((key) => {
-            const lastUnderscoreIndex = key.lastIndexOf('_');
-            const keyServiceApi = key.substring(0, lastUnderscoreIndex);
-            const keyUnit = key.substring(lastUnderscoreIndex + 1);
-            return keyServiceApi === serviceApi && keyUnit === unit;
-          });
-          const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
-          const estimatedCost = Number(details.estimated_cost) || 0;
-          return sum + estimatedCost;
-        }, 0);
-        subtotalRow.push(`$${Number(contextTotal).toFixed(4)}`);
-      });
-      costRows.push(subtotalRow);
-    });
-
-    // Add total row
-    const totalRow = ['', 'Total', ''];
-    Object.keys(completeTestRuns).forEach((testRunId) => {
-      const grandTotal = sortedCostItems.reduce((sum, itemKey) => {
-        const [context, serviceApi, unit] = String(itemKey).split('|');
-        const costBd = completeTestRuns[testRunId].costBreakdown as Record<string, Record<string, Record<string, unknown>>> | undefined;
-        const services = costBd?.[context] || {};
-        const serviceKey = Object.keys(services).find((key) => {
-          const lastUnderscoreIndex = key.lastIndexOf('_');
-          const keyServiceApi = key.substring(0, lastUnderscoreIndex);
-          const keyUnit = key.substring(lastUnderscoreIndex + 1);
-          return keyServiceApi === serviceApi && keyUnit === unit;
-        });
-        const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
-        const estimatedCost = Number(details.estimated_cost) || 0;
-        return sum + estimatedCost;
-      }, 0);
-      totalRow.push(`$${Number(grandTotal).toFixed(4)}`);
-    });
-    costRows.push(totalRow);
-
-    // Add usage breakdown rows
-    const usageRows: string[][] = [];
-    usageRows.push(['Context', 'Service/Api', 'Unit', ...Object.keys(completeTestRuns)]);
-
-    Array.from(allCostItems)
-      .sort()
-      .forEach((itemKey) => {
-        const [context, serviceApi, unit] = String(itemKey).split('|');
-        const row = [context, serviceApi, unit];
-
-        Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
-          const costBd = testRun.costBreakdown as Record<string, Record<string, Record<string, unknown>>> | undefined;
-          const services = costBd?.[context] || {};
-          const serviceKey = Object.keys(services).find((key) => {
-            const lastUnderscoreIndex = key.lastIndexOf('_');
-            const keyServiceApi = key.substring(0, lastUnderscoreIndex);
-            const keyUnit = key.substring(lastUnderscoreIndex + 1);
-            return keyServiceApi === serviceApi && keyUnit === unit;
-          });
-
-          const details = (serviceKey ? services[serviceKey] : {}) as Record<string, unknown>;
-          const value = Number(details.value) || 0;
-          row.push(value > 0 ? String(value) : 'N/A');
-        });
-
-        usageRows.push(row);
-      });
-
-    // Add accuracy breakdown rows
-    const accuracyRows: string[][] = [];
-    const allAccuracyMetrics = new Set<string>();
-    Object.values(completeTestRuns).forEach((testRun) => {
-      if (testRun.accuracyBreakdown) {
-        Object.keys(testRun.accuracyBreakdown as Record<string, unknown>).forEach((metric) => {
-          allAccuracyMetrics.add(metric);
-        });
-      }
-    });
-
-    // Add accuracy breakdown header
-    accuracyRows.push(['Accuracy Metric', ...Object.keys(completeTestRuns)]);
-
-    // Add accuracy breakdown metrics
-    Array.from(allAccuracyMetrics).forEach((metricKey) => {
-      const row = [
-        String(metricKey)
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (l) => l.toUpperCase()),
-      ];
-      Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
-        const accuracyBreakdown = (testRun.accuracyBreakdown || {}) as Record<string, number>;
-        const value = accuracyBreakdown[metricKey as string];
-        // Empty, not 0.000, for a metric the run did not score (see metricValue.ts).
-        const displayValue = value !== null && value !== undefined ? Number(value).toFixed(3) : '';
-        row.push(displayValue);
-      });
-      accuracyRows.push(row);
-    });
-
-    // Add weighted overall score to accuracy breakdown. Excluded docs
-    // (no extractable schema) are dropped by ``parseWeightedOverallScoresFinite``.
-    const weightedRow = ['Weighted Overall Score'];
-    Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
-      const avg = averageWeightedScoreOf(testRun);
-      weightedRow.push(avg !== null ? avg.toFixed(3) : 'N/A');
-    });
-    accuracyRows.push(weightedRow);
-
-    // Add config comparison rows
-    const configRows: string[][] = [];
-    if (comparisonData.configs && comparisonData.configs.length > 0) {
-      comparisonData.configs.forEach((config) => {
-        const values = parseConfigSettingValues(config.values as string);
-        const row = [config.setting, ...Object.keys(completeTestRuns).map((testRunId) => String(values[testRunId] ?? 'N/A'))];
-        configRows.push(row);
-      });
-    }
-
-    // Add field metrics rows (only when same test set)
-    const fieldMetricsRows: string[][] = [];
-    const testSetNames = new Set(Object.values(completeTestRuns).map((r) => r.testSetName));
-    const hasFieldMetrics = Object.values(completeTestRuns).some(hasFieldMetricEntries);
-
-    // Parse confidence metrics for CSV export (outside if block for later reference)
-    const confidenceDataMapCsv: Record<string, ReturnType<typeof parseConfidenceMetrics>> = {};
-    let hasConfidenceDataCsv = false;
-
-    if (testSetNames.size === 1 && hasFieldMetrics) {
-      Object.entries(completeTestRuns).forEach(([testRunId, testRun]) => {
-        if (testRun.confidenceMetrics) {
-          const parsed = parseConfidenceMetrics(testRun.confidenceMetrics);
-          if (parsed) {
-            confidenceDataMapCsv[testRunId] = parsed;
-          }
-        }
-      });
-
-      hasConfidenceDataCsv = Object.values(confidenceDataMapCsv).some((data) => data && data.fields && Object.keys(data.fields).length > 0);
-
-      const allFields = new Set<string>();
-      Object.values(completeTestRuns).forEach((r) => {
-        if (r.fieldMetrics) Object.keys(r.fieldMetrics as Record<string, unknown>).forEach((f) => allFields.add(f));
-      });
-
-      // Create header row - merge confidence metrics into same column
-      const headerRow = ['Field Name'];
-      Object.keys(completeTestRuns).forEach((testRunId) => {
-        if (hasConfidenceDataCsv) {
-          headerRow.push(`${testRunId} (Acc/Prec/Rec/AUROC/ECE/Brier)`);
-        } else {
-          headerRow.push(`${testRunId} (Acc/Prec/Rec)`);
-        }
-      });
-      fieldMetricsRows.push(headerRow);
-
-      Array.from(allFields)
-        .sort()
-        .forEach((fieldName) => {
-          const row = [fieldName];
-          Object.entries(completeTestRuns).forEach(([testRunId, testRun]) => {
-            const fm = testRun.fieldMetrics as Record<string, Record<string, number>> | undefined;
-            const m = fm?.[fieldName];
-            let cellValue = '';
-
-            if (m) {
-              const tp = m.tp ?? 0,
-                fp = m.fp ?? 0,
-                tn = m.tn ?? 0,
-                fn = m.fn ?? 0;
-              const total = tp + fp + tn + fn;
-              const acc = total > 0 ? ((tp + tn) / total).toFixed(3) : 'N/A';
-              const prec = tp + fp > 0 ? (tp / (tp + fp)).toFixed(3) : 'N/A';
-              const rec = tp + fn > 0 ? (tp / (tp + fn)).toFixed(3) : 'N/A';
-              cellValue = `${acc} / ${prec} / ${rec}`;
-            } else {
-              cellValue = 'N/A / N/A / N/A';
-            }
-
-            // Merge confidence metrics into same column if available
-            if (hasConfidenceDataCsv) {
-              const confData = confidenceDataMapCsv[testRunId];
-              const fieldConf = confData?.fields?.[fieldName];
-
-              const auroc =
-                fieldConf?.auroc?.value !== undefined && fieldConf.auroc.value !== null ? fieldConf.auroc.value.toFixed(3) : 'N/A';
-              const ece = fieldConf?.ece?.value !== undefined && fieldConf.ece.value !== null ? fieldConf.ece.value.toFixed(3) : 'N/A';
-              const brier =
-                fieldConf?.brier?.value !== undefined && fieldConf.brier.value !== null ? fieldConf.brier.value.toFixed(3) : 'N/A';
-
-              cellValue = `${cellValue} / ${auroc} / ${ece} / ${brier}`;
-            }
-
-            row.push(cellValue);
-          });
-          fieldMetricsRows.push(row);
-        });
-    }
-
-    // Helper function to extract text from JSX or string for CSV
-    const extractTextForCsv = (field: unknown): string => {
-      if (React.isValidElement(field)) {
-        // Extract text content from JSX fragments
-        const extractText = (node: React.ReactNode): string => {
-          if (typeof node === 'string' || typeof node === 'number') {
-            return String(node);
-          }
-          if (React.isValidElement(node)) {
-            const props = node.props as { children?: React.ReactNode };
-            if (props.children) {
-              return extractText(props.children);
-            }
-          }
-          if (Array.isArray(node)) {
-            return node.map(extractText).join('');
-          }
-          return '';
-        };
-        return extractText(field);
-      }
-      return String(field);
-    };
-
-    // Combine all data
-    const csvData = [
-      headers,
-      ['=== PERFORMANCE METRICS ==='],
-      ...performanceRows,
-      [''],
-      ['=== CONFIGURATION COMPARISON ==='],
-      ...configRows,
-      [''],
-      ['=== AVERAGE ACCURACY BREAKDOWN ==='],
-      ...accuracyRows,
-      [''],
-      ...(fieldMetricsRows.length > 0
-        ? [
-            [
-              hasConfidenceDataCsv
-                ? '=== FIELD LEVEL METRICS (Accuracy / Precision / Recall / AUROC / ECE / Brier / ECARB@30) ==='
-                : '=== FIELD LEVEL METRICS (Accuracy / Precision / Recall) ===',
-            ],
-            ...fieldMetricsRows,
-            [''],
-          ]
-        : []),
-      ['=== COST BREAKDOWN ==='],
-      ...costRows,
-      [''],
-      ['=== USAGE BREAKDOWN ==='],
-      ...usageRows,
-    ];
-
-    const csvContent = csvData
-      .map((row) => row.map((field: unknown) => `"${extractTextForCsv(field).replace(/"/g, '""')}"`).join(','))
-      .join('\n'); // nosemgrep: javascript.lang.security.audit.incomplete-sanitization.incomplete-sanitization - Standard RFC 4180 CSV double-quote escaping
+    const csvContent = comparisonCsv(completeTestRuns, comparisonData.configs, versions as unknown as UtilsConfigVersion[]);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -1636,7 +1182,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageAccuracy} />
-                      <MetricInfo metric="Avg Accuracy" />
+                      <MetricInfo metric="avgAccuracy" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -1652,7 +1198,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageWeightedScore} />
-                      <MetricInfo metric="Avg Weighted Score" />
+                      <MetricInfo metric="avgWeightedScore" />
                     </>
                   ),
                   metricKey: 'average-weighted-score',
@@ -1667,7 +1213,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageConfidence} />
-                      <MetricInfo metric="Avg Confidence" />
+                      <MetricInfo metric="avgConfidence" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -1764,11 +1310,14 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
             const allTestDocs = testRunIds.map((testRunId) => getLowestDocs(completeTestRuns[testRunId]));
             const maxRows = Math.max(...allTestDocs.map((docs) => docs.length));
 
+            // The key of a row's document for the run at `testIndex` (t1doc, t2doc, ...).
+            const docKey = (testIndex: number): string => `t${testIndex + 1}doc`;
+
             // Create table items with T1 and T2 columns
             const tableItems: Record<string, unknown>[] = Array.from({ length: maxRows }, (_, index) => {
               const item: Record<string, unknown> = { index };
               testRunIds.forEach((testRunId, testIndex) => {
-                item[`t${testIndex + 1}Doc`] = allTestDocs[testIndex][index];
+                item[docKey(testIndex)] = allTestDocs[testIndex][index];
               });
               return item;
             });
@@ -1780,7 +1329,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
             // Helper to get doc from item
             const getDoc = (item: Record<string, unknown>, testIndex: number): { docId: string; score: number } | undefined =>
-              item[`t${testIndex + 1}Doc`] as { docId: string; score: number } | undefined;
+              item[docKey(testIndex)] as { docId: string; score: number } | undefined;
 
             // Create color mapping for matching document filenames
             const getDocumentColor = (docId: string): string => {
@@ -1840,7 +1389,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   header: createTestRunHeader(testRunId, true),
                   width: 400,
                   cell: (item: Record<string, unknown>) => {
-                    const doc = item[`t${index + 1}Doc`] as { docId: string; score: number } | undefined;
+                    const doc = getDoc(item, index);
                     return doc ? (
                       <div
                         style={{
@@ -1970,7 +1519,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     }) => {
                       const entry = item.entries?.[testRunId];
                       if (!entry) return <Box color="text-status-inactive">—</Box>;
-                      const method = entry.comparator ?? 'unknown';
+                      const method = entry.comparator ?? intl.formatMessage(messages.comparatorUnknown);
                       const threshold =
                         entry.threshold !== undefined && entry.threshold !== null ? ` @ ${formatFixed(Number(entry.threshold), 2)}` : '';
                       const source = entry.source ? ` (${entry.source})` : '';
@@ -2024,7 +1573,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 metric: (
                   <>
                     <FormattedMessage {...messages.rowWeightedOverallScore} values={{ group: metricGroup }} />
-                    <MetricInfo metric="Avg Weighted Score" />
+                    <MetricInfo metric="avgWeightedScore" />
                   </>
                 ),
                 ...Object.fromEntries(
@@ -2041,7 +1590,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowPageLevelAccuracy} values={{ group: metricGroup }} />
-                      <MetricInfo metric="Page Level Accuracy" />
+                      <MetricInfo metric="pageLevelAccuracy" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -2058,7 +1607,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowSplitAccuracyWithOrder} values={{ group: metricGroup }} />
-                      <MetricInfo metric="Split Accuracy With Order" />
+                      <MetricInfo metric="splitAccuracyWithOrder" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -2117,36 +1666,15 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 });
 
                                 return Array.from(allAccuracyMetrics).map((metricKey) => {
-                                  const displayName = String(metricKey)
-                                    .replace(/_/g, ' ')
-                                    .replace(/\b\w/g, (l) => l.toUpperCase());
                                   // Map backend keys to MetricInfo keys
-                                  const extendedMetricMap: Record<
-                                    string,
-                                    | 'Accuracy'
-                                    | 'Precision'
-                                    | 'Recall'
-                                    | 'F1'
-                                    | 'False Alarm Rate'
-                                    | 'False Discovery Rate'
-                                    | 'Avg Accuracy'
-                                    | 'Avg Confidence'
-                                  > = {
-                                    average_accuracy: 'Avg Accuracy',
-                                    avg_confidence: 'Avg Confidence',
-                                    f1_score: 'F1',
-                                    false_alarm_rate: 'False Alarm Rate',
-                                    false_discovery_rate: 'False Discovery Rate',
-                                    ...ACCURACY_METRIC_MAP,
-                                  };
-                                  const mappedMetric = extendedMetricMap[String(metricKey)];
+                                  const mappedMetric = ACCURACY_BREAKDOWN_METRIC_MAP[String(metricKey)];
 
                                   return {
                                     metric: (
                                       <>
                                         <FormattedMessage
                                           {...messages.rowExtractionMetric}
-                                          values={{ group: metricGroup, name: displayName }}
+                                          values={{ group: metricGroup, name: metricRowName(String(metricKey), intl) }}
                                         />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
@@ -2178,9 +1706,6 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 });
 
                                 return Array.from(allSplitMetrics).map((metricKey) => {
-                                  const displayName = String(metricKey)
-                                    .replace(/_/g, ' ')
-                                    .replace(/\b\w/g, (l) => l.toUpperCase());
                                   // Map backend keys to MetricInfo keys
                                   const mappedMetric = SPLIT_METRIC_MAP[String(metricKey)];
 
@@ -2189,7 +1714,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                       <>
                                         <FormattedMessage
                                           {...messages.rowClassificationMetric}
-                                          values={{ group: metricGroup, name: displayName }}
+                                          values={{ group: metricGroup, name: metricRowName(String(metricKey), intl) }}
                                         />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
@@ -2213,10 +1738,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                           // Confidence metrics (overall)
                           ...(() => {
                             const confidenceMetricKeys = [
-                              { key: 'auroc', label: messages.rowAuroc, metricName: 'AUROC' as const },
-                              { key: 'ece', label: messages.rowEce, metricName: 'ECE' as const },
-                              { key: 'brier', label: messages.rowBrier, metricName: 'Brier' as const },
-                              { key: 'ecarb_30', label: messages.rowEcarb30, metricName: 'ECARB@30' as const },
+                              { key: 'auroc', label: messages.rowAuroc, metricName: 'auroc' as const },
+                              { key: 'ece', label: messages.rowEce, metricName: 'ece' as const },
+                              { key: 'brier', label: messages.rowBrier, metricName: 'brier' as const },
+                              { key: 'ecarb_30', label: messages.rowEcarb30, metricName: 'ecarb30' as const },
                             ];
 
                             const metrics = confidenceMetricKeys
@@ -2284,7 +1809,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                               metric: (
                                 <>
                                   <FormattedMessage {...messages.rowCoverageRatio} values={{ group: metricGroup }} />
-                                  <MetricInfo metric="Coverage Ratio" />
+                                  <MetricInfo metric="coverageRatio" />
                                 </>
                               ),
                             };
@@ -2559,7 +2084,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   const contextItems = tableItems.filter((i) => i.context === item.context);
                   const subtotalRow: CostComparisonRow = {
                     context: '',
-                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: item.context }),
+                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: phaseLabel(item.context, intl) }),
                     unit: '',
                     isSubtotal: true,
                   };
@@ -2604,7 +2129,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'context',
                       header: intl.formatMessage(messages.columnContext),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.context),
+                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
                       width: 180,
                     },
                     {
@@ -2625,7 +2150,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'unit',
                       header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.unit),
+                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
                       width: 200,
                     },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({
@@ -2724,7 +2249,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'context',
                       header: intl.formatMessage(messages.columnContext),
-                      cell: (item: Record<string, string>) => item.context,
+                      cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
                       width: 180,
                     },
                     {
@@ -2736,7 +2261,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'unit',
                       header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: Record<string, string>) => item.unit,
+                      cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
                       width: 200,
                     },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({

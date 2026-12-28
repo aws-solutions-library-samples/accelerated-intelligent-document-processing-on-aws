@@ -27,11 +27,26 @@ const HERE = join(__dirname, '..');
 const WIZARD = readFileSync(join(HERE, 'CreateTestSetWizard.tsx'), 'utf-8');
 const TEST_SETS = readFileSync(join(HERE, 'TestSets.tsx'), 'utf-8');
 
-/** The wizard's submitButton i18n string. */
+/** The English of a message declared in the wizard, by its key. */
+const defaultMessage = (key: string): string => {
+  const start = WIZARD.indexOf(`  ${key}: {`);
+  expect(start, `could not find the wizard message ${key}`).toBeGreaterThanOrEqual(0);
+  const body = WIZARD.slice(start, WIZARD.indexOf('  },', start));
+  return /defaultMessage:\s*'([^']*)'/.exec(body)?.[1] ?? '';
+};
+
+/** The wizard's submitButton i18n string: the message it formats when not generating. */
 const submitLabel = (): string => {
-  const match = WIZARD.match(/submitButton:[^,\n]*'([^']+)',?\s*$/m);
+  const match = WIZARD.match(/submitButton: intl\.formatMessage\(isGenerate \? messages\.(\w+) : messages\.(\w+)\)/);
   expect(match, 'could not find the wizard submitButton label').not.toBeNull();
-  return (match as RegExpMatchArray)[1];
+  return defaultMessage((match as RegExpMatchArray)[2]);
+};
+
+/** The submitButton label while generating. */
+const generateLabel = (): string => {
+  const match = WIZARD.match(/submitButton: intl\.formatMessage\(isGenerate \? messages\.(\w+) : messages\.(\w+)\)/);
+  expect(match, 'could not find the wizard submitButton label').not.toBeNull();
+  return defaultMessage((match as RegExpMatchArray)[1]);
 };
 
 describe('CreateTestSetWizard button labels', () => {
@@ -47,6 +62,7 @@ describe('CreateTestSetWizard button labels', () => {
   it('keeps the synthetic-generation label distinct too', () => {
     // The same footer submits a different operation when generating, and "Create" would
     // understate it — it starts a background job that costs money.
-    expect(WIZARD).toMatch(/isGenerate \? 'Generate documents' : 'Create'/);
+    expect(generateLabel()).toBe('Generate documents');
+    expect(submitLabel()).toBe('Create');
   });
 });

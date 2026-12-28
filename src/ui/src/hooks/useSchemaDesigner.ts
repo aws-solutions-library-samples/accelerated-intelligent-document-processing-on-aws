@@ -107,6 +107,9 @@ const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown>
   return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
 };
 
+/** Appended to a list attribute's name to name the class made from its inline items (a stored configuration value, which the screen shows unchanged). */
+const EXTRACTED_ITEM_SUFFIX = 'Item';
+
 /**
  * Extract a human-readable name from a JSON Schema $id field.
  * If $id is a URL (e.g., "https://schema.example.com/BankCheck"), returns the last path segment ("BankCheck").
@@ -195,7 +198,7 @@ const extractInlineObjectsToClasses = (
         !propSchema.items.$ref
       ) {
         // Extract array item object to a shared class
-        const className = propName.endsWith('s') ? propName.slice(0, -1) : `${propName}Item`;
+        const className = propName.endsWith('s') ? propName.slice(0, -1) : propName + EXTRACTED_ITEM_SUFFIX;
         const classId = `class-${timestamp}-extracted-${className}`;
 
         // Recursively extract nested objects

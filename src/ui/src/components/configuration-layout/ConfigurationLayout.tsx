@@ -22,7 +22,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
@@ -48,10 +48,22 @@ import useConfigProfileRevisions from '../../hooks/use-config-profile-revisions'
 import { deepMerge } from '../../utils/configUtils';
 import { useFormatters } from '../../i18n/format';
 import { CONFIGURATION_PATH, configurationProfilePath } from '../../routes/constants';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, describeServerText } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 /** The `?tab=` value of the former Prompt Preview tab, kept so old links open the dialog. */
 const PROMPT_PREVIEW_TAB_PARAM = 'prompt-preview';
+
+/**
+ * What a blueprint sync reported: the server's text, one of the page's messages, or the call's own
+ * failure. Worded where it is shown.
+ */
+type SyncNote = { readonly text: string } | { readonly said: MessageDescriptor } | { readonly cause: unknown };
+
+// The start of the server's text when a class sync fails, matched and stripped to list the class errors.
+const SYNC_CLASSES_ERROR_PREFIX = 'Failed to sync classes: ';
+// The file name the export starts from when no profile is open: a file name, kept as it is in every language.
+const DEFAULT_EXPORT_FILE_NAME = 'configuration';
 /** The views of the profile's view switch; the first is the default. */
 const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
@@ -356,6 +368,7 @@ type CountValues = { readonly field: string; readonly count: number };
 const pageMessages = defineMessages<{
   pageHeader: NoMessageValues;
   loading: NoMessageValues;
+  editorLoading: NoMessageValues;
   loadErrorHeader: NoMessageValues;
   retry: NoMessageValues;
   unavailableHeader: NoMessageValues;
@@ -384,6 +397,7 @@ const pageMessages = defineMessages<{
   exportConfirm: NoMessageValues;
   fileFormatLabel: NoMessageValues;
   fileNameLabel: NoMessageValues;
+  fileNamePlaceholder: NoMessageValues;
   formatJson: NoMessageValues;
   formatYaml: NoMessageValues;
   refresh: NoMessageValues;
@@ -443,6 +457,11 @@ const pageMessages = defineMessages<{
     id: 'configuration.layout.loading',
     defaultMessage: 'Loading configuration...',
     description: 'Configuration page: shown beside a spinner while the configuration profile loads.',
+  },
+  editorLoading: {
+    id: 'configuration.layout.editorLoading',
+    defaultMessage: 'Loading...',
+    description: 'Configuration page: shown in place of the JSON or YAML editor while the editor loads.',
   },
   loadErrorHeader: {
     id: 'configuration.layout.loadErrorHeader',
@@ -589,6 +608,12 @@ const pageMessages = defineMessages<{
     id: 'configuration.layout.fileNameLabel',
     defaultMessage: 'File name',
     description: 'Label of the field for the name of the downloaded file in the Export Configuration dialog.',
+  },
+  fileNamePlaceholder: {
+    id: 'configuration.layout.fileNamePlaceholder',
+    defaultMessage: 'configuration',
+    description:
+      'Placeholder of the File name field in the Export Configuration dialog when no configuration profile is open: an example file name, without its extension, in lowercase. Shown only while the field is empty; the downloaded file keeps whatever name is typed.',
   },
   formatJson: {
     id: 'configuration.layout.formatJson',
@@ -1123,7 +1148,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // Update description when version changes
   useEffect(() => {
     setVersionDescription(currentVersion?.description || '');
-    setExportFileName(currentVersionName || 'configuration'); // Update export filename when version changes
+    setExportFileName(currentVersionName || DEFAULT_EXPORT_FILE_NAME); // Update export filename when version changes
   }, [currentVersion?.description, currentVersionName]);
 
   // Handle URL query parameter for version selection
@@ -1185,7 +1210,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [saveAsVersionError, setSaveAsVersionError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
-  const [exportFileName, setExportFileName] = useState(currentVersionName || 'configuration');
+  const [exportFileName, setExportFileName] = useState(currentVersionName || DEFAULT_EXPORT_FILE_NAME);
   const [extractionSchema, setExtractionSchema] = useState<unknown[] | null>(null);
   const [ruleSchema, setRuleSchema] = useState<unknown[] | null>(null);
   const [highlightClassName, setHighlightClassName] = useState<string | null>(() => {
@@ -1197,8 +1222,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // BDA/IDP Sync state
   const [syncingDirection, setSyncingDirection] = useState<string | null>(null); // Track which sync is running
   const [syncSuccess, setSyncSuccess] = useState(false);
-  const [syncSuccessMessage, setSyncSuccessMessage] = useState('');
-  const [syncError, setSyncError] = useState<string | null>(null);
+  // What a sync reported, kept unworded and worded where it is shown, so it follows a language switch.
+  const [syncSuccessMessage, setSyncSuccessMessage] = useState<SyncNote | null>(null);
+  const [syncError, setSyncError] = useState<SyncNote | null>(null);
   const [bdaProjectCreating, setBdaProjectCreating] = useState(false); // Track if BDA project is being created
   const [showSyncToBdaConfirmModal, setShowSyncToBdaConfirmModal] = useState(false);
 
@@ -1669,7 +1695,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       return errors;
     } catch (e) {
-      return [{ message: intl.formatMessage(validationMessages.invalidYaml, { message: (e as Error).message }) }];
+      return [{ message: intl.formatMessage(validationMessages.invalidYaml, { message: getErrorMessage(e, intl) }) }];
     }
   };
 
@@ -1733,7 +1759,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidJson, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidJson, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
@@ -1760,7 +1786,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         setValidationErrors([]);
       }
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidYaml, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.invalidYaml, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
@@ -1784,7 +1810,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       return [
         {
           message: intl.formatMessage(validationMessages[viewMode === 'json' ? 'invalidJson' : 'invalidYaml'], {
-            message: (e as Error).message,
+            message: getErrorMessage(e, intl),
           }),
         },
       ];
@@ -2155,7 +2181,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Save error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2206,7 +2232,10 @@ const ConfigurationLayout = (): React.JSX.Element => {
       if (result.success) {
         // Replaces the save's own message, so its warnings are repeated here.
         setSuccessMessage(
-          [intl.formatMessage(pageMessages.savedAsProfile, { name: saveAsVersionName }), ...(result.warnings ?? [])].join(' '),
+          [
+            intl.formatMessage(pageMessages.savedAsProfile, { name: saveAsVersionName }),
+            ...(result.warnings ?? []).map((w) => describeServerText(w, intl)),
+          ].join(' '),
         );
         setShowSaveAsVersionModal(false);
         setSaveAsVersionName('');
@@ -2222,7 +2251,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Save as version error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2244,7 +2273,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: intl.formatMessage(validationMessages.formToJson, { message: (e as Error).message }) }]);
+      setValidationErrors([{ message: intl.formatMessage(validationMessages.formToJson, { message: getErrorMessage(e, intl) }) }]);
     }
   };
 
@@ -2289,7 +2318,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Reset error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2304,7 +2333,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   ): Promise<void> => {
     setSyncingDirection(direction);
     setSyncSuccess(false);
-    setSyncSuccessMessage('');
+    setSyncSuccessMessage(null);
     setSyncError(null);
 
     try {
@@ -2330,14 +2359,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
           idp_to_bda: blueprintMessages.syncedTo,
           bidirectional: blueprintMessages.syncedBoth,
         }[direction];
-        setSyncSuccessMessage(String(response.message || intl.formatMessage(syncedMessage)));
+        setSyncSuccessMessage(response.message ? { text: String(response.message) } : { said: syncedMessage });
 
         // If there are partial failures, also show the error details
         const syncErr = response.error;
         if (syncErr && syncErr.type === 'PARTIAL_SYNC_ERROR') {
           // Show both success and error for partial failures
           setTimeout(() => {
-            setSyncError(syncErr.message ?? null);
+            setSyncError(syncErr.message ? { text: syncErr.message } : null);
           }, 100); // Small delay to show success first
         }
 
@@ -2360,19 +2389,19 @@ const ConfigurationLayout = (): React.JSX.Element => {
         if (!hasWarnings) {
           setTimeout(() => {
             setSyncSuccess(false);
-            setSyncSuccessMessage('');
+            setSyncSuccessMessage(null);
           }, 5000);
         }
         logger.debug('BDA/IDP sync completed successfully');
       } else {
-        const errorMsg = String(response?.error?.message || response?.message || intl.formatMessage(pageMessages.syncFailed));
-        setSyncError(errorMsg);
+        const serverText = response?.error?.message || response?.message;
+        setSyncError(serverText ? { text: String(serverText) } : { said: pageMessages.syncFailed });
         setBdaProjectCreating(false); // Clear creating status on error
-        logger.error('Sync failed:', errorMsg);
+        logger.error('Sync failed:', serverText ?? 'no reason given');
       }
     } catch (err) {
       logger.error('Sync error:', err);
-      setSyncError(describeApiError(err, messages.syncAction, intl));
+      setSyncError({ cause: err });
       setBdaProjectCreating(false); // Clear creating status on error
     } finally {
       setSyncingDirection(null);
@@ -2406,7 +2435,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       URL.revokeObjectURL(url);
       setShowExportModal(false);
     } catch (err) {
-      setSaveError(intl.formatMessage(pageMessages.exportFailed, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.exportFailed, { message: getErrorMessage(err, intl) }));
     }
   };
 
@@ -2494,6 +2523,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
       </Container>
     );
   }
+
+  const sayNote = (note: SyncNote): string =>
+    'text' in note
+      ? describeServerText(note.text, intl)
+      : 'said' in note
+        ? intl.formatMessage(note.said)
+        : describeApiError(note.cause, messages.syncAction, intl);
+  const syncErrorText = syncError ? sayNote(syncError) : '';
 
   return (
     <SpaceBetween size="s">
@@ -2656,7 +2693,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             <Input
               value={exportFileName}
               onChange={({ detail }) => setExportFileName(detail.value)}
-              placeholder={currentVersionName || 'configuration'}
+              placeholder={currentVersionName || intl.formatMessage(pageMessages.fileNamePlaceholder)}
             />
           </FormField>
         </SpaceBetween>
@@ -2927,11 +2964,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
               dismissible
               onDismiss={() => {
                 setSyncSuccess(false);
-                setSyncSuccessMessage('');
+                setSyncSuccessMessage(null);
               }}
               header={intl.formatMessage(blueprintMessages.syncSucceededHeader)}
             >
-              {syncSuccessMessage}
+              {syncSuccessMessage && sayNote(syncSuccessMessage)}
             </Alert>
           )}
 
@@ -2943,16 +2980,16 @@ const ConfigurationLayout = (): React.JSX.Element => {
               header={intl.formatMessage(blueprintMessages.syncErrorHeader)}
             >
               <SpaceBetween size="s">
-                {/* 'Failed to sync classes:' is the prefix of the server's error text, matched
+                {/* SYNC_CLASSES_ERROR_PREFIX is the prefix of the server's error text, matched
                     and stripped here; only the class list after it is shown, under a message. */}
-                {syncError.includes('Failed to sync classes:') ? (
+                {syncErrorText.includes(SYNC_CLASSES_ERROR_PREFIX.trim()) ? (
                   <div>
                     <div>
                       <FormattedMessage {...pageMessages.syncFailedClasses} />
                     </div>
                     <ul style={{ marginTop: '8px', paddingLeft: '20px' }}>
-                      {syncError
-                        .replace('Failed to sync classes: ', '')
+                      {syncErrorText
+                        .replace(SYNC_CLASSES_ERROR_PREFIX, '')
                         .split(', ')
                         .map((classError) => (
                           <li key={`sync-error-${classError.replace(/[^a-zA-Z0-9]/g, '-')}`} style={{ marginBottom: '4px' }}>
@@ -2962,7 +2999,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     </ul>
                   </div>
                 ) : (
-                  <div>{syncError}</div>
+                  <div>{syncErrorText}</div>
                 )}
               </SpaceBetween>
             </Alert>
@@ -3172,6 +3209,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
               <Editor
                 height="70vh"
                 defaultLanguage="json"
+                loading={intl.formatMessage(pageMessages.editorLoading)}
                 value={jsonContent}
                 onChange={canEditProfile ? handleJsonEditorChange : undefined}
                 onMount={handleEditorDidMount}
@@ -3195,6 +3233,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                 <Editor
                   height="70vh"
                   defaultLanguage="yaml"
+                  loading={intl.formatMessage(pageMessages.editorLoading)}
                   value={yamlContent}
                   onChange={canEditProfile ? handleYamlEditorChange : undefined}
                   onMount={handleEditorDidMount}

@@ -25,11 +25,39 @@ import { SignatureV4 } from '@smithy/signature-v4';
 import { HttpRequest } from '@smithy/protocol-http';
 import { Sha256 } from '@aws-crypto/sha256-browser';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages } from 'react-intl';
 
 import { streamUrl, awsRegion } from '../aws-exports';
 import { fetchSharedAuthSession } from './auth-session';
+import { raisedErrorMessages, UiError } from '../hooks/utils/graphql-error';
 
 const logger = new ConsoleLogger('streamClient');
+
+/** The errors a streamed chat answer fails with. `streamClient` names this module and stays as it is. */
+const messages = defineMessages<{
+  requestFailed: { readonly message: string };
+  httpError: { readonly status: string; readonly text: string };
+  httpStatus: { readonly status: string };
+}>({
+  requestFailed: {
+    id: 'common.streamClient.requestFailed',
+    defaultMessage: 'streamClient: request failed: {message}',
+    description:
+      "Error shown in the document chat and in Agent Chat when the browser could not send the question for a streamed answer, as when the network is down. streamClient is the name of the module that sends it; keep it as it is. {message} is the browser's own error text, shown as it is.",
+  },
+  httpError: {
+    id: 'common.streamClient.httpError',
+    defaultMessage: 'streamClient: HTTP {status} {text}',
+    description:
+      "Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502; {text} is the server's own answer, shown as it is.",
+  },
+  httpStatus: {
+    id: 'common.streamClient.httpStatus',
+    defaultMessage: 'streamClient: HTTP {status}',
+    description:
+      'Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer and sent no text. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502.',
+  },
+});
 
 /** AWS credentials shape (subset) — what Amplify's fetchAuthSession exposes. */
 export interface StreamCredentials {
@@ -61,7 +89,7 @@ const getIdToken = async (): Promise<string> => {
   const session = await fetchSharedAuthSession();
   const token = session.tokens?.idToken?.toString();
   if (!token) {
-    throw new Error('streamClient: no Cognito id token available');
+    throw new UiError(raisedErrorMessages.noIdToken, { client: 'streamClient' });
   }
   return token;
 };
@@ -124,12 +152,14 @@ export const streamChat = async ({ path, body, credentials, onEvent, signal }: S
   } catch (e) {
     if (signal?.aborted) return;
     const message = e instanceof Error ? e.message : String(e);
-    throw new Error(`streamClient: request failed: ${message}`);
+    throw new UiError(messages.requestFailed, { message });
   }
 
   if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`streamClient: HTTP ${response.status} ${text}`.trim());
+    const text = (await response.text().catch(() => '')).trim();
+    throw text
+      ? new UiError(messages.httpError, { status: String(response.status), text })
+      : new UiError(messages.httpStatus, { status: String(response.status) });
   }
 
   const reader = response.body.getReader();

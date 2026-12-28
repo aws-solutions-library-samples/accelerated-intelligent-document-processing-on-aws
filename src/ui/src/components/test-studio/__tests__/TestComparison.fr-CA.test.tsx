@@ -106,7 +106,10 @@ describe('Compare Test Runs in French (Canada)', () => {
 
   it('explains a metric in French when its information icon is opened', async () => {
     await renderInFrench();
-    const icon = screen.getByRole('button', { name: 'Renseignements sur la métrique Avg Accuracy' });
+    // The metric's name inside the button's label is French too.
+    const name = FR_CA['testStudio.metricInfo.ariaLabel'].replace('{metric}', FR_CA['testStudio.metricInfo.name.avgAccuracy']);
+    expect(name).toBe('Renseignements sur la métrique Exactitude moyenne');
+    const icon = screen.getByRole('button', { name });
     const popover = createWrapper(icon).findPopover();
     if (!popover) throw new Error('no popover');
     act(() => popover.findTrigger().click());

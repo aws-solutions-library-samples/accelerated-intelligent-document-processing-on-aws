@@ -122,7 +122,7 @@ describe('an overlapping reload cannot undo a save', () => {
     // queue being worked on, offering no action, and hide the completion
     // message. Every setError on this path is therefore conditional.
     expect(body).toMatch(/if \(!background\) \{\s*foregroundLoads\.current \+= 1;\s*setIsLoading\(true\);\s*setError\(null\);\s*\}/);
-    expect(body).toContain("if (!background) setError('The annotation queue could not be loaded.')");
+    expect(body).toContain("if (!background) setError({ kind: 'missing' })");
     expect(body).toContain('if (!background && isCurrentLoad()) {');
     // Counted, so a fourth call added later has to be guarded too rather than
     // slipping past three assertions that each still pass.

@@ -42,6 +42,9 @@ interface FlowDiagramProps {
   mergedConfig?: StepConfig | null;
 }
 
+/** Group key of the Map iterations that name no parent step. A lookup key, never shown: no step is looked up by it. */
+const NO_PARENT_KEY = 'Unknown';
+
 const messages = defineMessages<{
   noSteps: NoMessageValues;
   mapIterations: { readonly count: number };
@@ -139,7 +142,7 @@ const FlowDiagram = ({
 
   // Group Map iterations by their parent Map state
   const mapIterationsByParent = mapIterations.reduce<Record<string, Step[]>>((acc, iteration) => {
-    const parentName = iteration.parentMapName || 'Unknown';
+    const parentName = iteration.parentMapName || NO_PARENT_KEY;
     if (!acc[parentName]) {
       acc[parentName] = [];
     }
