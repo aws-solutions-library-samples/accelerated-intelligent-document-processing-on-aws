@@ -27,16 +27,25 @@ const keys = (docs: { objectKey: string }[]) => docs.map((d) => d.objectKey);
 
 describe('sortByAnnotator', () => {
   it('groups by assignee A to Z, keeping worst-first within each, unassigned last', () => {
-    expect(keys(sortByAnnotator(DOCS, false))).toEqual(['w3', 'w1', 'w4', 'w2', 'w5']);
+    expect(keys(sortByAnnotator(DOCS, false, 'en'))).toEqual(['w3', 'w1', 'w4', 'w2', 'w5']);
   });
 
   it('reverses the assignees, not the order within them, and keeps unassigned last', () => {
-    expect(keys(sortByAnnotator(DOCS, true))).toEqual(['w1', 'w4', 'w3', 'w2', 'w5']);
+    expect(keys(sortByAnnotator(DOCS, true, 'en'))).toEqual(['w1', 'w4', 'w3', 'w2', 'w5']);
   });
 
   it('leaves the input untouched', () => {
-    sortByAnnotator(DOCS, false);
+    sortByAnnotator(DOCS, false, 'en');
     expect(keys(DOCS)).toEqual(['w1', 'w2', 'w3', 'w4', 'w5']);
+  });
+
+  it('collates assignees in the UI language', () => {
+    // French (Canada) orders accents from the end of the word: "côte" before "coté".
+    const accented = [
+      { objectKey: 'a', assignedTo: 'coté@x.com' },
+      { objectKey: 'b', assignedTo: 'côte@x.com' },
+    ];
+    expect(keys(sortByAnnotator(accented, false, 'fr-CA'))).toEqual(['b', 'a']);
   });
 });
 
@@ -45,7 +54,7 @@ describe('the queue table', () => {
 
   it('opens worst-first and sorts by Annotator only once the column is chosen', () => {
     expect(SOURCE).toMatch(/useState<\{ descending: boolean \} \| null>\(null\)/);
-    expect(SOURCE).toMatch(/annotatorSort \? sortByAnnotator\(filteredQueue, annotatorSort\.descending\) : filteredQueue/);
+    expect(SOURCE).toMatch(/annotatorSort \? sortByAnnotator\(filteredQueue, annotatorSort\.descending, locale\) : filteredQueue/);
   });
 
   it('shows who each document is assigned to in a sortable Annotator column', () => {

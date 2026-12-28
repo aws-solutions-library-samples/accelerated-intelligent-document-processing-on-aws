@@ -1,5 +1,6 @@
 ---
 title: "Review Routing"
+description: "Routing rules that decide whether a processed document is reviewed and in which review queue; testing a table; DMN XML export and import"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -90,7 +91,7 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 
 | What must be true | Logged when it is not |
 |---|---|
-| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue | `test_studio` |
+| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue. A run's document is recognised as everywhere else: by `TestSetId`, by a `SubmissionSource` of `test-studio`, or by a first folder of its key that names a test run (see [Test Studio run documents](./rbac.md#test-studio-run-documents)) | `test_studio` |
 | The stack has review queues. A [headless deployment](./headless-deployment.md) has none | `no_review_store` |
 | **Review Routing** is on in the document's configuration profile: `hitl.enabled: true` (see [The Review Routing switch](#the-review-routing-switch)) | `hitl_off` |
 | The **Default** review queue is enabled (**Review Studio › Review Management**). While it is disabled, no document is held, whichever queue a routing rule names | `default_queue_off` |
@@ -356,8 +357,10 @@ A test is written in the cell syntax of DMN decision tables (S-FEEL unary tests)
 How values are compared:
 
 - **Numbers** are compared exactly. An extracted value that is text holding a
-  number (`"1250.00"`) is read as that number. A value that is not a number does
-  not satisfy a numeric test, and is not an error.
+  number (`"1250.00"`) is read as that number. A decimal value is read as it is
+  written, so an extracted `field_value` of `0.8` does not satisfy `> 0.8` and does satisfy
+  `>= 0.8`. A value that is not a number does not satisfy a numeric test, and is
+  not an error.
 - **Text** is compared as it is: `"invoice"` does not match `Invoice`.
 - **Dates** are written `date("YYYY-MM-DD")` and compare with a value in ISO form
   (`2026-03-31`, or the date part of `2026-03-31T10:15:00Z`).
@@ -496,8 +499,10 @@ When the run that follows isn't queued after all, the document doesn't stay
 
 In each case the document's history gets **Run again by a routing rule: not
 started**, with the routing record and the reason, and a /Jobs API file ends with
-the document's status, so its job can complete. A run that fails or is aborted
-after its Review Routing step decided to run it again gets the same history entry.
+the document's status, so its job can complete. The
+[document status event](./document-status-events.md) is published with that status.
+A run that fails or is aborted after its Review Routing step decided to run it
+again gets the same history entry.
 You can reprocess the document.
 
 If the workflow tracker can't queue the run for another reason, such as a
@@ -930,6 +935,8 @@ Review Routing step's.
   point, **No action** or **Run again from a step**. **Run again from a step**
   takes the step to start at, from those the table's stage allows, the profile and
   the settings to override. In Blueprint mode the step is policy rule validation.
+  In a [hook-only](./lambda-hook-inference.md#hook-only-profiles) profile, a model
+  setting takes **LambdaHook** only, unless the run uses another profile.
   With a queue, **Reason for the reviewer (optional)** takes the
   [reason](#the-reason). **Insert value** puts a placeholder where the cursor is:
   what each of this routing rule's conditions reads and compares with, then every
@@ -952,8 +959,10 @@ On the table:
 
 **Only Admins can change routing rules.** Authors and Viewers see the table
 read-only, and can open a routing rule to read it. An Author's save that would
-change the `routing` section is refused, and the same Author can still save every
-other section. A configuration uploaded with the CLI or the SDK is not
+change the `routing` section is refused, and so is one that would change the `hitl`
+section or another Admin-only setting (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings));
+the same Author can still save every other section. A configuration uploaded with the CLI or the SDK is not
 role-checked; it is authorised by the caller's AWS credentials, as every upload is.
 
 The checks that run on save are the same on every path: the table's
@@ -1119,16 +1128,11 @@ stops a document it can't evaluate, and it would stop every document.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
-date, and a value of another type than the test's as no match. The
+date, a decimal number as the digits the document wrote, and a value of another
+type than the test's as no match. The
 [tests](#tests), `any`, `all` and `count` mean the same on both. A test of the
 table on a document (**Test on a document**) uses the table's engine, as a run
 does.
-
-The engines differ for a decimal number in a document's extracted results. The DMN
-engine compares the number the document wrote, so `= 12000.1` holds for an
-extracted `12000.1`. `builtin` compares the nearest binary number, which is a
-little off, so that test does not hold there. A test such as `> 10000` gives the
-same answer on both unless the value is exactly the test's number.
 
 With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
 table it evaluates. When the engine can't answer for a moment, the table is tried
@@ -1227,6 +1231,8 @@ Its `overrides` are refused when:
 - a key is a setting of a step before `start_at`;
 - a value has the wrong type, or is out of range for its setting;
 - a model reached end of life, or isn't one the stack offers for that setting;
+- the run's profile is [hook-only](./lambda-hook-inference.md#hook-only-profiles)
+  and a value would make it call a model without its hook;
 - the action has more than 20 of them.
 
 A save checks a model against the model list of the stack's configuration schema,

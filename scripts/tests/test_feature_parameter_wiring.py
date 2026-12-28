@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import re
 import sys
+from pathlib import Path
 from typing import Any
 
 import gate_premises
+import idp_common_carriers
 import pytest
 
 PARENT = gate_premises.PARENT_TEMPLATE
@@ -190,11 +192,9 @@ def test_the_api_stack_hands_the_received_arn_to_the_resolver() -> None:
     resolvers = [
         logical_id
         for logical_id, resource in resources.items()
-        if str((resource.get("Properties") or {}).get("CodeUri", ""))
-        .strip()
-        .removeprefix("./")
-        .rstrip("/")
-        == RESOLVER_CODE
+        # CodeUri, or a container image's Metadata.IdpImage.source.
+        if idp_common_carriers.function_code_dir(API, resource)
+        == (gate_premises.REPO_ROOT / Path(API).parent / RESOLVER_CODE).resolve()
     ]
     assert len(resolvers) == 1, (
         f"expected exactly one function in {API} built from {RESOLVER_CODE}, found "

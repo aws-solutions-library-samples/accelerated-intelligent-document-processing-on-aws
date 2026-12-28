@@ -21,6 +21,7 @@ from .stack import StackOperation
 from .tenancy import TenancyOperation
 from .terraform import TerraformOperation
 from .testing import TestingOperation
+from .upgrade import UpgradeOperation
 
 __all__ = [
     "AssessmentOperation",
@@ -41,4 +42,5 @@ __all__ = [
     "TenancyOperation",
     "TerraformOperation",
     "TestingOperation",
+    "UpgradeOperation",
 ]

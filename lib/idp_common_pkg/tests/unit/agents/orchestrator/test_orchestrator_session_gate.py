@@ -157,21 +157,23 @@ def test_the_registry_marks_code_intelligence_as_opt_in():
 
 @pytest.mark.unit
 def test_the_registry_marks_every_external_mcp_agent_as_opt_in(monkeypatch):
-    """Run ``registry.py`` afresh with one External MCP server in the secret.
+    """The shared factory with one External MCP server in the stack's secret.
 
-    Loaded as a new module inside the factory package, so its relative imports
-    resolve and it builds its own factory, leaving the shared one untouched. Tool
-    discovery is made to fail, which the registry tolerates.
+    The External MCP agents are read from the secret of the stack the call
+    serves when the factory is asked, so the secret is created and the factory
+    asked inside the same ``mock_aws``. Tool discovery is made to fail, which
+    the registration tolerates.
     """
-    import importlib.util
     import json
-    from pathlib import Path
 
     import boto3
     from moto import mock_aws
 
     import idp_common.agents.external_mcp.agent as mcp_agent
-    import idp_common.agents.factory as factory_pkg
+    from idp_common.agents.external_mcp.registration import (
+        reset_external_mcp_agents,
+    )
+    from idp_common.agents.factory import agent_factory
 
     def no_discovery(**_kwargs):
         raise RuntimeError("no network in tests")
@@ -180,6 +182,7 @@ def test_the_registry_marks_every_external_mcp_agent_as_opt_in(monkeypatch):
     monkeypatch.setenv("AWS_STACK_NAME", "probe")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    reset_external_mcp_agents()
     with mock_aws():
         boto3.client("secretsmanager", region_name="us-east-1").create_secret(
             Name="probe/external-mcp-agents/credentials",
@@ -193,13 +196,6 @@ def test_the_registry_marks_every_external_mcp_agent_as_opt_in(monkeypatch):
                 ]
             ),
         )
-        path = Path(factory_pkg.__file__).with_name("registry.py")
-        spec = importlib.util.spec_from_file_location(
-            "idp_common.agents.factory._registry_probe", path
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-
-    entry = {a["agent_id"]: a for a in module.agent_factory.list_available_agents()}
+        entry = {a["agent_id"]: a for a in agent_factory.list_available_agents()}
     assert entry["remote_tools"]["opt_in"] == "external_mcp"
     assert entry[CI]["opt_in"] == "code_intelligence"

@@ -42,6 +42,10 @@ from typing import Any, Dict, Iterable, List, Set
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 TEMPLATE = "nested/api-resolvers/template.yaml"
@@ -95,8 +99,8 @@ OPERATION_REQUIRES: Dict[str, tuple] = {
 }
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):

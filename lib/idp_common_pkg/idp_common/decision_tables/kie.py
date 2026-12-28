@@ -368,11 +368,9 @@ MODEL_DECISION = "decision"
 # that one value, which gives the builtin engine's answer for both quantifiers.
 #
 # Numbers are sent as exact decimals: a numeric string or a ``Decimal`` as written, an
-# integer as itself, and a float as ``repr`` writes it, the shortest decimal that reads
-# back as that float, which is the number a JSON document wrote. ``builtin`` reads a
-# float as its exact binary value, so the two differ only for a float that lies exactly
-# on a test's literal and has no exact binary form (12000.1 = 12000.1 holds here, not
-# there). Dates are sent as ISO text and compared as text, which orders as dates do.
+# integer as itself, and a float as its shortest decimal form, which is how ``builtin``
+# reads one and is the number a JSON document wrote. Dates are sent as ISO text and
+# compared as text, which orders as dates do.
 # ---------------------------------------------------------------------------
 
 _READING_KEY = {
@@ -457,7 +455,7 @@ def _wire_reading(kind: str, value: Any) -> Any:
 
 def _exact_decimal(value: Any, exact: Fraction) -> Decimal:
     if isinstance(value, float):
-        return Decimal(repr(value))
+        return Decimal(float.__repr__(value))
     if isinstance(value, Decimal):
         return value
     if isinstance(value, str):

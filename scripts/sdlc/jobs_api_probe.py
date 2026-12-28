@@ -90,6 +90,11 @@ _HANDLER_FILE = Path(__file__).resolve().parent / "jobs_api_probe_handler.py"
 
 #: Seconds to keep retrying CreateFunction while a new role propagates in IAM.
 ROLE_PROPAGATION_TIMEOUT_SECONDS = 120
+#: Every client but the invoke's: adaptive client-side rate limiting and ten
+#: retries (eleven attempts), so an account-wide throttle
+#: (TooManyRequestsException, Throttling) delays the probe rather than failing
+#: it. A waiter does not retry a throttled poll itself, so its client must.
+THROTTLE_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 
 
 # --------------------------------------------------------------------------- #
@@ -419,12 +424,17 @@ class Probe:
     """Create, invoke and delete the throwaway Lambda and its role."""
 
     def __init__(self, session, stack_name, wiring, name=None):
-        self.iam = session.client("iam")
-        self.lam = session.client(
+        # The account is shared with the primary suite and the other probes, so its
+        # IAM and Lambda control-plane calls can be throttled; ride that out the way
+        # codebuild_deployment's _THROTTLE_RETRY_CONFIG does. Only the invoke stays at
+        # one attempt: it runs the probe's requests, and a retry would send them twice.
+        self.iam = session.client("iam", config=THROTTLE_RETRY_CONFIG)
+        self.lam = session.client("lambda", config=THROTTLE_RETRY_CONFIG)
+        self.lam_invoke = session.client(
             "lambda",
             config=Config(read_timeout=180, retries={"total_max_attempts": 1}),
         )
-        self.ec2 = session.client("ec2")
+        self.ec2 = session.client("ec2", config=THROTTLE_RETRY_CONFIG)
         self.stack_name = stack_name
         self.wiring = wiring
         # idp-* is the prefix the CI role may create roles and functions under.
@@ -442,7 +452,14 @@ class Probe:
         }
         if self.wiring.get("boundary_arn"):
             role_kwargs["PermissionsBoundary"] = self.wiring["boundary_arn"]
-        role_arn = self.iam.create_role(**role_kwargs)["Role"]["Arn"]
+        try:
+            role_arn = self.iam.create_role(**role_kwargs)["Role"]["Arn"]
+        except ClientError as e:
+            # A retried CreateRole whose first attempt landed meets its own role;
+            # the name is this probe's random one, so the role is ours.
+            if e.response.get("Error", {}).get("Code") != "EntityAlreadyExists":
+                raise
+            role_arn = self.iam.get_role(RoleName=self.name)["Role"]["Arn"]
         self.role_created = True
         self.iam.put_role_policy(
             RoleName=self.name,
@@ -470,8 +487,12 @@ class Probe:
                 )
                 break
             except ClientError as e:
-                # A new role is not usable by Lambda until IAM has propagated it.
                 code_name = e.response.get("Error", {}).get("Code")
+                # A retried CreateFunction whose first attempt landed meets the
+                # function it made: it exists, so record it for the teardown.
+                if code_name == "ResourceConflictException":
+                    break
+                # A new role is not usable by Lambda until IAM has propagated it.
                 if code_name != "InvalidParameterValueException" or (
                     time.monotonic() > deadline
                 ):
@@ -481,7 +502,7 @@ class Probe:
         self.lam.get_waiter("function_active_v2").wait(FunctionName=self.name)
 
     def invoke(self, event):
-        resp = self.lam.invoke(
+        resp = self.lam_invoke.invoke(
             FunctionName=self.name,
             InvocationType="RequestResponse",
             Payload=json.dumps(event).encode("utf-8"),
@@ -564,15 +585,19 @@ def run(stack_name, session=None, probe_factory=Probe):
     """Exercise the deployed Jobs API from its VPC; return a validator result."""
     session = session or boto3.session.Session()
     region = session.region_name
-    identity = session.client("sts").get_caller_identity()
+    identity = session.client("sts", config=THROTTLE_RETRY_CONFIG).get_caller_identity()
     account_id = identity["Account"]
     partition = identity["Arn"].split(":")[1]
-    wiring = stack_wiring(session.client("cloudformation"), stack_name)
+    wiring = stack_wiring(
+        session.client("cloudformation", config=THROTTLE_RETRY_CONFIG), stack_name
+    )
     base_url, headers = target(
-        session.client("ec2"), wiring["endpoint"], wiring["vpce_id"]
+        session.client("ec2", config=THROTTLE_RETRY_CONFIG),
+        wiring["endpoint"],
+        wiring["vpce_id"],
     )
     token = mint_token(
-        session.client("cognito-idp"),
+        session.client("cognito-idp", config=THROTTLE_RETRY_CONFIG),
         wiring["user_pool_id"],
         wiring["client_id"],
         region,

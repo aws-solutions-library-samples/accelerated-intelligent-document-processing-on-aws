@@ -69,7 +69,9 @@ Classification rules, in order:
    whether the invocation may have started. Its ``ClientError`` cause is kept for
    the log, not for a second opinion, so a bare ``"500"`` or ``"429"`` that the
    client reported as ``retry_later=False`` stays not transient here, as it does in
-   section classification (#2112). Checked after rule 4 and before everything else.
+   section classification (#2112). ``bedrock.converse_stream.StreamIncomplete`` uses
+   the same contract: a streamed call stopped at the deadline, or a reply cut off,
+   says ``retry_later=True``. Checked after rule 4 and before everything else.
 """
 
 from __future__ import annotations
@@ -283,7 +285,12 @@ TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
 _MAX_CHAIN = 16
 
 #: The attribute through which an exception states its own retry verdict (rule 5).
-#: ``idp_common.decision_model.DecisionModelError`` defines it.
+#: Any exception may define it; among others
+#: ``idp_common.decision_model.DecisionModelError``,
+#: ``idp_common.bedrock.converse_stream.StreamIncomplete``,
+#: ``idp_common.ocr.textract_insights_ocr.TextractInsightsRetryLater`` and
+#: ``idp_common.extraction.agent_deadline.AgentDeadlineExceeded`` do. Grep for
+#: ``retry_later`` for the current set rather than trusting this list.
 RETRY_VERDICT_ATTRIBUTE = "retry_later"
 
 

@@ -839,3 +839,379 @@ class TestTheTimelineRowsAgreeWithTheSummaryField:
             rows = [r["name"] for r in timeline["states"] if r["is_failure"]]
             assert rows, cap
             assert all(name == "Extraction" for name in rows), (cap, rows)
+
+
+# ---------------------------------------------------------------------------
+# #2498 — a failure inside a DISTRIBUTED Map is read from the child execution.
+# ---------------------------------------------------------------------------
+
+from idp_common.monitoring.stepfunctions_service import (  # noqa: E402
+    CHILD_HISTORY_MAX_PAGES,
+    failed_child_execution,
+    terminal_map_run_arn,
+)
+from idp_common.stepfunctions_history import failed_child  # noqa: E402
+from tests.unit import _stepfunctions_children as children  # noqa: E402
+
+
+def _child_timeline(client, **kwargs):
+    with patch("idp_common.monitoring.stepfunctions_service.boto3") as mock_boto3:
+        mock_boto3.client.return_value = client
+        return analyze_execution_timeline(children.DOCUMENT_ARN, **kwargs)
+
+
+_SCENARIOS = {
+    "document_failed_in_section_map": children.document_failed_in_section_map,
+    "section_failed_in_extraction": children.section_failed_in_extraction,
+    "section_failed_in_shard_map": children.section_failed_in_shard_map,
+    "section_could_not_invoke_extraction": (
+        children.section_could_not_invoke_extraction
+    ),
+    "shard_failed_in_task": children.shard_failed_in_task,
+    "section_recovered_its_shard_map_then_failed_assessment": (
+        children.section_recovered_its_shard_map_then_failed_assessment
+    ),
+    "document_failed_inline_after_recovered_shard_map": (
+        children.document_failed_inline_after_recovered_shard_map
+    ),
+}
+
+
+@pytest.mark.unit
+class TestTheChildHistoriesMatchTheServiceModel:
+    """The fixtures every #2498 suite reads are shapes the service can send.
+
+    A double carrying a field the real event lacks is how #1171 stayed green, so each
+    event type, detail member and required member is checked against the bundled
+    model, and the ``previousEventId`` chain the Map Run walk follows is checked too.
+    """
+
+    @pytest.mark.parametrize("name", sorted(_SCENARIOS))
+    def test_every_event_is_a_real_shape(self, name):
+        import botocore.session
+
+        model = botocore.session.get_session().get_service_model("stepfunctions")
+        event_types = set(model.shape_for("HistoryEventType").enum)
+        event_members = model.shape_for("HistoryEvent").members
+        for event in _SCENARIOS[name]():
+            assert event["type"] in event_types, event["type"]
+            details = [k for k in event if k.endswith("EventDetails")]
+            for key in details:
+                assert key in event_members, key
+                shape = model.shape_for(key[0].upper() + key[1:])
+                assert set(event[key]) <= set(shape.members), (key, set(event[key]))
+                for required in shape.metadata.get("required") or []:
+                    assert required in event[key], (key, required)
+            assert event["previousEventId"] == event["id"] - 1
+
+
+@pytest.mark.unit
+class TestTheMapRunTheFailureEndedIn:
+    """`terminal_map_run_arn`: which Map Run, if any, the child-following starts from."""
+
+    def test_a_section_map_failure_names_its_map_run(self):
+        events = children.document_failed_in_section_map()
+        assert terminal_map_run_arn(events) == children.SECTION_RUN
+
+    def test_either_direction_gives_the_same_map_run(self):
+        events = children.document_failed_in_section_map()
+        assert terminal_map_run_arn(list(reversed(events))) == children.SECTION_RUN
+
+    def test_a_failure_in_a_task_of_its_own_names_none(self):
+        """The INLINE route: the task that failed is in this history already."""
+        events = children.document_failed_inline_after_recovered_shard_map()
+        assert terminal_map_run_arn(events) is None
+
+    def test_a_map_run_a_retry_recovered_from_is_not_the_answer(self):
+        events = children.section_recovered_its_shard_map_then_failed_assessment()
+        assert terminal_map_run_arn(events) is None
+
+    def test_the_causal_chain_picks_the_run_among_interleaved_siblings(self):
+        """Two shard Maps of an INLINE section loop run at once. The nearest earlier
+        `MapRunStarted` is the sibling's; `previousEventId` names the right one."""
+        events = children.history(
+            ("MapStateEntered", {"name": "ExtractionShardMap"}),
+            ("MapRunStarted", {"mapRunArn": children.INLINE_SHARD_RUN}),
+            ("MapStateEntered", {"name": "ExtractionShardMap"}),
+            ("MapRunStarted", {"mapRunArn": children.SHARD_RUN}),
+            ("MapRunFailed", {"error": "States.ExceedToleratedFailureThreshold"}),
+        )
+        events[-1]["previousEventId"] = 2
+        assert terminal_map_run_arn(events) == children.INLINE_SHARD_RUN
+
+    def test_a_chain_that_leaves_the_events_names_none_rather_than_a_guess(self):
+        events = children.document_failed_in_section_map()
+        started = next(e for e in events if e["type"] == "MapRunStarted")
+        events.remove(started)
+        assert terminal_map_run_arn(events) is None
+
+    def test_a_chain_that_reaches_the_map_state_falls_back_to_adjacency(self):
+        """Should the service chain `MapRunFailed` to the Map state's entry rather
+        than to its `MapRunStarted`, the walk stops there and takes the nearest one."""
+        events = children.document_failed_in_section_map()
+        failed = next(e for e in events if e["type"] == "MapRunFailed")
+        entered = next(e for e in events if e["type"] == "MapStateEntered")
+        failed["previousEventId"] = entered["id"]
+        assert terminal_map_run_arn(events) == children.SECTION_RUN
+
+    def test_events_without_a_chain_fall_back_to_the_nearest_map_run(self):
+        events = children.document_failed_in_section_map()
+        for event in events:
+            event.pop("previousEventId")
+        assert terminal_map_run_arn(events) == children.SECTION_RUN
+
+    def test_no_failure_names_none(self):
+        assert terminal_map_run_arn([]) is None
+
+
+@pytest.mark.unit
+class TestFailedChildExecution:
+    """`failed_child_execution`: the child the failure ended in, bounded."""
+
+    def test_the_failed_section_is_read_and_the_aborted_one_is_not(self):
+        client = children.section_failure_client()
+        found = failed_child_execution(
+            client, children.document_failed_in_section_map()
+        )
+        assert found["executionArn"] == children.SECTION_ARN
+        assert found["mapRunArn"] == children.SECTION_RUN
+        assert found["depth"] == 1
+        assert found["failure"]["state"] == "ChildExtractionStep"
+        assert found["failure"]["error"] == "ValueError"
+        assert client.history_reads(children.OTHER_SECTION_ARN) == 0
+
+    def test_a_shard_failure_is_followed_one_level_further(self):
+        client = children.shard_failure_client()
+        found = failed_child_execution(
+            client, children.document_failed_in_section_map()
+        )
+        assert found["executionArn"] == children.SHARD_ARN
+        assert found["depth"] == 2
+        assert found["parent"] == children.SECTION_ARN
+        assert found["failure"]["state"] == "ChildShardExtractionStep"
+        assert found["failure"]["error"] == "Sandbox.Timedout"
+
+    def test_depth_bounds_the_descent(self):
+        client = children.shard_failure_client()
+        found = failed_child_execution(
+            client, children.document_failed_in_section_map(), depth=1
+        )
+        assert found["executionArn"] == children.SECTION_ARN
+        assert found["failure"]["state"] == "ChildExtractionShardMap"
+        assert client.history_reads(children.SHARD_ARN) == 0
+
+    def test_a_shard_the_section_recovered_from_is_not_reported(self):
+        """The deepest failed child of every Map Run is the shard the `Retry`
+        recovered from, not the assessment the section ended on; following only the
+        Map Run the failure ended in reports the assessment."""
+        client = children.FakeStepFunctions(
+            {
+                children.DOCUMENT_ARN: children.document_failed_in_section_map(),
+                children.SECTION_ARN: (
+                    children.section_recovered_its_shard_map_then_failed_assessment()
+                ),
+                children.SHARD_ARN: children.shard_failed_in_task(),
+            },
+            {
+                children.SECTION_RUN: [children.child(children.SECTION_ARN)],
+                children.SHARD_RUN: [children.child(children.SHARD_ARN)],
+            },
+        )
+        events = children.document_failed_in_section_map()
+        found = failed_child_execution(client, events)
+        assert found["executionArn"] == children.SECTION_ARN
+        assert found["failure"]["state"] == "ChildAssessmentStep"
+        assert client.history_reads(children.SHARD_ARN) == 0
+        assert failed_child(client, events)["executionArn"] == children.SECTION_ARN
+
+    def test_max_pages_bounds_each_history_read(self):
+        client = children.section_failure_client(history_page=1)
+        failed_child_execution(
+            client, children.document_failed_in_section_map(), max_pages=3
+        )
+        assert client.history_reads(children.SECTION_ARN) == 3
+
+    def test_every_failed_child_is_listed_and_only_the_chosen_one_read(self):
+        """The failed children are all listed, so ``first_failed_child`` can choose the
+        earliest to stop; only that one's history is read."""
+        client = children.FakeStepFunctions(
+            {
+                children.SECTION_ARN: children.section_failed_in_extraction(),
+                children.OTHER_SECTION_ARN: children.section_failed_in_extraction(),
+            },
+            {
+                children.SECTION_RUN: [
+                    children.child(children.SECTION_ARN),
+                    children.child(children.OTHER_SECTION_ARN),
+                    children.child(f"{children.SECTION_ARN}-3"),
+                ]
+            },
+            list_page=1,
+        )
+        found = failed_child_execution(
+            client, children.document_failed_in_section_map()
+        )
+        listed = {call[1] for call in client.list_calls()}
+        assert listed == {children.SECTION_RUN}
+        reads = [
+            arn
+            for arn in (
+                children.SECTION_ARN,
+                children.OTHER_SECTION_ARN,
+                f"{children.SECTION_ARN}-3",
+            )
+            if client.history_reads(arn)
+        ]
+        assert reads == [found["executionArn"]]
+
+    def test_a_history_that_did_not_fail_in_a_map_run_makes_no_call(self):
+        client = children.FakeStepFunctions({})
+        events = children.document_failed_inline_after_recovered_shard_map()
+        assert failed_child_execution(client, events) is None
+        assert client.calls == []
+
+    def test_a_map_run_with_no_failed_child_is_none(self):
+        client = children.FakeStepFunctions(
+            {},
+            {children.SECTION_RUN: [children.child(children.SECTION_ARN, "ABORTED")]},
+        )
+        events = children.document_failed_in_section_map()
+        assert failed_child_execution(client, events) is None
+
+
+@pytest.mark.unit
+class TestTheTimelineFollowsAFailedChild:
+    """`analyze_execution_timeline` on a document that failed inside a DISTRIBUTED Map."""
+
+    def test_the_failed_state_is_the_childs_step_not_the_map_state(self):
+        timeline = _child_timeline(children.section_failure_client())
+        assert timeline["failed_state"] == "ChildExtractionStep"
+        assert timeline["failure_details"]["error"] == "ValueError"
+        assert timeline["failure_details"]["failed_state"] == "ChildExtractionStep"
+
+    def test_the_child_is_named_and_the_documents_reading_kept(self):
+        timeline = _child_timeline(children.section_failure_client())
+        child = timeline["failed_child_execution"]
+        assert child["execution_arn"] == children.SECTION_ARN
+        assert child["map_run_arn"] == children.SECTION_RUN
+        assert child["status"] == "FAILED"
+        assert child["depth"] == 1
+        assert child["document_failed_state"] == "ProcessSectionsDistributed"
+        assert child["document_failure_details"]["error"] == "ProcessSectionsFailed"
+
+    def test_the_childs_rows_are_timed_from_string_timestamps(self):
+        timeline = _child_timeline(children.section_failure_client())
+        rows = timeline["failed_child_execution"]["states"]
+        failure = [row for row in rows if row["is_failure"]]
+        assert {row["name"] for row in failure} == {"ChildExtractionStep"}
+        assert all(isinstance(row["end_time"], str) for row in rows)
+        assert failure[0]["duration_ms"] > 0
+
+    def test_the_childs_rows_take_the_same_cap(self):
+        timeline = _child_timeline(children.section_failure_client(), max_events=2)
+        assert len(timeline["failed_child_execution"]["states"]) <= 2
+        assert timeline["failed_state"] == "ChildExtractionStep"
+
+    def test_the_documents_own_rows_are_unchanged(self):
+        timeline = _child_timeline(children.section_failure_client())
+        names = [row["name"] for row in timeline["states"]]
+        assert "OCRStep" in names
+        assert "ChildExtractionStep" not in names
+
+    def test_a_shard_failure_is_read_from_the_grandchild(self):
+        timeline = _child_timeline(children.shard_failure_client())
+        assert timeline["failed_state"] == "ChildShardExtractionStep"
+        assert timeline["failure_details"]["error"] == "Sandbox.Timedout"
+        assert timeline["failed_child_execution"]["depth"] == 2
+
+    def test_the_child_history_reads_are_bounded(self):
+        client = children.section_failure_client(history_page=1)
+        _child_timeline(client)
+        assert client.history_reads(children.SECTION_ARN) == CHILD_HISTORY_MAX_PAGES
+
+    def test_an_inline_failure_is_read_as_before_with_no_further_call(self):
+        events = children.document_failed_inline_after_recovered_shard_map()
+        client = children.FakeStepFunctions(
+            {
+                children.DOCUMENT_ARN: events,
+                children.INLINE_SHARD_ARN: children.shard_failed_in_task(),
+            },
+            {children.INLINE_SHARD_RUN: [children.child(children.INLINE_SHARD_ARN)]},
+        )
+        timeline = _child_timeline(client)
+        assert timeline["failed_state"] == "ExtractionStep"
+        assert "failed_child_execution" not in timeline
+        assert client.list_calls() == []
+
+    def test_a_succeeded_execution_is_not_followed(self):
+        client = children.section_failure_client(
+            statuses={children.DOCUMENT_ARN: "SUCCEEDED"}
+        )
+        timeline = _child_timeline(client)
+        assert "failed_child_execution" not in timeline
+        assert client.list_calls() == []
+
+    def test_an_unreadable_child_leaves_the_documents_reading(self):
+        client = children.section_failure_client()
+
+        def denied(**_):
+            raise RuntimeError("AccessDeniedException")
+
+        client.list_executions = denied
+        timeline = _child_timeline(client)
+        assert timeline["failed_state"] == "ProcessSectionsDistributed"
+        assert timeline["failure_details"]["error"] == "ProcessSectionsFailed"
+        assert "failed_child_execution" not in timeline
+
+
+def _timed_out_after_a_retried_shard_map():
+    """The review's case: a shard Map Run failed, its retry succeeded, and the
+    execution then timed out in assessment with no later task-level failure."""
+    return children.history(
+        ("ExecutionStarted", {"input": "{}"}),
+        ("MapStateEntered", {"name": "ProcessSections"}),
+        ("MapIterationStarted", {"name": "ProcessSections", "index": 0}),
+        ("MapStateEntered", {"name": "ExtractionShardMap"}),
+        ("MapRunStarted", {"mapRunArn": children.INLINE_SHARD_RUN}),
+        (
+            "MapRunFailed",
+            {"error": "States.ExceedToleratedFailureThreshold", "cause": "1 failed"},
+        ),
+        ("MapRunStarted", {"mapRunArn": children.RETRIED_SHARD_RUN}),
+        ("MapRunSucceeded",),
+        ("MapStateExited", {"name": "ExtractionShardMap"}),
+        ("TaskStateEntered", {"name": "AssessmentStep", "input": "{}"}),
+        ("ExecutionTimedOut", {"error": "States.Timeout", "cause": "timed out"}),
+    )
+
+
+@pytest.mark.unit
+class TestATimeoutAfterARetriedMapRunKeepsTheDocumentsReading:
+    """A Map Run the retry replaced is not where a timed-out execution ended."""
+
+    def _client(self):
+        failed_shard = f"{children.PARTITION_PREFIX}:execution:sm/shard:s-1"
+        return children.FakeStepFunctions(
+            {
+                children.DOCUMENT_ARN: _timed_out_after_a_retried_shard_map(),
+                failed_shard: children.shard_failed_in_task(),
+            },
+            {
+                children.INLINE_SHARD_RUN: [
+                    {"executionArn": failed_shard, "name": "s-1", "status": "FAILED"}
+                ]
+            },
+            statuses={children.DOCUMENT_ARN: "TIMED_OUT"},
+        )
+
+    def test_no_child_replaces_the_documents_failure(self):
+        client = self._client()
+        timeline = _child_timeline(client)
+        assert "failed_child_execution" not in timeline
+        assert timeline["failure_details"]["error"] == "States.Timeout"
+        assert not [call for call in client.calls if call[0] == "list"]
+
+    def test_failed_child_execution_follows_nothing(self):
+        client = self._client()
+        events = _timed_out_after_a_retried_shard_map()
+        assert failed_child_execution(client, events) is None

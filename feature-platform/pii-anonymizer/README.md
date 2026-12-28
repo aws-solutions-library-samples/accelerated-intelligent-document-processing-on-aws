@@ -138,7 +138,7 @@ compliance-critical use — position as strong risk-reduction, not a guarantee.
 
 ```
 feature.yaml              # manifest (preprocessing hook + writes-documents)
-template.yaml             # hook Lambda + deps layer + audit table + API + ui-deployer
+template.yaml             # hook and tokenizer images + audit table + API + ui-deployer
 config-preset/pii-preprocessing.yaml
 hook/handler.py           # the preprocessing hook (+ vendor/ closure)
 feature-api/handler.py    # Redaction Report API

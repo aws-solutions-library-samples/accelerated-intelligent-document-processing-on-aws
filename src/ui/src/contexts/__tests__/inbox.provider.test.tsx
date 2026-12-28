@@ -132,6 +132,36 @@ describe('InboxProvider', () => {
     expect(listCalls()).toHaveLength(3);
   });
 
+  it("words a server message with a key in the reader's language, and keeps a message without one", async () => {
+    const keyed = {
+      ...msg('k', false),
+      title: 'a.pdf: claim expired',
+      body: 'Your claim expired and the item is back in its queue. Your draft is kept.',
+      messageKey: 'review.claimExpired',
+      messageArgs: JSON.stringify({ item: 'a.pdf' }),
+    };
+    graphqlMock.mockResolvedValue(page([keyed, msg('plain', false)], 2));
+    const French = ({ children }: { children: React.ReactNode }) => (
+      <IntlProvider
+        locale="fr-CA"
+        defaultLocale="en"
+        messages={{ 'inbox.serverMessage.claimExpired.title': '{item} : réclamation expirée' }}
+      >
+        {children}
+      </IntlProvider>
+    );
+    render(
+      <AppContext.Provider value={{ setSuccessMessage, setErrorMessage } as unknown as AppContextValue}>
+        <InboxProvider>
+          <Consumer index={0} />
+        </InboxProvider>
+      </AppContext.Provider>,
+      { wrapper: French },
+    );
+    await flush();
+    expect(latest[0].recent.map((m) => m.title)).toEqual(['a.pdf : réclamation expirée', 'Message plain']);
+  });
+
   it('(b) pauses while the tab is hidden and polls once on return', async () => {
     graphqlMock.mockResolvedValue(page([], 0));
     renderProvider();

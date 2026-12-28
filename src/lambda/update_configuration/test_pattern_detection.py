@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-# The handler, already loaded with ``cfnresponse`` stubbed. pytest puts this
+# The handler. pytest puts this
 # directory on ``sys.path`` before importing either module, so the sibling import
 # is collection-order independent — the same pattern ``test_canada_region.py``
 # uses, and the reason there is one stubbing site here rather than three.

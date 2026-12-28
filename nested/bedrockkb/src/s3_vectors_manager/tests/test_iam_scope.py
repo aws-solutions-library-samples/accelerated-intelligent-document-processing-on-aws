@@ -15,19 +15,19 @@ pattern would not have.
 
 The one grant that names the bucket exactly, ``S3VectorsOwnBucketIndexes``
 (ListIndexes, and DeleteIndex on any index, so the stack Delete can empty the
-bucket), takes the name from the ``S3VectorBucketNameLowercase`` custom
-resource. These tests run that resource's inline code from the template, and
+bucket), takes the name from the ``S3VectorBucketNameLowercaseG2`` custom
+resource. These tests run that resource's handler (src/get_adjusted_stack_name), and
 check its output against ``sanitize_bucket_name`` for every shape of nested
 stack name the parent stack can produce.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import random
 import re
 import string
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -103,37 +103,43 @@ def s3vectors_statements(s3vectors_policy_statements) -> dict[str, dict[str, Any
     return by_sid
 
 
-def _run_lowercase_function(template, properties: dict[str, Any]) -> str:
-    """Run ``GetAdjustedStackNameFunction``'s inline code from the template, as
-    CloudFormation would, and return the ``OutputString`` it sends."""
-    code = template["Resources"]["GetAdjustedStackNameFunction"]["Properties"][
-        "InlineCode"
-    ]
-    sent: list[dict[str, Any]] = []
-    stub = SimpleNamespace(
-        SUCCESS="SUCCESS",
-        send=lambda _event, _context, _status, data, *a, **k: sent.append(data),
-    )
-    namespace: dict[str, Any] = {}
-    import sys
+#: The source directory of ``GetAdjustedStackNameFunction``'s image.
+LOWERCASE_SOURCE = TEMPLATE.parent / "src" / "get_adjusted_stack_name"
 
-    previous = sys.modules.get("cfnresponse")
-    sys.modules["cfnresponse"] = stub  # type: ignore[assignment]
+
+def _lowercase_module():
+    """The handler module the template's image is built from, loaded by path."""
+    spec = importlib.util.spec_from_file_location(
+        "_kb_get_adjusted_stack_name", LOWERCASE_SOURCE / "index.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_lowercase_function(template, properties: dict[str, Any]) -> str:
+    """Run ``GetAdjustedStackNameFunction``'s handler as CloudFormation would, and
+    return the ``OutputString`` it sends."""
+    from idp_common.cfn import custom_resource as cr
+    from idp_common.cfn import testing
+
+    module = _lowercase_module()
+    sent: list[Any] = []
+    original = cr.send
+    cr.send = lambda _event, response, _context=None: sent.append(response)
     try:
-        exec(compile(code, "GetAdjustedStackNameFunction", "exec"), namespace)  # noqa: S102
+        module.handler(testing.event("Create", properties), None)
     finally:
-        if previous is not None:
-            sys.modules["cfnresponse"] = previous
-        else:
-            del sys.modules["cfnresponse"]
-    namespace["handler"]({"ResourceProperties": properties}, None)
-    ((data,),) = [(d,) for d in sent]
-    return data["OutputString"]
+        cr.send = original
+    ((response,),) = [(r,) for r in sent]
+    assert response.status == cr.SUCCESS, response.reason
+    return response.data["OutputString"]
 
 
 def _own_bucket_name(template, stack_name: str) -> str:
-    """``S3VectorBucketNameLowercase.OutputString`` for a stack of this name."""
-    props = template["Resources"]["S3VectorBucketNameLowercase"]["Properties"]
+    """``S3VectorBucketNameLowercaseG2.OutputString`` for a stack of this name."""
+    props = template["Resources"]["S3VectorBucketNameLowercaseG2"]["Properties"]
     assert props == {
         "ServiceToken": {"Fn::GetAtt": "GetAdjustedStackNameFunction.Arn"},
         "InputString": {"Fn::Sub": "${AWS::StackName}-s3-vectors"},
@@ -163,7 +169,7 @@ def _resolve_sub(
         "pS3VectorIndexName": index_name,
     }
     if own_bucket is not None:
-        values["S3VectorBucketNameLowercase.OutputString"] = own_bucket
+        values["S3VectorBucketNameLowercaseG2.OutputString"] = own_bucket
     resolved = re.sub(r"\$\{([^}]+)\}", lambda m: values[m.group(1)], text)
     assert "${" not in resolved
     return resolved
@@ -181,7 +187,7 @@ def _iam_matches(pattern: str, arn: str) -> bool:
 
 def _handler_arns(stack_name: str, index_name: str) -> tuple[str, str]:
     """Build the ARNs exactly as ``create_s3_vector_resources`` does, from the
-    ``BucketName`` the template passes to ``S3VectorBucketAndIndex``."""
+    ``BucketName`` the template passes to ``S3VectorBucketAndIndexG2``."""
     bucket_name = sanitize_bucket_name(f"{stack_name}-s3-vectors")
     bucket_arn = f"arn:{PARTITION}:s3vectors:{REGION}:{ACCOUNT}:bucket/{bucket_name}"
     return bucket_arn, f"{bucket_arn}/index/{index_name}"
@@ -295,7 +301,7 @@ def test_granted_actions_are_exactly_what_the_handler_calls(s3vectors_statements
 def _parent_nested_stack_names(count: int = 200) -> list[str]:
     """Nested stack names the parent stack can produce for DOCUMENTKB.
 
-    The parent's ``IsStacknameLengthOK`` caps its own name at 25 characters.
+    The parent's ``ImageBootstrapPreflight`` caps its own name at 25 characters.
     A stack name is a letter followed by letters, digits and hyphens, and
     CloudFormation names the nested stack
     ``<parent>-DOCUMENTKB-<12 or 13 uppercase letters and digits>``. Names with
@@ -329,9 +335,11 @@ def test_the_parent_cap_is_the_premise_of_the_exact_bucket_grant():
     so that sanitizing it only lowercases it."""
     parent = (Path(__file__).resolve().parents[5] / "template.yaml").read_text()
     match = re.search(
-        r"IsStacknameLengthOK:\n(?:.*\n){1,6}?\s+MaxLength: (\d+)", parent
+        r"ImageBootstrapPreflight:\n(?:.*\n){1,8}?\s+StackNameMaxLength: (\d+)", parent
     )
-    assert match, "IsStacknameLengthOK and its MaxLength not found in template.yaml"
+    assert match, (
+        "ImageBootstrapPreflight and its StackNameMaxLength not found in template.yaml"
+    )
     assert int(match.group(1)) == 25
     longest = max(PARENT_NESTED_STACK_NAMES, key=len)
     assert len(f"{longest}-s3-vectors") <= 63
@@ -339,10 +347,10 @@ def test_the_parent_cap_is_the_premise_of_the_exact_bucket_grant():
 
 @pytest.mark.unit
 def test_the_lowercase_function_still_truncates_the_collection_name_to_32(template):
-    """``AdjustedStackName`` names the OpenSearch collection and its policies, so
+    """``AdjustedStackNameG2`` names the OpenSearch collection and its policies, so
     a change to its output would replace them on existing stacks. It passes
     exactly the properties it always did, and gets the same output."""
-    assert template["Resources"]["AdjustedStackName"]["Properties"] == {
+    assert template["Resources"]["AdjustedStackNameG2"]["Properties"] == {
         "ServiceToken": {"Fn::GetAtt": "GetAdjustedStackNameFunction.Arn"},
         "InputString": {"Fn::Ref": "AWS::StackName"},
     }
@@ -352,24 +360,15 @@ def test_the_lowercase_function_still_truncates_the_collection_name_to_32(templa
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("present", [True, False], ids=["bound", "absent"])
-def test_running_the_inline_code_leaves_sys_modules_as_it_found_it(
-    template, monkeypatch, present
-):
-    """The stub this file installs to run the inline code must not outlive the run:
-    whatever imports ``cfnresponse`` next would bind it instead of its own module."""
-    import sys
-
-    before = sys.modules.get("cfnresponse")
-    if not present:
-        monkeypatch.delitem(sys.modules, "cfnresponse", raising=False)
-
-    _run_lowercase_function(template, {"InputString": "Stack"})
-
-    if present:
-        assert sys.modules["cfnresponse"] is before
-    else:
-        assert "cfnresponse" not in sys.modules
+def test_the_handler_run_here_is_the_one_the_function_ships(template):
+    """The tests above run ``src/get_adjusted_stack_name``; they say nothing about
+    the deployed function unless its image is built from that directory."""
+    function = template["Resources"]["GetAdjustedStackNameFunction"]
+    source = function["Metadata"]["IdpImage"]["source"]
+    repo = TEMPLATE.parents[2]
+    assert (repo / source).resolve() == LOWERCASE_SOURCE.resolve()
+    assert function["Properties"]["PackageType"] == "Image"
+    assert "ImageConfig" not in function["Properties"]  # CMD is index.handler
 
 
 @pytest.mark.unit
@@ -465,13 +464,13 @@ def test_own_bucket_grant_exists_only_for_the_stack_derived_bucket_name(
         ]
     }
     resources = template["Resources"]
-    assert resources["S3VectorBucketNameLowercase"]["Condition"] == condition
-    bucket_name = resources["S3VectorBucketAndIndex"]["Properties"]["BucketName"]
+    assert resources["S3VectorBucketNameLowercaseG2"]["Condition"] == condition
+    bucket_name = resources["S3VectorBucketAndIndexG2"]["Properties"]["BucketName"]
     assert bucket_name == {
         "Fn::If": [
             "HasS3VectorBucketName",
             {"Fn::Ref": "pS3VectorBucketName"},
-            resources["S3VectorBucketNameLowercase"]["Properties"]["InputString"],
+            resources["S3VectorBucketNameLowercaseG2"]["Properties"]["InputString"],
         ]
     }
 
@@ -550,7 +549,7 @@ def _any_stack_names(count: int = 400) -> list[str]:
 
 @pytest.mark.unit
 def test_the_derived_name_is_the_handlers_bucket_or_no_bucket(template):
-    """For any stack name, S3VectorBucketNameLowercase gives either exactly the
+    """For any stack name, S3VectorBucketNameLowercaseG2 gives either exactly the
     bucket the handler creates, or a name no vector bucket can have. Never a
     different bucket's name."""
     names = _any_stack_names()

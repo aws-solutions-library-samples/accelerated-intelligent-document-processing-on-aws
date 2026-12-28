@@ -500,7 +500,17 @@ changes neither stops at the precheck in about a minute. It replies once in the
 code-review note's thread, an MR gets at most `mr_runs` runs, counted from the logs of
 its earlier story jobs whether they posted or not, and past that one reply points at
 `make ai-ux-test-stories-local MR=<iid>`. The `ai_ux_test_stories_nightly` shards run
-the nightly set against `idp-ux-nightly` after the deploy, and
+the nightly set, tier `p0`, against `idp-ux-nightly` after the deploy, and once a week
+the full set: on the UTC weekday `UX_TEST_STORIES_FULL_SET_WEEKDAY` names (`sat` in
+the job, read from the pipeline's creation time so every shard agrees; empty on the
+schedule turns it off), the same job passes `--full-set-weekday` and every tier runs,
+`p0` and `p1`, into the same digest, with each shard keeping to the catalogue's
+`full_set_deadline_minutes` instead of `deadline_minutes`. Each shard's dollar cap is
+derived from the flows it planned, each flow's `flow_usd` and one `extended_flow_usd`
+re-run, under the catalogue's `job_usd` ceiling, so a shard can run every flow it
+planned and still re-run one. A `p1` flow is observed only on that night, too seldom
+for the digest's comparison, so read its line in the weekly digest: it is listed, and
+never reported as a regression. The digest job
 `ai_ux_test_stories_digest` writes a digest and, in the scheduled pipeline, compares the
 night with the scheduled nights before it and posts it to Slack when
 `UX_TEST_STORIES_SLACK_WEBHOOK_URL` is set: a Workflow Builder webhook of its own, never
@@ -524,7 +534,8 @@ the digest and on Slack. An attempt that reported the control offered
 `UX_TEST_STORIES_RUN=all` runs the nightly set. Every job is `allow_failure` and none is
 a gate.
 
-**Reading the Slack post.** The status is the night's outcome from its stories: `✅ 13 of
+**Reading the Slack post.** The status is one line, `🧭 UX STORIES · ` and then the
+night's outcome from its stories: `✅ 13 of
 13 passed`; `❌ 2 regressions`, for confirmed regressions only; `⚠️ harness problem`, for
 a harness error or an unclean audit; `⚠️ 11 of 13 passed`, when a flow did not pass and
 none is a confirmed regression; or `⏭️ not run`. Once no night has been compared for
@@ -532,22 +543,22 @@ four nights in a row, tonight included and a night with no readable digest count
 not compared, the tally carries a warning instead, as `⚠️ 13 of 13 passed, not compared
 for 4 nights`, because in such a run no regression can be flagged. A tally that includes
 permission checks says how many, as `✅ 15 of 15 passed, 2 of them permission checks`.
-The summary lists every flow by its catalogue title and persona, one icon per outcome (✅
-done, or a permission check that held as the docs say, ❌ missed the docs' expectation, ❔
-offered (unproven), ⚠️ did not finish, 🛠️ harness error, ⏭️ not run): confirmed
-regressions first, then the other flows that did not pass, each saying why in a few
-words, then the offered (unproven) ones, then the passes with their steps, then the
-permission checks, each naming the group the task was kept from and the [Permission
-Matrix](../../../docs/rbac.md#permission-matrix) row the story cites, as "correctly not
-offered to a Viewer (permission: Upload documents)". A story that expects the app to
-refuse the attempt reads "correctly kept from" instead, because it also passes when the
-persona found no way to do the task. A night that could not be compared, in a shorter
-run, keeps its ✅ when every story passed and says why on its own line, such as "Not
-compared with earlier nights: the review stack's update could not be confirmed." It
-closes with what the night was compared with, how many offered (unproven) results it
-left out of the regressions, its hesitations and dead ends, and its spend against the
-night's cap, and stays within 2,000 characters of plain text by folding passes into "and
-N more passed" before any failure is cut.
+The summary lists each flow that did not pass by its catalogue title and persona, one
+icon per outcome (❌ missed the docs' expectation, ❔ offered (unproven), ⚠️ did not
+finish, 🛠️ harness error, ⏭️ not run): confirmed regressions first, then the other flows
+that did not pass, each saying why in a few words, then the offered (unproven) ones. The
+passes, permission checks included, are one count, `✅ 11 passed`, given only beside a
+failure, because on a night with none the status already counts them. `digest.md`
+lists the flows that did not pass, every flow's steps, and, under "Permission checks
+that held", each permission check that passed (one whose re-run disagreed is listed
+under Unstable instead), with whom the task was kept from and the `docs/rbac.md` row
+it was held to; Slack carries only their count. A night that could not be compared, in a shorter run, keeps its ✅ when every
+story passed and says why on its own line, such as "Not compared with earlier nights:
+the review stack's update could not be confirmed." It closes with what the night was
+compared with, how many offered (unproven) results it left out of the regressions, its
+hesitations and dead ends, and its spend against the night's cap, one line each, and
+stays within 2,000 characters of plain text by cutting the failure list to "and N more
+did not pass".
 
 ## Writing a story
 
@@ -623,8 +634,9 @@ must hold (see [The review stack](#the-review-stack-once-by-its-operator)), and
 sign-in.
 
 **When it runs.** `tier = "p0"` is the nightly set, and `p1` stories join it once
-they have run stable; an MR can select a story of either tier, and on a tie the
-`p0` story ranks first. `since` is the release segment that first shipped the
+they have run stable; every tier runs on the weekly full-set night, so a `p1` story
+runs once a week; an MR can select a story of either tier, and on a tie the `p0`
+story ranks first. `since` is the release segment that first shipped the
 behaviour (`0.6.12`, never `0.6.12.dev1`): a stack whose version is older runs the
 story as `not_run (since)`, and a ratchet refuses a `since` above the release
 segment of `VERSION`, so a story for an `[Unreleased]` entry takes develop's current

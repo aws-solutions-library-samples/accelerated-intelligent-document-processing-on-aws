@@ -1,3 +1,4 @@
+# The custom-resource contract (idp_common.cfn), installed by path from this checkout.
+../../../lib/idp_common_pkg[cfn]
 pypdf>=6.21.4
 requests>=2.33.0
-# cfnresponse is vendored as cfnresponse.py beside index.py, not installed.

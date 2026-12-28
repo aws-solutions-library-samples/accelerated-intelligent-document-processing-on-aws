@@ -739,7 +739,8 @@ def test_cleanup_stack_reaches_the_iam_cleanup_after_a_failed_stack_delete(
 ):
     # cleanup_stack's own body used to hold the IAM cleanup inside the try, so
     # anything that raised above it returned through "Cleanup task failed" with
-    # the pre-stack and the policy untouched.
+    # the pre-stack and the policy untouched. The stack's status is read back
+    # whatever raised, and the IAM cleanup follows when it reads gone (#2753).
     seen = []
 
     def _boom(*args, **kwargs):
@@ -751,6 +752,11 @@ def test_cleanup_stack_reaches_the_iam_cleanup_after_a_failed_stack_delete(
     monkeypatch.setattr(cbd, "_read_stack_kms_key", lambda s: (None, []))
     monkeypatch.setattr(cbd, "_schedule_stack_kms_key", lambda s, k: [])
     monkeypatch.setattr(cbd, "_record_stack_for_sweep", lambda s: (None, []))
+    monkeypatch.setattr(
+        cbd,
+        "_confirm_stack_deleted",
+        lambda s: cbd.teardown_sweeps.StackDeleteOutcome(s, "DELETE_COMPLETE"),
+    )
 
     findings = cbd.cleanup_stack({"stack_name": STACK})
 

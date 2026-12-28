@@ -4,7 +4,7 @@
 // src/components/upload-document/UploadDocumentPanel.jsx
 import { ConsoleLogger } from 'aws-amplify/utils';
 import React, { useState, useEffect } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Button,
   Container,
@@ -20,6 +20,7 @@ import {
   Checkbox,
   Box,
   Textarea,
+  Link,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import yaml from 'js-yaml';
@@ -29,6 +30,8 @@ import { uploadDocument } from '../../graphql/generated';
 
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import useSampleDocuments, { type SampleDocument } from '../../hooks/use-sample-documents';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useConfigPrefixMappings, { type ConfigAssignmentPreview } from '../../hooks/use-config-prefix-mappings';
@@ -39,6 +42,7 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
+import { documentDetailHref } from '../../routes/constants';
 
 const client = generateClient();
 
@@ -94,10 +98,11 @@ const messages = defineMessages<{
   autoImportLabel: { readonly configId: string };
   autoImportHint: { readonly configId: string };
   autoImportAlreadyImported: { readonly configId: string };
+  autoImportUnavailable: { readonly configId: string };
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
-  resultsObjectKey: { readonly key: string };
+  resultsObjectKey: { readonly key: string; readonly link: MessageTag };
   attributesLabel: NoMessageValues;
   attributesDescription: { readonly example: string };
   attributesInvalid: { readonly example: string };
@@ -291,9 +296,16 @@ const messages = defineMessages<{
   autoImportAlreadyImported: {
     id: 'documents.upload.autoImport.alreadyImported',
     defaultMessage:
-      'This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
+      'This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
     description:
-      'Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile.',
+      'Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile.',
+  },
+  autoImportUnavailable: {
+    id: 'documents.upload.autoImport.unavailable',
+    defaultMessage:
+      'The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.',
+    description:
+      "Error when the configuration a sample is tuned for could not be read from the configuration library. The commonest cause is a stack-managed profile outside the user's configuration scope, which has no library copy. {configId} is the profile name; the quoted phrase is the checkbox label above it.",
   },
   resultsTitle: {
     id: 'documents.upload.results.title',
@@ -313,8 +325,9 @@ const messages = defineMessages<{
   },
   resultsObjectKey: {
     id: 'documents.upload.results.objectKey',
-    defaultMessage: 'Object Key: {key}',
-    description: 'Line under a successful upload result. {key} is the S3 object key the file was stored under.',
+    defaultMessage: 'Object Key: <link>{key}</link>',
+    description:
+      "Line under a successful upload result. {key} is the S3 object key the file was stored under; <link> makes it a link to the document's page.",
   },
   attributesLabel: {
     id: 'documents.upload.attributes.label',
@@ -355,6 +368,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const intl = useIntl();
   const { settings } = useSettingsContext();
   const { versions, getVersionOptions, saveAsNewVersion } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
   const { listSamples, uploadSample } = useSampleDocuments();
   const { getFile } = useConfigurationLibrary();
   const { previewAssignment } = useConfigPrefixMappings();
@@ -548,7 +562,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       isJson = true;
     }
     if (!file) {
-      throw new Error(`Could not load configuration '${configId}' from the library`);
+      // Most often a stack-managed profile outside the user's scope, which has no
+      // library copy; getFile also returns null on a failed request.
+      throw new Error(intl.formatMessage(messages.autoImportUnavailable, { configId }));
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);
     if (!parsed || typeof parsed !== 'object') {
@@ -581,6 +597,10 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     setError(null);
 
     const newUploadStatus: UploadStatusItem[] = [];
+    // The files that reached the bucket. They leave the selection afterwards, so a
+    // second click on Upload does not upload them again; a file that failed stays
+    // selected, to be tried again.
+    const uploadedFiles: File[] = [];
 
     try {
       // Use array reduce to process files sequentially
@@ -648,6 +668,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           }
 
           logger.info(`Successfully uploaded ${file.name}`);
+          uploadedFiles.push(file);
           newUploadStatus.push({
             file: file.name,
             status: 'success',
@@ -669,6 +690,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       console.error('Error in overall upload process:', err);
       setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
     } finally {
+      if (uploadedFiles.length > 0) setSelectedFiles((files) => files.filter((f) => !uploadedFiles.includes(f)));
       setIsUploading(false);
     }
   };
@@ -706,6 +728,8 @@ const UploadDocumentPanel = (): React.JSX.Element => {
 
       if (result.success) {
         setUploadStatus(result.objectKeys.map((key) => ({ file: key, status: 'success' as const, objectKey: key })));
+        // As with local files: once uploaded, the sample is no longer selected.
+        setSelectedSample(null);
       } else {
         setUploadStatus([{ file: activeSample.name, status: 'error', error: result.error }]);
       }
@@ -845,6 +869,12 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           value={selectedRevision}
           onChange={setSelectedRevision}
           disabled={isUploading}
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         {prefixMappingNotice}
@@ -949,7 +979,14 @@ const UploadDocumentPanel = (): React.JSX.Element => {
                     {item.status === 'success' && item.objectKey && (
                       <div>
                         <small>
-                          <FormattedMessage {...messages.resultsObjectKey} values={{ key: item.objectKey }} />
+                          <FormattedMessage
+                            {...messages.resultsObjectKey}
+                            values={{
+                              key: item.objectKey,
+                              // The document's page, as the Documents list links it.
+                              link: (chunks) => <Link href={documentDetailHref(item.objectKey as string)}>{chunks}</Link>,
+                            }}
+                          />
                         </small>
                       </div>
                     )}

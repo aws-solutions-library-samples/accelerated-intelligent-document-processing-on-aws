@@ -13,7 +13,7 @@ An Admin assigns documents to Annotators; nobody claims one themselves. An
 assignment lasts until the document is fully reviewed, its Annotator skips it
 (``Skipped``: the task is complete, the labels are not reviewed), or an Admin
 unassigns it.
-While assigned, the item carries ``OwnerPK=RT#<annotator>`` (My Work › Tasks is one
+While assigned, the item carries ``OwnerPK=RT#<annotator>`` (Home › Tasks is one
 OwnerIndex Query) and ``SweepPK=TS`` at the set's time limit, when the sweeper
 sends one reminder.
 
@@ -389,7 +389,7 @@ class TestSetDocStore:
         assignee = (doc or {}).get("assignedTo")
         if not assignee:
             raise TestSetAssignmentError(
-                "NOT_ASSIGNED: this document isn't assigned to you; claim it from My Work › Queues or ask an Admin to assign it"
+                "NOT_ASSIGNED: this document isn't assigned to you; claim it from Home › Queues or ask an Admin to assign it"
             )
         if assignee != (caller or "").lower():
             raise TestSetAssignmentError(f"Document is assigned to {assignee}")
@@ -497,12 +497,22 @@ def notify_assigned(doc: dict, assigned_by: str) -> None:
         title=name,
         body=(
             f"{assigned_by or 'An Admin'} assigned **{name}** in test set "
-            f"**{doc['testSetId']}** to you. Annotate it from My Work › Tasks."
+            f"**{doc['testSetId']}** to you. Annotate it from Home › Tasks."
         ),
         link=item_link(doc["testSetId"], doc["objectKey"]),
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
         idempotency_key=f"test-set-assigned:{doc['testSetId']}:{doc['objectKey']}:{doc.get('assignedAt')}",
+        message_key=(
+            "review.testSet.assigned"
+            if assigned_by
+            else "review.testSet.assignedByAdmin"
+        ),
+        message_args={
+            "item": name,
+            "testSet": doc["testSetId"],
+            **({"assignedBy": assigned_by} if assigned_by else {}),
+        },
     )
 
 
@@ -517,6 +527,8 @@ def notify_unassigned(doc: dict) -> None:
         link=item_link(doc["testSetId"], doc["objectKey"]),
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
+        message_key="review.testSet.unassigned",
+        message_args={"item": name, "testSet": doc["testSetId"]},
     )
 
 
@@ -529,12 +541,14 @@ def notify_reminder(doc: dict) -> None:
         title=f"{name}: still to complete",
         body=(
             f"**{name}** in test set **{doc['testSetId']}** was assigned to you and "
-            "is still open. Annotate and complete it from My Work › Tasks."
+            "is still open. Annotate and complete it from Home › Tasks."
         ),
         link=item_link(doc["testSetId"], doc["objectKey"]),
         users=[doc["assignedTo"]],
         dedupe_key=f"test-set-task:{doc['testSetId']}:{doc['objectKey']}",
         idempotency_key=f"test-set-reminder:{doc['testSetId']}:{doc['objectKey']}:{doc.get('assignedAt')}",
+        message_key="review.testSet.reminder",
+        message_args={"item": name, "testSet": doc["testSetId"]},
     )
 
 

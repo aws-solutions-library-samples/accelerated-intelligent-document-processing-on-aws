@@ -31,7 +31,7 @@ import {
   TextFilter,
 } from '@cloudscape-design/components';
 import type { SelectProps, TableProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
@@ -312,7 +312,7 @@ const AddProcessedDocumentsModal = ({
     };
   }, [visible, fixedTestSetId, isPicking, fetchPage]);
 
-  const { items, collectionProps, filterProps, paginationProps, filteredItemsCount } = useCollection(documents, {
+  const { items, collectionProps, filterProps, paginationProps, filteredItemsCount } = useLocaleCollection(documents, {
     filtering: {
       empty: loading ? 'Loading documents' : 'No completed documents',
       noMatch: 'No documents match the filter',

@@ -69,6 +69,7 @@ import boto3
 import config_scope
 import s3_targets
 import testset_scope
+from cognito_groups import groups_from_claim
 from s3_targets import ResourceAccessDenied
 
 logger = logging.getLogger(__name__)
@@ -322,9 +323,7 @@ def _claims(event: Optional[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 
 def _caller_groups(claims: Mapping[str, Any]) -> list:
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return list(groups)
 
 

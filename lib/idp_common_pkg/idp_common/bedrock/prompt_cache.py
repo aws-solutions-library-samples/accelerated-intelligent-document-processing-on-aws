@@ -60,7 +60,13 @@ _MIN_PREFIX_TIERS = (
     # 2026-10-14): Sonnet 5.5 wrote 513 cache tokens for a 513-token prefix and
     # nothing for a 508-token one, while Sonnet 5 wrote nothing at 825 tokens and
     # 1,223 at 1,223. Sonnet 5.5's model card publishes 512 and 4 checkpoints.
-    (re.compile(r"claude-(opus-5|fable-5|haiku-5-5|sonnet-5-5)"), 512),
+    #
+    # ``sonnet-5-6`` needs its own alternative for the same substring reason as
+    # ``sonnet-5-5``. Opus 5.6 is covered by ``opus-5``, and that inheritance was
+    # measured rather than assumed: on both 5.6 models (us. profiles, us-east-1,
+    # 2026-12-21) a 513-514 token prefix wrote cache tokens and a 509-511 token
+    # prefix wrote none, and both model cards publish 512 and 4 checkpoints.
+    (re.compile(r"claude-(opus-5|fable-5|haiku-5-5|sonnet-5-5|sonnet-5-6)"), 512),
     (re.compile(r"claude-opus-4-7"), 2048),
     (re.compile(r"claude-(opus-4-6|opus-4-5|haiku-4-5)"), 4096),
     # Sonnet 5, Sonnet 4.6, Opus 4.8, Sonnet 4.5, Sonnet 4, Opus 4.1, Opus 4, 3.7 Sonnet

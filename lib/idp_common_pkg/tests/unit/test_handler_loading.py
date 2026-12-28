@@ -16,17 +16,19 @@ imported during the call" is a fact about the test rather than about test order.
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
 import textwrap
+import types
 import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.unit._handler_loading import exec_with_stubs
+from tests.unit._handler_loading import exec_with_stubs, modules_stubbed
 
 PKG_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,6 +108,31 @@ def test_modules_reaching_a_stub_are_removed_and_the_stub_is_gone(tree):
     assert f"{pkg}.clean" in sys.modules
     for leaf in [*removed, "tpkg"]:
         assert not hasattr(sys.modules[pkg], leaf), leaf
+
+
+def test_the_block_form_keeps_what_the_block_imported_and_owns_its_module(tree):
+    """``modules_stubbed`` around a block, the drop-in for ``patch.dict(sys.modules,
+    stubs)``: a module first imported in the block that reached no stub stays (the
+    numpy case: it cannot be imported twice in one process), one that reached a stub
+    goes, and so does a name the caller owns, such as a module under test that
+    registered itself.
+    """
+    pkg, stub, write = tree
+    write("{pkg}/__init__.py", "")
+    write("{pkg}/clean.py", "VALUE = object()\n")
+    write("{pkg}/direct.py", "import {stub} as dep\n")
+    owned = f"{pkg}_under_test"
+
+    with modules_stubbed({stub: MagicMock()}, owned=(owned,)):
+        clean = importlib.import_module(f"{pkg}.clean")
+        importlib.import_module(f"{pkg}.direct")
+        sys.modules[owned] = types.ModuleType(owned)
+        assert stub in sys.modules
+
+    assert sys.modules[f"{pkg}.clean"] is clean
+    assert f"{pkg}.direct" not in sys.modules
+    assert owned not in sys.modules
+    assert stub not in sys.modules
 
 
 def test_a_stub_name_already_loaded_is_put_back(tree):

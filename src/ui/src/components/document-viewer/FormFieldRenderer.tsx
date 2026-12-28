@@ -15,18 +15,26 @@ import {
   Input,
   Checkbox,
   Button,
+  ButtonDropdown,
 } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { getFieldConfidenceInfo } from '../common/confidence-alerts-utils';
 import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
-import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
+import { hasAnyDrawableGeometry, summariseGeometryCoverage, type GeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
+import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
 
 /** Stands in at every level below the root, which does not render the count. */
-const EMPTY_COVERAGE = { located: 0, total: 0 };
+const EMPTY_COVERAGE: GeometryCoverage = { located: 0, total: 0, unlocatedWithValue: 0 };
+/** Where a list's structure controls are found again, to move focus after a remove. */
+const STRUCTURE_LIST_SELECTOR = '[data-structure-list]';
+const STRUCTURE_REMOVE_SELECTOR = '[data-structure-remove]';
+const STRUCTURE_ADD_SELECTOR = '[data-structure-add]';
+const STRUCTURE_ROOT_KEY = '(root)';
 import type { BoxProps } from '@cloudscape-design/components';
+import { colorBackgroundCellShaded, colorBackgroundStatusInfo, colorBackgroundStatusWarning, colorBorderDividerDefault, colorBorderStatusInfo, colorBorderStatusWarning, colorTextBodyDefault, colorTextEmpty } from '@cloudscape-design/design-tokens';
 
 // Extended Box props to allow native HTML attributes that Cloudscape passes through at runtime
 type ExtendedBoxProps = BoxProps & React.HTMLAttributes<HTMLDivElement>;
@@ -55,9 +63,20 @@ const messages = defineMessages<{
   groupScoreWithReason: { readonly score: string; readonly reason: string };
   coverage: { readonly located: number; readonly total: number };
   coverageInSection: { readonly located: number; readonly total: number };
+  coverageUnlocatedValues: { readonly count: number };
+  coverageUnlocatedValuesInSection: { readonly count: number };
   itemCount: { readonly label: string; readonly count: number };
   listScore: { readonly score: string };
   listScoreWithReason: { readonly score: string; readonly reason: string };
+  addItem: NoMessageValues;
+  addItemAriaLabel: { readonly label: string };
+  addItemAtMax: { readonly max: number };
+  removeItemAriaLabel: { readonly index: number; readonly label: string };
+  removeItemAtMin: { readonly min: number };
+  addField: NoMessageValues;
+  addFieldAriaLabel: { readonly label: string };
+  fillFields: NoMessageValues;
+  fillFieldsAriaLabel: { readonly label: string };
 }>({
   rootHeading: {
     id: 'documents.formField.rootHeading',
@@ -178,6 +197,18 @@ const messages = defineMessages<{
     description:
       "Under the heading of the open section's fields in the Visual Editor tab of the edit page's section editor, while the Show fields menu leaves some fields out: how many of the whole section's fields have a bounding box on the page image. {located} and {total} are numbers of fields.",
   },
+  coverageUnlocatedValues: {
+    id: 'documents.formField.coverageUnlocatedValues',
+    defaultMessage: 'Fields with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the section has a bounding box somewhere: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
+  coverageUnlocatedValuesInSection: {
+    id: 'documents.formField.coverageUnlocatedValuesInSection',
+    defaultMessage: 'Fields in this section with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none, the section has a bounding box somewhere, and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
   itemCount: {
     id: 'documents.formField.itemCount',
     defaultMessage: '{label} ({count, plural, one {# item} other {# items}})',
@@ -195,6 +226,60 @@ const messages = defineMessages<{
     defaultMessage: 'List Score: {score} - {reason}',
     description:
       "Under a list's heading in the Visual Editor tab of the edit page's section editor while Show Evaluation is on: the list's evaluation score and the evaluator's reason. {score} is a percentage, already formatted; {reason} is the evaluator's text, shown as is.",
+  },
+  addItem: {
+    id: 'documents.formField.addItem',
+    defaultMessage: 'Add item',
+    description:
+      "Button under a list (such as an invoice's line items) in the Visual Editor tab of the ground-truth editor of a Test Studio document: adds an empty item to the list, with every field the class schema gives its items.",
+  },
+  addItemAriaLabel: {
+    id: 'documents.formField.addItemAriaLabel',
+    defaultMessage: 'Add an item to {label}',
+    description:
+      "Screen-reader name of the Add item button under a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is, or the name of an empty list being filled in.",
+  },
+  addItemAtMax: {
+    id: 'documents.formField.addItemAtMax',
+    defaultMessage: 'The class schema allows at most {max, plural, one {# item} other {# items}} in this list.',
+    description:
+      "Why the Add item button under a list in the ground-truth editor of a Test Studio document is unavailable: the list already holds the most items its schema's maxItems allows. {max} is that number.",
+  },
+  removeItemAriaLabel: {
+    id: 'documents.formField.removeItemAriaLabel',
+    defaultMessage: 'Remove item {index} of {label}',
+    description:
+      "Screen-reader name of the remove button beside each item of a list in the Visual Editor tab of the ground-truth editor of a Test Studio document. {index} is the item's position, counting from 1; {label} is the list's path in the results (such as LineItems, or Groups[1].Items for a list in a row of another list), shown as is.",
+  },
+  removeItemAtMin: {
+    id: 'documents.formField.removeItemAtMin',
+    defaultMessage: 'The class schema requires at least {min, plural, one {# item} other {# items}} in this list.',
+    description:
+      "Why the remove button beside a list item in the ground-truth editor of a Test Studio document is unavailable: the list holds the fewest items its schema's minItems allows. {min} is that number.",
+  },
+  addField: {
+    id: 'documents.formField.addField',
+    defaultMessage: 'Add field',
+    description:
+      "Menu button under a group of fields (or the open section's fields) in the Visual Editor tab of the ground-truth editor of a Test Studio document. It lists the fields the class schema declares that the extraction left out; choosing one adds it, empty.",
+  },
+  addFieldAriaLabel: {
+    id: 'documents.formField.addFieldAriaLabel',
+    defaultMessage: 'Add a field to {label}',
+    description:
+      "Screen-reader name of the Add field menu button in the Visual Editor tab of the ground-truth editor of a Test Studio document. {label} is the group's path in the results (such as Vendor, or LineItems[1] for a list row), shown as is, or Document Data for the open section's own fields.",
+  },
+  fillFields: {
+    id: 'documents.formField.fillFields',
+    defaultMessage: 'Add its fields',
+    description:
+      "Button in place of the input of an empty (null) group of fields, such as an address the extraction did not find, in the Visual Editor tab of the ground-truth editor of a Test Studio document: replaces the null with the group's fields from the class schema, each empty.",
+  },
+  fillFieldsAriaLabel: {
+    id: 'documents.formField.fillFieldsAriaLabel',
+    defaultMessage: 'Add the fields of {label}',
+    description:
+      "Screen-reader name of the Add its fields button of an empty group of fields in the ground-truth editor of a Test Studio document. {label} is the group's name, as the document holds it.",
   },
 });
 
@@ -299,11 +384,24 @@ const FormFieldRenderer = memo<Record<string, any>>(
     _onRevertBaseline = null,
     /** The value labels ({ value, changed }): prediction wording unless the values are ground truth. */
     valueLabel: valueLabelProp,
+    /**
+     * Add item, remove item and Add field, from the class schema. Supplied by the
+     * ground-truth editor of a Test Studio document only; omitted, the renderer offers
+     * none of them.
+     */
+    structureEditing = null,
   }) => {
     const intl = useIntl();
     const { formatFixed, formatPercent } = useFormatters();
     /** The default value labels: the values are model predictions. */
     const valueLabel = valueLabelProp ?? valueSourceLabel(intl, null);
+    /**
+     * Whether to offer the structure controls here. Not while a filter hides fields
+     * (an added item would be hidden as it is added), nor while comparing with an
+     * evaluation baseline, whose items are matched by position.
+     */
+    const structure: StructureEditing | null =
+      structureEditing && !isReadOnly && filterMode === 'none' && !showComparison ? (structureEditing as StructureEditing) : null;
     // Calculate path key for collapse state using displayPath
     const pathKey = [...displayPath, fieldKey].join('.');
     const isCollapsed = collapsedPaths.has(pathKey);
@@ -779,10 +877,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -893,9 +991,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -903,13 +1001,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -953,9 +1051,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -963,13 +1061,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1017,10 +1115,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1131,9 +1229,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1141,13 +1239,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1199,9 +1297,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1209,13 +1307,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1265,10 +1363,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1379,9 +1477,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1389,13 +1487,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1441,9 +1539,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1451,13 +1549,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1502,14 +1600,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
             <FormField label={label}>
               <div
                 style={{
-                  backgroundColor: '#e9ebed',
-                  border: '1px solid #d5dbdb',
+                  backgroundColor: colorBackgroundCellShaded,
+                  border: `1px solid ${colorBorderDividerDefault}`,
                   borderRadius: '4px',
                   minHeight: '32px',
                   display: 'flex',
                   alignItems: 'center',
                   fontStyle: 'italic',
-                  color: '#545b64',
+                  color: colorTextEmpty,
                   padding: '4px 8px',
                   fontSize: '14px',
                 }}
@@ -1520,6 +1618,8 @@ const FormFieldRenderer = memo<Record<string, any>>(
           );
         }
 
+        // Add field, where the class schema declares fields this object does not hold.
+        const objectMissing = structure ? missingFields(structure.schema, path, value) : [];
         // Look for group-level eval result (e.g., for bankInfo, personalInfo)
         let groupEvalResult = null;
         if (showComparison && evaluationResults?.section_results) {
@@ -1555,7 +1655,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
           <ExtBox
             padding="xs"
             style={{
-              backgroundColor: groupEvalResult && !groupEvalResult.matched ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+              backgroundColor: groupEvalResult && !groupEvalResult.matched ? colorBackgroundStatusWarning : 'transparent',
               borderRadius: '4px',
             }}
           >
@@ -1627,6 +1727,25 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     <FormattedMessage {...messages.coverageInSection} values={{ located: coverage.located, total: coverage.total }} />
                   ) : (
                     <FormattedMessage {...messages.coverage} values={{ located: coverage.located, total: coverage.total }} />
+                  )}
+                  {/* Whether any field without a box holds a value. Most fields
+                      without one are empty, which is the common case and needs no
+                      looking into; a value with no box is the one a reader asks
+                      about, and on a long section it is a handful of rows among
+                      hundreds. A count rather than a cause, for the reason below.
+                      Not for a section with no assessment data at all, where nothing
+                      was ever looked for, nor for one with no box anywhere, where
+                      every row gives the section-wide cause: in both, every value
+                      would be counted for one reason the whole section shares. */}
+                  {Boolean(explainabilityInfo) && geometryAvailable && coverage.located < coverage.total && (
+                    <div>
+                      {/* Scoped to the section under a filter, like the line above:
+                          the counted field may be one the filter hides. */}
+                      <FormattedMessage
+                        {...(filterMode !== 'none' ? messages.coverageUnlocatedValuesInSection : messages.coverageUnlocatedValues)}
+                        values={{ count: coverage.unlocatedWithValue }}
+                      />
+                    </div>
                   )}
                   {/* No clause naming the causes. There are four of them, only one
                       applies to any given row, and which one requires that row's own
@@ -1726,11 +1845,27 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         filterMode={filterMode}
                         displayPath={[...displayPath, fieldKey]}
                         predictionChanges={predictionChanges}
+                        editedFieldPaths={editedFieldPaths}
                         baselineChanges={baselineChanges}
                         valueLabel={valueLabel}
+                        structureEditing={structureEditing}
                       />
                     );
                   })}
+                  {objectMissing.length > 0 && structure && (
+                    <Box>
+                      <ButtonDropdown
+                        ariaLabel={intl.formatMessage(messages.addFieldAriaLabel, {
+                          label: path.length === 0 ? intl.formatMessage(messages.rootHeading) : buildComparisonKey(path) || fieldKey,
+                        })}
+                        items={objectMissing.map((name) => ({ id: name, text: name }))}
+                        onItemClick={({ detail }) => structure.addField(path, detail.id)}
+                        expandToViewport
+                      >
+                        <FormattedMessage {...messages.addField} />
+                      </ButtonDropdown>
+                    </Box>
+                  )}
                 </SpaceBetween>
               </ExtBox>
             )}
@@ -1738,7 +1873,11 @@ const FormFieldRenderer = memo<Record<string, any>>(
         );
       }
 
-      case 'null':
+      case 'null': {
+        // An empty group or list the class schema describes is filled in from it.
+        const nullFill = structure ? nullFillKind(structure.schema, path) : null;
+        // The section's own fields are named as their heading reads, in the user's language.
+        const nullFillLabel = path.length === 0 ? intl.formatMessage(messages.rootHeading) : buildComparisonKey(path) || fieldKey;
         // Handle null values - make them editable like other field types
         return (
           <div
@@ -1759,10 +1898,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1873,9 +2012,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1883,14 +2022,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
                             fontStyle: 'italic',
-                            color: '#545b64',
+                            color: colorTextEmpty,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1898,15 +2037,31 @@ const FormFieldRenderer = memo<Record<string, any>>(
                           null
                         </div>
                       ) : (
-                        <Input
-                          value=""
-                          onChange={({ detail }) => {
-                            // Convert empty string back to null, otherwise use the entered value
-                            onChange(detail.value === '' ? null : detail.value);
-                          }}
-                          onFocus={handleFocus}
-                          placeholder={intl.formatMessage(messages.nullPlaceholder)}
-                        />
+                        nullFill && structure ? (
+                          /* An empty group or list the schema describes: typing into it
+                             would store a string where the schema has fields or items. */
+                          <Button
+                            iconName="add-plus"
+                            ariaLabel={
+                              nullFill === 'list'
+                                ? intl.formatMessage(messages.addItemAriaLabel, { label: nullFillLabel })
+                                : intl.formatMessage(messages.fillFieldsAriaLabel, { label: nullFillLabel })
+                            }
+                            onClick={() => structure.fill(path)}
+                          >
+                            <FormattedMessage {...(nullFill === 'list' ? messages.addItem : messages.fillFields)} />
+                          </Button>
+                        ) : (
+                          <Input
+                            value=""
+                            onChange={({ detail }) => {
+                              // Convert empty string back to null, otherwise use the entered value
+                              onChange(detail.value === '' ? null : detail.value);
+                            }}
+                            onFocus={handleFocus}
+                            placeholder={intl.formatMessage(messages.nullPlaceholder)}
+                          />
+                        )
                       )}
                     </div>
                     {!isReadOnly && showComparison && (
@@ -1942,9 +2097,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1952,14 +2107,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
                               fontStyle: baselineValue === null ? 'italic' : 'normal',
-                              color: baselineValue === null ? '#545b64' : '#16191f',
+                              color: baselineValue === null ? colorTextEmpty : colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1997,8 +2152,36 @@ const FormFieldRenderer = memo<Record<string, any>>(
             </FormField>
           </div>
         );
+      }
 
       case 'array': {
+        // Add item and remove item, where the class schema describes this list's items.
+        const listEdit = structure ? listEditing(structure.schema, path, value.length) : null;
+        const listKey = buildComparisonKey(path) || STRUCTURE_ROOT_KEY;
+        // The list's full path (Groups[1].Items), so two lists of one name in different
+        // rows of an outer list are told apart by a screen reader.
+        const listLabel = buildComparisonKey(path) || fieldKey;
+        /**
+         * Remove an item, then move focus to the remove button of the item that took its
+         * place (or the one before, or Add item), so a keyboard user removing several
+         * rows does not land back at the top of the page.
+         */
+        const removeAndRefocus = (index: number) => {
+          if (!structure) return;
+          structure.removeItem(path, index);
+          window.setTimeout(() => {
+            const box = Array.from(document.querySelectorAll(STRUCTURE_LIST_SELECTOR)).find(
+              (el) => el.getAttribute('data-structure-list') === listKey,
+            );
+            if (!box) return;
+            // This list's own controls, not those of a list nested in one of its items.
+            const own = (selector: string) =>
+              Array.from(box.querySelectorAll<HTMLElement>(selector)).filter((el) => el.closest(STRUCTURE_LIST_SELECTOR) === box);
+            const removes = own(STRUCTURE_REMOVE_SELECTOR);
+            const target = removes[index] ?? removes[index - 1] ?? own(STRUCTURE_ADD_SELECTOR)[0];
+            target?.focus();
+          }, 0);
+        };
         // Look for array-level eval result (e.g., for checks array)
         let arrayEvalResult = null;
         if (showComparison && evaluationResults?.section_results) {
@@ -2029,7 +2212,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
           <ExtBox
             padding="xs"
             style={{
-              backgroundColor: arrayEvalResult && !arrayEvalResult.matched ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+              backgroundColor: arrayEvalResult && !arrayEvalResult.matched ? colorBackgroundStatusWarning : 'transparent',
               borderRadius: '4px',
             }}
           >
@@ -2086,104 +2269,141 @@ const FormFieldRenderer = memo<Record<string, any>>(
             </ExtBox>
             {!isCollapsed && (
               <ExtBox padding={{ left: 'l' }}>
-                <SpaceBetween size="xs">
-                  {value.map((item: unknown, index: number) => {
-                    // Create a stable unique key for each array item
-                    const itemKey = `arr-${fieldKey}-${path.join('.')}-${index}`;
+                <div data-structure-list={listKey}>
+                  <SpaceBetween size="xs">
+                    {value.map((item: unknown, index: number) => {
+                      // Create a stable unique key for each array item
+                      const itemKey = `arr-${fieldKey}-${path.join('.')}-${index}`;
 
-                    // Extract confidence and geometry for array items
-                    let itemConfidence;
-                    let itemGeometry;
+                      // Extract confidence and geometry for array items
+                      let itemConfidence;
+                      let itemGeometry;
 
-                    // Try to get from explainability_info if available
-                    if (explainabilityInfo && Array.isArray(explainabilityInfo)) {
-                      const [firstExplainabilityItem] = explainabilityInfo;
+                      // Try to get from explainability_info if available
+                      if (explainabilityInfo && Array.isArray(explainabilityInfo)) {
+                        const [firstExplainabilityItem] = explainabilityInfo;
 
-                      // Handle nested structure - navigate to the array field first
-                      let arrayFieldInfo = firstExplainabilityItem;
-                      path.forEach((pathPart: string | number) => {
-                        if (arrayFieldInfo && typeof arrayFieldInfo === 'object' && (arrayFieldInfo as Record<string, unknown>)[pathPart as string]) {
-                          // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop
-                          arrayFieldInfo = arrayFieldInfo[pathPart];
-                        } else {
-                          arrayFieldInfo = null;
-                        }
-                      });
+                        // Handle nested structure - navigate to the array field first
+                        let arrayFieldInfo = firstExplainabilityItem;
+                        path.forEach((pathPart: string | number) => {
+                          if (arrayFieldInfo && typeof arrayFieldInfo === 'object' && (arrayFieldInfo as Record<string, unknown>)[pathPart as string]) {
+                            // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop
+                            arrayFieldInfo = arrayFieldInfo[pathPart];
+                          } else {
+                            arrayFieldInfo = null;
+                          }
+                        });
 
-                      // For arrays, the explainability info structure can be:
-                      // 1. An array where each element has confidence/geometry (e.g., ENDORSEMENTS, RESTRICTIONS)
-                      // 2. An object with nested structure
-                      if (arrayFieldInfo && Array.isArray(arrayFieldInfo) && arrayFieldInfo[index]) {
-                        const itemInfo = arrayFieldInfo[index];
-                        if (itemInfo) {
-                          itemConfidence = itemInfo.confidence;
+                        // For arrays, the explainability info structure can be:
+                        // 1. An array where each element has confidence/geometry (e.g., ENDORSEMENTS, RESTRICTIONS)
+                        // 2. An object with nested structure
+                        if (arrayFieldInfo && Array.isArray(arrayFieldInfo) && arrayFieldInfo[index]) {
+                          const itemInfo = arrayFieldInfo[index];
+                          if (itemInfo) {
+                            itemConfidence = itemInfo.confidence;
 
-                          // Extract geometry
-                          if (itemInfo.geometry && Array.isArray(itemInfo.geometry) && itemInfo.geometry.length > 0) {
-                            const geomData = itemInfo.geometry[0];
-                            if (geomData.boundingBox && geomData.page !== undefined) {
-                              itemGeometry = {
-                                boundingBox: geomData.boundingBox,
-                                page: geomData.page,
-                                vertices: geomData.vertices,
-                              };
+                            // Extract geometry
+                            if (itemInfo.geometry && Array.isArray(itemInfo.geometry) && itemInfo.geometry.length > 0) {
+                              const geomData = itemInfo.geometry[0];
+                              if (geomData.boundingBox && geomData.page !== undefined) {
+                                itemGeometry = {
+                                  boundingBox: geomData.boundingBox,
+                                  page: geomData.page,
+                                  vertices: geomData.vertices,
+                                };
+                              }
                             }
                           }
                         }
                       }
-                    }
 
-                    // Get baseline value for this array item
-                    const arrayBaselineValue =
-                      showComparison && baselineValue !== null && Array.isArray(baselineValue) ? baselineValue[index] : null;
+                      // Get baseline value for this array item
+                      const arrayBaselineValue =
+                        showComparison && baselineValue !== null && Array.isArray(baselineValue) ? baselineValue[index] : null;
 
-                    return (
-                      <FormFieldRenderer
-                        key={itemKey}
-                        fieldKey={`[${index}]`}
-                        value={item}
-                        onChange={(newVal: unknown) => {
-                          if (!isReadOnly) {
-                            const newArray = [...value];
-                            newArray[index] = newVal;
-                            onChange(newArray);
-                          }
-                        }}
-                        onBaselineChange={
-                          onBaselineChange
-                            ? (newVal: unknown) => {
-                                if (!isReadOnly && baselineValue && Array.isArray(baselineValue)) {
-                                  const newArray = [...baselineValue];
-                                  newArray[index] = newVal;
-                                  onBaselineChange(newArray);
+                      const itemField = (
+                        <FormFieldRenderer
+                          key={itemKey}
+                          fieldKey={`[${index}]`}
+                          value={item}
+                          onChange={(newVal: unknown) => {
+                            if (!isReadOnly) {
+                              const newArray = [...value];
+                              newArray[index] = newVal;
+                              onChange(newArray);
+                            }
+                          }}
+                          onBaselineChange={
+                            onBaselineChange
+                              ? (newVal: unknown) => {
+                                  if (!isReadOnly && baselineValue && Array.isArray(baselineValue)) {
+                                    const newArray = [...baselineValue];
+                                    newArray[index] = newVal;
+                                    onBaselineChange(newArray);
+                                  }
                                 }
-                              }
-                            : undefined
-                        }
-                        isReadOnly={isReadOnly}
-                        confidence={itemConfidence}
-                        geometry={itemGeometry}
-                        onFieldFocus={onFieldFocus}
-                        onFieldPathSelect={onFieldPathSelect}
-                        onFieldDoubleClick={onFieldDoubleClick}
-                        path={[...path, index]}
-                        explainabilityInfo={explainabilityInfo}
-                        mergedConfig={mergedConfig}
-                        baselineValue={arrayBaselineValue}
-                        showComparison={showComparison}
-                        evaluationResults={evaluationResults}
-                        sectionId={sectionId}
-                        collapsedPaths={collapsedPaths}
-                        onToggleCollapse={onToggleCollapse}
-                        filterMode={filterMode}
-                        displayPath={[...displayPath, fieldKey]}
-                        predictionChanges={predictionChanges}
-                        baselineChanges={baselineChanges}
-                        valueLabel={valueLabel}
-                      />
-                    );
-                  })}
-                </SpaceBetween>
+                              : undefined
+                          }
+                          isReadOnly={isReadOnly}
+                          confidence={itemConfidence}
+                          geometry={itemGeometry}
+                          onFieldFocus={onFieldFocus}
+                          onFieldPathSelect={onFieldPathSelect}
+                          onFieldDoubleClick={onFieldDoubleClick}
+                          path={[...path, index]}
+                          explainabilityInfo={explainabilityInfo}
+                          mergedConfig={mergedConfig}
+                          baselineValue={arrayBaselineValue}
+                          showComparison={showComparison}
+                          evaluationResults={evaluationResults}
+                          sectionId={sectionId}
+                          collapsedPaths={collapsedPaths}
+                          onToggleCollapse={onToggleCollapse}
+                          filterMode={filterMode}
+                          displayPath={[...displayPath, fieldKey]}
+                          predictionChanges={predictionChanges}
+                          editedFieldPaths={editedFieldPaths}
+                          baselineChanges={baselineChanges}
+                          valueLabel={valueLabel}
+                          structureEditing={structureEditing}
+                        />
+                      );
+                      if (!listEdit || !structure) return itemField;
+                      // The item and its remove button side by side; the button removes this
+                      // item and its confidence entry (the editor applies it).
+                      return (
+                        <div key={itemKey} style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>{itemField}</div>
+                          <Button
+                            data-structure-remove=""
+                            variant="icon"
+                            iconName="remove"
+                            ariaLabel={intl.formatMessage(messages.removeItemAriaLabel, { index: index + 1, label: listLabel })}
+                            disabled={!listEdit.canRemove}
+                            disabledReason={
+                              listEdit.canRemove ? undefined : intl.formatMessage(messages.removeItemAtMin, { min: listEdit.min })
+                            }
+                            onClick={() => removeAndRefocus(index)}
+                          />
+                        </div>
+                      );
+                    })}
+                    {listEdit && structure && (
+                      <Box>
+                        <Button
+                          data-structure-add=""
+                          iconName="add-plus"
+                          ariaLabel={intl.formatMessage(messages.addItemAriaLabel, { label: listLabel })}
+                          disabled={!listEdit.canAdd}
+                          disabledReason={listEdit.canAdd ? undefined : intl.formatMessage(messages.addItemAtMax, { max: listEdit.max })}
+                          onClick={() => structure.addItem(path)}
+                        >
+                          <FormattedMessage {...messages.addItem} />
+                        </Button>
+                      </Box>
+                    )}
+                  </SpaceBetween>
+                </div>
               </ExtBox>
             )}
           </ExtBox>
@@ -2251,13 +2471,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
               {isReadOnly ? (
                 <div
                   style={{
-                    backgroundColor: '#e9ebed',
-                    border: '1px solid #d5dbdb',
+                    backgroundColor: colorBackgroundCellShaded,
+                    border: `1px solid ${colorBorderDividerDefault}`,
                     borderRadius: '4px',
                     minHeight: '32px',
                     display: 'flex',
                     alignItems: 'center',
-                    color: '#16191f',
+                    color: colorTextBodyDefault,
                     padding: '4px 8px',
                     fontSize: '14px',
                   }}

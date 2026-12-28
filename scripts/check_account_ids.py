@@ -382,6 +382,10 @@ BINARY_EXTENSIONS_SKIPPED = frozenset(
         ".docx",
         ".zip",
         ".gz",
+        # An npm tarball vendored as a file: dependency (src/ui/vendor/). Measured
+        # when added: the gate's own scan over every member, decompressed in memory,
+        # finds no account id; its only 12-digit match is a JavaScript hex literal.
+        ".tgz",
         ".parquet",
         ".onnx",
         ".mp4",

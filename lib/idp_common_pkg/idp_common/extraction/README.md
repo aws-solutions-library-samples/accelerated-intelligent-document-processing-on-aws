@@ -230,6 +230,16 @@ The system uses these environment variables for resolving relative paths:
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
 
+`_get_image_files_from_path` in `idp_common.utils.few_shot_example_builder`
+checks every path before it lists or reads anything, and raises
+`ExampleImageLocationRefused` (a `ValueError`) for one outside the allowed
+locations, which the example builders and the embeddings labeler turn into a
+text-only example. With `CONFIGURATION_BUCKET` set, an `s3://` path must be in
+that bucket, and a key or folder must be a non-empty canonical relative path.
+Inside Lambda (`AWS_LAMBDA_FUNCTION_NAME` set) with no `CONFIGURATION_BUCKET`,
+every `s3://` path is refused. A `ROOT_DIR` path must resolve inside `ROOT_DIR`.
+See [Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
+
 ### Task Prompt Integration
 
 All three shipped extraction prompt variants in
@@ -795,7 +805,12 @@ enforced while the grammar compiles, up to ~90 s — is retried once without the
 format, and remembered for the container, per model, once that retry succeeds. A content-filter
 block is the exception: whether it arrives as a `ValidationException` or as a
 `content_filtered` stop, it is not retried or remembered, and fails the section as
-any content-filter block does. A `max_tokens` stop or a refusal is never trusted as
+any content-filter block does. So is a request Bedrock refuses as too long, in
+tokens or in bytes (`bedrock_utils.is_input_token_overflow`), or over its images
+(`is_image_request_rejection`): without the output format the request carries the
+same pages and text and is refused the same way, so it is raised at once, not
+remembered, and explained by the section's handler as `ExtractionInputTooLarge` or
+`ExtractionImageRejected`. A `max_tokens` stop or a refusal is never trusted as
 complete, even if the text parses, and goes down the ordinary parse-and-repair path.
 
 **`metadata.structured_output`** records `requested`, `applied`, `parsed`,
@@ -811,6 +826,13 @@ sorted: constrained decoding emits properties in schema order, and alphabetizing
 measurably changed what the model wrote. The client read timeout
 (`CONFIDENCE_READ_TIMEOUT_SECONDS`) is above the 120 s the user guide asks for.
 
+**Simple-mode extraction streams its Bedrock call** (`invoke_model(..., stream=True)`).
+A whole-document extraction with a long output can take longer to generate than the
+client's read timeout, which bounds a non-streaming response end to end and so fails
+every attempt the same way. Streamed, the timeout bounds only the gap between events.
+What is returned is the same as before; see "Streamed calls" in
+[the Bedrock README](../bedrock/README.md#streamed-calls-streamtrue).
+
 ## Page images over Bedrock's per-image limit (`metadata.image_downscale`)
 
 Bedrock enforces its 5 MiB per-image limit on the **base64-encoded** payload, so a
@@ -824,6 +846,21 @@ in the section's `metadata.image_downscale` as a list of per-page entries
 leave no entry. The attach-time choke point (`prepare_bedrock_image_attachment`)
 fits as well, so the shard runtime and every other caller are covered even when
 they bypass this loader; only the loader records metadata.
+
+The loader then holds the pages **one request** attaches under Bedrock's **total
+request size** (#2567, `_fit_page_image_payload`): Bedrock refuses a request whose
+payload is too large as *Input is too long for requested model* whatever its token
+count, so a 49-page scanned section fails on a 1M-token model. Pages over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` (25,000,000 base64 bytes, from one
+measurement on one model; see `image/README.md`) are re-encoded in bounded steps —
+JPEG quality first, at full pixel size, then downscales — and each re-encoded page
+gets a **second** `metadata.image_downscale` entry whose `reason` names the request
+budget, after any entry the per-image fit wrote for it. The budget is measured on the
+whole section in Simple mode, and on the shard planner's per-request bound in
+Advanced mode (not doubled, unlike the many-image cap below). `BedrockClient` applies
+the same budget to the request it sends, and refuses one it cannot fit with
+`RequestImagePayloadTooLarge`, which extraction raises as `ExtractionInputTooLarge`
+naming the bytes (below).
 
 The same loader also applies Bedrock's **many-image dimension cap** (#994): a
 request carrying more than 20 image blocks caps every image in it at 2,000 px per
@@ -865,8 +902,13 @@ Three closed forms were tried before this and all were wrong:
   `[1, 41, 1, …]` at Sonnet 4.6's real 18,400-token budget. Reporting 5 there missed
   the clamp entirely.
 
-`max_images_per_agent` is the only hard ceiling on the attached count —
-`_cap_agent_images` truncates the list before every invocation.
+`max_images_per_agent` is the only hard ceiling on the attached count — the
+prompt's images are trimmed to it before every invocation. It does not hide the rest
+of the section from the single agent: the `view_image` tool is given every page and
+may open at most `max_images_per_agent` **different** pages (a page already opened
+can be opened again; `0` means no limit), so a diagram on page 22 of a 27-page
+section can be read (#2872). Each model call is still held to Bedrock's limits by the
+request-size guard below.
 
 The result is then **doubled**, because Strands re-sends the attached page images on
 every turn and a `view_image` tool result adds a further copy of a page to the same
@@ -879,6 +921,7 @@ request. The resulting thresholds — note `max_concurrent_batches` caps the sha
 | Advanced, **shipped defaults** (`max_concurrent_batches: 10`, `max_pages_per_shard: 5`) | ~101+ pages |
 | Advanced, `max_concurrent_batches: 5` / `2` | ~51+ / ~21+ pages |
 | Advanced, sharding off (`max_concurrent_batches: 1`) | 11+ pages (`min(pages, max_images_per_agent=20) * 2 > 20`) |
+| Advanced, a section that goes to one agent (`_section_fits_one_agent`: within `single_agent_token_limit` and the page rules) | 11+ pages, as sharding off: the section is not sharded |
 | Advanced, `max_images_per_agent` ≤ 10 | never |
 
 The doubling is a heuristic and deliberately pessimistic — clamping to 2,000 px
@@ -971,7 +1014,8 @@ integer property (`IDPDocumentInstanceCount`) to a **copy** of the class schema 
 on, for the `toolSpec`. `self._class_schema` is untouched, so the off-schema
 filter, the JSON-Schema validator and every downstream stage still see exactly
 the declared fields. (Advanced extraction carries the probe on the transport
-model of the unsharded call instead — see "Covered paths" below.)
+model instead, of the single agent and of every shard — see "Covered paths"
+below.)
 
 `_read_instance_probe` pops the value **before** the off-schema filter, and pops
 it unconditionally — even when detection was not requested for the section — so an
@@ -986,7 +1030,12 @@ result actually holds. When the answer is larger:
 audit trail cannot be misread as "3 records were extracted"), and
 `_build_extraction_issues` raises `extraction_multi_instance_suspected`
 (**warning**) naming both numbers. A `MultiInstanceSectionsSuspected` metric goes
-to CloudWatch.
+to CloudWatch. The issue's `details.extracted_instance_count` is written onto the
+tracking row's issue item as `extractedCount`, the field the API's
+`ProcessingIssue` type exposes, so the web UI's record-count popover says how
+many records were extracted ("2 of the 4") rather than "only the first". An
+issue item written before the field existed has none, and the popover keeps the
+"only the first" wording for it.
 
 Not limited to unflagged classes: a class in Designate or Synthesize mode whose
 array came back with fewer records than the model reports is under-extracting,
@@ -1034,17 +1083,49 @@ has it). A test asserts the two are byte-identical, and another pins the two
 load-bearing clauses, because dropping either quietly degrades detection rather
 than failing.
 
-Covered paths: Simple extraction (prompt and forced-tool) and the **unsharded**
-Advanced (agentic) call. Agentic is driven by a generated Pydantic model rather than
-the wire schema dict, so `_agentic_probe_model` generates the probe onto the
-transport model (the same `augment_schema_with_probe` copy, through
-`_transport_model`) and the answer is popped from the dumped fields immediately
-after the call — before validation/escalation and before the integrated field
-assessment is lifted, from which the probe key is also removed. Sharded agentic
-sections are not probed: each shard would answer for its own pages, and neither
-sum (double-counts a record spanning a shard boundary) nor max (under-counts records
-spread across shards) is right (#772, options 2/3 remain open). A resumed run keeps
-its existing model.
+Covered paths: Simple extraction (prompt and forced-tool) and both Advanced
+(agentic) routes. Agentic is driven by a generated Pydantic model rather than the
+wire schema dict, so the probe is generated onto the transport model (the same
+`augment_schema_with_probe` copy):
+
+* **One agent.** `_agentic_probe_model` puts it on the `_transport_model` of the
+  unsharded call, and the answer is popped from the dumped fields immediately after
+  the call — before validation/escalation and before the integrated field
+  assessment is lifted, from which the probe key is also removed. A resumed run
+  keeps its existing model.
+* **Sharded (#772).** `_agentic_shard_model` puts it on the shard transport model
+  and marks the model with `runtime.attach_instance_probe`. `runtime.extract_one_shard`
+  then removes each shard's answer from that shard's fields and from its inline
+  field assessment before the shard is assessed, persisted or merged, and keeps it
+  beside the fields: on the response as `_shard_instance_probe`, and in the
+  persisted shard record as `instance_probe` (an integer, or null when the shard
+  gave no usable answer). Both runtimes go through it, so the in-process scheduler
+  and the Step Functions route (`run_one_section_shard`, then
+  `merge_section_shards` reading the records back) agree. The merge
+  (`_merge_shard_results`) reports the **largest** shard answer under
+  `_merged_instance_probe`, which the service removes from metering. Each shard
+  counts only its own pages, so the section holds **at least** that many records:
+  the maximum can only under-count, so a warning it raises is real, while summing
+  would count a record that spans a shard boundary twice. The section's metadata
+  then carries `instance_probe` as usual plus `instance_probe_lower_bound: true`
+  and `instance_probe_shards` (`per_shard`, `shards_probed`, `num_shards`), and
+  `extraction_multi_instance_suspected` says "at least N" with
+  `details.lower_bound: true`. A shard record persisted before this change has no
+  `instance_probe` and counts as not probed, never as 0; a section none of whose
+  shards was probed reports no count. The model is marked rather than the field
+  popped unconditionally, so a class that declares a property named
+  `IDPDocumentInstanceCount` (for which no probe is added) keeps its field on the
+  sharded path. The correction pass runs after the probe is removed, rejects any
+  correction to it, and does not write it back when it re-validates the corrected
+  result through the shard model.
+
+A lower bound answers the question the detector exists for — whether the class
+needs `x-aws-idp-multi-instance` — but not how many records are missing: "at least
+2" cannot tell 2 from 11. The issue's details carry `lower_bound: true`, and the
+tracking row's issue item carries it as `lowerBound`, the field the API's
+`ProcessingIssue` type exposes (`details` is not exposed), so the web UI's
+record-count badge in the Document Sections table says "at least N" in its
+popover. The badge itself shows the number.
 
 ## Synthesize mode (`x-aws-idp-multi-instance`, #715)
 
@@ -1254,10 +1335,158 @@ caught, never from its `__cause__`:
   the in-memory document and goes no further.
 
 In the in-process sharded path the failing shard's exception carries that shard's
-usage only. Shards that finished are not added to it. On the Step Functions
-Distributed Map route each shard runs in its own Lambda, and nothing there reads
-the attached usage: a shard that fails fails its iteration, and its usage goes
-nowhere.
+usage only. Shards that finished are not added to it.
+
+A sharded run with shard persistence (the Step Functions Distributed Map route,
+and the in-process route whenever the extraction Lambda enables
+`S3ShardPersistence`; after a transient failure, including a deadline stop,
+`InProcessRuntime` lets the other shards finish before raising it, so a shard
+running beside the failed one is not cancelled before it records its own, while a
+failure a retry cannot fix still cancels them and is raised at once) also keeps a failed shard attempt's usage for the attempt
+that later completes the shard
+([#2544](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2544)).
+`extract_one_shard` writes the usage the exception carries to a ledger beside the
+shard's result, `failed_attempts_<start>_<end>.json` under the same
+`shard_results_prefix`, and the attempt that runs the agent to completion adds every
+recorded attempt to the metering it persists, which is what the merge sums. It is
+added once, by that attempt: a shard skipped as complete, or resumed for its
+assessment only, reuses persisted metering that already holds it. Without
+persistence (a notebook or CLI run) nothing is recorded. When the existing ledger
+cannot be read (any error other than `NoSuchKey`), the new attempt is not written,
+so the attempts already recorded are not overwritten; that attempt's usage is lost
+and a warning is logged. Usage of a failed attempt
+of a section that ends up failing is still on no report, because a failed workflow
+saves no metering, and on the single-pass (unsharded) path a failed attempt's usage
+stays on the exception only.
+
+### The agent loop is bounded by the Lambda deadline — `idp_common.extraction.agent_deadline`
+
+The retry ladders consult the Lambda deadline between attempts, but nothing bounded
+the agent loop itself: a streamed model call that keeps generating emits events
+continuously, so the streamed read timeout, which bounds the gap between events,
+never fires, and a run of such calls took the shard Lambda to its timeout. A Lambda
+killed by its timeout returns nothing, so the usage of every call it had completed
+was lost, and Step Functions does not retry `Sandbox.Timedout`.
+
+`structured_output_async` therefore installs `install_agent_deadline_guard` on the
+agent's Bedrock client. It reads the deadline the handler published with
+`set_lambda_deadline_epoch` on every event of a streamed call, and at the first
+event that arrives with less than `lambda_deadline.DEADLINE_RESERVE_SECONDS` left it
+closes the stream and raises `AgentDeadlineExceeded`. A call that would begin
+inside the reserve raises the same error before its request is sent.
+
+The exception is raised from inside the model call, so no assistant message is
+appended for the stopped call. It carries `retry_later = True`, so the handlers
+re-raise it as `TransientError` and Step Functions retries the step, and the
+in-process retry ladder does not retry it. The usage of the calls the agent
+completed is attached to it as above. ⚠️ The call that was cut mid-stream had not
+yet received Bedrock's usage event, so its tokens are not metered and nothing is
+estimated for them. A stream that has stalled and delivers no events is not cut by
+this guard; the read timeout bounds it, as described in `idp_common.timeout_budget`.
+Outside Lambda no deadline is published and the guard does nothing.
+
+Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the real
+agent with only `converse_stream` scripted) and
+`tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
+
+**A validated extraction survives the stop** (#2875). When the stop reaches
+`_invoke_agent_for_extraction` and `agent.state["current_extraction"]` validates
+against the class model, that extraction is returned with an
+`agentic_idp.TimeLimitedAgentRun` standing in for the response, exactly as the
+output-ceiling salvage below does with `TruncatedAgentRun`. With nothing valid in
+state the stop is raised as before. The same function also refuses to start a
+correction turn (a schema-validator feedback round) with less than
+`agent_deadline.FOLLOW_UP_TURN_MIN_SECONDS` (150 s, a judgement) left, and keeps
+the extraction it already has instead. The run is marked `_time_limit_reached` in
+its metering (ORed across shards by the merge), and the rest of that invocation
+starts no model call: the run's inline confidence is dropped, a shard skips its
+in-shard confidence pass, and the single-agent path and the in-process sharded
+path skip their confidence pass and `_validate_and_maybe_escalate` skips escalation
+(`escalation_skipped` in `metadata.validation`), so the section's confidence comes
+from the standalone Assessment step. On the Step Functions runtime the merge
+(`merge_section_shards`) runs in a fresh invocation with its own time budget, so it
+validates and escalates the merged result as usual; only the time-limited shard's
+own invocation is the one starting no model call. `_save_results` turns the marker into
+`metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
+A section with a time-limited shard that has no assessment is never collated
+(`collate_shard_assessments` returns `None` whatever the shard holds), because
+collating the other shards would write `explainability_info` and the Assessment step
+skips a section that has it. A shard whose assessment a later invocation re-ran is
+scored, and collates like any other. A multi-instance class is not given
+completeness turns, since its `instances` rows are whole records. A
+shard kept this way is persisted as complete, so on the in-process runtime a retry of
+the section reuses it and reruns only the shards that had nothing to keep. The reused
+shard's marker becomes `_time_limit_reached_earlier` (`runtime._resumed_metering`): the
+section is still reported and left to the Assessment step, but the retry, which has a
+fresh budget, escalates as usual.
+Tests: `tests/unit/extraction/test_deadline_salvage.py`.
+
+### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
+
+Extraction sizes the agent's page images once, in `_fit_page_image_payload`, for
+the pages one request attaches. The Strands loop then re-sends every image in the
+conversation on every turn and adds a copy per `view_image` call, so a long
+conversation's request grew past Bedrock's total request size after it was sized,
+Bedrock refused it with *Input is too long for requested model*, Strands raised
+`ContextWindowOverflowException`, and the section failed with context-window
+remedies that cannot help
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+`structured_output_async` therefore installs `install_agent_request_size_guard`
+after the deadline guard, so it wraps it and the deadline check stays the last thing
+before a request is sent. It wraps the agent client's `converse_stream` and
+`converse`, which covers every call the agent makes: each extraction turn, each turn
+after a tool call, and the conversation manager's summarization call. For each one,
+`fit_agent_request_messages` applies what `BedrockClient` applies to its own
+requests, in the same order: the many-image dimension cap
+(`image.fit_images_in_request`, once the request carries more than 20 image blocks),
+then the total size (`image.fit_request_image_payload`, the bounded re-encode
+ladder). A request within both is sent exactly as Strands built it, without a copy;
+otherwise a copy of its message list is fitted and sent, and `agent.messages` keeps
+the bytes it holds, so one turn's re-encode never compounds into the next.
+
+A request the last rung cannot fit raises `RequestImagePayloadTooLarge` from inside
+the model call, before anything is sent. It is deterministic and matched by type, so
+no retry ladder retries it, and the service raises it as `ExtractionInputTooLarge`
+naming the byte budget, with the usage of the calls the agent completed attached.
+
+The design choices, and what they leave:
+
+- **Re-encode, do not drop older image copies.** Removing an image from a
+  `toolResult` the model has seen changes the conversation without telling the
+  model, and an agent that finds a page gone can view it again, which is a loop with
+  no bound but the model's judgement. Re-encoding keeps every page and is bounded by
+  the ladder's fixed rungs.
+- **Fit at the call, not by sizing for more images up front.** Sizing the load-time
+  pool for twice the attached pages would re-encode every page of every long
+  agentic section at lower quality, including sections whose conversations never
+  grow, and no accuracy comparison exists for that.
+- ⚠️ A page re-encoded at the call is **logged, not recorded** in
+  `metadata.image_downscale`, because the request carries image bytes, not page ids.
+  The budget counts image and document bytes only, so a request whose text takes it
+  over Bedrock's limit is still refused by Bedrock.
+- ⚠️ **Once a conversation is over budget, every image in it is re-encoded**, the
+  pages attached in the first message included, and the ladder moves down a rung as
+  the conversation keeps growing. Each rung change alters the bytes in front of the
+  prompt's cache point, so it is expected to cost a prompt-cache miss and a new cache
+  write on that call (inferred from Bedrock's prefix caching, not measured), and the
+  model then sees a page at a lower JPEG quality than on earlier turns. Within one
+  rung the re-encode is deterministic, so calls between rung changes send identical
+  bytes.
+- **The fit costs time on each over-budget call**, because it starts from the
+  conversation's bytes every time. Each distinct image object is re-encoded once per
+  rung however many copies the request holds. Measured offline on one development
+  host, with synthetic 1,544 x 2,000 px scanned-page images of about 1.96 MB base64
+  each, 12 distinct pages repeated: 0.5 s for 20 images, 1.4 s for 30 and 1.8 s for
+  40. No deployed Lambda has been timed.
+
+The guard lives in `idp_common.utils` because multi-document discovery's agent
+installs it too (see the discovery README); `idp_common.extraction.agent_request_size`
+re-exports it.
+
+Tests: `tests/unit/extraction/test_agent_request_size.py` (the guard alone, and the
+real agent with only `converse_stream` scripted through a conversation of
+`view_image` calls).
 
 Tests: `tests/unit/extraction/test_agentic_failure_metering.py`, which runs the real
 agent with only `converse_stream` scripted.
@@ -1673,6 +1902,45 @@ input-side tokens are worth ~$0.007 because they are nearly all cache reads, whi
 +2,347 output tokens are worth ~$0.039. **So the payoff of this knob is shard headroom,
 not dollars** — which is what the bullet above describes.
 
+### `model: LambdaHook` on the agentic path (#2610)
+
+With the model id `LambdaHook`, `structured_output_async` builds the agent on
+`idp_common.agents.common.lambda_hook_model.LambdaHookModel` instead of Strands'
+`BedrockModel` (`_lambda_hook_agent_model`). It is `BedrockModel` with its runtime
+replaced: Strands formats each turn's Converse request as it would for Bedrock, and
+`LambdaHookConverseClient.converse` sends it through
+`BedrockClient.invoke_lambda_hook_converse` to `extraction.model_lambda_hook_arn` as
+a protocol version 2 `converse` request (`idp_common.bedrock.lambda_hook_protocol`):
+images and documents in every turn, `toolResult` content included, are staged once
+per conversation by content hash, `cachePoint` blocks are dropped, and the reply
+must echo `protocolVersion: 2` with a valid `stopReason` or the turn raises
+`LambdaHookProtocolError`, which is not retried. The checked reply goes through
+`BedrockModel.convert_non_streaming_to_streaming`, so the loop, `max_tokens`
+salvage and the conversation manager see what a non-streamed Bedrock answer gives
+them. No `bedrock-runtime` client is built. The request-size guard wraps the
+provider's `converse` as it wraps Bedrock's, so images are fitted to Bedrock's
+request budget before they are staged, although they travel by reference. The
+deadline guard wraps `converse_stream`, which is never called, so
+`LambdaHookConverseClient.converse` makes the guard's pre-call check itself and
+refuses to begin a turn inside `DEADLINE_RESERVE_SECONDS` with
+`AgentDeadlineExceeded`; a turn already begun cannot be cut off part-way, as a
+stream can, and runs to its end. The hook ladder is given no retries:
+`invoke_agent_with_retry` is the only retrier of a turn, as it is on Bedrock. So
+that it retries what the hook ladder would have, the provider re-raises a Lambda
+error the ladder treats as transient (`RETRYABLE_INVOKE_ERRORS`) as Strands'
+`ModelThrottledException`. An `Unhandled` function error is not: Lambda reports
+every uncaught hook exception that way, a bug as well as a crash, and handing it
+to the agent ladder would make it transient to Step Functions. It is re-invoked
+once (`UNHANDLED_RETRIES`) and then raised as the non-transient `RuntimeError` a
+version 1 call raises.
+`toolResult` blocks keep their `status`. Metering adds the hook ladder's
+`requests` and any other unit the hook reports to Strands' token counts. No `maxTokens` is sent unless the caller
+passes one, and no guardrail, reasoning field or cache point is added. Usage is
+metered as `{context}/lambda_hook/{function}` (`_agent_metering_key`). Agentic
+policy discovery copies `discovery.rules.model_lambda_hook_arn` into the
+configuration it hands `structured_output`, and the provider stages in
+`WORKING_BUCKET`, else `DISCOVERY_BUCKET`.
+
 ### Sampling parameters on the agentic path: why there is no `top_k` (#956)
 
 `_get_inference_params` returns only `temperature` **or** `top_p`, and it must stay that
@@ -1705,7 +1973,7 @@ single key, because the carrier shape is per-provider (probed on Bedrock in `us-
 |---|---|---|
 | Nova Lite / Pro / 2 Lite | `{"inferenceConfig": {"topK": N}}` | 1–128 (`top_k` → `extraneous key [top_k] is not permitted`) |
 | Claude ≤ 4.6 | `{"top_k": N}` | −1 – 100,000,000 (`inferenceConfig` → `Extra inputs are not permitted`) |
-| Claude 4.7+ | none | `` `top_k` is deprecated for this model `` — already covered by `strips_sampling_params` |
+| Claude 4.7+ (probed: Opus 4.7, Opus 5, Sonnet 5) | none | `` `top_k` is deprecated for this model `` — already covered by `strips_sampling_params` |
 | OpenAI GPT-6 Astra | none | `Unknown parameter: 'top_k'` — already covered by `strips_sampling_params` |
 | xAI Grok 4.6 | unverifiable | accepts any unknown key with 200, including the control |
 
@@ -1998,15 +2266,207 @@ Key behaviors:
   > call → read timeout. 8,000 + a 5-page ceiling reliably shard large docs so
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
+- **A section one agent can read is not sharded, when asked** (#2873).
+  `single_agent_token_limit` (default `12000`; `0` turns it off) sends a section whose whole OCR text
+  (`estimate_tokens` over every page) is within the limit to the single-agent path,
+  whatever its page count: `_build_shard_payloads` returns no shards, and both
+  runtimes plan through it. `_single_agent_token_limit` lowers the configured value
+  to the page-text room the sizing plan leaves (`max_input_tokens * (1 -
+  context_buffer)` less the output, image and prompt-overhead reserves), ignoring a
+  `shard_token_budget` override, which bounds a shard rather than one agent. The
+  many-image estimate (`_agentic_images_per_request`) treats such a section as
+  unsharded. The default is below the clamp on every selectable model (Claude
+  Sonnet 5 and Opus 5.5 leave about 18,400 tokens), so it means the same on each;
+  the measurement behind it is in `docs/extraction-and-confidence.md`. A release
+  before 0.7.1 validates a configuration carrying the key and never reads it.
+  `_section_fits_one_agent` also applies two page rules, because the limit counts
+  OCR text only and a long section of scanned or chart pages counts as almost
+  nothing: a section with more pages than `single_agent_page_limit` (default 30,
+  0 = none; the largest measured section that gained) is sharded, and so is one in
+  which more pages carry under `_LOW_TEXT_PAGE_TOKENS` (100) than
+  `max_images_per_agent` lets one agent open. Each refusal is logged.
+  Tests: `tests/unit/extraction/test_single_agent_token_limit.py`.
+- **The image reserve is flat; a window cap prices the images for real.**
+  `compute_sizing_plan` books `bedrock.sizing._TOKENS_PER_IMAGE` (1,600) for each of
+  `max_images_per_agent` images, which under-states a page on several families.
+  Measured for a 300-dpi page on 2026-12-25 (us-west-2): Claude Sonnet 5 reported
+  4,761 tokens at full size and 3,999 at the 2,000 px the many-image cap clamps a
+  20-image request to; GPT-6 Astra's rule gives 9,984 and 3,705; Nova Pro's rule books 2,610,
+  its largest figure for any image size (the page reports 1,611).
+  On every model in `model_config_limits.yaml` the output reserve absorbs the
+  difference, because it is subtracted from the input side although Bedrock does
+  not count `maxTokens` against the input window (Sonnet 5 accepted a
+  111,176-token prompt with `maxTokens` 128,000). In-process, a 27-page Sonnet 5
+  section (about 7,600 OCR tokens by the chars/4 estimate, so within
+  `single_agent_token_limit`; Bedrock counted 15,958) sent to one agent with 20
+  attached pages sent at most 110,296 prompt
+  tokens, 55% of the window, against the 32,000 the plan had booked for its images.
+  Replacing the flat figure with the real one would put Sonnet 5's shard budget on
+  the 2,000-token floor and clamp `single_agent_token_limit` to 0, so the figure
+  stays. What is added is a hard cap, `sizing.image_window_tokens`: the shard budget
+  and `_single_agent_token_limit` never exceed the window less the prompt overhead
+  and the images one agent can carry, priced by
+  `model_utils.estimate_image_tokens` at the size they are sent (the OCR render
+  ceiling of 2,600 x 3,600 px, clamped to 2,000 px when the request is sized for
+  more than 20 blocks; the worst over every image count; 0 for the text-only Nova
+  Micro). At the shipped `max_images_per_agent: 20` it changes no plan for a model
+  the limits file knows at the default `context_buffer`. With the image cap off (`0`)
+  the cap is best-effort: it prices `max_pages_per_shard` images (or 20 when that is
+  off too), but the repack can put more pages than that in one shard, so the
+  request-size guard is then the only real backstop. The cap is the window itself,
+  with no `context_buffer` behind it, and chars/4 can under-count dense text (by
+  about 2x on the package above), so where it binds it is a bound, not a guarantee.
+  It binds for a
+  model the file does not know, such as an application inference profile ARN,
+  whose fallback limits carry an 8,000-token output cap and whose images are
+  priced by the legacy (w*h)/750 rule: there a full shard with ten 300-dpi pages
+  came to about 204,000 tokens against a 180,000-token window, and the default
+  shard budget falls from 88,399 to 55,200. The case that comes nearest the window
+  on Sonnet 5 is a conversation that adds a `view_image` copy of every attached
+  page (40 images at 2,000 px with 16,000 tokens of text measured 175,920); that is
+  conversation growth, which the distinct-page limit and the conversation manager
+  bound, not the plan. Tests: `tests/unit/bedrock/test_sizing_image_reserve.py`.
+- **The opt-in correction pass** (#2876, `extraction.agentic.correction_pass`).
+  After a sharded section's merge, `ExtractionService._run_correction_pass` runs one
+  more agent (`structured_output` with `correction_pass.CorrectionPassResult` as the
+  data format, `view_image` capped at `MAX_PAGE_IMAGES`, table parsing off) over the
+  section text, the class schema, the merged result, `empty_paths` of it and the
+  merge's conflicts, and gets back a list of `{path, value, reason}`. Both runtimes
+  call it: the in-process branch after `concurrent_structured_output_async` and the
+  probe read (not after a time-limited shard) and `merge_section_shards`. `apply_corrections` rejects
+  a path that does not resolve (`resolve_path` reads `a[2].b` and `a[k=v].b`; a
+  malformed selector is a miss, not an error), a correction to the multi-instance
+  probe (also left out of the prompt), a correction that would replace a non-empty
+  object or list (an empty one may be filled, as the measured prototype allowed), and
+  one that would empty a populated value; then validates the corrected result with the shard transport
+  model and discards every correction if it fails. The pass never raises: it is
+  skipped with under `MIN_SECONDS + RESERVE_SECONDS` (240 s) left or when the prompt
+  does not fit the model's window (`bedrock.sizing.correction_pass_room`, #3161: the
+  prompt's chars/4 estimate at `_TEXT_UNDERCOUNT_FACTOR` (2.2x), the
+  `MAX_PAGE_IMAGES` images at `image_window_tokens`, the expected answer from
+  `correction_targets` (`correction_output_reserve`, never above the output cap; the
+  request still asks for the full cap) and the agent's overhead must fit the window,
+  and by the plain estimate its `context_buffer` share; a model with no limits row
+  takes the fallback limits; a skip logs a warning and the figures go in
+  `metadata.correction_pass.reason`), the Lambda deadline is moved
+  `RESERVE_SECONDS` (150 s) earlier for the agent (`lambda_deadline.earlier_deadline`, restored on
+  exit) so its deadline guard stops
+  it with that left, and a failed or time-limited agent changes nothing. Its usage is
+  metered under the `ExtractionCorrection` context, and `metadata.correction_pass`
+  records the outcome. `_attach_explainability` then clears the confidence of each
+  changed value (`_invalidate_corrected_confidence`) and runs
+  `_retry_missing_integrated_rows`, which re-scores those rows and fields (and any
+  other row or field the section still has unscored), in
+  either confidence mode. A value the retry cannot score stays at `confidence:
+  None` and the coverage audit reports it, rather than keeping the replaced value's
+  score; this was seen live on a group field whose confidence reply the model
+  returns in the wrong shape. Known limits: the locations are list indexes and
+  keys resolved when the corrections are applied, so a later step that inserts or
+  drops rows before `_attach_explainability` (none does today) would clear the
+  wrong leaf; an attribute whose name holds `.`, `[` or `]` cannot be addressed by
+  a path, so a correction to it is recorded as rejected ("path not in the
+  result"); and the retry stops at the same grounding deadline grounding uses, so
+  a retry that runs to it leaves grounding no time and grounding records
+  `assessment_geometry_deadline_reached`, while the writes keep their reserve. Tests: `tests/unit/extraction/test_correction_pass.py` and
+  `test_correction_pass_sizing.py`.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
-  row lives on one page, so splits fall between rows; list fields are
-  concatenated in page order on merge (no row loss/duplication).
+  row lives on one page, so splits fall between rows; top-level list fields
+  are concatenated in page order on merge.
+- **Row identity: `x-aws-idp-row-key`** ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+  The generated Pydantic model drops `x-aws-idp-*` extensions, so
+  `ExtractionService._shard_transport_model` reads the keys with
+  `runtime.row_keys_from_schema` and records them on the shard model
+  (`runtime.attach_row_keys`), which both merge paths receive. After the
+  concatenation and the phantom-row drop, `_merge_shard_results` groups each keyed
+  list's rows by their normalised key (`_key_groups`: case-folded, whitespace
+  collapsed; a row with an empty key field is its own group, and a key one shard
+  returned more than once is split back into single rows, because those may be two
+  real records the key does not tell apart) and `_merge_keyed_rows`
+  folds each group into its first row with `_merge_value`, the key fields excluded
+  so a spelling difference there is not a conflict. Merges are recorded as
+  `_shard_merged_rows` (popped to `metadata.shard_merged_rows`).
+  `collate_shard_assessments` applies the same grouping to the concatenated
+  assessment (`_apply_row_keys_to_assessment`, through `_merge_assessed`, so each
+  leaf's confidence comes from the row whose value was kept) and refuses the
+  collation when a keyed list's assessment is not index-aligned with its rows. An
+  unkeyed list is left as it is and checked by `_suspected_duplicates`: rows from
+  different shards that hold at least two scalar values in common, all equal, and
+  covering at least half of the sparser row. Rows identical in every value are
+  grouped by signature and counted per group; any other row is compared only with
+  the rows from other shards that hold one of its normalised values, skipping a
+  value more than `DUPLICATE_CHECK_BLOCK_LIMIT` (50) rows hold, so the cost is
+  about linear in the row count (#3034). It reads the clock after every 64 rows (so a
+  shorter list is always checked in full) and stops
+  `DUPLICATE_CHECK_RESERVE_SECONDS` (240: the correction pass's start floor plus its
+  reserve, so the pass still has room) before the invocation's deadline
+  (`lambda_deadline.get_lambda_deadline_epoch`; no deadline outside Lambda), and a
+  stopped list's entry carries `stopped_at_deadline`, `rows_checked` and
+  `rows_to_check`. `rows` lists at most `DUPLICATE_CHECK_MAX_REPORTED_ROWS` (200)
+  indices, because the record is persisted in the section and an issue's details,
+  with `rows_total` giving the full number; `pairs` is always the full count.
+  Findings ride as `_shard_suspected_duplicate_rows` into
+  `metadata.shard_suspected_duplicate_rows`, and become an
+  `extraction_suspected_duplicate_rows` warning for the lists with pairs and an
+  `extraction_duplicate_check_incomplete` info issue for the lists it stopped on. `IDPConfig.validate_row_keys`
+  refuses a key naming a field the rows do not declare, and a key anywhere the merge
+  does not read it (a list nested in a row, or a `$defs` entry no top-level property
+  references), which would otherwise be ignored silently, and a key on a class that
+  sets `x-aws-idp-multi-instance`, whose wrapper moves every list inside `instances`
+  (`row_keys_from_schema` logs a warning and returns no keys for such a wrapped
+  schema). The schema editor's save gate (`validateIdpClassExtensions` in
+  `src/ui/src/utils/idpSchemaExtensions.ts`) mirrors each of these. Tests:
+  `tests/unit/extraction/test_shard_row_key.py`.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.
 - **Scalar merge.** Each shard extracts what it can see; scalars take the
   **first non-null** value across shards. If two shards disagree on a scalar, the
   first is kept and the conflict is recorded in `metadata.shard_scalar_conflicts`.
+  The first is the shard covering the earlier pages, where a section normally
+  states its value of record.
+- **Nested objects merge leaf by leaf.** The scalar rule applies at every depth,
+  so a shard that returns an object's keys with null values (the shard transport
+  model allows null leaves, #782 and #1078) does not hide a later shard's values.
+  A conflict names the leaf's dotted path. Lists inside an object concatenate in
+  page order, so a list that several shards each return in full (one repeated
+  in a page header) appears once per shard, and they are not phantom-filtered:
+  the phantom rule and its assessment prune apply to top-level list fields
+  only. When in-shard assessment ran, `collate_shard_assessments` passes
+  each shard's data to `merge_assessment_dicts`, so each leaf's confidence comes
+  from the shard whose value was kept.
+- **Phantom rows.** `_phantom_row_indices` judges each shard's list as a whole.
+  A sparse row (3+ fields, fewer than 2 values) is dropped only when it is in the
+  trailing run of sparse rows, a dense row of the same shard precedes that run,
+  and its one value, if any, is an integer one above the same field of the row
+  before it: the made-up continuation a model appends past a table's last row.
+  A row with no value at all in that tail is dropped too. Every other sparse row
+  is real data and is kept, including a one-row list, a list whose rows are all
+  sparse, and a row with no values in the middle of a list. The same function
+  prunes the shard's assessment, both the separate in-shard pass and the
+  extraction agent's inline (integrated) confidence, so the two stay
+  index-aligned. Drops are recorded in `metadata.shard_dropped_rows`, with the
+  dropped rows themselves, because a real last row whose only legible value is
+  the next counter number is indistinguishable from a continuation. A lone
+  counter-only row in a shard of its own is kept, because without a preceding
+  row in that shard it cannot be told apart from a real one-value row.
+  `collate_shard_assessments` also refuses to collate (and leaves the section to
+  the standalone Assessment step) when a shard before the last one carries a
+  different number of assessment rows than the data rows the merge keeps from
+  it, as a shard persisted under an earlier phantom rule can, because every
+  later row would be scored with another row's confidence. It refuses for the
+  same reason when such a shard keeps rows of a list field but has no assessment
+  list for that field at all while a later shard has confidence rows for it,
+  and when it has confidence rows for a field it holds no rows of. A field no
+  later shard has confidence rows for is collated as it is, because its rows
+  are unscored rather than scored with the wrong confidence. Only fields that
+  some shard returns as a non-empty list are judged, so a scalar whose
+  confidence came back wrapped in a list does not discard the collation, and
+  neither does a list every shard returned empty. A refusal costs one
+  standalone confidence pass over the whole section. Nested lists inside an
+  object are not checked; their rows
+  after a misaligned shard keep no confidence entry, and
+  `reconcile_assessment_to_data`, which pads top-level lists only, does not add
+  one.
 
 > If a single shard's input *still* exceeds the model context window, extraction
 > raises a clear, actionable error (enable table parsing / lower
@@ -2049,7 +2509,14 @@ Step Functions Distributed Map — one implementation, no behaviour divergence.
   result for the shard's page range, it is loaded and returned instead of
   re-inferring. This is the asyncio task body AND the SFN Map iteration body.
 - `merge_shard_results(...)` / `merge_shard_dicts(...)` — concatenate list fields
-  in page order and take first-non-null scalars (recording conflicts).
+  in page order and take first-non-null scalars (recording conflicts). Nested
+  objects merge leaf by leaf with the same rule (`_merge_value`), and lists inside
+  them concatenate. The merge also writes `_shard_process_trace` (shard count and
+  page ranges; the in-process runtime adds `runtime` and `max_parallelism`, the
+  Step Functions merge adds `runtime` only, because the Distributed Map's
+  concurrency is set in the state machine) and `_shard_dropped_rows` into the
+  merged metering; `_save_results` pops them into `metadata.shard_trace` and
+  `metadata.shard_dropped_rows`.
 - `ShardPersistence` protocol + `S3ShardPersistence`, keyed at
   `checkpoints/{execution_arn}/{section_id}/shards/shard_{start}_{end}.json`.
 
@@ -2189,7 +2656,10 @@ Assessment Lambda detects it and **skips its own inference** (a cheap
 pass-through) — so no duplicate assessment cost and no state-machine change. When
 `extraction.confidence.enabled: false`, confidence scoring is skipped everywhere. The document status
 remains `EXTRACTING` while in-shard assessment runs (it *is* part of the extraction
-step).
+step). On the Distributed Map runtime the status is written by the `plan` mode of
+`sfn_runtime_handler`, once per section and only when it returns `shard_mode: true`,
+because a sharded section never reaches the extraction handler that sets it on the
+single-request path; a single-pass plan leaves the status to that handler.
 
 **List alignment guarantee.** Downstream consumers index
 `explainability_info[0][field][i]` against `inference_result[field][i]`, but an
@@ -2381,6 +2851,37 @@ returned a 100-row `Transactions` list as `null`. Schema-valid, scalar accuracy
 1.000, status COMPLETED. `SYSTEM_PROMPT` and `TABLE_PARSING_PROMPT_ADDENDUM` now
 state the rule outright — declining the tool obliges direct extraction, and one
 unreadable column means that *cell* is null, not the row and not the list.
+
+**A list the agent left unfinished gets up to three follow-up turns** (#2874). The
+check above is deliberately narrow, so an agent that filled one list and said it left
+the others empty, or returned 71 claims holding only a claim number, was accepted.
+On the **single-agent path**, with the same OCR evidence (a substantial table in the
+pre-flight), `_invoke_agent_for_extraction` therefore runs
+`validation.find_unfinished_lists` over the validated extraction. It reports:
+
+- a declared top-level list with no rows, whether or not a sibling list has rows;
+- a list of objects whose rows fill a quarter or less of their declared fields on
+  average (`UNFINISHED_ROW_FILL_RATIO`; only item schemas with two or more fields);
+- a list inside the rows that is empty in every row.
+
+When it reports anything, `_finish_unfinished_lists` sends a follow-up turn naming
+each finding (`build_unfinished_list_feedback`, which forbids placeholders and values
+continued from a pattern the agent has not checked) and asks the agent to finish it or
+say the document does not hold it. It stops when nothing is reported, when a turn adds
+no value, after `MAX_COMPLETENESS_TURNS` (3) turns, or when less than
+`FOLLOW_UP_TURN_MIN_SECONDS` of the invocation is left. A turn whose extraction does
+not validate, breaks a schema check the previous one met, or holds fewer populated
+values is discarded and ends the loop, so the kept extraction never gets worse. An
+integrated confidence assessment the agent did not redo after a kept turn no longer
+matches the rows and is cleared, so the Assessment step scores the section. What is
+still reported at the end goes to `metadata.unfinished_lists` (with
+`metadata.completeness_follow_up_turns`) and an `extraction_unfinished_lists` warning.
+The check is evidence, not proof: a document can hold no rows for a list, and then the
+agent's turn adds nothing and the warning asks a reviewer to confirm. Results with
+follow-ups vary between runs (one measured document scored 15.7 and 95.0 value F1 in
+two runs), so compare them over repeated runs. Shards are not checked, for the reason
+the empty-list check is not applied to them. Tests:
+`tests/unit/extraction/test_unfinished_lists.py`.
 
 **Null = absent.** Extraction follows the convention "return `null` if a field is
 not found". The generated Pydantic model makes every non-required property
@@ -2970,6 +3471,66 @@ signals make both loud without changing what is extracted:
   UI, so a section whose output was demonstrably cut off completed carrying nothing
   (GitHub issue #1361).
 
+  What the repair keeps on this path: when closing what is open at the end of the reply
+  parses, a string value the reply was writing is kept in its truncated form;
+  otherwise the reply is cut before a comma or after a closing bracket, never inside a
+  value. Either way a list's last record can come back with only the fields written
+  before the cut, and it is kept as extracted. The
+  section still carries `extraction_output_truncated`, which is the signal to re-run it
+  with a larger output budget or Advanced extraction. The confidence pass shares the
+  function (see the [assessment README](../assessment/README.md#truncation-aware-adaptive-batch-splitting)).
+
+  **A reply that ends in a repetition loop is collapsed** (`repetition.py`, GitHub
+  issue #3031). At temperature 0 a model can repeat one block of rows until the output
+  ceiling stops it, or for a while before it stops. Amazon Nova 2 Lite did both on a
+  RealKIE invoice of 80 line items, measured on 2026-12-24: 64,000 output tokens and
+  1,021 rows, 83 of them distinct, the last ~900 a block of 25 rows over and over; and,
+  in another run, `end_turn` after 19,209 tokens with 286 rows, 85 distinct. Once its
+  ceiling rose from 10,000 to 64,000 (#2048), every repeated row reached the confidence
+  pass, which roughly tripled that pass's tokens. A list that ends in at least three full
+  copies of one block keeps every row before the point where all rows belong to that
+  block, duplicates included, and from there each row the first time it appears. On a
+  truncated reply (`output_truncated`) the loop must cover at least ten rows; on a
+  finished one, at least 30, with at least three distinct rows in the block. The rows
+  removed per list are in `metadata["repeated_rows_removed"]`, and the section carries an
+  `extraction_repeated_rows_removed` warning. A list re-emitted out of order, with no
+  repeating block at its end, is not detected.
+
+  **A looping reply is stopped while it streams** (`RepetitionStreamWatch` in
+  `repetition.py`, GitHub issue #3083). The Simple path passes it to
+  `invoke_model(stream=True, stream_watch=...)` (see the
+  [bedrock README](../bedrock/README.md#streamed-calls-streamtrue)). It scans the reply
+  as it arrives, skipping anything before the first `{` or `[`, tracks strings and
+  brackets, and compares each completed array element parsed, as `collapse_list` does.
+  It fires once one list ends in a block of at least `STOP_MIN_PERIOD` (3) distinct rows
+  repeated `STOP_MIN_PERIODS` (4) times over at least `STOP_MIN_LOOP_ROWS` (40) rows,
+  stronger evidence than the finished-reply trim, because a stop cannot see what would
+  have followed. A bracket that closes the wrong container switches it off, so it can
+  only fail to stop. The client then closes the stream and returns the reply so far
+  with the `stopReason` `stopped_by_watch`; the service trims it with the cut-off
+  thresholds, sets `output_truncated`, because the result is a prefix like a ceiling
+  cut (so every check that reads the flag says so, and `extraction_output_truncated`
+  names the loop as the cause and says a larger budget would not help), and records
+  `metadata["stopped_on_repetition"]`: the watch's `rows`, `period`, `loop_rows` and
+  `chars` (the characters read up to the row that completed the evidence), plus
+  `chars_received` (everything received, which runs to the end of that delta),
+  `estimated_output_tokens` and `estimated_input_tokens`. Bedrock reports no usage for a stopped stream, so those
+  estimates are written into the call's metering entry: output at
+  `STOPPED_OUTPUT_CHARS_PER_TOKEN` (3.0, Nova 2 Lite's measured ratio on its JSON
+  replies), input as the preflight's text tokens plus its image tokens when
+  `bedrock.model_utils.image_token_estimate_is_exact` holds for the model (Claude,
+  Nova 2, and GPT-5.4, GPT-5.5, GPT-5.6 and GPT-6 Astra). For Nova 1 the image figure is an
+  upper bound, for any other OpenAI model it is the largest OpenAI rule's figure, and for a
+  model with no documented rule it is the legacy (width x height)/750, so there the input is
+  the text tokens only, a lower bound. Measured on 2026-12-24 on the RealKIE invoice: six of seven runs
+  were stopped after 29,000 to 37,000 characters, against 64,000 tokens (about 190,000
+  characters) for each of four further runs at temperature 0 without the stop; the
+  seventh re-emitted its list
+  out of order (219 rows, 82 distinct) and ended on its own, a shape neither the watch
+  nor the trim detects. A 400-row and an 800-row statement were read to their end.
+  The watch applies to every model on the Simple path, and is a no-op for a Lambda
+  hook or an OpenAI Responses model, which do not stream.
+
   ⚠️ **A clean `stopReason` is not evidence that the output is complete, and this is the
   measurement to keep in mind.** On `benchmarks/corpus` `large_narrow` (800 rows, 17 pages)
   at v0.6.11, the Simple-mode runs that returned 43 rows spent 2,289–2,477 extraction
@@ -3049,11 +3610,16 @@ signals make both loud without changing what is extracted:
   `ValidationException` (in the shard path, `from` the agentic `ValueError` whose cause is
   that `ValidationException`; the transient check follows the whole chain) with the section size (from the logged pre-flight estimate,
   `_simple_mode_input_preflight`: text chars/4 + images priced by
-  `bedrock.model_utils.estimate_image_tokens`, which is Claude's 28px-patch count capped
-  at the model's resolution tier — 1,568 tokens before Claude 4.7, 4,784 after. The older
-  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x, 11,223 against a measured
-  4,761, which is how an image **rejection** came to be explained as a token overflow
-  (#994); non-Claude families keep the legacy figure, where over-stating is harmless) and the
+  `bedrock.model_utils.estimate_image_tokens`, which prices an image by the model family's
+  documented rule: Claude's 28px-patch count capped at the model's resolution tier (1,568
+  tokens before Claude 4.7, 4,784 after), Nova 2's flat 232 per image, Nova 1's largest
+  measured figure (2,610), OpenAI's 32px patches times 1.2 after its `auto` resize, and the
+  legacy `(w*h)/750` only for a model with no documented rule, such as xAI Grok. The
+  uncapped `(w*h)/750` figure over-stated a 2550x3301 page 2.4x on Claude, 11,223 against a
+  measured 4,761, which is how an image **rejection** came to be explained as a token
+  overflow (#994), and it put a Nova 2 Lite request of 7,750 real input tokens at 116,678.
+  The sources and the measurements behind each rule are in the comments above
+  `estimate_image_tokens`) and the
   remedy; the wording is mode-aware (`_explain_input_overflow`) and the matcher is the shared
   `bedrock_utils.is_input_token_overflow` (also used by summarization). The class name is in
   no retry list, so #787 keeps it hard. The matcher judges a `ClientError` by its code
@@ -3070,6 +3636,23 @@ signals make both loud without changing what is extracted:
   remedies are kept and no second paragraph is added. The pre-flight is **not** a processing
   issue: a
   successful call proves the estimate wrong, and a failed section never reaches the record.
+  It is raised for a request too large in **bytes** too (#2567). When the client's
+  request-size guard refuses the images before sending
+  (`bedrock_utils.RequestImagePayloadTooLarge`, found on the chain by type at both raise
+  sites, ahead of the image-rejection branch that also claims it), the message
+  (`_explain_image_payload`) names the bytes, the budget and the re-encode tried, plus the
+  mode's remedy, and no token figures. When Bedrock itself answers *Input is too long*, the
+  pre-flight's token estimate is **within** the window, and the pre-flight's
+  `image_encoded_bytes` is at least `_PAYLOAD_BOUND_FRACTION` (0.8) of the budget, the bytes
+  are named after the token figures and the advice is fewer pages per request or smaller
+  page images, since a larger window does not help. A request with fewer image bytes keeps
+  the window wording, because the likelier cause there is a token under-estimate.
+  In Advanced (agentic) mode every model call the agent makes is held to the same
+  budget just before it is sent (`agent_request_size`, below), so a conversation that
+  outgrows it is re-encoded or refused with the same `RequestImagePayloadTooLarge`;
+  `agentic_idp._is_context_overflow_error` never claims that error, and
+  `_invoke_agent_for_extraction` re-raises it under its own name when Strands has
+  wrapped it.
 - `ExtractionImageRejected` — Bedrock rejected the request over its **images**, not its
   token count: an image over 8,000 px per side, over 2,000 px in a request carrying more
   than 20 images, or over 5 MB base64. Matched by

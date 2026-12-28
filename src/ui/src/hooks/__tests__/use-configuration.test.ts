@@ -179,20 +179,23 @@ describe('useConfiguration — updateConfiguration', () => {
 
     expect(saved).toBe(false);
     expect(onError).toHaveBeenCalledWith(reason);
+    // The caller shows the reason, so the page's load error, which replaces the whole
+    // configuration page and the editor with it, is not set.
+    expect(result.current.error).toBeNull();
   });
 
-  // `error` is the load error, which the configuration page shows in place of the
-  // editor. A refused save left in it replaced the editor and lost the unsaved edits.
-  it('leaves the load error unset when a save is refused, so the editor stays', async () => {
-    const reason = "Routing table 'routing-table-3': tables 'review-routing', 'routing-table-3' are both enabled";
-    graphql.mockResolvedValue({ data: { updateConfiguration: { success: false, error: { type: 'ValidationError', message: reason } } } });
+  it('sets the page error for a refused save when the caller does not handle it', async () => {
+    const reason = "Routing table 'review-routing', rule 'r1': 'Bank-checks' is not a class of this profile";
+    graphql.mockResolvedValue({ data: { updateConfiguration: { success: false, error: { message: reason } } } });
     const { result } = renderHook(() => useConfiguration(null));
 
+    let saved: boolean | undefined;
     await act(async () => {
-      await result.current.updateConfiguration('claims', { routing: {} }, null, { onError: vi.fn() });
+      saved = await result.current.updateConfiguration('new-profile', { saveAsVersion: true }, 'desc');
     });
 
-    expect(result.current.error).toBeNull();
+    expect(saved).toBe(false);
+    expect(result.current.error).toBe(`Failed to update configuration for version new-profile: ${reason}`);
   });
 
   it('does not call onError when the save succeeds', async () => {

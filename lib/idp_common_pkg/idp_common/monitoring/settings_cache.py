@@ -30,12 +30,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
 import boto3
+
+from idp_common import deployment_env
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,9 @@ class SettingsCache:
     def _get_ssm_client(self) -> Any:
         """Return (and lazily create) the boto3 SSM client."""
         if self._ssm_client is None:
-            self._ssm_client = boto3.client("ssm")
+            self._ssm_client = boto3.client(
+                "ssm", region_name=deployment_env.bound_region()
+            )
         return self._ssm_client
 
     def _is_expired(self) -> bool:
@@ -123,7 +126,7 @@ class SettingsCache:
         not set or the SSM call fails — callers should handle the case where
         ``get()`` returns ``""``.
         """
-        param_name = os.environ.get("SETTINGS_PARAMETER_NAME", "")
+        param_name = deployment_env.getenv("SETTINGS_PARAMETER_NAME", "")
         if not param_name:
             logger.warning(
                 "SETTINGS_PARAMETER_NAME environment variable is not set; "

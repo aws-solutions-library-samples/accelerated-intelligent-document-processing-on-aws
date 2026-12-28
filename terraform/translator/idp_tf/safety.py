@@ -57,6 +57,13 @@ STATEFUL_TYPES: dict[str, str] = {
         "the data source's ingestion jobs; a new one re-ingests every document"
     ),
     "AWS::OpenSearchServerless::Collection": "the vector index's documents",
+    "AWS::S3Vectors::VectorBucket": (
+        "the section search vectors (#2176): a replaced bucket loses its index"
+    ),
+    "AWS::S3Vectors::Index": (
+        "every stored section vector, which only reprocessing each document "
+        "writes again"
+    ),
     "AWS::SecretsManager::Secret": (
         "a value set after deployment (the external MCP agent credentials), or a "
         "client secret the MCP connector and Amazon Quick are configured with"
@@ -86,7 +93,10 @@ NOT_STATEFUL: dict[str, str] = {
         "transient messages; a replacement loses only messages in flight, as "
         "it does under CloudFormation"
     ),
-    "AWS::ECR::Repository": "images, which the DockerBuild custom resource rebuilds",
+    "AWS::ECR::Repository": (
+        "images, which the image bootstrap re-copies from the published layout on "
+        "its next Update"
+    ),
     "AWS::Glue::Table": "metadata over objects in S3, recreated from the template",
     "AWS::Glue::Database": "metadata, recreated from the template",
     "AWS::SSM::Parameter": (
@@ -120,7 +130,25 @@ def stateful_addresses(tr: Translator, prefix: str = "") -> list[str]:
     for lid, plan in tr.plans.items():
         if plan.kind == "module" or plan.virtual:
             continue
-        if stateful_reason(tr, lid) is not None:
+        reason = stateful_reason(tr, lid)
+        if reason is None:
+            continue
+        if plan.kind == "plugin":
+            # A module address matches no resource in a plan; the plug-in names
+            # the resources inside its module that hold the data, and must.
+            inner = tr.plugin_state_addresses(plan, False)
+            if not inner:
+                from .translate import TranslationError
+
+                raise TranslationError(
+                    f"{lid} ({plan.cfn_type}), plug-in "
+                    f"{tr.plugin.name if tr.plugin else ''}: the type holds data "
+                    f"({reason}), so the call must name the resources inside the "
+                    "module that hold it (ModuleCall.stateful); without them "
+                    "idp-cli's plan guard could not refuse replacing them"
+                )
+            out.extend(prefix + a for a in inner)
+        else:
             out.append(prefix + plan.address)
     for name, child in tr.children.items():
         out.extend(stateful_addresses(child, f"{prefix}module.{name}."))

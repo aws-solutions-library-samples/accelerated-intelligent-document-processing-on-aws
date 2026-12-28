@@ -153,10 +153,47 @@ CASES = [
 ]
 
 
+class _NoRuns:
+    """A tracking table with no ``testrun#`` record; counts the run reads."""
+
+    def __init__(self, runs=()):
+        self.runs = set(runs)
+        self.reads = []
+
+    def get_item(self, Key, **_kwargs):
+        self.reads.append(Key["PK"])
+        run = Key["PK"].removeprefix("testrun#")
+        return {"Item": {"PK": Key["PK"]}} if run in self.runs else {}
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("row,item,caller,job,outcome,kind", CASES)
 def test_classify(row, item, caller, job, outcome, kind):
-    assert classify(row, item, caller, job_id=job) == (outcome, kind)
+    assert classify(
+        row, item, caller, object_key="k", tracking_table=_NoRuns(), job_id=job
+    ) == (outcome, kind)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("caller", [ADMIN, REV], ids=["admin", "reviewer"])
+def test_a_run_document_without_a_test_set_id_is_left_alone(caller):
+    """A Test Studio run's document is recognised by any of its three markers, as
+    the document reads recognise it: ``SubmissionSource``, or the run's folder when
+    the run has a record."""
+    by_source = _row(**PENDING, SubmissionSource="test-studio")
+    assert classify(
+        by_source, None, caller, object_key="k", tracking_table=_NoRuns()
+    ) == (BulkOutcome.TEST_STUDIO_EXCLUDED, "none")
+
+    tracking = _NoRuns(runs={"run-7"})
+    assert classify(
+        _row(**PENDING), None, caller, object_key="run-7/k", tracking_table=tracking
+    ) == (BulkOutcome.TEST_STUDIO_EXCLUDED, "none")
+    # A folder no run record names is production work.
+    assert classify(
+        _row(**PENDING), None, caller, object_key="inbox/k", tracking_table=tracking
+    ) == (None, "legacy")
+    assert tracking.reads == ["testrun#run-7", "testrun#inbox"]
 
 
 @pytest.mark.unit

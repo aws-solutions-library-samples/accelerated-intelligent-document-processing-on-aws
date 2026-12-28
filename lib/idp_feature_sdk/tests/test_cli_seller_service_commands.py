@@ -665,10 +665,25 @@ def _pointer(s3, bucket: str, key: str) -> dict:
 
 
 def _is_public(s3, bucket: str, key: str) -> bool:
-    return any(
+    """Readable anonymously through the bucket policy, and on that object only.
+
+    An object ACL does not count: S3's default Object Ownership refuses one, so
+    the pointer must carry none (#3059)."""
+    acl_public = any(
         g.get("Grantee", {}).get("URI", "").endswith("AllUsers")
-        and g.get("Permission") == "READ"
         for g in s3.get_object_acl(Bucket=bucket, Key=key)["Grants"]
+    )
+    assert not acl_public, f"s3://{bucket}/{key} carries a public object ACL"
+    try:
+        policy = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+    except s3.exceptions.ClientError:
+        return False
+    return any(
+        st.get("Effect") == "Allow"
+        and st.get("Principal") == "*"
+        and st.get("Action") == "s3:GetObject"
+        and st.get("Resource") == f"arn:aws:s3:::{bucket}/{key}"
+        for st in policy.get("Statement", [])
     )
 
 

@@ -902,6 +902,7 @@ def delete_single_document(
     output_bucket: str,
     dry_run: bool = False,
     review_store: Any = None,
+    section_vector_index_arn: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Delete a single document and all its associated data.
@@ -916,6 +917,11 @@ def delete_single_document(
         review_store: Optional ``idp_common.review_queues.store.ReviewStore``;
             when given, the document's review item, drafts and history are purged
             (a claimed owner's claim slot is released first)
+        section_vector_index_arn: The stack's section vector index (#2176). The
+            ``SECTION_VECTOR_INDEX_ARN`` environment variable when not given; with
+            neither, no vector store is touched. The document's vectors are
+            deleted and counted in ``deleted["section_vectors"]`` when there were
+            any.
 
     Returns:
         Dict with deletion results:
@@ -1137,6 +1143,22 @@ def delete_single_document(
         # batches before it, and the caller's report should say how many.
         result["deleted"]["output_files"] = output_tally.deleted
 
+    # The document's stored section embeddings (#2176). Its own step, so a refusal
+    # here holds nothing else back and is reported like any other step's.
+    try:
+        from idp_common import section_vectors
+
+        vectors_deleted = section_vectors.delete_document_vectors(
+            object_key, arn=section_vector_index_arn or section_vectors.index_arn()
+        )
+        # Reported only when there were any, as attribute lookups are.
+        if vectors_deleted:
+            result["deleted"]["section_vectors"] = vectors_deleted
+    except Exception as e:
+        error_msg = f"Error deleting section vectors: {type(e).__name__}: {e}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
     # Purge the review-queue partition of the document (item, drafts, history).
     if review_store is not None:
         try:
@@ -1240,6 +1262,7 @@ def delete_documents(
     dry_run: bool = False,
     continue_on_error: bool = True,
     review_store: Any = None,
+    section_vector_index_arn: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Delete multiple documents and all their associated data.
@@ -1274,6 +1297,7 @@ def delete_documents(
                 output_bucket=output_bucket,
                 dry_run=dry_run,
                 review_store=review_store,
+                section_vector_index_arn=section_vector_index_arn,
             )
             results.append(result)
 

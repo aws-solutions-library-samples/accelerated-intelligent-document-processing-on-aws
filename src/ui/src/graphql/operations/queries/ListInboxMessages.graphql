@@ -12,6 +12,8 @@ query ListInboxMessages($read: Boolean, $types: [String!], $severities: [String!
       read
       readAt
       metadata
+      messageKey
+      messageArgs
     }
     nextToken
     unreadCount

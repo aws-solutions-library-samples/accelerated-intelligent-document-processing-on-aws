@@ -15,7 +15,7 @@ Two things these tests pin that are easy to get wrong:
   hand-written list is a second copy of the contract and would keep passing if the
   option were renamed or a value dropped.
 - **The cleanup prompts, and declining must not call the SDK at all.** It deletes every
-  prefixed blueprint the named profile does not account for, account-wide, so an
+  blueprint the stack owns that the named profile does not account for, so an
   assertion that the output said "cancelled" would pass over an implementation that
   printed that *after* deleting. The assertion is on the collaborator not being called.
 
@@ -266,7 +266,7 @@ class TestTheDestructiveOperationConfirms:
             run = CliRunner().invoke(cli, CLEANUP_ARGS, input="n\n")
 
         flat = _flat(run)
-        assert "account-wide" in flat
+        assert "this stack owns" in flat
         assert "v1" in flat
 
     def test_the_prompt_says_the_active_profile_when_none_is_named(self):
@@ -311,3 +311,76 @@ class TestTheDestructiveOperationConfirms:
         assert run.exit_code == 0, run.output
         client.config.sync_blueprints.assert_called_once()
         assert "cancelled" not in _flat(run)
+
+
+@pytest.mark.unit
+class TestARefusedSyncSaysItDidNotRun:
+    """A sync refused before it read or wrote anything (#3125: a profile that does
+    not exist) changes nothing, so it is reported as not having run: no "completed
+    with issues" headline over two zero counts, which read as a sync that ran."""
+
+    ERROR = "Configuration profile 'lendnig' does not exist on stack s"
+
+    def _run(self, result):
+        with patch("idp_sdk.IDPClient", return_value=_client(result)):
+            return CliRunner().invoke(
+                cli,
+                ["config-sync-bda", "--stack-name", "s", "--config-profile", "lendnig"],
+            )
+
+    def test_a_refusal_prints_did_not_run_and_no_counts(self):
+        run = self._run(
+            ConfigSyncBdaResult(
+                success=False,
+                direction="bidirectional",
+                refused=True,
+                error=self.ERROR,
+            )
+        )
+        flat = _flat(run)
+        assert run.exit_code == 1, run.output
+        assert "Blueprint sync did not run; nothing was changed" in flat
+        assert self.ERROR in flat
+        assert "completed with issues" not in flat
+        assert "Classes synced" not in flat
+        assert "Classes failed" not in flat
+
+    def test_a_sync_that_ran_and_failed_still_reports_its_counts(self):
+        """Non-vacuity: a partial sync keeps the counts headline."""
+        run = self._run(
+            ConfigSyncBdaResult(
+                success=False,
+                direction="bidirectional",
+                classes_synced=1,
+                classes_failed=1,
+                error="one class failed",
+            )
+        )
+        flat = _flat(run)
+        assert run.exit_code == 1, run.output
+        assert "completed with issues" in flat
+        assert "Classes synced: 1" in flat
+        assert "did not run" not in flat
+
+
+@pytest.mark.unit
+def test_a_refused_cleanup_says_it_did_not_run_and_shows_no_counts():
+    """A cleanup refused for a profile that does not exist reads as not having run,
+    not as one that "did not complete" with zero deletions."""
+    error = "Configuration profile 'lendnig' does not exist on stack s"
+    result = ConfigSyncBdaResult(
+        success=False,
+        direction="cleanup_orphaned",
+        cleanup_deleted_count=0,
+        cleanup_failed_count=0,
+        refused=True,
+        error=error,
+    )
+    with patch("idp_sdk.IDPClient", return_value=_client(result)):
+        run = CliRunner().invoke(cli, [*CLEANUP_ARGS, "--force"])
+    flat = _flat(run)
+    assert run.exit_code == 1, run.output
+    assert "Orphaned blueprint cleanup did not run; nothing was deleted" in flat
+    assert error in flat
+    assert "did not complete" not in flat
+    assert "Blueprints deleted" not in flat

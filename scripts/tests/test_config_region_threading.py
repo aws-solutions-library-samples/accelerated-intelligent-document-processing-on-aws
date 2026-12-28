@@ -108,8 +108,9 @@ REGIONLESS_ALLOWED = {
         "_load_model_limits_from_dynamodb is several frames below any caller with a "
         "region in scope. Covered two ways instead: the call is wrapped so an "
         "out-of-region failure degrades to the on-disk limits rather than raising, "
-        "and ConfigOperation._configure_config_env bridges the resolved region into "
-        "AWS_DEFAULT_REGION for exactly this case."
+        "and ConfigOperation._configure_config_env binds the resolved region in an "
+        "idp_common.deployment_env scope, which a ConfigurationManager built with "
+        "no region reads, for exactly this case."
     ),
     "lib/idp_common_pkg/idp_common/agents/quick_start/tools/bootstrap_tools.py": (
         "Strands agent tools, invoked only by the Quick Start agent running in "
@@ -305,38 +306,32 @@ def test_model_utils_allowance_premise_holds():
         "instead of degrading to the on-disk limits — the premise behind its "
         "REGIONLESS_ALLOWED entry"
     )
-    bridge = (REPO_ROOT / "lib/idp_sdk/idp_sdk/operations/config.py").read_text(
-        encoding="utf-8"
+    # The other half: the SDK binds the Region it resolved, and a manager built
+    # with no region inside that binding uses it. Measured, not read from source.
+    assert "region" in _bind_keywords(), (
+        "ConfigOperation._configure_config_env no longer binds the resolved region "
+        f"(deployment_env.bind(region=...)), which is the other half of why {rel} "
+        "may stay region-free"
     )
-    assert 'os.environ["AWS_DEFAULT_REGION"] = region' in bridge, (
-        "the SDK no longer bridges the resolved region into the environment, which "
-        f"is the other half of why {rel} may stay region-free"
+    from unittest.mock import patch
+
+    from idp_common import deployment_env
+    from idp_common.config import configuration_manager as cm
+
+    with (
+        patch.object(cm.boto3, "resource") as resource,
+        deployment_env.deployment_scope(configuration_table="T", region="eu-central-1"),
+    ):
+        cm.ConfigurationManager()
+    assert resource.call_args.kwargs["region_name"] == "eu-central-1", (
+        "a ConfigurationManager built with no region inside a deployment scope no "
+        f"longer uses the scope's Region, so {rel}'s region-free read lands in the "
+        "ambient Region"
     )
 
 
-@pytest.mark.unit
-def test_the_bridge_sets_the_variable_idp_common_reads_first(monkeypatch):
-    """The SDK bridges the Region into whichever variable ``stack_region`` prefers.
-
-    ``idp_common.regional_models.stack_region`` picks the inference profile for every
-    model key a configuration leaves out, and it reads one environment variable
-    before the other. Which one is measured here rather than restated, by setting
-    both to different Regions. The bridge in ``_configure_config_env`` must write
-    that variable as well as ``AWS_DEFAULT_REGION`` (which the model-limits read
-    above needs); writing only ``AWS_DEFAULT_REGION`` left a shell whose
-    ``AWS_REGION`` named another Region resolving those keys for that Region.
-    ``lib/idp_sdk/tests/unit/test_config_operations_extended.py`` drives the
-    behaviour end to end.
-    """
-    from idp_common.regional_models import stack_region
-
-    monkeypatch.setenv("AWS_REGION", "eu-central-1")
-    monkeypatch.setenv("AWS_DEFAULT_REGION", "ca-central-1")
-    preferred = {
-        "eu-central-1": "AWS_REGION",
-        "ca-central-1": "AWS_DEFAULT_REGION",
-    }[stack_region()]
-
+def _bind_keywords() -> set[str]:
+    """The keywords ``_configure_config_env`` passes to ``deployment_env.bind``."""
     tree = ast.parse(
         (REPO_ROOT / "lib/idp_sdk/idp_sdk/operations/config.py").read_text(
             encoding="utf-8"
@@ -347,22 +342,36 @@ def test_the_bridge_sets_the_variable_idp_common_reads_first(monkeypatch):
         for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "_configure_config_env"
     )
-    written = {
-        target.slice.value
+    return {
+        kw.arg
         for node in ast.walk(bridge)
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Subscript)
-        and ast.unparse(target.value) == "os.environ"
-        and isinstance(target.slice, ast.Constant)
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "region"
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "deployment_env.bind"
+        for kw in node.keywords
+        if kw.arg
     }
-    assert {preferred, "AWS_DEFAULT_REGION"} <= written, (
-        f"_configure_config_env writes the region into {sorted(written)}; "
-        f"stack_region() reads {preferred} first, so both it and "
-        "AWS_DEFAULT_REGION must be bridged"
-    )
+
+
+@pytest.mark.unit
+def test_the_bound_region_wins_over_both_environment_variables(monkeypatch):
+    """``stack_region`` answers with the Region the SDK binds, whatever the shell says.
+
+    ``idp_common.regional_models.stack_region`` picks the inference profile for every
+    model key a configuration leaves out. The SDK binds the stack's Region for the
+    call (``_configure_config_env``) rather than writing it into ``os.environ``, so
+    the binding has to win over both environment variables, set here to two other
+    Regions. ``lib/idp_sdk/tests/unit/test_config_operations_extended.py`` drives
+    the behaviour end to end.
+    """
+    from idp_common import deployment_env
+    from idp_common.regional_models import stack_region
+
+    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ca-central-1")
+    with deployment_env.deployment_scope(configuration_table="T", region="ap-south-1"):
+        assert stack_region() == "ap-south-1"
+    assert stack_region() == "eu-central-1"
+    assert {"configuration_table", "configuration_bucket", "region"} <= _bind_keywords()
 
 
 @pytest.mark.unit

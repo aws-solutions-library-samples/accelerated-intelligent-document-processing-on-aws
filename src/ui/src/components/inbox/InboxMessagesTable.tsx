@@ -6,7 +6,7 @@
 // reloads whenever the shared poll reports a change — unless the user has rows
 // selected, in which case it only flags the list as out of date.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { SelectProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -30,6 +30,7 @@ import { getInboxPreferences as getInboxPreferencesQuery, listInboxMessages as l
 import type { InboxMessage, InboxMessageType, ListInboxMessagesQuery } from '../../graphql/generated/operation-types';
 import useInbox from '../../hooks/use-inbox';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
 import { usePaginationLabels } from '../common/labels';
 import useLocalStorage from '../common/local-storage';
@@ -39,6 +40,7 @@ import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../
 import DeleteInboxMessagesModal from './DeleteInboxMessagesModal';
 import InboxMessageModal from './InboxMessageModal';
 import { messageCategory } from './message-category';
+import { localizeInboxMessage } from './server-messages';
 import { INBOX_SEVERITIES, severityLabel, severityRank } from './severity';
 
 const client = generateClient();
@@ -391,7 +393,10 @@ const InboxMessagesTable = (): React.JSX.Element => {
   const paginationLabels = usePaginationLabels();
   const { unreadCount, changeToken, beginUnreadSync, markMessages, markAllRead, deleteMessages, clearRead } = useInbox();
   const { locale } = useFormatters();
-  const [items, setItems] = useState<InboxMessage[]>([]);
+  const [stored, setItems] = useState<InboxMessage[]>([]);
+  // Server messages in the reader's language (server-messages.ts); sorting, filtering and
+  // every label below read these.
+  const items = useMemo(() => stored.map((m) => localizeInboxMessage(m, intl)), [stored, intl]);
   const [loading, setLoading] = useState(true);
   // What the last read threw, worded at render: loadAll never reads `intl`.
   const [loadError, setLoadError] = useState<{ readonly cause: unknown } | null>(null);
@@ -518,7 +523,7 @@ const InboxMessagesTable = (): React.JSX.Element => {
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(filtered, {
+  } = useLocaleCollection(filtered, {
     filtering: {
       empty: <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyBody)} />,
       noMatch: <TableNoMatchState onClearFilter={clearFilters} />,
@@ -654,8 +659,11 @@ const InboxMessagesTable = (): React.JSX.Element => {
       width: INBOX_COLUMN_WIDTHS.type,
       cell: (m) => <span title={typeLabel(m.type)}>{messageCategory(m.type, typeLabel(m.type), intl)}</span>,
       sortingField: 'type',
-      sortingComparator: (a, b) =>
-        messageCategory(a.type, typeLabel(a.type), intl).localeCompare(messageCategory(b.type, typeLabel(b.type), intl)),
+      sortingComparator: compareByShownText(
+        (m: InboxMessage) => messageCategory(m.type, typeLabel(m.type), intl),
+        intl.locale,
+        (m) => m.type,
+      ),
     },
     {
       id: 'severity',

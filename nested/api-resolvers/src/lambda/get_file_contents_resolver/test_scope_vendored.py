@@ -18,8 +18,9 @@ canonical ``config_scope`` existed, the document-list resolvers admitted a docum
 whose profile was absent while the configuration resolver denied one. These tests are
 the guard.
 
-The **layer split** is asserted too, not just the bytes: attaching the base layer to
-this function while the copies remain leaves two importable modules with the same
+The **split** is asserted too, not just the bytes: giving this function idp_common
+(a layer, or a lib/idp_common_pkg line in its image's requirements.txt) while the
+copies remain leaves two importable modules with the same
 name and resolution depending on ``sys.path`` order, which is a silent behaviour
 change rather than an import error.
 """
@@ -134,15 +135,33 @@ def test_this_function_carries_no_idp_common_layer():
     _Loader.add_multi_constructor("", _passthrough)
     doc = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # nosec B506 - SafeLoader subclass
 
+    def _code(r):
+        # A container image names its code in Metadata.IdpImage.source.
+        properties = r.get("Properties") or {}
+        if properties.get("PackageType") == "Image":
+            return str(
+                ((r.get("Metadata") or {}).get("IdpImage") or {}).get("source", "")
+            )
+        return str(properties.get("CodeUri", ""))
+
     matches = [
         r
         for r in doc["Resources"].values()
-        if str((r.get("Properties") or {}).get("CodeUri", ""))
-        .rstrip("/")
-        .endswith(f"src/lambda/{HERE.name}")
+        if _code(r).rstrip("/").endswith(f"src/lambda/{HERE.name}")
     ]
-    assert matches, f"no resource in the template has CodeUri src/lambda/{HERE.name}"
+    assert matches, (
+        f"no resource in the template has its code at src/lambda/{HERE.name}"
+    )
     layers = (matches[0].get("Properties") or {}).get("Layers") or []
+    # An image carries idp_common through its requirements.txt, not a layer.
+    requirements = HERE / "requirements.txt"
+    names_idp_common = (
+        requirements.is_file() and "lib/idp_common_pkg" in requirements.read_text()
+    )
+    assert not names_idp_common, (
+        f"{HERE.name} now installs idp_common (requirements.txt) AND committed copies "
+        f"of {sorted(VENDORED)}; drop one of the two."
+    )
     assert not any("IDPCommon" in str(layer) for layer in layers), (
         f"{HERE.name} now carries an IDPCommon layer AND committed copies of "
         f"{sorted(VENDORED)} — two importable modules of the same name, resolved by "

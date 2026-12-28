@@ -19,6 +19,7 @@ from decimal import Decimal
 import pytest
 
 from idp_common import testrun_status as trs
+from tests.unit._source_scan import may_name
 
 
 @pytest.mark.unit
@@ -512,7 +513,7 @@ class TestTheModuleDeclaresNothingItDoesNotUse:
         reference, not a mention:** a textual search is satisfied by a comment or
         a docstring naming the constant, so a set can be revived by prose about
         it while nothing consults it. This walks the AST of every tracked module
-        and counts load and attribute accesses only.
+        whose text names a set, and counts load and attribute accesses only.
         """
         import ast
         import subprocess
@@ -535,8 +536,16 @@ class TestTheModuleDeclaresNothingItDoesNotUse:
         for rel in tracked:
             path = (repo / rel).resolve()
             try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-            except (SyntaxError, UnicodeDecodeError, OSError):
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            # Only a handful of files name a set, and parsing is what costs the time.
+            # An attribute or name that is one of them always contains its text.
+            if not may_name(text, sets):
+                continue
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
                 continue
             own = path == declaring
             for node in ast.walk(tree):

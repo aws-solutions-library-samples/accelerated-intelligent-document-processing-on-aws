@@ -189,6 +189,31 @@ class BlueprintRuntime:
                 "error_message": status_response.get("errorMessage"),
             }
 
+    def get_invocation_status(self, invocationArn: str) -> dict:
+        """The job's status as its service reports it now, with any error it gives.
+
+        Unlike :meth:`get_data_automation_invocation`, which reads a finished job's
+        output and calls anything else ``failed``, this reports an unfinished job
+        as unfinished. The keys are ``status`` (the service's own word, such as
+        ``IN_PROGRESS``, ``FAILED`` or ``Success``), ``error_type`` and
+        ``error_message`` (``None`` when the service gives none).
+        """
+        if self._is_textract_insights:
+            job = self._textract_client.get_document_insights(JobArn=invocationArn)
+            return {
+                "status": str(job.get("Status", "")),
+                "error_type": job.get("ErrorType"),
+                "error_message": job.get("ErrorMessage"),
+            }
+        response = self._bda_client.get_data_automation_status(
+            invocationArn=invocationArn
+        )
+        return {
+            "status": str(response.get("status", "")),
+            "error_type": response.get("errorType"),
+            "error_message": response.get("errorMessage"),
+        }
+
     def invoke_data_automation(
         self, input_s3_uri: str, blueprintArn: Optional[str] = None, sleep_seconds=10
     ):
@@ -206,3 +231,65 @@ class BlueprintRuntime:
 
 #: The name ``BlueprintRuntime`` had before Blueprint mode served two services.
 BdaService = BlueprintRuntime
+
+
+#: The services' names as a reader of a failure reason sees them.
+SERVICE_NAMES = {
+    BACKEND_TEXTRACT_INSIGHTS: "Amazon Textract Insights",
+}
+_BDA_SERVICE_NAME = "Amazon Bedrock Data Automation"
+
+
+def service_name_for_project_arn(project_arn: Optional[str]) -> str:
+    """``Amazon Textract Insights`` or ``Amazon Bedrock Data Automation``."""
+    return SERVICE_NAMES.get(backend_for_project_arn(project_arn), _BDA_SERVICE_NAME)
+
+
+def timed_out_job_reason(
+    service: str,
+    job_arn: Optional[str],
+    status: Optional[dict],
+    timeout_seconds: Optional[int],
+) -> str:
+    """Why Blueprint mode's wait for a job ended, in words a reader can act on.
+
+    ``status`` is :meth:`BlueprintRuntime.get_invocation_status` for the job, or
+    ``None`` when it could not be read. The wait is bounded by the stack
+    parameter ``BDACallbackTimeoutSeconds``; a job can still be running when it
+    ends, or can have failed with its report arriving after the wait ended.
+    """
+    job_id = (job_arn or "").rsplit("/", 1)[-1] or "unknown"
+    waited = (
+        f"the {timeout_seconds}-second wait for its result (BDACallbackTimeoutSeconds)"
+        if timeout_seconds
+        else "the wait for its result (BDACallbackTimeoutSeconds)"
+    )
+    if not job_arn:
+        return f"No {service} job was recorded for this document before {waited} ended."
+    if status is None:
+        return (
+            f"{service} job {job_id} did not report a result before {waited} ended, "
+            "and its status could not be read."
+        )
+    word = str(status.get("status") or "")
+    # Textract Insights says IN_PROGRESS; Bedrock Data Automation says InProgress.
+    unfinished = {s.replace("_", "") for s in NON_TERMINAL_STATUSES} | {
+        "RUNNING",
+        "CREATED",
+    }
+    if word.replace("_", "").upper() in unfinished:
+        return (
+            f"{service} job {job_id} was still {word} when {waited} ended. "
+            "The job may still fail or finish; its result is not used."
+        )
+    error = ": ".join(
+        str(part)
+        for part in (status.get("error_type"), status.get("error_message"))
+        if part
+    )
+    if error:
+        return f"{service} job {job_id} failed ({word}): {error}"
+    return (
+        f"{service} job {job_id} ended with status {word}, but its result did not "
+        f"arrive before {waited} ended."
+    )

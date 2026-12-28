@@ -50,9 +50,11 @@ from idp_common.bedrock.client import (
     CACHEPOINT_SUPPORTED_MODELS,
     CLAUDE_EFFORT_LEVELS,
     GROK_EFFORT_LEVELS,
+    LAMBDA_HOOK_MODEL_ID,
     is_astra_model,
     is_claude_effort_model,
     is_grok_model,
+    lambda_hook_metering_name,
     strips_sampling_params,
 )
 from idp_common.bedrock.model_utils import (
@@ -61,6 +63,11 @@ from idp_common.bedrock.model_utils import (
 )
 from idp_common.bedrock.openai_responses import is_openai_responses_model
 from idp_common.config.models import IDPConfig
+from idp_common.extraction.agent_deadline import (
+    deadline_stop_in,
+    install_agent_deadline_guard,
+    no_time_for_follow_up_turn,
+)
 from idp_common.extraction.topk_resolver import resolve_candidates
 from idp_common.timeout_budget import (
     AGENT_MAX_BACKOFF_SECONDS,
@@ -68,9 +75,13 @@ from idp_common.timeout_budget import (
     AGENT_READ_TIMEOUT_SECONDS,
     BOTOCORE_TOTAL_MAX_ATTEMPTS,
 )
+from idp_common.utils.agent_request_size import (
+    install_agent_request_size_guard,
+)
 from idp_common.utils.bedrock_utils import (
     ModelOutputWithheld,
     async_exponential_backoff_retry,
+    find_request_image_payload_too_large,
     is_max_tokens_agent_error,
     withheld_stop_reason,
 )
@@ -349,17 +360,30 @@ def apply_patches_to_data(
 # NOTE: page_images here (and in the prompt builder below) come from
 # ExtractionService._page_images, which _load_document_images has already
 # fitted to Bedrock's per-image limit (#778). Do not pass raw page bytes in.
-def create_view_image_tool(page_images: list[bytes]) -> Any:
+def create_view_image_tool(
+    page_images: list[bytes], max_distinct_pages: int = 0
+) -> Any:
     """
     Create a view_image tool that has access to page images.
 
+    The tool can open every page it is given (#2872). ``max_distinct_pages``
+    (``extraction.agentic.max_images_per_agent``) bounds how many DIFFERENT pages
+    the agent may open through it; 0 means no limit. Opening a page already
+    opened is always allowed, and Bedrock's request size and many-image limits
+    are applied to every model call by the request-size guard (#2601), so the
+    distinct-page bound is what keeps a long conversation from collecting every
+    page of a large section.
+
     Args:
-        page_images: List of page image bytes (with grid overlay already applied)
-        sorted_page_ids: List of page IDs in sorted order
+        page_images: Every page image of the section, in page order (already
+            fitted to Bedrock's per-image limit)
+        max_distinct_pages: How many different pages the tool may return; 0
+            means no limit
 
     Returns:
         A Strands tool function for viewing images
     """
+    opened: set[int] = set()
 
     @tool
     def view_image(image_index: int, agent: Agent) -> dict:
@@ -370,11 +394,23 @@ def create_view_image_tool(page_images: list[bytes]) -> Any:
         # Validate image index exists
         if not page_images:
             raise ValueError("No images available to view.")
-        if image_index >= len(page_images):
+        if image_index < 0 or image_index >= len(page_images):
             raise ValueError(
                 f"Invalid image_index {image_index}. "
                 f"Valid range: 0-{len(page_images) - 1}"
             )
+        if (
+            max_distinct_pages > 0
+            and image_index not in opened
+            and len(opened) >= max_distinct_pages
+        ):
+            raise ValueError(
+                f"Page image limit reached: this extraction may open at most "
+                f"{max_distinct_pages} different pages with view_image, and it has "
+                f"opened {sorted(opened)}. You can view those again; use the OCR "
+                f"text for the other pages."
+            )
+        opened.add(image_index)
 
         # Get the base image (already has grid overlay)
         img_bytes = page_images[image_index]
@@ -388,6 +424,7 @@ def create_view_image_tool(page_images: list[bytes]) -> Any:
                 "image_index": image_index,
                 "image_size_bytes": len(img_bytes),
                 "image_format": img_format,
+                "distinct_pages_opened": len(opened),
             },
         )
 
@@ -1265,6 +1302,11 @@ def _is_context_overflow_error(exc: Exception) -> bool:
     input/context length. Match on type name and message text rather than
     importing Strands' exception type (keeps this module import-light).
     """
+    # #2601: the request-size guard refusing a request's images is a limit on
+    # BYTES, which a larger window or a summarized conversation does not change;
+    # judged by type, so no wording added to its message can make it an overflow.
+    if find_request_image_payload_too_large(exc) is not None:
+        return False
     name = type(exc).__name__
     msg = str(exc).lower()
     if "contextwindowoverflow" in name.lower():
@@ -1309,6 +1351,19 @@ def _accumulate_token_usage(response: Any, token_usage: dict[str, int]) -> None:
             token_usage[key] += response.metrics.accumulated_usage.get(key, 0)
 
 
+def _agent_metering_key(agent: Any, context: str, model_id: str) -> str:
+    """The metering key of ``agent``'s model calls.
+
+    ``{context}/lambda_hook/{function}`` when the agent's model is a
+    ``LambdaHookModel``, the key every hook call is metered under, and
+    ``{context}/bedrock/{model}`` otherwise.
+    """
+    lambda_arn = getattr(getattr(agent, "model", None), "lambda_arn", None)
+    if model_id == LAMBDA_HOOK_MODEL_ID and isinstance(lambda_arn, str):
+        return f"{context}/lambda_hook/{lambda_hook_metering_name(lambda_arn)}"
+    return f"{context}/bedrock/{metering_model_id(model_id)}"
+
+
 def _agent_run_metering(
     agent: Any, context: str, model_id: str
 ) -> dict[str, "BedrockUsage"]:
@@ -1336,11 +1391,37 @@ def _agent_run_metering(
     token_usage = _initialize_token_usage()
     for key in token_usage:
         token_usage[key] += usage.get(key, 0) or 0
-    if not any(token_usage.values()):
+    hook_units = _with_hook_units(agent, context, model_id, BedrockUsage(**token_usage))
+    # A hook that reports no usage still made requests, and they are metered.
+    if not any(token_usage.values()) and not any(hook_units.values()):
         return {}
     return {
-        f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(**token_usage)
+        _agent_metering_key(agent, context, model_id): _with_hook_units(
+            agent, context, model_id, BedrockUsage(**token_usage)
+        )
     }
+
+
+def _with_hook_units(
+    agent: Any, context: str, model_id: str, usage: "BedrockUsage"
+) -> "BedrockUsage":
+    """``usage`` plus the units a LambdaHook reported beyond tokens.
+
+    Strands accumulates only token counts; the hook ladder also meters
+    ``requests`` (one per turn) and any unit the hook's ``usage`` carries (for
+    example ``pages``), which a version 1 call is metered with and a pricing entry
+    may be keyed on. Token units stay Strands' figures.
+    """
+    client = getattr(getattr(agent, "model", None), "client", None)
+    hook_metering = getattr(client, "metering", None)
+    if model_id != LAMBDA_HOOK_MODEL_ID or not isinstance(hook_metering, dict):
+        return usage
+    units = hook_metering.get(_agent_metering_key(agent, context, model_id)) or {}
+    merged: dict[str, Any] = dict(usage)
+    for unit, value in units.items():
+        if unit not in merged:
+            merged[unit] = value
+    return merged  # type: ignore[return-value]
 
 
 def _build_system_prompt(
@@ -1650,6 +1731,38 @@ def _build_model_config(
     return model_config
 
 
+def _lambda_hook_agent_model(
+    config: IDPConfig,
+    context: str,
+    max_tokens: int | None,
+    max_retries: int,
+) -> BedrockModel:
+    """The agent's model when the model id is ``LambdaHook`` (#2610).
+
+    Each turn goes to ``config.extraction.model_lambda_hook_arn`` as a protocol
+    version 2 ``converse`` request (``LambdaHookModel``). The hook chooses its
+    model, so no Bedrock limits apply: ``maxTokens`` is sent only when the caller
+    passes ``max_tokens``, and no cache point, reasoning field or guardrail is
+    added. A missing or non-``GENAIIDP-`` ARN is refused here, before
+    any turn.
+    """
+    from idp_common.agents.common.lambda_hook_model import LambdaHookModel
+
+    model_kwargs: dict[str, Any] = {}
+    if max_tokens:
+        model_kwargs["max_tokens"] = int(max_tokens)
+    return LambdaHookModel(
+        lambda_arn=config.extraction.model_lambda_hook_arn,
+        context=context,
+        # No retries on the hook ladder: invoke_agent_with_retry retries a turn
+        # (a throttle, a dropped connection) within its cumulative allowance and
+        # the Lambda deadline, and a second ladder inside it multiplied the
+        # invocations, each re-running whatever the hook charges for (#1759).
+        max_retries=0,
+        **model_kwargs,
+    )
+
+
 def _get_inference_params(
     model_id: str,
     temperature: float,
@@ -1870,6 +1983,79 @@ class TruncatedAgentRun:
         return self.reason
 
 
+class TimeLimitedAgentRun(TruncatedAgentRun):
+    """Stand-in response for an agent run the Lambda time limit cut short (#2875).
+
+    Either the deadline guard (#2544) stopped the agent inside a model call, or
+    there was not enough time left to start a follow-up turn. In both cases the
+    extraction already in ``agent.state`` validated, so it is kept rather than
+    thrown away for a Step Functions retry that starts from nothing.
+    ``structured_output_async`` marks the run ``_time_limit_reached`` (not
+    ``_output_truncated``: the model was not cut off at its output ceiling), and
+    the service reports it as an ``extraction_time_limit_reached`` issue.
+    """
+
+
+def _validated_state_extraction(
+    agent: Agent, data_format: type[TargetModel]
+) -> tuple[TargetModel | None, Exception | None]:
+    """The extraction in ``agent.state`` if the class model accepts it.
+
+    Returns ``(result, None)``, or ``(None, error)`` when the state holds an
+    extraction that does not validate, or ``(None, None)`` when it holds none.
+    """
+    try:
+        current = agent.state.get("current_extraction")
+    except Exception:  # noqa: BLE001 - a state object that cannot be read
+        current = None
+    if not current:
+        return None, None
+    try:
+        return data_format(**current), None
+    except Exception as validation_error:  # noqa: BLE001
+        return None, validation_error
+
+
+def _salvage_time_limited_extraction(
+    agent: Agent,
+    data_format: type[TargetModel],
+    model_id: str | None,
+    why: str,
+    result: TargetModel | None = None,
+) -> tuple[TimeLimitedAgentRun, TargetModel] | None:
+    """Keep a validated extraction when the Lambda time limit ends the run (#2875).
+
+    ``result`` is the extraction the caller already validated, when it has one;
+    otherwise ``agent.state`` is read. Returns ``None`` when there is nothing the
+    class model accepts, and the caller then raises the deadline stop as before,
+    so Step Functions retries the step. Like the output-ceiling salvage it never
+    synthesises an empty result.
+    """
+    if result is None:
+        result, error = _validated_state_extraction(agent, data_format)
+        if result is None:
+            if error is not None:
+                logger.error(
+                    "The Lambda time limit stopped the agent and the extraction in "
+                    "its state does not validate, so there is nothing to keep: %s",
+                    error,
+                    extra={"model_id": model_id, "data_format": data_format.__name__},
+                )
+            return None
+    reason = (
+        "The Lambda time limit cut the agent's run short; the extraction it had "
+        f"already committed was kept ({why})."
+    )
+    logger.warning(
+        "%s The section continues and is reported as an "
+        "extraction_time_limit_reached issue; confidence for it is left to the "
+        "Assessment step.",
+        reason,
+        extra={"model_id": model_id, "data_format": data_format.__name__},
+    )
+    return TimeLimitedAgentRun(agent, reason), result
+
+
 def _salvage_truncated_extraction(
     agent: Agent,
     data_format: type[TargetModel],
@@ -1884,21 +2070,15 @@ def _salvage_truncated_extraction(
     result: an empty object validates for a class whose every leaf is nullable, and
     "the document completed with no fields" is worse than a failed section.
     """
-    try:
-        current = agent.state.get("current_extraction")
-    except Exception:  # noqa: BLE001 - a state object that cannot be read
-        current = None
-    if not current:
-        return None
-    try:
-        result = data_format(**current)
-    except Exception as validation_error:  # noqa: BLE001
-        logger.error(
-            "Agent run hit the model's max output tokens and the extraction in its "
-            "state does not validate, so there is nothing to keep: %s",
-            validation_error,
-            extra={"model_id": model_id, "data_format": data_format.__name__},
-        )
+    result, validation_error = _validated_state_extraction(agent, data_format)
+    if result is None:
+        if validation_error is not None:
+            logger.error(
+                "Agent run hit the model's max output tokens and the extraction in "
+                "its state does not validate, so there is nothing to keep: %s",
+                validation_error,
+                extra={"model_id": model_id, "data_format": data_format.__name__},
+            )
         return None
     reason = (
         "The agent's output was cut off at the model's max output tokens; the "
@@ -1919,7 +2099,191 @@ def _salvage_truncated_extraction(
     return TruncatedAgentRun(agent, reason), result
 
 
+#: How many completeness follow-up turns one agent run may get (#2874).
+MAX_COMPLETENESS_TURNS = 3
+
+
 async def _invoke_agent_for_extraction(
+    agent: Agent,
+    prompt_content: list[ContentBlock],
+    data_format: type[TargetModel],
+    max_extraction_retries: int = 3,
+    schema_validator: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
+    model_id: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
+) -> tuple[Any, TargetModel | None]:
+    """Run the agent to a validated extraction, then ask it to finish what it left.
+
+    The first half is :func:`_extract_with_validation_rounds`. When
+    ``completeness_checker`` is given and that produced a validated extraction
+    from a run that finished normally, :func:`_finish_unfinished_lists` asks the
+    agent about each list the checker reports as unfinished (#2874).
+    """
+    response, result = await _extract_with_validation_rounds(
+        agent=agent,
+        prompt_content=prompt_content,
+        data_format=data_format,
+        max_extraction_retries=max_extraction_retries,
+        schema_validator=schema_validator,
+        model_id=model_id,
+    )
+    if (
+        completeness_checker is None
+        or result is None
+        or isinstance(response, TruncatedAgentRun)
+    ):
+        return response, result
+    return await _finish_unfinished_lists(
+        agent=agent,
+        response=response,
+        result=result,
+        data_format=data_format,
+        schema_validator=schema_validator,
+        completeness_checker=completeness_checker,
+        model_id=model_id,
+    )
+
+
+async def _finish_unfinished_lists(
+    *,
+    agent: Agent,
+    response: Any,
+    result: TargetModel,
+    data_format: type[TargetModel],
+    schema_validator: Callable[[dict[str, Any]], tuple[bool, str]] | None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    model_id: str | None,
+) -> tuple[Any, TargetModel]:
+    """Ask the agent to finish the lists it left empty or mostly empty (#2874).
+
+    An agent can end its turn with work left undone, and say so, and the result
+    still validates; the older empty-list check fires only when EVERY declared
+    list is empty. ``completeness_checker`` names each unfinished list
+    (``validation.find_unfinished_lists``). Up to :data:`MAX_COMPLETENESS_TURNS`
+    follow-up turns are sent, each naming what is unfinished. It stops early when
+    nothing is reported, when a turn adds no value, or when there is too little
+    time left for a turn. A turn whose extraction does not validate, breaks a
+    schema check the previous one met, or holds fewer values is discarded and
+    the loop stops, so the kept extraction never gets worse. What is still
+    unfinished at the end is recorded in ``agent.state["unfinished_lists"]``,
+    which the caller turns into a processing issue.
+
+    After a kept follow-up the rows have changed, so any integrated confidence
+    assessment in state, the earlier one or a partial one the agent re-emitted,
+    is cleared and the Assessment step scores the section.
+    """
+    from idp_common.extraction.validation import (
+        _populated_leaves,  # noqa: PLC2701 - the same value count escalation uses
+        build_unfinished_list_feedback,
+    )
+
+    best_result = result
+    best_data = result.model_dump(mode="json")
+    best_valid = schema_validator(best_data)[0] if schema_validator else True
+    findings = completeness_checker(best_data)
+    turns = 0
+    while findings and turns < MAX_COMPLETENESS_TURNS:
+        if no_time_for_follow_up_turn():
+            logger.warning(
+                "Not asking the agent to finish %d unfinished list(s): too little "
+                "of the Lambda invocation is left for another turn.",
+                len(findings),
+            )
+            break
+        turns += 1
+        saved_extraction = agent.state.get("current_extraction")
+        saved_assessment = agent.state.get("field_assessment")
+
+        def _restore() -> None:
+            agent.state.set("current_extraction", saved_extraction)
+            agent.state.set("field_assessment", saved_assessment)
+
+        logger.info(
+            "Asking the agent to finish unfinished list(s)",
+            extra={
+                "turn": turns,
+                "unfinished": [f.get("field") for f in findings],
+            },
+        )
+        try:
+            new_response = await invoke_agent_with_retry(
+                agent=agent,
+                input=[ContentBlock(text=build_unfinished_list_feedback(findings))],
+            )
+        except Exception as e:  # noqa: BLE001 - the kept extraction is valid
+            _restore()
+            agent.state.set(
+                "unfinished_lists", {"findings": findings, "follow_up_turns": turns}
+            )
+            if deadline_stop_in(e) is not None:
+                salvaged = _salvage_time_limited_extraction(
+                    agent,
+                    data_format,
+                    model_id,
+                    "the deadline guard stopped a completeness turn",
+                    result=best_result,
+                )
+                assert salvaged is not None
+                return salvaged
+            logger.warning(
+                "A completeness follow-up turn failed; keeping the extraction from "
+                "before it: %s",
+                e,
+            )
+            return response, best_result
+        new_data = agent.state.get("current_extraction")
+        try:
+            new_result = data_format(**(new_data or {}))
+        except Exception as validation_error:  # noqa: BLE001
+            logger.warning(
+                "Discarding a completeness turn whose extraction does not validate: %s",
+                validation_error,
+            )
+            _restore()
+            break
+        new_dump = new_result.model_dump(mode="json")
+        new_valid = schema_validator(new_dump)[0] if schema_validator else True
+        before, after = _populated_leaves(best_data), _populated_leaves(new_dump)
+        if best_valid and not new_valid:
+            logger.warning("Discarding a completeness turn that broke the schema")
+            _restore()
+            break
+        if after < before:
+            logger.warning(
+                "Discarding a completeness turn that lost values (%d -> %d)",
+                before,
+                after,
+            )
+            _restore()
+            break
+        if after == before:
+            # Nothing added: the agent confirmed what it had, or could not do
+            # better. Asking again would cost a turn for the same answer.
+            _restore()
+            break
+        # A kept turn changed the rows, so any inline assessment, the earlier one
+        # or a partial one the agent re-emitted for some rows, no longer lines up
+        # with them; reconciliation pads only at the tail. Clear it so the
+        # Assessment step scores the section rather than misplacing confidence.
+        if agent.state.get("field_assessment") is not None:
+            agent.state.set("field_assessment", None)
+        best_result, best_data, best_valid = new_result, new_dump, new_valid
+        response = new_response
+        findings = completeness_checker(best_data)
+    agent.state.set(
+        "unfinished_lists", {"findings": findings, "follow_up_turns": turns}
+    )
+    if findings:
+        logger.warning(
+            "Extraction still has unfinished list(s) after %d follow-up turn(s): %s",
+            turns,
+            [f.get("field") for f in findings],
+        )
+    return response, best_result
+
+
+async def _extract_with_validation_rounds(
     agent: Agent,
     prompt_content: list[ContentBlock],
     data_format: type[TargetModel],
@@ -1960,6 +2324,32 @@ async def _invoke_agent_for_extraction(
         try:
             response = await invoke_agent_with_retry(agent=agent, input=prompt_content)
         except Exception as e:  # noqa: BLE001 - translate two specific failure modes
+            # #2544: the deadline guard stopped the agent inside a model call. The
+            # pinned Strands lets that propagate as it is; should it arrive
+            # wrapped, it is raised under its own name so the Step Functions cause
+            # says what happened.
+            deadline_stop = deadline_stop_in(e)
+            if deadline_stop is not None:
+                # #2875: keep a validated extraction rather than discard it for
+                # a retry that starts from nothing and can run out again.
+                salvaged = _salvage_time_limited_extraction(
+                    agent,
+                    data_format,
+                    model_id,
+                    "the deadline guard stopped a model call",
+                )
+                if salvaged is not None:
+                    return salvaged
+                if deadline_stop is not e:
+                    raise deadline_stop from None
+                raise
+            # #2601: the request-size guard refused a request mid-conversation.
+            # After a tool call Strands wraps a model-call failure in
+            # EventLoopException; raise the refusal under its own name, so the
+            # service explains the byte budget and not a context window.
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None and payload is not e:
+                raise payload from None
             if is_model_tool_use_sequence_error(e):
                 # #895: Bedrock reports this as modelStreamErrorException, a code
                 # that is otherwise transient, so it used to be retried by Step
@@ -2016,6 +2406,20 @@ async def _invoke_agent_for_extraction(
                 # back for one more self-correction round.
                 if schema_validator is not None:
                     is_valid, feedback = schema_validator(current_extraction)
+                    if (
+                        not is_valid
+                        and attempt < max_extraction_retries - 1
+                        and no_time_for_follow_up_turn()
+                    ):
+                        # #2875: a correction turn started now would be stopped
+                        # part-way by the deadline guard; keep this extraction.
+                        return _salvage_time_limited_extraction(  # type: ignore[return-value]
+                            agent,
+                            data_format,
+                            model_id,
+                            "too little time was left for a correction turn",
+                            result=result,
+                        )
                     if not is_valid and attempt < max_extraction_retries - 1:
                         logger.info(
                             "Schema-constraint validation failed, asking agent to fix",
@@ -2268,8 +2672,14 @@ async def concurrent_structured_output_async(
 
     Returns:
         Merged (data_format instance, metering response). The response metering
-        includes a ``_shard_scalar_conflicts`` marker when shards disagreed on a
-        scalar field, so the service can record it in metadata.
+        carries the merge's markers, including these, which the service pops
+        into section metadata: ``_shard_process_trace`` (shard count and page
+        ranges), ``_shard_scalar_conflicts`` when shards disagreed on a value,
+        and ``_shard_dropped_rows`` when the merge dropped phantom list rows,
+        and ``_merged_instance_probe`` when the shards carried the multi-instance
+        detection probe (#772). The collated per-shard assessment rides there
+        too, under the
+        ``_merged_assessment`` keys, and becomes ``explainability_info``.
     """
     from idp_common.extraction.runtime import InProcessRuntime
 
@@ -2331,6 +2741,8 @@ async def structured_output_async(
     attach_page_images: bool = True,
     strands_throttle_retries: bool = True,
     table_source_text: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
 ) -> tuple[TargetModel, BedrockInvokeModelResponse]:
     """
     Extract structured data using Strands agents with tool-based validation.
@@ -2492,7 +2904,12 @@ async def structured_output_async(
 
     image_tools = []
     if page_images:
-        image_tools.append(create_view_image_tool(page_images))
+        image_tools.append(
+            create_view_image_tool(
+                page_images,
+                max_distinct_pages=config.extraction.agentic.max_images_per_agent,
+            )
+        )
 
     # Prepare tools list
     tools = [
@@ -2576,16 +2993,43 @@ async def structured_output_async(
         },
     )
 
-    # Build model configuration with token limits and caching
-    model_config = _build_model_config(
-        model_id=model_id,
-        max_tokens=max_tokens,
-        max_retries=max_retries,
-        connect_timeout=connect_timeout,
-        read_timeout=read_timeout,
-        reasoning_effort=config.extraction.reasoning_effort,
-        prompt_cache=config.extraction.prompt_cache,
-    )
+    # Build the model. ``LambdaHook`` sends each turn to the hook in
+    # extraction.model_lambda_hook_arn (#2610); every other model id is Bedrock,
+    # with token limits and caching configured for that model.
+    if model_id == LAMBDA_HOOK_MODEL_ID:
+        agent_model: BedrockModel = _lambda_hook_agent_model(
+            config=config,
+            context=context,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+        )
+    else:
+        # A hook-only profile (model_routing.require_lambda_hook) makes no direct
+        # Bedrock call: its model settings are refused on save unless they are
+        # LambdaHook, and a profile stored without that check is refused here,
+        # before the model is built (#2739).
+        from idp_common.config.hook_only import (
+            refuse_direct_agent_model_for_hook_only_profile,
+        )
+
+        refuse_direct_agent_model_for_hook_only_profile(config, model_id)
+        model_config = _build_model_config(
+            model_id=model_id,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+            connect_timeout=connect_timeout,
+            read_timeout=read_timeout,
+            reasoning_effort=config.extraction.reasoning_effort,
+            prompt_cache=config.extraction.prompt_cache,
+        )
+        agent_model = BedrockModel(
+            **model_config,
+            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
+            # This model is built here rather than by create_strands_bedrock_model
+            # because its boto config, session and request fields are its own;
+            # the guardrail must still reach it like every other model call.
+            **strands_guardrail_kwargs(),
+        )  # pyright: ignore[reportArgumentType]
 
     # Prepare prompt content
     prompt_content = _prepare_prompt_content(
@@ -2626,16 +3070,9 @@ async def structured_output_async(
     preserve_recent, summary_ratio = _summarization_params(
         model_id, config.extraction.context_buffer
     )
+    agent_model.update_config(**inference_params)  # pyright: ignore[reportArgumentType]
     agent = Agent(
-        model=BedrockModel(
-            **model_config,
-            **inference_params,
-            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
-            # This model is built here rather than by create_strands_bedrock_model
-            # because its boto config, session and request fields are its own;
-            # the guardrail must still reach it like every other model call.
-            **strands_guardrail_kwargs(),
-        ),  # pyright: ignore[reportArgumentType]
+        model=agent_model,
         tools=tools,
         system_prompt=_build_system_prompt_content(
             final_system_prompt, model_id, config.extraction.prompt_cache
@@ -2672,6 +3109,16 @@ async def structured_output_async(
         # throttle tolerance it has beyond this ladder's 90 s.
         **({} if strands_throttle_retries else {"retry_strategy": None}),
     )
+    # #2544: bound every streamed model call by the Lambda deadline the handler
+    # published, so a runaway generation ends with a retryable error and the usage
+    # of the calls before it, instead of a Lambda killed on the wall clock.
+    install_agent_deadline_guard(agent)
+    # #2601: hold every request the agent sends under Bedrock's request size. The
+    # page images were sized once, at load time, for the pages one request
+    # attaches; the loop re-sends them every turn and adds a copy per view_image
+    # call, so a long conversation outgrows that. Installed after the deadline
+    # guard so it wraps it, and the deadline check stays last before sending.
+    install_agent_request_size_guard(agent)
     if existing_data:
         agent.state.set("current_extraction", existing_data.model_dump(mode="json"))
 
@@ -2713,6 +3160,7 @@ async def structured_output_async(
             max_extraction_retries=3,
             schema_validator=schema_validator,
             model_id=model_id,
+            completeness_checker=completeness_checker,
         )
     except Exception as e:
         # Throttle exhaustion, an invalid tool-use sequence, a context overflow, an
@@ -2748,8 +3196,8 @@ async def structured_output_async(
         # context window it selects carries no price premium, so it names no
         # separate rate. See issue #899.
         metering_dict = {
-            f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(
-                **token_usage
+            _agent_metering_key(agent, context, model_id): _with_hook_units(
+                agent, context, model_id, BedrockUsage(**token_usage)
             )
         }
 
@@ -2763,8 +3211,27 @@ async def structured_output_async(
         # ``extraction_output_truncated`` processing issue. Without that the salvage
         # would turn a loud failure into a quiet partial, which is the worse
         # direction.
-        if isinstance(response, TruncatedAgentRun):
+        if isinstance(response, TimeLimitedAgentRun):
+            # #2875: the Lambda time limit, not the output ceiling, cut the run
+            # short. Same carrier and the same reasons as ``_output_truncated``;
+            # ``_save_results`` turns it into ``metadata["time_limit_reached"]``
+            # and an ``extraction_time_limit_reached`` processing issue.
+            metering_dict["_time_limit_reached"] = True
+        elif isinstance(response, TruncatedAgentRun):
             metering_dict["_output_truncated"] = True
+
+        # #2874: lists the completeness check still reports as unfinished after
+        # the follow-up turns. A list, carried like the other section markers;
+        # ``_save_results`` turns it into an ``extraction_unfinished_lists``
+        # processing issue.
+        unfinished = agent.state.get("unfinished_lists")
+        if isinstance(unfinished, dict):
+            if unfinished.get("findings"):
+                metering_dict["_unfinished_lists"] = list(unfinished["findings"])
+            if unfinished.get("follow_up_turns"):
+                metering_dict["_completeness_follow_up_turns"] = int(
+                    unfinished["follow_up_turns"]
+                )
 
         # Include table parsing stats if tool was used
         tool_stats = agent.state.get("table_parsing_stats")
@@ -2780,7 +3247,15 @@ async def structured_output_async(
         # assessment (recorded via provide_field_assessment) so the caller can
         # route it through the same collation/grounding/emit path separate-mode
         # uses. Rides in metering to survive the typed response envelope.
-        if emit_field_assessment:
+        # A run the time limit cut short may have stopped before or during its
+        # provide_field_assessment call, so its inline confidence is dropped and
+        # the Assessment step scores the section instead (#2875).
+        if emit_field_assessment and isinstance(response, TimeLimitedAgentRun):
+            logger.warning(
+                "The time limit cut the agent's run short; its inline confidence "
+                "is not used and the Assessment step scores this extraction."
+            )
+        elif emit_field_assessment:
             field_assessment = agent.state.get("field_assessment")
             if field_assessment:
                 metering_dict["_integrated_field_assessment"] = field_assessment
@@ -2840,6 +3315,8 @@ def structured_output(
     attach_page_images: bool = True,
     strands_throttle_retries: bool = True,
     table_source_text: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
 ) -> tuple[BaseModel, BedrockInvokeModelResponse]:
     """
     Synchronous version of structured_output_async.
@@ -2936,6 +3413,7 @@ def structured_output(
                         attach_page_images=attach_page_images,
                         strands_throttle_retries=strands_throttle_retries,
                         table_source_text=table_source_text,
+                        completeness_checker=completeness_checker,
                     )
                 )
             except Exception as e:
@@ -2975,6 +3453,7 @@ def structured_output(
                 attach_page_images=attach_page_images,
                 strands_throttle_retries=strands_throttle_retries,
                 table_source_text=table_source_text,
+                completeness_checker=completeness_checker,
             )
         )
 

@@ -4,6 +4,11 @@
   "region": "us-east-1",
   "source": "Test Studio runs DocSplit-Long-20261118-183936, DocSplit-Long-20261118-210825, DocSplit-Long-20261118-210839, DocSplit-Long-20261119-163952, DocSplit-Long-20261119-163920, DocSplit-Long-20261119-163930, DocSplit-Long-20261119-163939, DocSplit-Long-20261119-171805, DocSplit-Long-20261119-172036, DocSplit-Long-20261119-172129, DocSplit-Long-20261119-172206, DocSplit-Long-20261119-174357 (2 failed documents left out of the scores)",
   "verdict": "Holistic classification reads a long packet in overlapping windows of pages. On packets of 30 to 60 pages with Claude Haiku 5.5, a 10-page window is a good place to start. It got the most sections exactly right, 67% against 62% with the default 20 pages, and cost 60% less: $39 against $103 of classification per 1,000 packets. The saving comes from pricing: a 20-page window with page images usually goes over 100,000 tokens, and Claude Haiku 5.5 charges more above that. A 15-page window cost about the same as 10 but got no more right than 20; a 40-page window cost the most. Test it on your own packets.",
+  "finding": {
+    "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
+    "measured": "November 2026",
+    "data": "sha256:6179dd46c856"
+  },
   "cells": {
     "docsplit_long|20 pages (default)|weighted_accuracy": {
       "mean": 0.349151,

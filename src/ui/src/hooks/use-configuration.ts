@@ -479,10 +479,15 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       } else {
         errorMsg = String(err);
       }
-      // The reason goes to the caller, which shows it beside the edits. `error` is the
-      // load error, which a page shows in place of the editor, so a refused save does
-      // not set it: the editor and its unsaved edits stay.
-      report.onError?.(errorMsg);
+      // A caller that shows the reason itself keeps its editor: `error` is the page's
+      // load error, which replaces the whole configuration page, so a refused save
+      // (a hook-only profile naming a Bedrock model, a routing rule) set there took the
+      // editor away and the reason with it.
+      if (report.onError) {
+        report.onError(errorMsg);
+      } else {
+        setError(`Failed to update configuration for version ${targetVersionName}: ${errorMsg}`);
+      }
       return false;
     }
   };

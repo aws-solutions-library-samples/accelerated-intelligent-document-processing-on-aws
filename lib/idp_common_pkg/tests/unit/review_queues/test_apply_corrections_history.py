@@ -154,3 +154,18 @@ def test_released_draft_records_nothing(env):
     assert stored["_editHistory"] == [EARLIER]
     assert stored["inference_result"] == {"Total": 120}
     assert history_items(env.table, KEY) == []
+
+
+def test_a_removed_row_is_recorded_as_one_change(env):
+    """The finalize diff matches list rows by content, as the editor's save does
+    (#3025): removing one row of ten records one change, not one per later value."""
+    rows = [{"n": str(i), "amount": f"{i}.00"} for i in range(10)]
+    _put(env, RESULT_KEY, {"inference_result": {"Lines": rows}})
+    _put(env, DRAFT_KEY, {"inference_result": {"Lines": rows[:3] + rows[4:]}})
+    assert _apply(env, _item()) == 1
+    (entry,) = json.loads(_stored(env))["_editHistory"]
+    assert entry["predictionEdits"]["diffs"] == {
+        "Lines[3]": {"originalValue": rows[3], "newValue": None}
+    }
+    (item,) = history_items(env.table, KEY)
+    assert item["Details"]["change_count"] == 1

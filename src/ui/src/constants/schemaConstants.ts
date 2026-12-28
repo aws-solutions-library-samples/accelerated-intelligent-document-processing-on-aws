@@ -219,6 +219,12 @@ export const X_AWS_IDP_CLASSIFICATION = 'x-aws-idp-classification';
 /** Regex patterns for classification optimization */
 export const X_AWS_IDP_DOCUMENT_NAME_REGEX = 'x-aws-idp-document-name-regex';
 export const X_AWS_IDP_PAGE_CONTENT_REGEX = 'x-aws-idp-document-page-content-regex';
+/**
+ * A misspelling of X_AWS_IDP_PAGE_CONTENT_REGEX that rule validation still reads
+ * on a policy class without the current key. The editor loads it under the
+ * current key, so a save renames it.
+ */
+export const LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX = 'x-aws-idp-page-content-regex';
 
 // Per-class extraction model override (overrides extraction.model)
 export const X_AWS_IDP_EXTRACTION_MODEL = 'x-aws-idp-extraction-model';
@@ -249,6 +255,9 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   // No ':1m' twin: 1M is Sonnet 5.5's default window and
   // 'us.anthropic.claude-sonnet-5-5:1m' is not an id Bedrock accepts.
   { label: 'us.anthropic.claude-sonnet-5-5', value: 'us.anthropic.claude-sonnet-5-5' },
+  // Sonnet 5.6 and Opus 5.6: us. and global. only. Neither has an eu. profile or a
+  // ':1m' twin (1M is the default window), so EU deployments use the global. entries.
+  { label: 'us.anthropic.claude-sonnet-5-6', value: 'us.anthropic.claude-sonnet-5-6' },
   { label: 'us.anthropic.claude-opus-4-5-20251101-v1:0', value: 'us.anthropic.claude-opus-4-5-20251101-v1:0' },
   { label: 'us.anthropic.claude-opus-4-6-v1', value: 'us.anthropic.claude-opus-4-6-v1' },
   { label: 'us.anthropic.claude-opus-4-6-v1:1m', value: 'us.anthropic.claude-opus-4-6-v1:1m' },
@@ -260,6 +269,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'us.anthropic.claude-opus-5:1m', value: 'us.anthropic.claude-opus-5:1m' },
   { label: 'us.anthropic.claude-opus-5-5', value: 'us.anthropic.claude-opus-5-5' },
   { label: 'us.anthropic.claude-opus-5-5:1m', value: 'us.anthropic.claude-opus-5-5:1m' },
+  { label: 'us.anthropic.claude-opus-5-6', value: 'us.anthropic.claude-opus-5-6' },
   // xAI Grok (Converse). Cross-region inference profiles only — there is no
   // in-region or eu. form, so EU deployments use the global. entry below.
   { label: 'us.xai.grok-4.6', value: 'us.xai.grok-4.6' },
@@ -312,6 +322,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'global.anthropic.claude-sonnet-5', value: 'global.anthropic.claude-sonnet-5' },
   { label: 'global.anthropic.claude-sonnet-5:1m', value: 'global.anthropic.claude-sonnet-5:1m' },
   { label: 'global.anthropic.claude-sonnet-5-5', value: 'global.anthropic.claude-sonnet-5-5' },
+  { label: 'global.anthropic.claude-sonnet-5-6', value: 'global.anthropic.claude-sonnet-5-6' },
   {
     label: 'global.anthropic.claude-opus-4-5-20251101-v1:0',
     value: 'global.anthropic.claude-opus-4-5-20251101-v1:0',
@@ -326,6 +337,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'global.anthropic.claude-opus-5:1m', value: 'global.anthropic.claude-opus-5:1m' },
   { label: 'global.anthropic.claude-opus-5-5', value: 'global.anthropic.claude-opus-5-5' },
   { label: 'global.anthropic.claude-opus-5-5:1m', value: 'global.anthropic.claude-opus-5-5:1m' },
+  { label: 'global.anthropic.claude-opus-5-6', value: 'global.anthropic.claude-opus-5-6' },
   { label: 'global.xai.grok-4.6', value: 'global.xai.grok-4.6' },
   { label: 'global.openai.gpt-6-astra', value: 'global.openai.gpt-6-astra' },
 ];
@@ -351,12 +363,28 @@ export const X_AWS_IDP_EXCLUDE_FROM_PROCESSING = 'x-aws-idp-exclude-from-process
 export const X_AWS_IDP_EXCLUSION_REASON = 'x-aws-idp-exclusion-reason';
 
 /**
+ * Optional class description for the decision-model section labeler
+ * (`section_classification.method: decision_model`), used in place of the class
+ * description when set. Mirrors `X_AWS_IDP_DECISION_MODEL_DESCRIPTION` in
+ * `idp_common/config/schema_constants.py`.
+ */
+export const X_AWS_IDP_DECISION_MODEL_DESCRIPTION = 'x-aws-idp-decision-model-description';
+
+/**
  * Class-level: names the top-level array property whose length is the
  * section's instance count, for a class already modelled as a packet of
  * records (one element per document). Purely a signal - it does not change
  * the extraction shape. Must stay in sync with schema_constants.py.
  */
 export const X_AWS_IDP_INSTANCE_ARRAY = 'x-aws-idp-instance-array';
+
+/**
+ * On a top-level array property: the item field (or list of item fields) that
+ * identifies one row. When Advanced extraction shards a section, rows several
+ * shards each extracted for the same record are merged into one. Must stay in
+ * sync with schema_constants.py.
+ */
+export const X_AWS_IDP_ROW_KEY = 'x-aws-idp-row-key';
 
 /**
  * Class-level: replace the class's EFFECTIVE schema with a List-of-Class

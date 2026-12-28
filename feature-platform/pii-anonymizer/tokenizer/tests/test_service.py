@@ -8,11 +8,11 @@ from __future__ import annotations
 import gzip
 import io
 import json
-from typing import Any, Dict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
 
 import boto3
 import pytest
-from conftest import FakeComprehend, make_page
 from moto import mock_aws
 from pii_tokenize.service import (
     Buckets,
@@ -27,6 +27,8 @@ from pii_tokenize.service import (
 from pii_tokenize.settings import SettingsError, parse_settings
 from pii_tokenize.vault import TOKEN_RE
 from PIL import Image
+
+from conftest import FakeComprehend, make_page
 
 pytestmark = pytest.mark.unit
 
@@ -79,10 +81,25 @@ def _put(s3, key: str, value: Any) -> str:
     return f"s3://{OUTPUT}/{key}"
 
 
-def _seed_document(s3, pages: Dict[str, list]) -> Dict[str, Any]:
+def _seed_document(
+    s3,
+    pages: Dict[str, list],
+    parsed_texts: Optional[Dict[str, str]] = None,
+    start_time: Optional[str] = "default",
+) -> Dict[str, Any]:
+    """Write the OCR artifacts and the compressed document a postOcr run reads.
+
+    The document carries a ``start_time`` a minute before the artifacts, as the
+    host's queue processor stamps one on every run; ``start_time=None`` leaves it
+    out.
+    """
+    if start_time == "default":
+        start_time = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     doc_pages = {}
     for pid, lines in pages.items():
         art = make_page(lines)
+        if parsed_texts and pid in parsed_texts:
+            art["parsed_text"] = {"text": parsed_texts[pid]}
         base = f"{DOC}/pages/{pid}"
         s3.put_object(
             Bucket=OUTPUT,
@@ -107,6 +124,8 @@ def _seed_document(s3, pages: Dict[str, list]) -> Dict[str, Any]:
         "pages": doc_pages,
         "sections": [],
     }
+    if start_time is not None:
+        document["start_time"] = start_time
     s3.put_object(
         Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
     )
@@ -186,6 +205,325 @@ def test_a_second_run_keeps_tokens_and_the_original_image(aws):
     assert original["Body"].read() == _jpeg(), (
         "the stored original must not be replaced"
     )
+
+
+PAGE_FILES = (
+    "rawText.json",
+    "textConfidence.json",
+    "pageData.json",
+    "result.json",
+    "image.jpg",
+)
+
+
+def _page_versions(s3, prefix=f"{DOC}/pages/"):
+    listed = s3.list_object_versions(Bucket=OUTPUT, Prefix=prefix)
+    return [
+        v["Key"]
+        for v in [*listed.get("Versions", []), *listed.get("DeleteMarkers", [])]
+    ]
+
+
+def test_a_tokenizer_failure_leaves_no_page_artifact_in_the_output_bucket(
+    aws, monkeypatch
+):
+    """Page 1 is rewritten, page 2 fails its residual check: every page artifact
+    goes, the untokenized ones and the tokenized ones alike, with every version this
+    run wrote (the document carries a start time, as the host's do)."""
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"], "2": ["SSN 123-45-6789"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    import pii_tokenize.service as service
+    from pii_tokenize.ocr_artifacts import ResidualPII
+
+    real = service.tokenize_page
+
+    def fail_on_page_two(**kwargs):
+        if kwargs["page_id"] == "2":
+            raise ResidualPII("the value tokenized as [PII_SSN_0001] is still present")
+        return real(**kwargs)
+
+    monkeypatch.setattr(service, "tokenize_page", fail_on_page_two)
+    # A second version of an artifact written during this run, so the first is
+    # noncurrent and still newer than the start time.
+    s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/pages/2/rawText.json", Body=b"{}")
+    with pytest.raises(ResidualPII):
+        run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    assert _page_versions(s3) == []
+    # The original image of page 1 is the extension's, in its restricted bucket.
+    assert s3.get_object(Bucket=RESTRICTED, Key=f"originals/{DOC}/pages/1/image.jpg")
+
+
+def test_cleanup_leaves_a_document_stored_beneath_this_one(aws):
+    """Uploads at `foo` and `foo/pages/x.pdf` both write under `foo/pages/`; the
+    cleanup of `foo` removes only its own `pages/<page id>/<file>` artifacts."""
+    from pii_tokenize.service import remove_page_artifacts
+
+    s3, _, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    nested = [
+        f"{DOC}/pages/x.pdf/pages/1/result.json",
+        f"{DOC}/pages/x.pdf/runs/r1/manifest.json",
+    ]
+    for key in nested:
+        s3.put_object(Bucket=OUTPUT, Key=key, Body=b"{}")
+
+    remove_page_artifacts(s3, BUCKETS, None, input_key=DOC)
+
+    assert sorted(_page_versions(s3)) == sorted(nested)
+
+
+def test_a_failure_before_any_rewrite_removes_the_untokenized_artifacts(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    with pytest.raises(SettingsError):
+        run_post_ocr(
+            {"document": ref, "argsMap": {"image_mode": "sideways"}},
+            _clients(s3, vault),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+
+
+def test_the_tokenizer_stops_before_the_lambda_timeout_and_cleans_up(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"], "2": ["Hi Alex Jones"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    import pii_tokenize.service as service
+
+    # Time runs out once page 1 is rewritten.
+    left = iter([600_000] * 7 + [service.CLEANUP_RESERVE_MS - 1] * 50)
+    with pytest.raises(service.TokenizerOutOfTime, match="rewriting page 2"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            clients,
+            BUCKETS,
+            remaining_ms=lambda: next(left),
+        )
+    assert _page_versions(s3) == []
+
+
+def test_enough_time_left_does_not_stop_the_tokenizer(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr(
+        {"document": ref, "argsMap": {}}, clients, BUCKETS, remaining_ms=lambda: 600_000
+    )
+    assert out["pages"] == 1
+    assert sorted(_page_versions(s3)) == sorted(
+        [f"{DOC}/pages/1/{name}" for name in PAGE_FILES]
+        + [f"{DOC}/pages/1/review-image.jpg"]
+    )
+
+
+def test_cleanup_touches_only_page_artifacts_in_the_output_bucket(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    document = json.loads(
+        s3.get_object(Bucket=WORKING, Key="compressed/doc.json")["Body"].read()
+    )
+    # A page image somewhere else, and a section result beside the pages. The
+    # image the document no longer names is still under its pages, so it goes.
+    s3.put_object(Bucket=WORKING, Key="elsewhere/pages/1/image.jpg", Body=b"x")
+    document["pages"]["1"]["image_uri"] = f"s3://{WORKING}/elsewhere/pages/1/image.jpg"
+    s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/sections/1/result.json", Body=b"{}")
+    s3.put_object(
+        Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
+    )
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+    assert s3.get_object(Bucket=WORKING, Key="elsewhere/pages/1/image.jpg")
+    assert s3.get_object(Bucket=OUTPUT, Key=f"{DOC}/sections/1/result.json")
+
+
+def test_a_cleanup_failure_does_not_hide_the_tokenizer_failure(
+    aws, monkeypatch, caplog
+):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    real_delete = s3.delete_objects
+
+    def deny_raw_text(**kwargs):
+        objects = kwargs["Delete"]["Objects"]
+        denied = [o for o in objects if o["Key"].endswith("rawText.json")]
+        kwargs["Delete"]["Objects"] = [o for o in objects if o not in denied]
+        response = real_delete(**kwargs)
+        response["Errors"] = [
+            {"Key": o["Key"], "VersionId": o["VersionId"], "Code": "AccessDenied"}
+            for o in denied
+        ]
+        return response
+
+    monkeypatch.setattr(s3, "delete_objects", deny_raw_text)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    # Every other artifact was still removed, and the one left is named.
+    assert _page_versions(s3) == [f"{DOC}/pages/1/rawText.json"]
+    assert f"could not remove {DOC}/pages/1/rawText.json" in caplog.text
+
+
+def test_a_long_document_is_cleaned_up_in_a_few_calls(aws, monkeypatch):
+    """One paged listing of the pages and batched deletes, not calls per artifact."""
+    s3, vault, _ = aws
+    ref = _seed_document(
+        s3, {str(n): [f"Page {n} for Alex Jones"] for n in range(1, 41)}
+    )
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    calls = {"list_object_versions": 0, "delete_objects": 0, "delete_object": 0}
+    for name in calls:
+        real = getattr(s3, name)
+
+        def counted(_real=real, _name=name, **kwargs):
+            calls[_name] += 1
+            return _real(**kwargs)
+
+        monkeypatch.setattr(s3, name, counted)
+    monkeypatch.setattr(service, "_DELETE_BATCH", 150)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    # 40 pages x 5 artifacts = 200 objects: two batches, no single deletes.
+    assert calls == {"list_object_versions": 1, "delete_objects": 2, "delete_object": 0}
+    assert _page_versions(s3) == []
+
+
+def test_a_document_that_cannot_be_read_is_cleaned_up_from_its_reference(aws):
+    s3, vault, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    # The host's reference to a compressed document that is not there.
+    ref = {
+        "compressed": True,
+        "s3_uri": f"s3://{WORKING}/compressed_documents/{DOC}/1700000000000_ocr_state.json",
+    }
+    with pytest.raises(Exception, match="NoSuchKey"):
+        run_post_ocr({"document": ref, "argsMap": {}}, _clients(s3, vault), BUCKETS)
+    assert _page_versions(s3) == []
+
+
+def test_an_unreadable_reference_of_another_shape_removes_nothing(aws):
+    s3, vault, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    ref = {"compressed": True, "s3_uri": f"s3://{WORKING}/somewhere/else.json"}
+    with pytest.raises(Exception, match="NoSuchKey"):
+        run_post_ocr({"document": ref, "argsMap": {}}, _clients(s3, vault), BUCKETS)
+    assert len(_page_versions(s3)) == len(PAGE_FILES)
+
+
+def test_a_failed_run_keeps_the_versions_an_earlier_run_pinned(aws, monkeypatch):
+    """An earlier run's page artifacts are noncurrent versions its manifest pins
+    for download_version; a reprocess put delete markers over them. The failed
+    run removes what it wrote and leaves those, and the keys stay deleted."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    key = f"{DOC}/pages/1/rawText.json"
+    earlier = s3.put_object(Bucket=OUTPUT, Key=key, Body=b"earlier run")["VersionId"]
+    s3.delete_object(Bucket=OUTPUT, Key=key)  # the reprocess purge
+    # The sleeps put the start time strictly between the earlier run's versions and
+    # this run's: S3 (and moto) stamp LastModified to the second, and the cleanup
+    # tells the two apart only by that stamp.
+    time.sleep(1.1)
+    started = datetime.now(timezone.utc).isoformat()
+    time.sleep(1.1)
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]}, start_time=started)
+    monkeypatch.setattr(service, "_CLOCK_ALLOWANCE", timedelta(0))
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    listed = s3.list_objects_v2(Bucket=OUTPUT, Prefix=f"{DOC}/pages/")
+    assert listed.get("KeyCount") == 0, "no current page artifact is left"
+    pinned = s3.get_object(Bucket=OUTPUT, Key=key, VersionId=earlier)
+    assert pinned["Body"].read() == b"earlier run"
+    remaining = s3.list_object_versions(Bucket=OUTPUT, Prefix=f"{DOC}/pages/")
+    assert [v["VersionId"] for v in remaining.get("Versions", [])] == [earlier]
+    assert len(remaining.get("DeleteMarkers", [])) == 1
+
+
+def test_with_no_start_time_every_version_and_marker_goes(aws, monkeypatch):
+    """A document with no start time: earlier runs' versions cannot be told apart,
+    so the cleanup removes them too, which is the safe direction."""
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    key = f"{DOC}/pages/1/rawText.json"
+    s3.put_object(Bucket=OUTPUT, Key=key, Body=b"earlier run")
+    s3.delete_object(Bucket=OUTPUT, Key=key)
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]}, start_time=None)
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
+
+
+def test_a_current_version_older_than_the_start_is_still_removed(aws, monkeypatch):
+    """A start time later than the artifacts cannot leave one readable."""
+    import pii_tokenize.service as service
+
+    s3, vault, _ = aws
+    ref = _seed_document(
+        s3, {"1": ["Dear Alex Jones,"]}, start_time="2999-01-01T00:00:00+00:00"
+    )
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {}},
+            _clients(s3, vault, entities=[("Alex Jones", "NAME")]),
+            BUCKETS,
+        )
+    assert _page_versions(s3) == []
 
 
 def test_the_vault_is_saved_before_any_page_is_rewritten(aws, monkeypatch):
@@ -617,3 +955,419 @@ def test_no_prior_version_of_a_rewritten_artifact_survives(aws):
             Bucket=OUTPUT, Key=version["Key"], VersionId=version["VersionId"]
         )
         assert b"Alex" not in body["Body"].read()
+
+
+# A marriage-certificate table: the markdown keeps "ELEANOR ROSE SMITH" in one cell,
+# the Textract lines split it over two lines with other cells between them.
+_CERT_LINES = [
+    "FIRST SPOUSE DATA",
+    "ELEANOR ROSE",
+    "DATE OF BIRTH",
+    "SMITH",
+    "STATE OF CALIFORNIA",
+]
+_CERT_MARKDOWN = (
+    "| FIRST SPOUSE DATA | |\n| FULL NAME | ELEANOR ROSE SMITH |\n"
+    "| DATE OF BIRTH | |\n\nSTATE OF CALIFORNIA"
+)
+
+
+def _page_texts(s3, pid: str = "1") -> str:
+    base = f"s3://{OUTPUT}/{DOC}/pages/{pid}"
+    return "".join(
+        _read(s3, f"{base}/{name}")["Body"].read().decode()
+        for name in (
+            "rawText.json",
+            "textConfidence.json",
+            "pageData.json",
+            "result.json",
+        )
+    )
+
+
+def test_a_name_the_line_text_hides_is_found_on_the_parsed_text(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _CERT_LINES}, {"1": _CERT_MARKDOWN})
+    # Found only where the full name appears whole, as Comprehend did on the table row.
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    args = {"detect_on_parsed_text": "true"}
+    out = run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    assert out["detectOnParsedText"] is True
+    text = _page_texts(s3)
+    for word in ("ELEANOR", "ROSE", "SMITH"):
+        assert word not in text, f"{word} survived in the page artifacts"
+    assert TOKEN_RE.search(text)
+    # The detector saw both renderings of the page.
+    seen = [c["Text"] for c in clients.comprehend.calls]
+    assert any("| FULL NAME |" in t for t in seen)
+    assert any(t.startswith("FIRST SPOUSE DATA\nELEANOR ROSE") for t in seen)
+
+
+def test_the_parsed_text_pass_is_off_by_default(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _CERT_LINES}, {"1": _CERT_MARKDOWN})
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    assert out["detectOnParsedText"] is False
+    assert len(clients.comprehend.calls) == 1
+    raw = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/rawText.json")["Body"].read().decode()
+    assert "ELEANOR ROSE" in raw
+
+
+def test_the_value_found_on_the_parsed_text_is_restored(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _CERT_LINES}, {"1": _CERT_MARKDOWN})
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_parsed_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    from pii_tokenize.vault import DynamoVaultStore
+
+    loaded = DynamoVaultStore(vault).load(DOC)
+    spellings = {r.first_spelling for r in loaded.by_token.values()}
+    assert "ELEANOR ROSE SMITH" in spellings
+    assert {"ELEANOR ROSE", "SMITH"} <= spellings
+
+
+def test_a_line_that_only_shares_a_word_is_not_tokenized(aws):
+    s3, vault, _ = aws
+    lines = _CERT_LINES + ["ROSE GARDEN COMPANY"]
+    ref = _seed_document(s3, {"1": lines}, {"1": _CERT_MARKDOWN})
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_parsed_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    raw = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/rawText.json")["Body"].read().decode()
+    assert "ROSE GARDEN COMPANY" in raw
+
+
+def test_detect_on_parsed_text_must_be_true_or_false():
+    with pytest.raises(SettingsError, match="true or false"):
+        parse_settings({"detect_on_parsed_text": "maybe"})
+    assert parse_settings({"detect_on_parsed_text": "TRUE"}).detect_on_parsed_text
+    assert not parse_settings({}).detect_on_parsed_text
+
+
+def _mark_handwriting(s3, pid: str, word: str) -> None:
+    key = f"{DOC}/pages/{pid}/rawText.json"
+    raw = json.loads(s3.get_object(Bucket=OUTPUT, Key=key)["Body"].read())
+    for block in raw["Blocks"]:
+        if block["BlockType"] == "WORD" and block["Text"] == word:
+            block["TextType"] = "HANDWRITING"
+    s3.put_object(Bucket=OUTPUT, Key=key, Body=json.dumps(raw).encode())
+
+
+def _misread_document(s3, handwritten: bool):
+    lines = ["Hello", "new name Vacentine", "Dear Jane Valentine"]
+    ref = _seed_document(s3, {"1": lines})
+    if handwritten:
+        _mark_handwriting(s3, "1", "Vacentine")
+    return ref
+
+
+def test_a_handwritten_misreading_of_a_detected_name_is_tokenized(aws):
+    s3, vault, _ = aws
+    ref = _misread_document(s3, handwritten=True)
+    clients = _clients(s3, vault, entities=[("Jane Valentine", "NAME")])
+    args = {"match_misread_names": "true"}
+    out = run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    assert out["matchMisreadNames"] is True
+    text = _page_texts(s3)
+    assert "Vacentine" not in text and "Valentine" not in text
+
+
+def test_a_printed_word_near_a_name_is_left_alone(aws):
+    s3, vault, _ = aws
+    ref = _misread_document(s3, handwritten=False)
+    clients = _clients(s3, vault, entities=[("Jane Valentine", "NAME")])
+    args = {"match_misread_names": "true"}
+    run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    assert "Vacentine" in _page_texts(s3)
+
+
+def test_misread_matching_is_off_by_default(aws):
+    s3, vault, _ = aws
+    ref = _misread_document(s3, handwritten=True)
+    clients = _clients(s3, vault, entities=[("Jane Valentine", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    assert out["matchMisreadNames"] is False
+    assert "Vacentine" in _page_texts(s3)
+
+
+def test_misread_matching_needs_six_letters_and_the_same_first_letter():
+    from pii_tokenize.ocr_artifacts import misread_name_variants
+    from pii_tokenize.vault import TokenVault
+
+    vault = TokenVault("doc")
+    vault.token_for("Jane Valentine", "NAME", "1")
+
+    def raw(*words):
+        return {
+            "Blocks": [
+                {"BlockType": "WORD", "Text": w, "TextType": "HANDWRITING"}
+                for w in words
+            ]
+        }
+
+    assert misread_name_variants(raw("Vacentine"), vault) == ["Vacentine"]
+    assert misread_name_variants(raw("Walentine"), vault) == []  # first letter differs
+    assert misread_name_variants(raw("Valent"), vault) == []  # too far
+    assert misread_name_variants(raw("Valentine"), vault) == []  # already a name
+    assert misread_name_variants(raw("Jane"), vault) == []  # under six letters
+
+
+def test_match_misread_names_must_be_true_or_false():
+    with pytest.raises(SettingsError, match="true or false"):
+        parse_settings({"match_misread_names": "yes"})
+    assert parse_settings({"match_misread_names": "true"}).match_misread_names
+
+
+class _RowsOnlyComprehend(FakeComprehend):
+    """Finds the entity only in the confidence file's table rows ("| line | 98.2 |")."""
+
+    def detect_pii_entities(self, Text: str, LanguageCode: str) -> Dict[str, Any]:
+        if "| " not in Text:
+            self.calls.append({"Text": Text, "LanguageCode": LanguageCode})
+            return {"Entities": []}
+        return super().detect_pii_entities(Text, LanguageCode)
+
+
+def _judge_clients(s3, vault):
+    return Clients(
+        s3=s3,
+        vault_table=vault,
+        comprehend=_RowsOnlyComprehend([("ELIZABETH V. VANCE", "NAME")]),
+        config_table=None,
+    )
+
+
+def test_a_name_only_found_on_the_confidence_rows_is_tokenized(aws):
+    s3, vault, _ = aws
+    lines = [
+        "Signed on the date",
+        "HON. ELIZABETH V. VANCE",
+        "District Family Court Judge",
+    ]
+    ref = _seed_document(s3, {"1": lines})
+    args = {"detect_on_confidence_text": "true"}
+    out = run_post_ocr(
+        {"document": ref, "argsMap": args}, _judge_clients(s3, vault), BUCKETS
+    )
+    assert out["detectOnConfidenceText"] is True
+    text = _page_texts(s3)
+    assert "VANCE" not in text and "ELIZABETH" not in text
+    assert "District Family Court Judge" in text
+
+
+def test_the_confidence_pass_is_off_by_default(aws):
+    s3, vault, _ = aws
+    lines = ["Signed on the date", "HON. ELIZABETH V. VANCE"]
+    ref = _seed_document(s3, {"1": lines})
+    out = run_post_ocr(
+        {"document": ref, "argsMap": {}}, _judge_clients(s3, vault), BUCKETS
+    )
+    assert out["detectOnConfidenceText"] is False
+    assert "VANCE" in _page_texts(s3)
+
+
+def test_a_confidence_score_is_never_taken_for_a_value():
+    from pii_tokenize.detect import Span
+    from pii_tokenize.ocr_artifacts import text_confidence_values
+
+    text = "| Text | Confidence |\n| Jane Doe | 98.2 |"
+    start = text.index("Jane Doe")
+
+    def detector(_text):
+        return [
+            Span(start, start + len("Jane Doe | 98.2"), "NAME", {"fake"}),
+            Span(text.index("98.2"), text.index("98.2") + 4, "NAME", {"fake"}),
+        ]
+
+    values = [v for v, _ in text_confidence_values({"text": text}, [detector])]
+    assert values == ["Jane Doe"]
+
+
+def test_detect_on_confidence_text_must_be_true_or_false():
+    with pytest.raises(SettingsError, match="true or false"):
+        parse_settings({"detect_on_confidence_text": "1"})
+    assert parse_settings(
+        {"detect_on_confidence_text": "true"}
+    ).detect_on_confidence_text
+
+
+def test_a_value_detected_across_a_handwriting_marker_is_tokenized_everywhere(aws):
+    s3, vault, _ = aws
+    lines = ["Dear bank", "Jane Smith", "please update my name"]
+    markdown = "Dear bank\n\nJane Smith (HANDWRITING) please update my name"
+    ref = _seed_document(s3, {"1": lines}, {"1": markdown})
+    seen = []
+    marker = " (HANDWRITING)"
+
+    class OverReachingComprehend(FakeComprehend):
+        """Reports "Jane Smith" and runs the span on over a marker right after it,
+        or over the blanks it left: the shape that minted a value no line holds."""
+
+        def detect_pii_entities(self, Text, LanguageCode):
+            seen.append(Text)
+            start = Text.find("Jane Smith")
+            if start < 0:
+                return {"Entities": []}
+            end = start + len("Jane Smith")
+            if Text[end : end + len(marker)] in (marker, " " * len(marker)):
+                end += len(marker)
+            return {
+                "Entities": [
+                    {
+                        "Type": "NAME",
+                        "BeginOffset": start,
+                        "EndOffset": end,
+                        "Score": 0.9,
+                    }
+                ]
+            }
+
+    clients = Clients(
+        s3=s3,
+        vault_table=vault,
+        comprehend=OverReachingComprehend([]),
+        config_table=None,
+    )
+    args = {"detect_on_parsed_text": "true", "detect_on_confidence_text": "true"}
+    run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    # The parsed and confidence passes never show the detector a marker.
+    assert not any("(HANDWRITING)" in text for text in seen[1:])
+    assert "Jane Smith" not in _page_texts(s3)
+
+
+_ADDRESS_LINES = [
+    "Home address:",
+    "2006 Upton Drive",
+    "Henderson",
+    "NV 89052",
+    "Branch offices:",
+    "740 Larkspur Lane",
+    "918 Brindle Court",
+]
+#: Textract's markdown joins consecutive lines into one paragraph, as it did on the
+#: live check's page, so neither address keeps a comma or line break to split on.
+_ADDRESS_MARKDOWN = (
+    "Home address: 2006 Upton Drive Henderson NV 89052\n\n"
+    "Branch offices: 740 Larkspur Lane 918 Brindle Court"
+)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"detect_on_parsed_text": "true"},
+        {"detect_on_parsed_text": "true", "detect_on_confidence_text": "true"},
+    ],
+)
+def test_an_address_the_markdown_joins_is_minted_as_its_components(aws, args):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _ADDRESS_LINES}, {"1": _ADDRESS_MARKDOWN})
+    # Found only on the markdown, where each paragraph reads as one address.
+    clients = _clients(
+        s3,
+        vault,
+        entities=[
+            ("2006 Upton Drive Henderson NV 89052", "ADDRESS"),
+            ("740 Larkspur Lane 918 Brindle Court", "ADDRESS"),
+        ],
+    )
+    run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    from pii_tokenize.vault import DynamoVaultStore
+
+    loaded = DynamoVaultStore(vault).load(DOC)
+    by_spelling = {r.first_spelling: r.entity_type for r in loaded.by_token.values()}
+    assert by_spelling == {
+        "2006 Upton Drive": "ADDRESS",
+        "Henderson": "CITY",
+        "NV": "STATE",
+        "89052": "ZIP",
+        "740 Larkspur Lane": "ADDRESS",
+        "918 Brindle Court": "ADDRESS",
+    }
+    raw = json.loads(
+        _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/rawText.json")["Body"].read().decode()
+    )
+    lines = [b["Text"] for b in raw["Blocks"] if b.get("BlockType") == "LINE"]
+    # Every address line keeps tokens of its own ("NV 89052" holds two); none is
+    # blanked by one token standing for the whole run.
+    for line in lines[1:4] + lines[5:]:
+        assert line.strip() and not TOKEN_RE.sub("", line).strip(), line
+    markdown = (
+        _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/result.json")["Body"].read().decode()
+    )
+    assert len(TOKEN_RE.findall(markdown)) == 6
+
+
+def test_a_name_the_markdown_keeps_whole_is_still_minted_whole(aws):
+    """The address exception leaves names alone: a full name stays one value."""
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _CERT_LINES}, {"1": _CERT_MARKDOWN})
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_parsed_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    from pii_tokenize.vault import DynamoVaultStore
+
+    spellings = {
+        r.first_spelling for r in DynamoVaultStore(vault).load(DOC).by_token.values()
+    }
+    assert "ELEANOR ROSE SMITH" in spellings
+
+
+class _ByRendering(FakeComprehend):
+    """Answers the confidence table differently from the other renderings, as
+    Comprehend did on the live check's page: there a row holding only "NV 89052" was
+    found whole, as a type of its own."""
+
+    def __init__(self, lines_entities, table_entities):
+        super().__init__(lines_entities)
+        self.table = FakeComprehend(table_entities)
+
+    def detect_pii_entities(self, Text: str, LanguageCode: str):
+        if Text.lstrip().startswith("|"):
+            self.calls.append({"Text": Text, "LanguageCode": LanguageCode})
+            return self.table.detect_pii_entities(Text, LanguageCode)
+        return super().detect_pii_entities(Text, LanguageCode)
+
+
+def test_a_line_found_whole_does_not_undo_the_split_of_its_components(aws):
+    s3, vault, _ = aws
+    lines = ["Home address:", "2006 Upton Drive", "Henderson", "NV 89052"]
+    ref = _seed_document(s3, {"1": lines})
+    clients = _clients(s3, vault)
+    clients.comprehend = _ByRendering(
+        [
+            ("2006 Upton Drive", "ADDRESS"),
+            ("Henderson", "ADDRESS"),
+            ("NV 89052", "ADDRESS"),
+        ],
+        [("NV 89052", "LICENSE_PLATE"), ("Henderson", "NAME")],
+    )
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_confidence_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    from pii_tokenize.vault import DynamoVaultStore
+
+    loaded = DynamoVaultStore(vault).load(DOC)
+    by_spelling = {r.first_spelling: r.entity_type for r in loaded.by_token.values()}
+    assert by_spelling == {
+        "2006 Upton Drive": "ADDRESS",
+        "Henderson": "CITY",
+        "NV": "STATE",
+        "89052": "ZIP",
+    }
+    assert any(c["Text"].lstrip().startswith("|") for c in clients.comprehend.calls), (
+        "the confidence pass did not run, so this proves nothing"
+    )
