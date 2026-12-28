@@ -10307,6 +10307,10 @@
     "message": "{count, plural, one {# avertissement} other {# avertissements}}",
     "sourceHash": "e329ad5e49cb0c98"
   },
+  "discovery.warnings.documentSpecificRule": {
+    "message": "La règle « {rule} » peut contenir des valeurs d’un seul document : {text}",
+    "sourceHash": "255643ce8941b012"
+  },
   "discovery.warnings.rulesHeader": {
     "message": "Certaines règles peuvent contenir des valeurs d’un seul document",
     "sourceHash": "f89f585b112000a0"
@@ -10314,6 +10318,10 @@
   "discovery.warnings.sampleHeader": {
     "message": "Ce document ressemble à un document exemple",
     "sourceHash": "6dc97bc2bb8be0cc"
+  },
+  "discovery.warnings.sampleInput": {
+    "message": "Le document téléversé ressemble à un document exemple, et non à une politique. Les règles ont été déduites pour son type de document; examinez-les dans l’onglet Schéma de politique.",
+    "sourceHash": "e04e84ee2b635563"
   },
   "discovery.writableProfiles.noneWritable": {
     "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
