@@ -236,7 +236,6 @@ tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to th
 unknown error,erreur inconnue,Noun phrase.
 Unrated,Non classé,"Name of the label-quality tier of a test set whose confidence does not rank errors, so no accuracy is claimed; on its badge (the Test Sets table, a test set's page) and in the tiers' legend."
 unread messages,messages non lus,Noun phrase.
-upload,téléverser,"Verb; sending a file from the computer to the stack (Upload: Téléverser; an upload: un téléversement), as the rest of the UI reads. Never charger, nor télécharger, which is download."
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
@@ -244,5 +243,4 @@ version history,historique des versions,Noun phrase.
 viewer,lecteur,"Role name; masculine generic. Never visualiseur or visionneuse: a viewer component (document viewer, PDF viewer, JSON viewer) is une visionneuse."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.
-worst-first,les moins fiables d’abord,Adverb phrase; the order that puts a test set’s documents with the most confidence alerts first (Sort worst-first: Trier les moins fiables d’abord; worst-first review: la révision des moins fiables d’abord).
 zip file,fichier zip,Noun phrase; an archive of documents to upload (Zip File: Fichier zip; a zip alone is also un fichier zip). Keep folder names such as input/ and baseline/ as written.
