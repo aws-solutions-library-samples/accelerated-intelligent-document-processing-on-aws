@@ -6895,6 +6895,10 @@
     "message": "Abandonner les modifications",
     "sourceHash": "f9bfa3dc7c8fcdea"
   },
+  "configuration.layout.editorLoading": {
+    "message": "Chargement…",
+    "sourceHash": "47d2a515ef2f05b8"
+  },
   "configuration.layout.errorHeader": {
     "message": "Erreur",
     "sourceHash": "54a0e8c17ebb21a1"
@@ -24762,6 +24766,10 @@
   "schemaBuilder.preview.draftNote": {
     "message": "Représentation JSON Schema (draft 2020-12)",
     "sourceHash": "7fdad48e1fbd6105"
+  },
+  "schemaBuilder.preview.editorLoading": {
+    "message": "Chargement…",
+    "sourceHash": "47d2a515ef2f05b8"
   },
   "schemaBuilder.preview.includesDefs": {
     "message": "{count, plural, one {Ce schéma comprend # classe référencée dans $defs} other {Ce schéma comprend # classes référencées dans $defs}}",
