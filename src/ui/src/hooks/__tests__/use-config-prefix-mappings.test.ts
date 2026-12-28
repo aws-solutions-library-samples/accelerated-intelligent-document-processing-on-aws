@@ -31,7 +31,9 @@
  */
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook as renderHookBare, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { IntlProvider } from 'react-intl';
 
 const { graphql } = vi.hoisted(() => ({ graphql: vi.fn() }));
 
@@ -48,6 +50,10 @@ vi.mock('../../graphql/generated', () => ({
 }));
 
 import useConfigPrefixMappings, { SaveOutcome } from '../use-config-prefix-mappings';
+
+// The hook formats its fallback errors with `useIntl`, so every render needs a provider (English inline).
+const English = ({ children }: { children: ReactNode }) => createElement(IntlProvider, { locale: 'en', defaultLocale: 'en' }, children);
+const renderHook = <T>(callback: () => T) => renderHookBare(callback, { wrapper: English });
 
 describe('useConfigPrefixMappings', () => {
   beforeEach(() => {

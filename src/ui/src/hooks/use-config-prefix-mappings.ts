@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import { useCallback, useState } from 'react';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
 import {
@@ -130,93 +131,141 @@ export interface PutMappingInput {
  * the admin ("a mapping prefix must not start with '/'…"), and paraphrasing it
  * into "Failed to save" would throw away the only thing that tells them what to
  * change.
+ *
+ * The hook keeps what happened, not a sentence: the server's own text when it gave
+ * one (`detail`), otherwise which operation failed (`kind`). The sentence for a
+ * `kind` is made while rendering, so it follows the language when it changes.
  */
-const errorMessage = (error: { type?: string | null; message?: string | null } | null | undefined, fallback: string) =>
-  error?.message || fallback;
+type ErrorKind = 'load' | 'save' | 'delete' | 'text';
+interface ErrorState {
+  kind: ErrorKind;
+  detail: string;
+}
+
+const messages = defineMessages<{ loadFailed: NoMessageValues; saveFailed: NoMessageValues; deleteFailed: NoMessageValues }>({
+  loadFailed: {
+    id: 'configPrefixMappings.hook.loadFailed',
+    defaultMessage: 'Failed to load configuration prefix mappings',
+    description: 'Error banner on the Prefix Mappings page when the mapping list could not be read and the server gave no message.',
+  },
+  saveFailed: {
+    id: 'configPrefixMappings.hook.saveFailed',
+    defaultMessage: 'Failed to save the mapping',
+    description:
+      'Error shown on the Prefix Mappings page, and in its Create or Edit dialog, when saving a mapping failed and the server gave no message.',
+  },
+  deleteFailed: {
+    id: 'configPrefixMappings.hook.deleteFailed',
+    defaultMessage: 'Failed to delete the mapping',
+    description: 'Error banner on the Prefix Mappings page when deleting a mapping failed and the server gave no message.',
+  },
+});
 
 const useConfigPrefixMappings = () => {
+  const intl = useIntl();
   const [mappings, setMappings] = useState<ConfigPrefixMapping[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ErrorState | null>(null);
+  // The same shape as before for every consumer: a string, or null.
+  const setError = useCallback((next: string | null) => setErrorState(next === null ? null : { kind: 'text', detail: next }), []);
+  const fail = useCallback((kind: ErrorKind, detail?: string | null) => setErrorState({ kind, detail: detail || '' }), []);
+  const error =
+    errorState === null
+      ? null
+      : errorState.kind === 'text'
+        ? errorState.detail
+        : errorState.detail ||
+          intl.formatMessage(
+            errorState.kind === 'load' ? messages.loadFailed : errorState.kind === 'save' ? messages.saveFailed : messages.deleteFailed,
+          );
 
   /**
    * Every mapping, in the order the server returns them — most-specific-first,
    * which is the order resolution evaluates. Do not re-sort in the table: a
    * longest-prefix rule shown in any other order cannot be read correctly.
    */
-  const loadMappings = useCallback(async (preserveError = false) => {
-    setLoading(true);
-    // `preserveError` exists for exactly one caller: the partial-success save,
-    // where the mapping WAS written but its revision pin failed. That row has to
-    // appear in the table while the warning explaining what to do about it stays
-    // on screen, and clearing the error would drop the only notice that a pinned
-    // revision is unprotected. A genuine load failure below still reports itself.
-    if (!preserveError) setError(null);
-    try {
-      const result = await client.graphql({ query: listConfigPrefixMappings });
-      const response = result.data.listConfigPrefixMappings;
-      if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to load configuration prefix mappings'));
+  const loadMappings = useCallback(
+    async (preserveError = false) => {
+      setLoading(true);
+      // `preserveError` exists for exactly one caller: the partial-success save,
+      // where the mapping WAS written but its revision pin failed. That row has to
+      // appear in the table while the warning explaining what to do about it stays
+      // on screen, and clearing the error would drop the only notice that a pinned
+      // revision is unprotected. A genuine load failure below still reports itself.
+      if (!preserveError) setError(null);
+      try {
+        const result = await client.graphql({ query: listConfigPrefixMappings });
+        const response = result.data.listConfigPrefixMappings;
+        if (!response?.success) {
+          fail('load', response?.error?.message);
+          setMappings([]);
+          return;
+        }
+        setMappings((response.mappings ?? []).filter(Boolean) as ConfigPrefixMapping[]);
+      } catch (err) {
+        logger.error('Error loading configuration prefix mappings', err);
+        fail('load');
         setMappings([]);
-        return;
+      } finally {
+        setLoading(false);
       }
-      setMappings((response.mappings ?? []).filter(Boolean) as ConfigPrefixMapping[]);
-    } catch (err) {
-      logger.error('Error loading configuration prefix mappings', err);
-      setError('Failed to load configuration prefix mappings');
-      setMappings([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [fail, setError],
+  );
 
-  const saveMapping = useCallback(async (input: PutMappingInput): Promise<SaveOutcome> => {
-    setError(null);
-    try {
-      const result = await client.graphql({
-        query: putConfigPrefixMapping,
-        variables: {
-          prefix: input.prefix,
-          configProfile: input.configProfile,
-          configRevision: input.configRevision ?? undefined,
-          metadataPrecedence: input.metadataPrecedence ?? 'mapping',
-          enabled: input.enabled ?? true,
-          description: input.description || undefined,
-        },
-      });
-      const response = result.data.putConfigPrefixMapping;
-      if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to save the mapping'));
-        // `PartialSuccess` is the server's marker for the one failure where the
-        // mapping exists anyway: the put landed and the retention pin on its
-        // revision did not. The caller has to treat that differently from a
-        // refusal, so it is reported rather than flattened into `false`.
-        return response?.error?.type === 'PartialSuccess' ? 'saved-with-warning' : 'failed';
+  const saveMapping = useCallback(
+    async (input: PutMappingInput): Promise<SaveOutcome> => {
+      setError(null);
+      try {
+        const result = await client.graphql({
+          query: putConfigPrefixMapping,
+          variables: {
+            prefix: input.prefix,
+            configProfile: input.configProfile,
+            configRevision: input.configRevision ?? undefined,
+            metadataPrecedence: input.metadataPrecedence ?? 'mapping',
+            enabled: input.enabled ?? true,
+            description: input.description || undefined,
+          },
+        });
+        const response = result.data.putConfigPrefixMapping;
+        if (!response?.success) {
+          fail('save', response?.error?.message);
+          // `PartialSuccess` is the server's marker for the one failure where the
+          // mapping exists anyway: the put landed and the retention pin on its
+          // revision did not. The caller has to treat that differently from a
+          // refusal, so it is reported rather than flattened into `false`.
+          return response?.error?.type === 'PartialSuccess' ? 'saved-with-warning' : 'failed';
+        }
+        return 'saved';
+      } catch (err) {
+        logger.error('Error saving a configuration prefix mapping', err);
+        fail('save');
+        return 'failed';
       }
-      return 'saved';
-    } catch (err) {
-      logger.error('Error saving a configuration prefix mapping', err);
-      setError('Failed to save the mapping');
-      return 'failed';
-    }
-  }, []);
+    },
+    [fail, setError],
+  );
 
-  const removeMapping = useCallback(async (prefix: string): Promise<boolean> => {
-    setError(null);
-    try {
-      const result = await client.graphql({ query: deleteConfigPrefixMapping, variables: { prefix } });
-      const response = result.data.deleteConfigPrefixMapping;
-      if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to delete the mapping'));
+  const removeMapping = useCallback(
+    async (prefix: string): Promise<boolean> => {
+      setError(null);
+      try {
+        const result = await client.graphql({ query: deleteConfigPrefixMapping, variables: { prefix } });
+        const response = result.data.deleteConfigPrefixMapping;
+        if (!response?.success) {
+          fail('delete', response?.error?.message);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        logger.error('Error deleting a configuration prefix mapping', err);
+        fail('delete');
         return false;
       }
-      return true;
-    } catch (err) {
-      logger.error('Error deleting a configuration prefix mapping', err);
-      setError('Failed to delete the mapping');
-      return false;
-    }
-  }, []);
+    },
+    [fail, setError],
+  );
 
   /**
    * The dry run. `metadataProfile` / `metadataRevision` declare what the caller

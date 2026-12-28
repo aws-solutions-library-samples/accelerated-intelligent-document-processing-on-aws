@@ -2371,6 +2371,650 @@
     "defaultMessage": "Show all mappings",
     "description": "Button that removes the one-mapping filter from the change history."
   },
+  "configPrefixMappings.hook.deleteFailed": {
+    "defaultMessage": "Failed to delete the mapping",
+    "description": "Error banner on the Prefix Mappings page when deleting a mapping failed and the server gave no message."
+  },
+  "configPrefixMappings.hook.loadFailed": {
+    "defaultMessage": "Failed to load configuration prefix mappings",
+    "description": "Error banner on the Prefix Mappings page when the mapping list could not be read and the server gave no message."
+  },
+  "configPrefixMappings.hook.saveFailed": {
+    "defaultMessage": "Failed to save the mapping",
+    "description": "Error shown on the Prefix Mappings page, and in its Create or Edit dialog, when saving a mapping failed and the server gave no message."
+  },
+  "configPrefixMappings.layout.accessDenied": {
+    "defaultMessage": "Access Denied: You must be an administrator to manage configuration prefix mappings. A mapping decides which Configuration Profile documents are processed under, and therefore which users can see them.",
+    "description": "Error shown on the Prefix Mappings page to a user who is not an administrator."
+  },
+  "configPrefixMappings.layout.alreadyExists": {
+    "defaultMessage": "A mapping for ''{stored}'' already exists. Use Edit on that row to change it — saving here would replace its profile, pinned revision and conflict mode.",
+    "description": "Error under the prefix field of the mapping form when the prefix already has a mapping. {stored} is the prefix, shown between straight quotes, such as acme/invoices/. Edit is the name of the row link."
+  },
+  "configPrefixMappings.layout.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the mapping form or the delete confirmation without saving. Short."
+  },
+  "configPrefixMappings.layout.col.actions": {
+    "defaultMessage": "Actions",
+    "description": "Column header of the mappings table: the Edit, Delete and history links of each row. Short."
+  },
+  "configPrefixMappings.layout.col.description": {
+    "defaultMessage": "Description",
+    "description": "Column header of the mappings table: the free-text description of the mapping. Short."
+  },
+  "configPrefixMappings.layout.col.precedence": {
+    "defaultMessage": "On conflict",
+    "description": "Column header of the mappings table: what happens when an upload names a different profile than the mapping. Short."
+  },
+  "configPrefixMappings.layout.col.prefix": {
+    "defaultMessage": "S3 prefix",
+    "description": "Column header of the mappings table: the S3 key prefix, or the exact key, that the mapping covers. Short."
+  },
+  "configPrefixMappings.layout.col.profile": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Column header of the mappings table: the Configuration Profile the mapping assigns. Short."
+  },
+  "configPrefixMappings.layout.col.updated": {
+    "defaultMessage": "Last changed",
+    "description": "Column header of the mappings table: when, and by whom, the mapping was last changed. Short."
+  },
+  "configPrefixMappings.layout.create": {
+    "defaultMessage": "Create mapping",
+    "description": "Button that opens the dialog that creates a prefix mapping, in the page header and in the empty table. Short."
+  },
+  "configPrefixMappings.layout.delete": {
+    "defaultMessage": "Delete",
+    "description": "Link in a mapping row that opens the delete confirmation, and the confirm button of that dialog. Short."
+  },
+  "configPrefixMappings.layout.delete.body": {
+    "defaultMessage": "Documents uploaded to <code>{prefix}</code> will no longer be assigned <strong>{profile}</strong>. Future uploads there fall back to the profile the uploader chooses, or to the active profile.",
+    "description": "First paragraph of the delete confirmation. {prefix} is the mapping’s S3 prefix, such as acme/invoices/, and {profile} the Configuration Profile name."
+  },
+  "configPrefixMappings.layout.delete.note": {
+    "defaultMessage": "Documents already processed are unaffected. If this mapping pinned a revision, that revision stays protected from retention — deleting the mapping does not release it, because a test run may depend on the same one.",
+    "description": "Second paragraph of the delete confirmation."
+  },
+  "configPrefixMappings.layout.delete.title": {
+    "defaultMessage": "Delete prefix mapping",
+    "description": "Title of the dialog that confirms deleting a prefix mapping."
+  },
+  "configPrefixMappings.layout.description": {
+    "defaultMessage": "Assign a Configuration Profile to everything uploaded under an S3 prefix, so the destination decides the configuration instead of each uploader having to specify one.",
+    "description": "Explanation under the main heading of the Prefix Mappings page."
+  },
+  "configPrefixMappings.layout.disabledBadge": {
+    "defaultMessage": "disabled",
+    "description": "Badge in the mappings table for a mapping that is turned off and never matches. Short."
+  },
+  "configPrefixMappings.layout.edit": {
+    "defaultMessage": "Edit",
+    "description": "Link in a mapping row that opens the edit dialog. Short."
+  },
+  "configPrefixMappings.layout.enabled.active": {
+    "defaultMessage": "Active",
+    "description": "Text beside the enabled switch of the mapping form when the mapping is on. Short."
+  },
+  "configPrefixMappings.layout.enabled.description": {
+    "defaultMessage": "A disabled mapping never matches, but is kept so you can turn it back on without losing who created it.",
+    "description": "Help text under the enabled switch of the mapping form."
+  },
+  "configPrefixMappings.layout.enabled.disabled": {
+    "defaultMessage": "Disabled",
+    "description": "Text beside the enabled switch of the mapping form when the mapping is off. Short."
+  },
+  "configPrefixMappings.layout.enabled.label": {
+    "defaultMessage": "Enabled",
+    "description": "Label of the enabled switch of the mapping form. Short."
+  },
+  "configPrefixMappings.layout.form.conflict": {
+    "defaultMessage": "If the upload also specifies a profile",
+    "description": "Label of the conflict mode choice of the mapping form."
+  },
+  "configPrefixMappings.layout.form.conflictDescription": {
+    "defaultMessage": "Uploads can carry a profile in their S3 metadata — from the UI, the CLI or the SDK. This decides what happens when that disagrees with the mapping.",
+    "description": "Help text under the conflict mode choice of the mapping form."
+  },
+  "configPrefixMappings.layout.form.createTitle": {
+    "defaultMessage": "Create prefix mapping",
+    "description": "Title of the dialog that creates a prefix mapping."
+  },
+  "configPrefixMappings.layout.form.descriptionHint": {
+    "defaultMessage": "Optional. Why this mapping exists.",
+    "description": "Help text under the Description field of the mapping form."
+  },
+  "configPrefixMappings.layout.form.descriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Label of the description field of the mapping form. Short."
+  },
+  "configPrefixMappings.layout.form.descriptionLimit": {
+    "defaultMessage": "At most {limit} bytes — fewer characters if it uses accented or non-Latin text.",
+    "description": "Constraint under the Description field of the mapping form. {limit} is the largest allowed size in bytes, such as 500."
+  },
+  "configPrefixMappings.layout.form.editTitle": {
+    "defaultMessage": "Edit mapping for {prefix}",
+    "description": "Title of the dialog that edits a prefix mapping. {prefix} is the mapping’s S3 prefix, such as acme/invoices/."
+  },
+  "configPrefixMappings.layout.form.exactDescription": {
+    "defaultMessage": "Relative to the Input bucket root; a trailing '/' is removed for you. Matches this one object only — documents inside a folder of the same name are not covered.",
+    "description": "Help text under the Object key field of the mapping form. Keep the quoted slash as it is."
+  },
+  "configPrefixMappings.layout.form.folderDescription": {
+    "defaultMessage": "Relative to the Input bucket root; the trailing '/' is added for you. The most specific mapping wins, so a mapping on a sub-folder overrides one on its parent — with bob/ and bob/a/, a document at bob/a/x.pdf is governed by bob/a/, and bob/c/x.pdf falls back to bob/. Nesting is not limited to one level, and siblings never affect each other.",
+    "description": "Help text under the Folder path field of the mapping form. Keep the quoted slash and the example paths (bob/, bob/a/, bob/a/x.pdf, bob/c/x.pdf) as they are."
+  },
+  "configPrefixMappings.layout.form.folderPath": {
+    "defaultMessage": "Folder path",
+    "description": "Label of the prefix field of the mapping form when the mapping matches a folder."
+  },
+  "configPrefixMappings.layout.form.profile": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Label of the profile selector of the mapping form."
+  },
+  "configPrefixMappings.layout.form.profileDescription": {
+    "defaultMessage": "Documents landing here are processed under this profile.",
+    "description": "Help text under the profile selector of the mapping form."
+  },
+  "configPrefixMappings.layout.form.profilePlaceholder": {
+    "defaultMessage": "Choose a profile",
+    "description": "Placeholder of the profile selector of the mapping form. Short."
+  },
+  "configPrefixMappings.layout.form.profilesEmpty": {
+    "defaultMessage": "No configuration profiles",
+    "description": "Shown in the profile selector when there is no profile to choose."
+  },
+  "configPrefixMappings.layout.form.profilesLoading": {
+    "defaultMessage": "Loading configuration profiles...",
+    "description": "Shown in the profile selector while the profile list loads."
+  },
+  "configPrefixMappings.layout.form.revision": {
+    "defaultMessage": "Revision",
+    "description": "Label of the revision selector of the mapping form. Short."
+  },
+  "configPrefixMappings.layout.form.revisionDescription": {
+    "defaultMessage": "Leave as the published revision so the mapping follows promotions, the way the active profile does. Pinning a revision protects it from retention, and it will not change until you change the mapping.",
+    "description": "Help text under the revision selector of the mapping form."
+  },
+  "configPrefixMappings.layout.how.body": {
+    "defaultMessage": "The <strong>longest matching prefix wins</strong>, and an exact-key mapping outranks every prefix mapping. Matching is <strong>case-sensitive</strong>, because S3 keys are — <code>Invoices/</code> and <code>invoices/</code> are different folders. Mappings do not apply to documents this deployment submits itself (Test Studio runs, PII-redacted copies), which pin their own configuration.",
+    "description": "Body of the “How a mapping is chosen” information box. The two <code> parts are example folder names: keep them as they are. Test Studio is a product feature name."
+  },
+  "configPrefixMappings.layout.how.header": {
+    "defaultMessage": "How a mapping is chosen",
+    "description": "Header of the information box at the top of the Prefix Mappings page that explains which mapping applies."
+  },
+  "configPrefixMappings.layout.kind.exact": {
+    "defaultMessage": "exact",
+    "description": "Badge in the mappings table for a mapping that matches one exact object key. English shows the stored value; a translation may spell it out. Short."
+  },
+  "configPrefixMappings.layout.kind.prefix": {
+    "defaultMessage": "prefix",
+    "description": "Badge in the mappings table for a mapping that matches a folder and everything under it. English shows the stored value; a translation may spell it out. Short."
+  },
+  "configPrefixMappings.layout.loading": {
+    "defaultMessage": "Loading configuration prefix mappings...",
+    "description": "Shown with a spinner while the Prefix Mappings page checks the signed-in user’s role."
+  },
+  "configPrefixMappings.layout.mappings.description": {
+    "defaultMessage": "Ordered the way resolution evaluates them: most specific first.",
+    "description": "Explanation under the Mappings table header."
+  },
+  "configPrefixMappings.layout.mappings.emptyBody": {
+    "defaultMessage": "Uploads are processed under the profile the uploader chooses, or under the active profile.",
+    "description": "Explanation in the empty mappings table."
+  },
+  "configPrefixMappings.layout.mappings.emptyTitle": {
+    "defaultMessage": "No prefix mappings",
+    "description": "Bold title shown in the mappings table when no mapping exists."
+  },
+  "configPrefixMappings.layout.mappings.loading": {
+    "defaultMessage": "Loading mappings...",
+    "description": "Shown in the mappings table while the list loads."
+  },
+  "configPrefixMappings.layout.mappings.title": {
+    "defaultMessage": "Mappings",
+    "description": "Header of the table of prefix mappings. A count in parentheses follows it."
+  },
+  "configPrefixMappings.layout.mode.description": {
+    "defaultMessage": "Documents arrive under a folder, so that is almost always the right choice. Exact object key exists for pinning one specific object.",
+    "description": "Help text under the match mode choice of the mapping form."
+  },
+  "configPrefixMappings.layout.mode.exact": {
+    "defaultMessage": "One exact object key",
+    "description": "Option of the match mode choice: the mapping covers one object only."
+  },
+  "configPrefixMappings.layout.mode.exactDescription": {
+    "defaultMessage": "Only the single object whose key matches exactly. Does not match documents inside a folder of the same name.",
+    "description": "Description under the exact key option of the match mode choice."
+  },
+  "configPrefixMappings.layout.mode.folder": {
+    "defaultMessage": "A folder, and everything under it",
+    "description": "Option of the match mode choice: the mapping covers a folder and its sub-folders."
+  },
+  "configPrefixMappings.layout.mode.folderDescription": {
+    "defaultMessage": "Every document uploaded to this folder or any sub-folder.",
+    "description": "Description under the folder option of the match mode choice."
+  },
+  "configPrefixMappings.layout.mode.label": {
+    "defaultMessage": "What this mapping matches",
+    "description": "Label of the choice, in the mapping form, between a folder and one exact object key."
+  },
+  "configPrefixMappings.layout.objectKey": {
+    "defaultMessage": "Object key",
+    "description": "Label of the field where the administrator types an S3 object key to test, and of the exact-key field of the mapping form."
+  },
+  "configPrefixMappings.layout.precedence.mappingDescription": {
+    "defaultMessage": "The mapping decides. If the upload also names a profile, that choice is ignored and the override is recorded on the document.",
+    "description": "Description under the Mapping wins option."
+  },
+  "configPrefixMappings.layout.precedence.mappingLabel": {
+    "defaultMessage": "Mapping wins (default)",
+    "description": "Option of the conflict mode choice: the mapping decides."
+  },
+  "configPrefixMappings.layout.precedence.metadataDescription": {
+    "defaultMessage": "A profile named by the uploader takes precedence; the mapping applies only when none was named.",
+    "description": "Description under the Upload metadata wins option."
+  },
+  "configPrefixMappings.layout.precedence.metadataLabel": {
+    "defaultMessage": "Upload metadata wins",
+    "description": "Option of the conflict mode choice: a profile named by the upload takes precedence."
+  },
+  "configPrefixMappings.layout.precedence.rejectDescription": {
+    "defaultMessage": "A document that names a different profile is refused at ingest rather than processed under a guess. For prefixes where running under the wrong configuration is worse than not running.",
+    "description": "Description under the Refuse the conflict option."
+  },
+  "configPrefixMappings.layout.precedence.rejectLabel": {
+    "defaultMessage": "Refuse the conflict",
+    "description": "Option of the conflict mode choice: a document that names a different profile is refused."
+  },
+  "configPrefixMappings.layout.precedenceBadge.mapping": {
+    "defaultMessage": "Mapping wins",
+    "description": "Badge in the On conflict column: the mapping’s profile wins over a profile named by the upload. Short."
+  },
+  "configPrefixMappings.layout.precedenceBadge.metadata": {
+    "defaultMessage": "Upload wins",
+    "description": "Badge in the On conflict column: a profile named by the upload wins over the mapping’s profile. Short."
+  },
+  "configPrefixMappings.layout.precedenceBadge.reject": {
+    "defaultMessage": "Refuse conflict",
+    "description": "Badge in the On conflict column: a document naming a different profile is refused. Short."
+  },
+  "configPrefixMappings.layout.refreshAria": {
+    "defaultMessage": "Refresh mappings",
+    "description": "Screen-reader name of the icon-only button that reloads the mapping list."
+  },
+  "configPrefixMappings.layout.rejectWarning": {
+    "defaultMessage": "Documents uploaded here that name a different profile will be <strong>refused</strong> and recorded as failed, with the reason shown on the document. An upload that names the same profile is not a conflict and still processes.",
+    "description": "Warning box in the mapping form, shown when the Refuse the conflict option is selected."
+  },
+  "configPrefixMappings.layout.revisionPinned": {
+    "defaultMessage": "r{revision} (pinned)",
+    "description": "In the mappings table: the mapping is pinned to one configuration revision. {revision} is its number, such as 7, after “r” for revision."
+  },
+  "configPrefixMappings.layout.revisionPublished": {
+    "defaultMessage": "Published revision (follows promotions)",
+    "description": "In the mappings table: the mapping uses whichever revision of the profile is currently published, so it follows promotions."
+  },
+  "configPrefixMappings.layout.save": {
+    "defaultMessage": "Save",
+    "description": "Button that saves the mapping form. Short."
+  },
+  "configPrefixMappings.layout.savedAs.exact": {
+    "defaultMessage": "Saved as <strong>{stored}</strong> — only the single object with exactly that key, and nothing beneath it.",
+    "description": "Live note under the prefix field of the mapping form, for an exact key mapping. {stored} is the key that will be saved."
+  },
+  "configPrefixMappings.layout.savedAs.folder": {
+    "defaultMessage": "Saved as <strong>{stored}</strong> — every object whose key starts with that, including documents in sub-folders.",
+    "description": "Live note under the prefix field of the mapping form, for a folder mapping. {stored} is the prefix that will be saved, such as acme/invoices/."
+  },
+  "configPrefixMappings.layout.sessionBody": {
+    "defaultMessage": "Your group membership could not be read, so this page cannot tell whether you may manage configuration prefix mappings. This is usually transient.",
+    "description": "Body of the session error box on the Prefix Mappings page."
+  },
+  "configPrefixMappings.layout.sessionHeader": {
+    "defaultMessage": "Could not read your session",
+    "description": "Header of the error box on the Prefix Mappings page when the user’s group membership could not be read."
+  },
+  "configPrefixMappings.layout.sessionRetry": {
+    "defaultMessage": "Retry",
+    "description": "Button in the session error box that tries to read the user’s session again. Short."
+  },
+  "configPrefixMappings.layout.shadowed": {
+    "defaultMessage": "Does not apply under <prefixes></prefixes> — a longer match wins there.",
+    "description": "Warning under a mapping in the mappings table. The empty <prefixes></prefixes> tag is replaced by the list of longer prefixes, each shown as code, such as acme/invoices/: keep the tag as it is, empty."
+  },
+  "configPrefixMappings.layout.test.failed": {
+    "defaultMessage": "Could not resolve that key — the request failed. Check that you are still signed in, then try again.",
+    "description": "Error shown in the Test a key section when the lookup request failed."
+  },
+  "configPrefixMappings.layout.test.intro": {
+    "defaultMessage": "Check what an object would be processed under before anything is uploaded. Useful for prefixes a client generates, which often do not look the way you expect — a batch uploaded by the SDK lands under <code>my-batch-20260101-120000/</code>, not <code>my-batch/</code>.",
+    "description": "Explanation at the top of the Test a key section. The two <code> parts are example folder names: keep them as they are."
+  },
+  "configPrefixMappings.layout.test.profile": {
+    "defaultMessage": "Profile <strong>{profile}</strong> ({source})",
+    "description": "Result line in the Test a key section. {profile} is a Configuration Profile name. {source} is a code saying where the profile came from, such as mapping: keep it as it is."
+  },
+  "configPrefixMappings.layout.test.profileRevision": {
+    "defaultMessage": "Profile <strong>{profile}</strong> r{revision} ({source})",
+    "description": "Result line in the Test a key section when a revision is pinned. {profile} is a Configuration Profile name, {revision} a revision number such as 7 after “r” for revision, and {source} a code saying where the profile came from: keep it as it is."
+  },
+  "configPrefixMappings.layout.test.resolve": {
+    "defaultMessage": "Resolve",
+    "description": "Button that looks up which mapping and profile an object key would resolve to. Short."
+  },
+  "configPrefixMappings.layout.test.title": {
+    "defaultMessage": "Test a key",
+    "description": "Header of the collapsible section where an administrator checks which mapping an object key would resolve to."
+  },
+  "configPrefixMappings.layout.title": {
+    "defaultMessage": "Configuration Prefix Mappings",
+    "description": "Main heading of the Prefix Mappings page."
+  },
+  "configPrefixMappings.prefixRules.dotSegments": {
+    "defaultMessage": "A mapping prefix must not contain '.' or '..' path segments.",
+    "description": "Error under the Folder path or Object key field of the Create prefix mapping form, when a path segment is a single or double dot. Keep the quoted dots as they are."
+  },
+  "configPrefixMappings.prefixRules.doubleSlash": {
+    "defaultMessage": "A mapping prefix must not contain '//'. S3 treats 'acme//invoices/' as a different folder from 'acme/invoices/', so the mapping would never match.",
+    "description": "Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix contains two slashes in a row. Keep the quoted example paths and the quoted double slash as they are."
+  },
+  "configPrefixMappings.prefixRules.leadingSlash": {
+    "defaultMessage": "A mapping prefix must not start with '/'. S3 keys do not, so the mapping would never match.",
+    "description": "Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix starts with a slash. Keep the quoted slash character as it is."
+  },
+  "configPrefixMappings.prefixRules.root": {
+    "defaultMessage": "A root mapping is not allowed: it would change the configuration of every unmapped upload in this deployment. The active Configuration Profile already serves that purpose.",
+    "description": "Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix is only slashes, so the mapping would cover the whole Input bucket."
+  },
+  "configPrefixMappings.tenants.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the tenant form or the delete confirmation without saving. Short."
+  },
+  "configPrefixMappings.tenants.col.actions": {
+    "defaultMessage": "Actions",
+    "description": "Column header of the tenant table: the Edit and Delete links of each row. Short."
+  },
+  "configPrefixMappings.tenants.col.description": {
+    "defaultMessage": "Description",
+    "description": "Column header of the tenant table, and label of the description field of the tenant form. Short."
+  },
+  "configPrefixMappings.tenants.col.grantedBy": {
+    "defaultMessage": "Granted by",
+    "description": "Column header of the tenant table, and label of the field of the tenant form: the identity provider claim or entitlement values that grant the tenant to a user."
+  },
+  "configPrefixMappings.tenants.col.pattern": {
+    "defaultMessage": "Profile pattern",
+    "description": "Column header of the tenant table, and label of the pattern field of the tenant form: the name pattern of the Configuration Profiles the tenant owns."
+  },
+  "configPrefixMappings.tenants.col.prefixes": {
+    "defaultMessage": "Input prefixes",
+    "description": "Column header of the tenant table, and label of the prefixes field of the tenant form: the Input-bucket folders the tenant owns."
+  },
+  "configPrefixMappings.tenants.col.tenant": {
+    "defaultMessage": "Tenant",
+    "description": "Column header of the tenant table: the tenant’s ID. Short."
+  },
+  "configPrefixMappings.tenants.col.updated": {
+    "defaultMessage": "Last changed",
+    "description": "Column header of the tenant table: when, and by whom, the tenant was last changed."
+  },
+  "configPrefixMappings.tenants.create": {
+    "defaultMessage": "Create tenant",
+    "description": "Button, and title of the dialog it opens, that creates a tenant. Also the button in the empty tenant table. Short."
+  },
+  "configPrefixMappings.tenants.delete": {
+    "defaultMessage": "Delete",
+    "description": "Link in a tenant row that opens the delete confirmation. Short."
+  },
+  "configPrefixMappings.tenants.delete.body": {
+    "defaultMessage": "Tenant <strong>{tenantId}</strong> will no longer constrain the mappings and user scopes for its folders and profiles.",
+    "description": "First paragraph of the delete tenant confirmation. {tenantId} is the tenant’s ID, such as acme."
+  },
+  "configPrefixMappings.tenants.delete.noteLast": {
+    "defaultMessage": "Documents, prefix mappings and profiles are not changed. This is the last tenant, so once it is deleted no tenant boundary is checked at ingest at all.",
+    "description": "Second paragraph of the delete tenant confirmation, shown when this is the only tenant left."
+  },
+  "configPrefixMappings.tenants.delete.noteMany": {
+    "defaultMessage": "Documents, prefix mappings and profiles are not changed. In strict isolation mode, new uploads under this tenant's folders are refused until they belong to a tenant again.",
+    "description": "Second paragraph of the delete tenant confirmation, shown when other tenants remain."
+  },
+  "configPrefixMappings.tenants.delete.title": {
+    "defaultMessage": "Delete tenant",
+    "description": "Title of the dialog that confirms deleting a tenant, and the label of its confirm button. Short."
+  },
+  "configPrefixMappings.tenants.deleteAria": {
+    "defaultMessage": "Delete tenant {tenantId}",
+    "description": "Screen-reader name of the Delete link in a tenant row. {tenantId} is the tenant’s ID, such as acme."
+  },
+  "configPrefixMappings.tenants.description": {
+    "defaultMessage": "A tenant owns a set of Input-bucket folders and the Configuration Profiles whose names match its pattern. Mappings, tenants and user scopes that would cross a tenant boundary are refused when saved.",
+    "description": "Explanation under the Tenants header on the Prefix Mappings page."
+  },
+  "configPrefixMappings.tenants.edit": {
+    "defaultMessage": "Edit",
+    "description": "Link in a tenant row that opens the edit dialog. Short."
+  },
+  "configPrefixMappings.tenants.editAria": {
+    "defaultMessage": "Edit tenant {tenantId}",
+    "description": "Screen-reader name of the Edit link in a tenant row. {tenantId} is the tenant’s ID, such as acme."
+  },
+  "configPrefixMappings.tenants.editTitle": {
+    "defaultMessage": "Edit tenant {tenantId}",
+    "description": "Title of the dialog that edits a tenant. {tenantId} is the tenant’s ID, such as acme."
+  },
+  "configPrefixMappings.tenants.empty.off": {
+    "defaultMessage": "Without tenants, prefix mappings and user scopes are not checked against any boundary.",
+    "description": "Explanation in the empty tenant table when the stack’s tenant isolation mode is not Strict."
+  },
+  "configPrefixMappings.tenants.empty.strict": {
+    "defaultMessage": "No tenant boundary is checked yet, so uploads are processed as before, while users with no configuration scope see no documents. Once the first tenant is declared, every upload outside every tenant's prefixes is refused at ingest, so declare all of them before relying on it.",
+    "description": "Explanation in the empty tenant table when the stack’s tenant isolation mode is Strict."
+  },
+  "configPrefixMappings.tenants.empty.title": {
+    "defaultMessage": "No tenants",
+    "description": "Bold title shown in the tenant table when no tenant is declared."
+  },
+  "configPrefixMappings.tenants.form.addPrefix": {
+    "defaultMessage": "Add prefix",
+    "description": "Button in the tenant form that adds a row for one more prefix. Short."
+  },
+  "configPrefixMappings.tenants.form.descriptionHint": {
+    "defaultMessage": "Optional.",
+    "description": "Help text under the Description field of the tenant form: the field may stay empty. Short."
+  },
+  "configPrefixMappings.tenants.form.grantedByDescription": {
+    "defaultMessage": "Optional, comma-separated. Values of the identity provider's group or role claim (for example an Entra app-role value such as tenant.acme) or entitlement names that grant this tenant when the stack's TenantGrantSource is IdpClaim or Api. A value may grant only one tenant.",
+    "description": "Help text under the Granted by field of the tenant form. TenantGrantSource is a stack parameter, IdpClaim and Api are its values, and tenant.acme is an example value: keep them as they are."
+  },
+  "configPrefixMappings.tenants.form.noPrefixes": {
+    "defaultMessage": "No prefixes",
+    "description": "Shown in the tenant form when the list of prefixes is empty."
+  },
+  "configPrefixMappings.tenants.form.patternDescription": {
+    "defaultMessage": "Configuration Profiles whose names match this pattern belong to the tenant. Prefix mappings inside the tenant's folders must name one of them, and a user scoped to them is confined to this tenant.",
+    "description": "Help text under the Profile pattern field of the tenant form."
+  },
+  "configPrefixMappings.tenants.form.prefix": {
+    "defaultMessage": "Prefix",
+    "description": "Label of one prefix input row in the tenant form. Short."
+  },
+  "configPrefixMappings.tenants.form.prefixAria": {
+    "defaultMessage": "Prefix {number}",
+    "description": "Screen-reader name of a prefix input in the tenant form. {number} is its position in the list, starting at 1."
+  },
+  "configPrefixMappings.tenants.form.prefixesDescription": {
+    "defaultMessage": "Folders in the Input bucket that belong to this tenant, each ending in '/'. They must not overlap another tenant's folders.",
+    "description": "Help text under the Input prefixes field of the tenant form. Keep the quoted slash as it is."
+  },
+  "configPrefixMappings.tenants.form.removePrefix": {
+    "defaultMessage": "Remove",
+    "description": "Button in the tenant form that removes one prefix row. Short."
+  },
+  "configPrefixMappings.tenants.form.tenantIdDescription": {
+    "defaultMessage": "An identifier rather than a display name. It cannot be changed after the tenant is created.",
+    "description": "Help text under the Tenant ID field of the tenant form."
+  },
+  "configPrefixMappings.tenants.form.tenantIdLabel": {
+    "defaultMessage": "Tenant ID",
+    "description": "Label of the tenant ID field of the tenant form. Short."
+  },
+  "configPrefixMappings.tenants.grantedByApi.body": {
+    "defaultMessage": "Users are granted a tenant by an entitlement system through setUserTenant or 'idp-cli tenancy set-user-tenant', using each tenant's ID. A user granted more than one tenant is granted none. Admins cannot edit scopes in User Management. This is set by the stack's TenantGrantSource parameter.",
+    "description": "Body of an information box in the Tenants section. setUserTenant and the quoted command are names to keep as they are. User Management is a page name. TenantGrantSource is a stack parameter: keep it."
+  },
+  "configPrefixMappings.tenants.grantedByApi.header": {
+    "defaultMessage": "Tenants are granted by an entitlement system",
+    "description": "Header of an information box in the Tenants section, shown when the stack grants tenants through an entitlement system’s API."
+  },
+  "configPrefixMappings.tenants.grantedByIdp.body": {
+    "defaultMessage": "Users are granted a tenant at each sign-in from the identity provider's group or role claim, matched against each tenant's Granted by values. A user granted more than one tenant is granted none. Admins cannot edit scopes in User Management. This is set by the stack's TenantGrantSource parameter.",
+    "description": "Body of an information box in the Tenants section. Granted by is the name of a column of the tenant table and User Management a page name: translate them as those are. TenantGrantSource is a stack parameter: keep it."
+  },
+  "configPrefixMappings.tenants.grantedByIdp.header": {
+    "defaultMessage": "Tenants are granted by the identity provider",
+    "description": "Header of an information box in the Tenants section, shown when the stack grants tenants from the identity provider’s claims."
+  },
+  "configPrefixMappings.tenants.isolation.off": {
+    "defaultMessage": "Off",
+    "description": "Label of the stored tenant isolation value Off, in the Isolation badge. English shows the stored value; a translation may spell it out. Short."
+  },
+  "configPrefixMappings.tenants.isolation.strict": {
+    "defaultMessage": "Strict",
+    "description": "Label of the stored tenant isolation value Strict, in the Isolation badge. English shows the stored value; a translation may spell it out. Short."
+  },
+  "configPrefixMappings.tenants.isolationBadge": {
+    "defaultMessage": "Isolation: {mode}",
+    "description": "Badge next to the Tenants header showing the stack’s tenant isolation mode. {mode} is the label of the mode: Strict or Off (or the stored value for an unknown mode). Short."
+  },
+  "configPrefixMappings.tenants.loading": {
+    "defaultMessage": "Loading tenants...",
+    "description": "Shown in the tenant table while the list loads."
+  },
+  "configPrefixMappings.tenants.off.body": {
+    "defaultMessage": "Tenant boundaries are checked when mappings, tenants and user scopes are saved, but uploads are not checked at ingest and users with no configuration scope still see every document. Update the stack with TenantIsolationMode set to Strict to enforce both.",
+    "description": "Body of the Off isolation information box. TenantIsolationMode is a stack parameter name and Strict one of its values: keep both as they are."
+  },
+  "configPrefixMappings.tenants.off.header": {
+    "defaultMessage": "Tenant isolation mode is Off",
+    "description": "Header of an information box in the Tenants section, shown when the stack’s tenant isolation mode is Off. Off is the stored value, also shown in the Isolation badge."
+  },
+  "configPrefixMappings.tenants.refreshAria": {
+    "defaultMessage": "Refresh tenants",
+    "description": "Screen-reader name of the icon-only button that reloads the tenant list."
+  },
+  "configPrefixMappings.tenants.rule.pattern": {
+    "defaultMessage": "Use a literal stem ending in '-', '_' or '.', then '*' — for example acme-*. 'acme*' would also match 'acmecorp-invoices'.",
+    "description": "Error under the Profile pattern field of the tenant form when the pattern breaks the allowed format. Keep the quoted characters and the example patterns as they are."
+  },
+  "configPrefixMappings.tenants.rule.prefixLeadingSlash": {
+    "defaultMessage": "A prefix must not start with '/'. S3 keys do not.",
+    "description": "Error under a prefix input of the tenant form when the prefix starts with a slash. Keep the quoted slash as it is."
+  },
+  "configPrefixMappings.tenants.rule.prefixTrailingSlash": {
+    "defaultMessage": "A tenant prefix is a folder, so it must end in '/' — otherwise 'acme' would also cover 'acmecorp/'.",
+    "description": "Error under a prefix input of the tenant form when the prefix does not end with a slash. Keep the quoted slash and the example folder names as they are."
+  },
+  "configPrefixMappings.tenants.rule.tenantId": {
+    "defaultMessage": "Lowercase letters, digits and hyphens only, starting with a letter or digit (at most 63).",
+    "description": "Error under the Tenant ID field of the tenant form when the ID breaks the allowed format."
+  },
+  "configPrefixMappings.tenants.save": {
+    "defaultMessage": "Save tenant",
+    "description": "Button that saves the tenant form. Short."
+  },
+  "configPrefixMappings.tenants.strict.body": {
+    "defaultMessage": "Non-admin users with no configuration scope see no documents, and a document is processed only when its folder and its Configuration Profile belong to the same tenant. This is set by the stack's TenantIsolationMode parameter.",
+    "description": "Body of the Strict isolation information box. TenantIsolationMode is a stack parameter name: keep it as it is."
+  },
+  "configPrefixMappings.tenants.strict.header": {
+    "defaultMessage": "Strict tenant isolation is on",
+    "description": "Header of an information box in the Tenants section, shown when the stack’s tenant isolation mode is Strict."
+  },
+  "configPrefixMappings.tenants.title": {
+    "defaultMessage": "Tenants",
+    "description": "Header of the Tenants section at the top of the Prefix Mappings page. A tenant is a customer or team with its own folders and profiles."
+  },
+  "configPrefixMappings.toolsPanel.checkBody": {
+    "defaultMessage": "<code>idp-cli tenancy audit</code> reports boundary-crossing mappings, unscoped or multi-tenant users and mismatched documents. <code>idp-cli tenancy verify</code> runs a live cross-tenant test and cleans up after itself.",
+    "description": "Paragraph in the Prefix Mappings info panel. The two <code> parts are command-line commands: keep them as they are."
+  },
+  "configPrefixMappings.toolsPanel.checkHeading": {
+    "defaultMessage": "Check a deployment",
+    "description": "Heading of the last section of the Prefix Mappings info panel, about command-line checks."
+  },
+  "configPrefixMappings.toolsPanel.isolationBody": {
+    "defaultMessage": "With <code>TenantIsolationMode</code> <strong>Off</strong>, declarations prevent misconfiguration but a non-admin user with no scope still sees every document. <strong>Strict</strong> makes isolation fail closed: an unscoped user sees nothing, ingest refuses a document whose key and profile belong to different tenants, and features that read across tenants are limited to Admins.",
+    "description": "Paragraph in the Prefix Mappings info panel. TenantIsolationMode is a stack parameter name: keep it as it is. Off and Strict are its two values, shown as the same words in the Isolation badge of the Tenants section."
+  },
+  "configPrefixMappings.toolsPanel.isolationHeading": {
+    "defaultMessage": "Isolation mode",
+    "description": "Heading of the third section of the Prefix Mappings info panel, about tenant isolation mode."
+  },
+  "configPrefixMappings.toolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Heading of the footer of the Prefix Mappings info panel, above a list of links into the product documentation. Short."
+  },
+  "configPrefixMappings.toolsPanel.linkMultiTenancy": {
+    "defaultMessage": "Multi-tenancy",
+    "description": "Label of a \"Learn more\" link, in the Prefix Mappings info panel, to the documentation page on multi-tenancy."
+  },
+  "configPrefixMappings.toolsPanel.linkPrefixMappings": {
+    "defaultMessage": "Prefix Mappings",
+    "description": "Label of a \"Learn more\" link, in the Prefix Mappings info panel, to the documentation page on prefix mappings."
+  },
+  "configPrefixMappings.toolsPanel.linkRbac": {
+    "defaultMessage": "Role-Based Access Control (RBAC)",
+    "description": "Label of a \"Learn more\" link, in the Prefix Mappings info panel, to the documentation page on role-based access control."
+  },
+  "configPrefixMappings.toolsPanel.linkStrictIsolation": {
+    "defaultMessage": "Strict tenant isolation",
+    "description": "Label of a \"Learn more\" link, in the Prefix Mappings info panel, to the documentation section on strict tenant isolation."
+  },
+  "configPrefixMappings.toolsPanel.linkWhoGrants": {
+    "defaultMessage": "Who grants a tenant",
+    "description": "Label of a \"Learn more\" link, in the Prefix Mappings info panel, to the documentation section on who grants a tenant to a user."
+  },
+  "configPrefixMappings.toolsPanel.mappingsAdminOnly": {
+    "defaultMessage": "This page is Admin-only because a document's profile decides which scoped users can see it: whoever writes a mapping decides who sees the documents under that prefix.",
+    "description": "Paragraph in the Prefix Mappings info panel explaining why only administrators may open the page. Admin is the role name."
+  },
+  "configPrefixMappings.toolsPanel.mappingsCaseSensitive": {
+    "defaultMessage": "Matching is case-sensitive, a disabled mapping never matches, and the bucket root cannot be mapped.",
+    "description": "Bullet in the Prefix Mappings info panel listing three matching rules."
+  },
+  "configPrefixMappings.toolsPanel.mappingsExactKey": {
+    "defaultMessage": "An exact object key outranks any prefix.",
+    "description": "Bullet in the Prefix Mappings info panel: a mapping for one exact object key beats any folder mapping."
+  },
+  "configPrefixMappings.toolsPanel.mappingsHeading": {
+    "defaultMessage": "Prefix mappings",
+    "description": "Heading of the first section of the Prefix Mappings info panel."
+  },
+  "configPrefixMappings.toolsPanel.mappingsIntro": {
+    "defaultMessage": "A prefix mapping assigns a Configuration Profile to every document that lands under an Input-bucket prefix, so the folder a document arrives in decides how it is processed, whoever wrote it there.",
+    "description": "Paragraph in the Prefix Mappings info panel that explains what a prefix mapping does."
+  },
+  "configPrefixMappings.toolsPanel.mappingsMostSpecific": {
+    "defaultMessage": "The most specific match wins: a sub-folder mapping beats the parent it sits under.",
+    "description": "Bullet in the Prefix Mappings info panel about which mapping applies when several match."
+  },
+  "configPrefixMappings.toolsPanel.tenantsGrantedBy": {
+    "defaultMessage": "<strong>Granted by</strong> lists the claim or entitlement values (for example an Entra app role) that grant the tenant when the stack's <code>TenantGrantSource</code> is <code>IdpClaim</code> or <code>Api</code>. Under <code>Manual</code> an Admin sets each user's scope in User Management instead.",
+    "description": "Paragraph in the Prefix Mappings info panel. Granted by is the name of a column in the Tenants table (translate it as that column is). Keep the <code> parts as they are: TenantGrantSource is a stack parameter, IdpClaim, Api and Manual are its values. User Management is a page name."
+  },
+  "configPrefixMappings.toolsPanel.tenantsHeading": {
+    "defaultMessage": "Tenants",
+    "description": "Heading of the second section of the Prefix Mappings info panel, about tenant declarations."
+  },
+  "configPrefixMappings.toolsPanel.tenantsIntro": {
+    "defaultMessage": "A tenant declaration names the prefixes a tenant owns and a profile name pattern, for example <code>clients/acme/</code> and <code>acme-*</code>. Declarations may not overlap. Once tenants are declared, a mapping that sends one tenant's prefix to another tenant's profile is refused, and so is a user scope that spans two tenants.",
+    "description": "Paragraph in the Prefix Mappings info panel about tenant declarations. The two <code> parts are example values: keep them as they are."
+  },
+  "configPrefixMappings.toolsPanel.title": {
+    "defaultMessage": "Prefix Mappings and Tenants",
+    "description": "Title of the info panel (help panel) of the Prefix Mappings page."
+  },
   "configSchema.agents.chatCompanion.description": {
     "defaultMessage": "Configuration for the chat companion agents",
     "description": "Help text under a setting or section heading in the configuration editor (Configuration page), setting agents.chat_companion. Markdown: text between backticks is code or a stored value, keep it exactly as written."
@@ -22522,6 +23166,18 @@
   "tenantSelection.switcher.switchTenant": {
     "defaultMessage": "Switch tenant",
     "description": "Tooltip and screen-reader label of the tenant menu button, and the heading of its confirmation dialog."
+  },
+  "tenants.hook.deleteFailed": {
+    "defaultMessage": "Failed to delete the tenant",
+    "description": "Error banner in the Tenants section when deleting a tenant failed and the server gave no message."
+  },
+  "tenants.hook.loadFailed": {
+    "defaultMessage": "Failed to load tenants",
+    "description": "Error banner on the Prefix Mappings page, in the Tenants section, when the tenant list could not be read and the server gave no message."
+  },
+  "tenants.hook.saveFailed": {
+    "defaultMessage": "Failed to save the tenant",
+    "description": "Error shown in the Create or Edit tenant dialog when saving failed and the server gave no message."
   },
   "testStudio.addProcessedDocuments.notCompletedBody": {
     "defaultMessage": "Only documents that finished processing can be added to a test set.",

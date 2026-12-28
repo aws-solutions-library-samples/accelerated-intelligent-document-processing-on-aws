@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import { useCallback, useState } from 'react';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
 import { listTenants, putTenant, deleteTenant } from '../graphql/generated';
@@ -41,6 +42,10 @@ export type GrantSource = 'Manual' | 'IdpClaim' | 'Api';
 /** The stack's `TenantIsolationMode` parameter, as the server reports it. */
 export type IsolationMode = 'Strict' | 'Off';
 
+// The server's two isolation values, named so the stored value is written once.
+export const ISOLATION_STRICT: IsolationMode = 'Strict';
+export const ISOLATION_OFF: IsolationMode = 'Off';
+
 export interface PutTenantInput {
   tenantId: string;
   prefixes: string[];
@@ -54,11 +59,38 @@ export interface PutTenantInput {
  * boundary refusal ("Prefix 'clients/acme/' overlaps tenant 'globex'…", "Existing
  * prefix mapping conflicts with this tenant set…") names exactly what to change,
  * and paraphrasing it would throw that away.
+ *
+ * The hook keeps what happened, not a sentence: the server's own text when it gave
+ * one (`detail`), otherwise which operation failed (`kind`). The sentence for a
+ * `kind` is made while rendering, so it follows the language when it changes.
  */
-const errorMessage = (error: { type?: string | null; message?: string | null } | null | undefined, fallback: string) =>
-  error?.message || fallback;
+type ErrorKind = 'load' | 'save' | 'delete' | 'text';
+interface ErrorState {
+  kind: ErrorKind;
+  detail: string;
+}
+
+const messages = defineMessages<{ loadFailed: NoMessageValues; saveFailed: NoMessageValues; deleteFailed: NoMessageValues }>({
+  loadFailed: {
+    id: 'tenants.hook.loadFailed',
+    defaultMessage: 'Failed to load tenants',
+    description:
+      'Error banner on the Prefix Mappings page, in the Tenants section, when the tenant list could not be read and the server gave no message.',
+  },
+  saveFailed: {
+    id: 'tenants.hook.saveFailed',
+    defaultMessage: 'Failed to save the tenant',
+    description: 'Error shown in the Create or Edit tenant dialog when saving failed and the server gave no message.',
+  },
+  deleteFailed: {
+    id: 'tenants.hook.deleteFailed',
+    defaultMessage: 'Failed to delete the tenant',
+    description: 'Error banner in the Tenants section when deleting a tenant failed and the server gave no message.',
+  },
+});
 
 const useTenants = () => {
+  const intl = useIntl();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [isolationMode, setIsolationMode] = useState<IsolationMode | null>(null);
   // `null` until read, and on a failed read: callers must not assume Manual then.
@@ -67,7 +99,19 @@ const useTenants = () => {
   // False until the first listTenants call settles, so a caller can tell "not read yet"
   // from "could not be read" (both leave grantSource null).
   const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<ErrorState | null>(null);
+  // The same shape as before for every consumer: a string, or null. Only a string or null can be set from outside.
+  const setError = useCallback((next: string | null) => setErrorState(next === null ? null : { kind: 'text', detail: next }), []);
+  const fail = useCallback((kind: ErrorKind, detail?: string | null) => setErrorState({ kind, detail: detail || '' }), []);
+  const error =
+    errorState === null
+      ? null
+      : errorState.kind === 'text'
+        ? errorState.detail
+        : errorState.detail ||
+          intl.formatMessage(
+            errorState.kind === 'load' ? messages.loadFailed : errorState.kind === 'save' ? messages.saveFailed : messages.deleteFailed,
+          );
 
   const loadTenants = useCallback(async () => {
     setLoading(true);
@@ -76,68 +120,74 @@ const useTenants = () => {
       const result = await client.graphql({ query: listTenants });
       const response = result.data.listTenants;
       if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to load tenants'));
+        fail('load', response?.error?.message);
         setTenants([]);
         return;
       }
       setTenants((response.tenants ?? []).filter(Boolean) as Tenant[]);
-      setIsolationMode(response.isolationMode === 'Strict' ? 'Strict' : 'Off');
+      setIsolationMode(response.isolationMode === ISOLATION_STRICT ? ISOLATION_STRICT : ISOLATION_OFF);
       const source = response.grantSource;
       // Anything other than the three known values is unknown, not Manual: reading
       // an absent field as Manual would offer scope edits the server then refuses.
       setGrantSource(source === 'Manual' || source === 'IdpClaim' || source === 'Api' ? source : null);
     } catch (err) {
       logger.error('Error loading tenants', err);
-      setError('Failed to load tenants');
+      fail('load');
       setTenants([]);
     } finally {
       setLoading(false);
       setLoaded(true);
     }
-  }, []);
+  }, [fail, setError]);
 
-  const saveTenant = useCallback(async (input: PutTenantInput): Promise<boolean> => {
-    setError(null);
-    try {
-      const result = await client.graphql({
-        query: putTenant,
-        variables: {
-          tenantId: input.tenantId,
-          prefixes: input.prefixes,
-          profilePattern: input.profilePattern,
-          description: input.description || undefined,
-          grantedBy: input.grantedBy ?? [],
-        },
-      });
-      const response = result.data.putTenant;
-      if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to save the tenant'));
+  const saveTenant = useCallback(
+    async (input: PutTenantInput): Promise<boolean> => {
+      setError(null);
+      try {
+        const result = await client.graphql({
+          query: putTenant,
+          variables: {
+            tenantId: input.tenantId,
+            prefixes: input.prefixes,
+            profilePattern: input.profilePattern,
+            description: input.description || undefined,
+            grantedBy: input.grantedBy ?? [],
+          },
+        });
+        const response = result.data.putTenant;
+        if (!response?.success) {
+          fail('save', response?.error?.message);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        logger.error('Error saving a tenant', err);
+        fail('save');
         return false;
       }
-      return true;
-    } catch (err) {
-      logger.error('Error saving a tenant', err);
-      setError('Failed to save the tenant');
-      return false;
-    }
-  }, []);
+    },
+    [fail, setError],
+  );
 
-  const removeTenant = useCallback(async (tenantId: string): Promise<boolean> => {
-    setError(null);
-    try {
-      const result = await client.graphql({ query: deleteTenant, variables: { tenantId } });
-      const response = result.data.deleteTenant;
-      if (!response?.success) {
-        setError(errorMessage(response?.error, 'Failed to delete the tenant'));
+  const removeTenant = useCallback(
+    async (tenantId: string): Promise<boolean> => {
+      setError(null);
+      try {
+        const result = await client.graphql({ query: deleteTenant, variables: { tenantId } });
+        const response = result.data.deleteTenant;
+        if (!response?.success) {
+          fail('delete', response?.error?.message);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        logger.error('Error deleting a tenant', err);
+        fail('delete');
         return false;
       }
-      return true;
-    } catch (err) {
-      logger.error('Error deleting a tenant', err);
-      setError('Failed to delete the tenant');
-      return false;
-    }
-  }, []);
+    },
+    [fail, setError],
+  );
 
   return { tenants, isolationMode, grantSource, loading, loaded, error, setError, loadTenants, saveTenant, removeTenant };
 };
