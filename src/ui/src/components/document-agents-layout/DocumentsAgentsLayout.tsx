@@ -98,6 +98,7 @@ const messages = defineMessages<{
 /** The page's error in the UI language. A thrown error without text of its own reads as the unknown-error text. */
 const errorText = (error: AnalyticsError | null, intl: IntlShape): string | null => {
   if (error === null || typeof error === 'string') return error;
+  if (error instanceof UiError) return error.wordedWith(intl);
   if ('detail' in error) return intl.formatMessage(error.message, { error: error.detail || intl.formatMessage(messages.unknownError) });
   return intl.formatMessage(error.message);
 };
@@ -308,7 +309,7 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       // An error the UI raised itself (no sign-in token, say) is worded in the UI's language;
       // otherwise, the message from the GraphQL error structure.
       if (err instanceof UiError) {
-        errorMessage = err.wordedWith(intl);
+        errorMessage = err;
       } else if (
         typedErr.errors &&
         (typedErr.errors as Array<Record<string, unknown>>).length > 0 &&

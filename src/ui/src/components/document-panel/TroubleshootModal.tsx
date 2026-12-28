@@ -32,10 +32,10 @@ interface DocumentItem {
 
 /**
  * The job's error: the server's or a thrown error's own text, kept as it arrives, or one of the
- * dialog's messages, worded at render so it follows a language switch. The minimized chip keeps
- * the job running while the language menu stays usable.
+ * dialog's messages or an error the UI raised (UiError), worded at render so it follows a language
+ * switch. The minimized chip keeps the job running while the language menu stays usable.
  */
-export type TroubleshootError = string | { message: TypedMessageDescriptor<NoMessageValues> };
+export type TroubleshootError = string | UiError | { message: TypedMessageDescriptor<NoMessageValues> };
 
 interface ExistingJob {
   jobId: string;
@@ -189,8 +189,10 @@ const messages = defineMessages<{
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 /** The job's error in the UI language. */
-const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null =>
-  error === null || typeof error === 'string' ? error : intl.formatMessage(error.message);
+const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null => {
+  if (error === null || typeof error === 'string') return error;
+  return error instanceof UiError ? error.wordedWith(intl) : intl.formatMessage(error.message);
+};
 
 const TroubleshootModal = ({
   visible,
@@ -331,7 +333,7 @@ const TroubleshootModal = ({
       subscribeToJobCompletion(job.jobId);
     } catch (err) {
       logger.error('Error submitting troubleshoot query:', err);
-      setError(err instanceof UiError ? err.wordedWith(intl) : (err as Error).message || { message: messages.submitFailed });
+      setError(err instanceof UiError ? err : (err as Error).message || { message: messages.submitFailed });
       setJobStatus('FAILED');
     } finally {
       setIsSubmitting(false);
