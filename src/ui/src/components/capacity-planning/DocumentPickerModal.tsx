@@ -249,7 +249,9 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
     header: intl.formatMessage(columnMessages.submitted),
     cell: (item: DocumentItem) => shownTime(item.InitialEventTime, locale),
     sortingField: 'InitialEventTime',
-    width: 200,
+    // Wide enough for the longest French date and header, « 2026-12-08 18 h 57 min 25 s » and
+    // « Date et heure de soumission », which need 223 and 256 px in Open Sans; 200 cut both.
+    width: 270,
   },
   {
     id: 'documentClass',
