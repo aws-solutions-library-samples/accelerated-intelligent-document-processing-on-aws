@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 107,
-    "findings": 2811
+    "files": 105,
+    "findings": 2774
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -114,15 +114,13 @@
     "src/ui/src/components/test-studio/PublishVersionModal.tsx": 20,
     "src/ui/src/components/test-studio/RemoveDocumentsModal.tsx": 9,
     "src/ui/src/components/test-studio/ReviewEffortModal.tsx": 74,
-    "src/ui/src/components/test-studio/TestComparison.tsx": 56,
+    "src/ui/src/components/test-studio/TestComparison.tsx": 39,
     "src/ui/src/components/test-studio/TestDocThumbnail.tsx": 3,
-    "src/ui/src/components/test-studio/TestResults.tsx": 18,
     "src/ui/src/components/test-studio/TestResultsList.export.ts": 8,
     "src/ui/src/components/test-studio/TestRunner.tsx": 1,
     "src/ui/src/components/test-studio/TestSetDetail.tsx": 121,
     "src/ui/src/components/test-studio/TestSets.tsx": 63,
     "src/ui/src/components/test-studio/annotation-edit-flags.ts": 7,
-    "src/ui/src/components/test-studio/formatCost.ts": 2,
     "src/ui/src/components/test-studio/testSetVersionOptions.ts": 2,
     "src/ui/src/components/test-studio/tools-panel.tsx": 15,
     "src/ui/src/components/test-studio/useGenerateSyntheticForm.tsx": 67,

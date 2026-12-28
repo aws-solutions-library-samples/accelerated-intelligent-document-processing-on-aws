@@ -22295,6 +22295,14 @@
     "defaultMessage": "Unknown",
     "description": "Stand-in name in the list of the Test Studio delete dialog for an item that has no id and no name."
   },
+  "testStudio.formatCost.notAvailable": {
+    "defaultMessage": "N/A",
+    "description": "Shown in the Unit Cost or Estimated Cost column of a Test Studio run's cost breakdown instead of an amount: the amount is not a number, or a priced service has no cost for this run. Not applicable; keep it as short."
+  },
+  "testStudio.formatCost.notPriced": {
+    "defaultMessage": "Not priced",
+    "description": "Shown in both the Unit Cost and the Estimated Cost columns of a Test Studio run's cost breakdown for a service the pricing configuration does not cover, so its cost is unknown. Short."
+  },
   "testStudio.header.back": {
     "defaultMessage": "Back to Test Results",
     "description": "Button in the header of a Test Studio page that returns to the list of test runs."
@@ -22521,7 +22529,7 @@
   },
   "testStudio.metricInfo.ariaLabel": {
     "defaultMessage": "Information about the {metric} metric",
-    "description": "Accessible label of the information icon beside a metric in the Test Studio tables. {metric} is the metric key in English, such as AUROC or Avg Accuracy."
+    "description": "Accessible label of the information icon beside a metric in the Test Studio tables. {metric} is the name of the metric, from the testStudio.metricInfo.name messages, such as AUROC or Avg Accuracy."
   },
   "testStudio.metricInfo.auroc": {
     "defaultMessage": "Area Under ROC Curve - how well confidence distinguishes correct from incorrect (1.0 = perfect, 0.5 = random)",
@@ -22603,6 +22611,122 @@
     "defaultMessage": "Learn more",
     "description": "External link at the end of the text of a metric information icon in Test Studio; it opens a page explaining the metric."
   },
+  "testStudio.metricInfo.name.accuracy": {
+    "defaultMessage": "Accuracy",
+    "description": "Name of the accuracy metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.auroc": {
+    "defaultMessage": "AUROC",
+    "description": "Name of the AUROC metric (area under the ROC curve) in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.aurocIncludingEmpty": {
+    "defaultMessage": "AUROC incl. Empty Values",
+    "description": "Name of the AUROC metric counted over every field, empty predictions included, in the accessible label of its information icon in the Test Studio results: \"Information about the {metric} metric\". Use the wording of the row it explains (testStudio.results.aurocIncludingEmpty)."
+  },
+  "testStudio.metricInfo.name.avgAccuracy": {
+    "defaultMessage": "Avg Accuracy",
+    "description": "Name of the average accuracy metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". Avg is short for average."
+  },
+  "testStudio.metricInfo.name.avgConfidence": {
+    "defaultMessage": "Avg Confidence",
+    "description": "Name of the average confidence metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". Avg is short for average."
+  },
+  "testStudio.metricInfo.name.avgWeightedScore": {
+    "defaultMessage": "Avg Weighted Score",
+    "description": "Name of the average weighted overall score metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". Avg is short for average."
+  },
+  "testStudio.metricInfo.name.brier": {
+    "defaultMessage": "Brier",
+    "description": "Name of the Brier score metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". A proper name."
+  },
+  "testStudio.metricInfo.name.correctlyClassifiedPages": {
+    "defaultMessage": "Correctly Classified Pages",
+    "description": "Name of the count of pages classified correctly, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.correctlySplitWithOrder": {
+    "defaultMessage": "Correctly Split With Order",
+    "description": "Name of the count of documents split correctly and in order, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.correctlySplitWithoutOrder": {
+    "defaultMessage": "Correctly Split Without Order",
+    "description": "Name of the count of documents split correctly, whatever the order, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.coverageRatio": {
+    "defaultMessage": "Coverage Ratio",
+    "description": "Name of the share of fields that have a confidence score, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.ecarb30": {
+    "defaultMessage": "ECARB@30",
+    "description": "Name of the ECARB@30 metric (errors caught at a 30% review budget) in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.ece": {
+    "defaultMessage": "ECE",
+    "description": "Name of the ECE metric (expected calibration error) in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.emptyPredictions": {
+    "defaultMessage": "Empty Predictions",
+    "description": "Name of the metric about the fields the extractor returned empty, in the accessible label of its information icon in the Test Studio results: \"Information about the {metric} metric\". Use the wording of the row it explains (testStudio.results.emptyPredictions)."
+  },
+  "testStudio.metricInfo.name.excludedDocs": {
+    "defaultMessage": "Excluded Docs",
+    "description": "Name of the count of documents left out of scoring, in the accessible label of its information icon on the Test Studio results page: \"Information about the {metric} metric\". Docs is short for documents."
+  },
+  "testStudio.metricInfo.name.f1": {
+    "defaultMessage": "F1",
+    "description": "Name of the F1 score metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.falseAlarmRate": {
+    "defaultMessage": "False Alarm Rate",
+    "description": "Name of the false alarm rate metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.falseDiscoveryRate": {
+    "defaultMessage": "False Discovery Rate",
+    "description": "Name of the false discovery rate metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.fn": {
+    "defaultMessage": "FN",
+    "description": "Name of the false negatives metric (FN) in the accessible label of its information icon in the Test Studio field metrics table: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.fp": {
+    "defaultMessage": "FP",
+    "description": "Name of the false positives metric (FP) in the accessible label of its information icon in the Test Studio field metrics table: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.pageLevelAccuracy": {
+    "defaultMessage": "Page Level Accuracy",
+    "description": "Name of the page-level classification accuracy metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.precision": {
+    "defaultMessage": "Precision",
+    "description": "Name of the precision metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.recall": {
+    "defaultMessage": "Recall",
+    "description": "Name of the recall metric in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.splitAccuracyWithOrder": {
+    "defaultMessage": "Split Accuracy With Order",
+    "description": "Name of the document-splitting accuracy metric that counts the order of the parts, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.splitAccuracyWithoutOrder": {
+    "defaultMessage": "Split Accuracy Without Order",
+    "description": "Name of the document-splitting accuracy metric that ignores the order of the parts, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.tn": {
+    "defaultMessage": "TN",
+    "description": "Name of the true negatives metric (TN) in the accessible label of its information icon in the Test Studio field metrics table: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.name.totalPages": {
+    "defaultMessage": "Total Pages",
+    "description": "Name of the count of pages processed, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.totalSplits": {
+    "defaultMessage": "Total Splits",
+    "description": "Name of the count of document parts found, in the accessible label of its information icon in the Test Studio tables: \"Information about the {metric} metric\"."
+  },
+  "testStudio.metricInfo.name.tp": {
+    "defaultMessage": "TP",
+    "description": "Name of the true positives metric (TP) in the accessible label of its information icon in the Test Studio field metrics table: \"Information about the {metric} metric\". An abbreviation; keep it as written."
+  },
   "testStudio.metricInfo.pageLevelAccuracy": {
     "defaultMessage": "Page Level Accuracy - percentage of pages correctly classified into document types",
     "description": "Text of the information icon beside the Page Level Accuracy metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
@@ -22614,6 +22738,94 @@
   "testStudio.metricInfo.recall": {
     "defaultMessage": "Recall (Sensitivity) - ratio of true positives to actual positives: TP/(TP+FN). Measures how many actual matches were found",
     "description": "Text of the information icon beside the Recall metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+  },
+  "testStudio.metricInfo.rowName.accuracy": {
+    "defaultMessage": "Accuracy",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the accuracy of the extracted fields."
+  },
+  "testStudio.metricInfo.rowName.averageAccuracy": {
+    "defaultMessage": "Average Accuracy",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the average accuracy."
+  },
+  "testStudio.metricInfo.rowName.avgConfidence": {
+    "defaultMessage": "Avg Confidence",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the average confidence. Avg is short for average."
+  },
+  "testStudio.metricInfo.rowName.avgOrderingScore": {
+    "defaultMessage": "Avg Ordering Score",
+    "description": "Name of a row of the graded document-splitting metrics on the Test Studio results page, after \"Classification (graded):\": the average score for the order of the pages. Avg is short for average."
+  },
+  "testStudio.metricInfo.rowName.clusteringScore": {
+    "defaultMessage": "Clustering Score",
+    "description": "Name of a row of the graded document-splitting metrics on the Test Studio results page, after \"Classification (graded):\": how well pages were grouped into documents."
+  },
+  "testStudio.metricInfo.rowName.correctlyClassifiedPages": {
+    "defaultMessage": "Correctly Classified Pages",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": how many pages were classified correctly."
+  },
+  "testStudio.metricInfo.rowName.correctlySplitWithOrder": {
+    "defaultMessage": "Correctly Split With Order",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": how many documents were split correctly and in order."
+  },
+  "testStudio.metricInfo.rowName.correctlySplitWithoutOrder": {
+    "defaultMessage": "Correctly Split Without Order",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": how many documents were split correctly, whatever the order."
+  },
+  "testStudio.metricInfo.rowName.f1": {
+    "defaultMessage": "F1",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the F1 score. An abbreviation; keep it as written."
+  },
+  "testStudio.metricInfo.rowName.f1Score": {
+    "defaultMessage": "F1 Score",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the F1 score (harmonic mean of precision and recall). Keep F1 as written."
+  },
+  "testStudio.metricInfo.rowName.falseAlarmRate": {
+    "defaultMessage": "False Alarm Rate",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the false alarm (false positive) rate."
+  },
+  "testStudio.metricInfo.rowName.falseDiscoveryRate": {
+    "defaultMessage": "False Discovery Rate",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the false discovery rate."
+  },
+  "testStudio.metricInfo.rowName.finalScore": {
+    "defaultMessage": "Final Score",
+    "description": "Name of a row of the graded document-splitting metrics on the Test Studio results page, after \"Classification (graded):\": the combined score."
+  },
+  "testStudio.metricInfo.rowName.pageLevelAccuracy": {
+    "defaultMessage": "Page Level Accuracy",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": the share of pages classified correctly."
+  },
+  "testStudio.metricInfo.rowName.precision": {
+    "defaultMessage": "Precision",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the precision of the extracted fields."
+  },
+  "testStudio.metricInfo.rowName.randIndex": {
+    "defaultMessage": "Rand Index",
+    "description": "Name of a row of the graded document-splitting metrics on the Test Studio results page, after \"Classification (graded):\": the Rand index, a clustering score (Rand is a proper name)."
+  },
+  "testStudio.metricInfo.rowName.recall": {
+    "defaultMessage": "Recall",
+    "description": "Name of a row of the extraction metrics on the Test Studio results page and comparison, after \"Extraction:\": the recall of the extracted fields."
+  },
+  "testStudio.metricInfo.rowName.splitAccuracyWithOrder": {
+    "defaultMessage": "Split Accuracy With Order",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": the share of documents split correctly, counting the order of the parts."
+  },
+  "testStudio.metricInfo.rowName.splitAccuracyWithoutOrder": {
+    "defaultMessage": "Split Accuracy Without Order",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": the share of documents split correctly, whatever the order of the parts."
+  },
+  "testStudio.metricInfo.rowName.totalPages": {
+    "defaultMessage": "Total Pages",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": how many pages were processed."
+  },
+  "testStudio.metricInfo.rowName.totalSplits": {
+    "defaultMessage": "Total Splits",
+    "description": "Name of a row of the classification metrics on the Test Studio results page and comparison, after \"Classification:\": how many document parts there are."
+  },
+  "testStudio.metricInfo.rowName.vMeasure": {
+    "defaultMessage": "V Measure",
+    "description": "Name of a row of the graded document-splitting metrics on the Test Studio results page, after \"Classification (graded):\": the V-measure, a clustering score (a proper name; keep V)."
   },
   "testStudio.metricInfo.splitAccuracyWithOrder": {
     "defaultMessage": "Split Accuracy With Order - percentage of document splits that are correct including the order of splits",

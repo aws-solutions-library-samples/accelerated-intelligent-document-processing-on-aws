@@ -24,7 +24,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as UtilsConfigVersion } from './utils/configVersionUtils';
-import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
+import MetricInfo, { ACCURACY_BREAKDOWN_METRIC_MAP, SPLIT_METRIC_MAP, metricRowName } from './utils/MetricInfo';
 import {
   averageWeightedScoreOf,
   calculateAvgCostPerPage,
@@ -818,7 +818,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Average Accuracy
-          <MetricInfo metric="Avg Accuracy" />
+          <MetricInfo metric="avgAccuracy" />
         </>,
         ...Object.values(completeTestRuns).map((run) =>
           run.overallAccuracy !== null && run.overallAccuracy !== undefined ? Number(run.overallAccuracy).toFixed(3) : 'N/A',
@@ -827,7 +827,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Average Confidence
-          <MetricInfo metric="Avg Confidence" />
+          <MetricInfo metric="avgConfidence" />
         </>,
         ...Object.values(completeTestRuns).map((run) =>
           run.averageConfidence !== null && run.averageConfidence !== undefined
@@ -838,7 +838,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Confidence AUROC
-          <MetricInfo metric="AUROC" />
+          <MetricInfo metric="auroc" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
           if (run.confidenceMetrics) {
@@ -852,7 +852,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Confidence ECE
-          <MetricInfo metric="ECE" />
+          <MetricInfo metric="ece" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
           if (run.confidenceMetrics) {
@@ -866,7 +866,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Confidence Brier
-          <MetricInfo metric="Brier" />
+          <MetricInfo metric="brier" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
           if (run.confidenceMetrics) {
@@ -880,7 +880,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           ECARB@30
-          <MetricInfo metric="ECARB@30" />
+          <MetricInfo metric="ecarb30" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
           if (run.confidenceMetrics) {
@@ -917,7 +917,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       [
         <>
           Average Weighted Overall Score
-          <MetricInfo metric="Avg Weighted Score" />
+          <MetricInfo metric="avgWeightedScore" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
           // The resolver's mean first, so a run whose per-document scores were not
@@ -1636,7 +1636,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageAccuracy} />
-                      <MetricInfo metric="Avg Accuracy" />
+                      <MetricInfo metric="avgAccuracy" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -1652,7 +1652,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageWeightedScore} />
-                      <MetricInfo metric="Avg Weighted Score" />
+                      <MetricInfo metric="avgWeightedScore" />
                     </>
                   ),
                   metricKey: 'average-weighted-score',
@@ -1667,7 +1667,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowAverageConfidence} />
-                      <MetricInfo metric="Avg Confidence" />
+                      <MetricInfo metric="avgConfidence" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -2024,7 +2024,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 metric: (
                   <>
                     <FormattedMessage {...messages.rowWeightedOverallScore} values={{ group: metricGroup }} />
-                    <MetricInfo metric="Avg Weighted Score" />
+                    <MetricInfo metric="avgWeightedScore" />
                   </>
                 ),
                 ...Object.fromEntries(
@@ -2041,7 +2041,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowPageLevelAccuracy} values={{ group: metricGroup }} />
-                      <MetricInfo metric="Page Level Accuracy" />
+                      <MetricInfo metric="pageLevelAccuracy" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -2058,7 +2058,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metric: (
                     <>
                       <FormattedMessage {...messages.rowSplitAccuracyWithOrder} values={{ group: metricGroup }} />
-                      <MetricInfo metric="Split Accuracy With Order" />
+                      <MetricInfo metric="splitAccuracyWithOrder" />
                     </>
                   ),
                   ...Object.fromEntries(
@@ -2117,36 +2117,15 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 });
 
                                 return Array.from(allAccuracyMetrics).map((metricKey) => {
-                                  const displayName = String(metricKey)
-                                    .replace(/_/g, ' ')
-                                    .replace(/\b\w/g, (l) => l.toUpperCase());
                                   // Map backend keys to MetricInfo keys
-                                  const extendedMetricMap: Record<
-                                    string,
-                                    | 'Accuracy'
-                                    | 'Precision'
-                                    | 'Recall'
-                                    | 'F1'
-                                    | 'False Alarm Rate'
-                                    | 'False Discovery Rate'
-                                    | 'Avg Accuracy'
-                                    | 'Avg Confidence'
-                                  > = {
-                                    average_accuracy: 'Avg Accuracy',
-                                    avg_confidence: 'Avg Confidence',
-                                    f1_score: 'F1',
-                                    false_alarm_rate: 'False Alarm Rate',
-                                    false_discovery_rate: 'False Discovery Rate',
-                                    ...ACCURACY_METRIC_MAP,
-                                  };
-                                  const mappedMetric = extendedMetricMap[String(metricKey)];
+                                  const mappedMetric = ACCURACY_BREAKDOWN_METRIC_MAP[String(metricKey)];
 
                                   return {
                                     metric: (
                                       <>
                                         <FormattedMessage
                                           {...messages.rowExtractionMetric}
-                                          values={{ group: metricGroup, name: displayName }}
+                                          values={{ group: metricGroup, name: metricRowName(String(metricKey), intl) }}
                                         />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
@@ -2178,9 +2157,6 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                 });
 
                                 return Array.from(allSplitMetrics).map((metricKey) => {
-                                  const displayName = String(metricKey)
-                                    .replace(/_/g, ' ')
-                                    .replace(/\b\w/g, (l) => l.toUpperCase());
                                   // Map backend keys to MetricInfo keys
                                   const mappedMetric = SPLIT_METRIC_MAP[String(metricKey)];
 
@@ -2189,7 +2165,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                                       <>
                                         <FormattedMessage
                                           {...messages.rowClassificationMetric}
-                                          values={{ group: metricGroup, name: displayName }}
+                                          values={{ group: metricGroup, name: metricRowName(String(metricKey), intl) }}
                                         />
                                         {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                       </>
@@ -2213,10 +2189,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                           // Confidence metrics (overall)
                           ...(() => {
                             const confidenceMetricKeys = [
-                              { key: 'auroc', label: messages.rowAuroc, metricName: 'AUROC' as const },
-                              { key: 'ece', label: messages.rowEce, metricName: 'ECE' as const },
-                              { key: 'brier', label: messages.rowBrier, metricName: 'Brier' as const },
-                              { key: 'ecarb_30', label: messages.rowEcarb30, metricName: 'ECARB@30' as const },
+                              { key: 'auroc', label: messages.rowAuroc, metricName: 'auroc' as const },
+                              { key: 'ece', label: messages.rowEce, metricName: 'ece' as const },
+                              { key: 'brier', label: messages.rowBrier, metricName: 'brier' as const },
+                              { key: 'ecarb_30', label: messages.rowEcarb30, metricName: 'ecarb30' as const },
                             ];
 
                             const metrics = confidenceMetricKeys
@@ -2284,7 +2260,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                               metric: (
                                 <>
                                   <FormattedMessage {...messages.rowCoverageRatio} values={{ group: metricGroup }} />
-                                  <MetricInfo metric="Coverage Ratio" />
+                                  <MetricInfo metric="coverageRatio" />
                                 </>
                               ),
                             };
