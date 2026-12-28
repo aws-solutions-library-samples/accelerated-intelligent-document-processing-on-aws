@@ -1066,6 +1066,7 @@ const MultiDocDiscoveryPanel = () => {
           .toLowerCase()
           .includes(search) ||
         (job.currentStep || '').toLowerCase().includes(search) ||
+        getCurrentStepLabel(job).toLowerCase().includes(search) ||
         (job.errorMessage || '').toLowerCase().includes(search) ||
         (job.documentKey || '').toLowerCase().includes(search) ||
         classNames.includes(search);

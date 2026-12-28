@@ -9,7 +9,8 @@
  */
 
 import React from 'react';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { I18n } from 'aws-amplify/utils';
@@ -322,6 +323,24 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
     ).toEqual(['⟦Last hour⟧', '⟦Last 24 hours⟧', '⟦Last 2 days⟧', '⟦Last 7 days⟧', '⟦All time⟧']);
   });
 
+  it('finds a job by the step label the Current Step column shows, and still by the stored key', async () => {
+    const { container } = renderPanel();
+    await jobsLoaded();
+    const table = createWrapper(container).findTable()!;
+    const filter = table.findTextFilter()!;
+    const search = (text: string) => {
+      act(() => filter.findInput().setInputValue(text));
+      return table.findRows().map((row) => row.getElement().textContent ?? '');
+    };
+    // The label shown ("Generating Embeddings", marked) finds the one job in that step.
+    expect(search('generating emb')).toHaveLength(1);
+    expect(search('generating emb')[0]).toContain('12');
+    expect(search('clustering doc')).toHaveLength(1);
+    // The stored key still finds it (and the failed job whose error text names embeddings).
+    expect(search('embedding').some((text) => text.includes('12'))).toBe(true);
+    expect(search('no such step')).toHaveLength(0);
+  });
+
   it('shows catalog text in both empty states', async () => {
     graphql.mockImplementation(async () => ({ data: { listDiscoveryJobs: { DiscoveryJobs: [] } } }));
     const { container } = renderPanel();
@@ -344,5 +363,29 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
     // The labels shown sort first (a marked label starts with a bracket); a status with no label, shown as stored,
     // comes after them. Sorted by the stored values, MYSTERY_STATE would come before QUEUED.
     expect(order).toEqual(['CLUSTERING', 'Completed', 'EMBEDDING', 'Failed', 'Queued', 'MYSTERY_STATE']);
+  });
+});
+
+describe('MultiDocDiscoveryPanel in English', () => {
+  it('finds a job by the step label the Current Step column shows, and by the stored key', async () => {
+    const view = render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter>
+          <MultiDocDiscoveryPanel />
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    await screen.findByText('MYSTERY_STATE');
+    await waitFor(() => expect(document.body.textContent).not.toContain('Loading discovery jobs...'));
+    const table = createWrapper(view.container).findTable()!;
+    const filter = table.findTextFilter()!;
+    const search = (text: string) => {
+      act(() => filter.findInput().setInputValue(text));
+      return table.findRows().map((row) => row.getElement().textContent ?? '');
+    };
+    expect(search('generating embeddings')).toHaveLength(1);
+    expect(search('generating embeddings')[0]).toContain('12 documents');
+    expect(search('analyzing')).toHaveLength(0);
+    expect(search('EMBEDDING').some((text) => text.includes('12 documents'))).toBe(true);
   });
 });
