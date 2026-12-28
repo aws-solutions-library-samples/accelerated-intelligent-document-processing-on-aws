@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 96,
-    "findings": 2361
+    "files": 93,
+    "findings": 2272
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -89,8 +89,6 @@
     "src/ui/src/components/json-schema-builder/constraints/ValueConstraints.tsx": 17,
     "src/ui/src/components/json-schema-builder/utils/badgeHelpers.tsx": 5,
     "src/ui/src/components/pages-panel/PageTextEditorModal.tsx": 1,
-    "src/ui/src/components/pricing-layout/PricingLayout.tsx": 74,
-    "src/ui/src/components/pricing-layout/tools-panel.tsx": 9,
     "src/ui/src/components/step-function-flow/FlowDiagram.tsx": 1,
     "src/ui/src/components/step-function-flow/StepFunctionFlowViewer.tsx": 1,
     "src/ui/src/components/test-studio/AbortTestModal.tsx": 8,
@@ -123,7 +121,6 @@
     "src/ui/src/hooks/use-config-profile-revisions.ts": 10,
     "src/ui/src/hooks/use-configuration-versions.ts": 4,
     "src/ui/src/hooks/use-configuration.ts": 6,
-    "src/ui/src/hooks/use-pricing.ts": 6,
     "src/ui/src/hooks/use-test-doc-pages.ts": 2,
     "src/ui/src/hooks/useSchemaDesigner.ts": 1,
     "src/ui/src/hooks/useSchemaValidation.ts": 19,
