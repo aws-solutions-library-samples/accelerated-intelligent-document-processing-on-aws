@@ -23796,7 +23796,7 @@
     "sourceHash": "2f4d1aa74a62f788"
   },
   "schemaBuilder.constraints.examples.addDescription": {
-    "message": "Ajoutez des exemples d’apprentissage pour améliorer la précision de la classification et de l’extraction",
+    "message": "Ajoutez des exemples d’apprentissage pour améliorer l’exactitude de la classification et de l’extraction",
     "sourceHash": "ea86479b6a4bd6a6"
   },
   "schemaBuilder.constraints.examples.addExample": {
@@ -23876,7 +23876,7 @@
     "sourceHash": "2341612303296047"
   },
   "schemaBuilder.constraints.examples.noneBody": {
-    "message": "Ajoutez des exemples pour fournir au modèle des entrées types et les sorties attendues. Les exemples aident à améliorer la précision des tâches de classification et d’extraction.",
+    "message": "Ajoutez des exemples pour fournir au modèle des entrées types et les sorties attendues. Les exemples aident à améliorer l’exactitude des tâches de classification et d’extraction.",
     "sourceHash": "b02fcdd356fc991c"
   },
   "schemaBuilder.constraints.examples.noneHeader": {

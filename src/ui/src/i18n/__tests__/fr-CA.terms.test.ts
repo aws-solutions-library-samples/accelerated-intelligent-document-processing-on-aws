@@ -107,6 +107,18 @@ describe('the fr-CA terms one glossary row settles', () => {
     expect(say('schemaBuilder.diagram.arrayOfItem')).toBe('array[élément]');
   });
 
+  it('says « exactitude » for accuracy in the schema editors and Discovery (« précision » is precision)', () => {
+    // Scoped to this change's own screens: older entries elsewhere are swept in a change of their own.
+    const accuracy = Object.keys(english).filter(
+      (id) => /^(schemaBuilder|discovery)\./.test(id) && /accura/i.test(english[id].defaultMessage),
+    );
+    expect(accuracy.length).toBeGreaterThan(0);
+    for (const id of accuracy) {
+      expect(french[id].message, id).toMatch(/exactitude/i);
+      expect(french[id].message, id).not.toMatch(/précision/i);
+    }
+  });
+
   it('words each Discovery and schema text as the catalog words its older siblings (second review of PR 3)', () => {
     const say = (id: string): string => french[id].message;
     // The Add Attribute option keeps the stored type keyword, as the inspector's option for the same choice does.
