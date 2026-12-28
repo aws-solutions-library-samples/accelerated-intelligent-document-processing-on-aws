@@ -1535,6 +1535,10 @@
     "message": "Page {id}",
     "sourceHash": "dfc63a33a0e1cbc6"
   },
+  "common.pageGrouping.roleDescription": {
+    "message": "page déplaçable",
+    "sourceHash": "6753ce9019e755a5"
+  },
   "common.pageGrouping.sectionHeader": {
     "message": "Section {id}",
     "sourceHash": "b20c9863f2612abc"
@@ -22587,6 +22591,10 @@
     "message": "La table contient toutes les règles d’acheminement intégrées.",
     "sourceHash": "3be92bc32842128c"
   },
+  "routing.layout.roleDescription": {
+    "message": "règle d’acheminement déplaçable",
+    "sourceHash": "df537d8f7b93c25d"
+  },
   "routing.layout.ruleLimit": {
     "message": "Un tableau compte au plus {max, number} règles d’acheminement.",
     "sourceHash": "a76d30e10f366666"
@@ -23523,6 +23531,10 @@
     "message": "{kind, select, rule {Règle {name} déposée à son emplacement d’origine. Elle reste à la position {position} sur {total}.} other {Attribut {name} déposé à son emplacement d’origine. Il reste à la position {position} sur {total}.}}",
     "sourceHash": "d85c635a75cc2c4c"
   },
+  "schemaBuilder.canvas.dragHandleLabel": {
+    "message": "{kind, select, rule {Réordonner la règle {name}. Appuyez sur Espace pour la saisir, sur les touches fléchées pour la déplacer et sur Espace pour la déposer.} other {Réordonner l’attribut {name}. Appuyez sur Espace pour le saisir, sur les touches fléchées pour le déplacer et sur Espace pour le déposer.}}",
+    "sourceHash": "2684dc26b68a849c"
+  },
   "schemaBuilder.canvas.dragInstructions": {
     "message": "{kind, select, rule {Pour saisir une règle, appuyez sur la barre d’espacement ou sur Entrée. Pendant le déplacement, utilisez les touches fléchées haut et bas pour déplacer la règle dans la liste. Appuyez de nouveau sur la barre d’espacement ou sur Entrée pour la déposer à sa nouvelle position, ou appuyez sur Échap pour annuler.} other {Pour saisir un attribut, appuyez sur la barre d’espacement ou sur Entrée. Pendant le déplacement, utilisez les touches fléchées haut et bas pour déplacer l’attribut dans la liste. Appuyez de nouveau sur la barre d’espacement ou sur Entrée pour le déposer à sa nouvelle position, ou appuyez sur Échap pour annuler.}}",
     "sourceHash": "03298a78aab0334a"
@@ -23574,6 +23586,10 @@
   "schemaBuilder.canvas.remove": {
     "message": "Supprimer {name}",
     "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "schemaBuilder.canvas.roleDescription": {
+    "message": "{kind, select, rule {règle déplaçable} other {attribut déplaçable}}",
+    "sourceHash": "429bb1ee4f601633"
   },
   "schemaBuilder.canvas.schemaCount": {
     "message": "{count, plural, one {# schéma} other {# schémas}}",
