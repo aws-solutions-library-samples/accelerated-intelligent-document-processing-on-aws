@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,7 @@ import type { PlannedRun } from '../../../graphql/generated/operation-types';
 import PlannedSteps from '../PlannedSteps';
 import { getProcessChangesPlan, getReviewCompletionPlan } from '../run-plan-api';
 import usePlannedRun from '../use-planned-run';
+import { renderHookWithIntl } from '../../../test-utils/renderWithIntl';
 
 type Props = React.ComponentProps<typeof PlannedSteps>;
 
@@ -227,7 +228,7 @@ describe('a plan', () => {
 describe('reading the plan', () => {
   it('reads while the dialog is open: loading first, then the plan', async () => {
     const load = vi.fn().mockResolvedValue(PIPELINE);
-    const hook = renderHook(() => usePlannedRun(load, true));
+    const hook = renderHookWithIntl(() => usePlannedRun(load, true));
 
     expect(hook.result.current).toMatchObject({ plan: null, loading: true, error: null });
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
@@ -237,7 +238,7 @@ describe('reading the plan', () => {
 
   it('reads nothing while the dialog is closed, and reads when it opens', async () => {
     const load = vi.fn().mockResolvedValue(BDA);
-    const hook = renderHook(({ active }) => usePlannedRun(load, active), { initialProps: { active: false } });
+    const hook = renderHookWithIntl(({ active }) => usePlannedRun(load, active), { initialProps: { active: false } });
 
     expect(hook.result.current).toMatchObject({ plan: null, loading: false, error: null });
     expect(load).not.toHaveBeenCalled();
@@ -256,7 +257,7 @@ describe('reading the plan', () => {
       .fn()
       .mockRejectedValueOnce({ errors: [{ message: 'NOT_LEASE_HOLDER: this item is assigned to someone else' }] })
       .mockResolvedValueOnce(PIPELINE);
-    const hook = renderHook(() => usePlannedRun(load, true));
+    const hook = renderHookWithIntl(() => usePlannedRun(load, true));
 
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
     expect(hook.result.current).toMatchObject({ plan: null, error: 'NOT_LEASE_HOLDER: this item is assigned to someone else' });
@@ -272,7 +273,7 @@ describe('reading the plan', () => {
   it('keeps the answer of the latest read when an earlier one arrives after it', async () => {
     const answers: ((plan: PlannedRun) => void)[] = [];
     const load = vi.fn(() => new Promise<PlannedRun>((resolve) => answers.push(resolve)));
-    const hook = renderHook(() => usePlannedRun(load, true));
+    const hook = renderHookWithIntl(() => usePlannedRun(load, true));
 
     act(() => hook.result.current.retry());
     expect(load).toHaveBeenCalledTimes(2);
@@ -285,7 +286,7 @@ describe('reading the plan', () => {
   it('reads again when what it reads changes (another item)', async () => {
     const first = vi.fn().mockResolvedValue(PIPELINE);
     const second = vi.fn().mockResolvedValue(BDA);
-    const hook = renderHook(({ load }) => usePlannedRun(load, true), { initialProps: { load: first } });
+    const hook = renderHookWithIntl(({ load }) => usePlannedRun(load, true), { initialProps: { load: first } });
     await waitFor(() => expect(hook.result.current.plan).toEqual(PIPELINE));
 
     hook.rerender({ load: second });

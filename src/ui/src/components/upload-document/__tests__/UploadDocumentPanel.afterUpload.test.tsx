@@ -115,4 +115,38 @@ describe('UploadDocumentPanel after an upload', () => {
     const link = await screen.findByRole('link', { name: 'inbox/statement.pdf' });
     expect(link).toHaveAttribute('href', `#/documents/${encodeURIComponent('inbox/statement.pdf')}`);
   });
+
+  it("writes each result line as one message, today's English under en", async () => {
+    const { container } = render(<UploadDocumentPanel />, { wrapper: English });
+    choose(container, 'statement.pdf');
+
+    fireEvent.click(uploadButton());
+
+    expect(await screen.findByText('statement.pdf: Uploaded successfully')).toBeInTheDocument();
+  });
+
+  it('writes each result line from the catalog under fr-CA, with the French space before the colon', async () => {
+    const French = ({ children }: { children: React.ReactNode }) => (
+      <IntlProvider
+        locale="fr-CA"
+        defaultLocale="en"
+        onError={() => undefined}
+        messages={{
+          'documents.upload.results.line': '{file}\u00a0: {result}',
+          'documents.upload.results.success': 'Téléversé avec succès',
+        }}
+      >
+        {children}
+      </IntlProvider>
+    );
+    const { container } = render(<UploadDocumentPanel />, { wrapper: French });
+    choose(container, 'statement.pdf');
+
+    fireEvent.click(uploadButton());
+
+    // The no-break space before the colon is the catalog's; the matcher collapses spaces, so it is read from the node.
+    const line = await screen.findByText(/^statement\.pdf\s:\sTéléversé avec succès$/, {}, { timeout: 3000 });
+    expect(line.textContent).toContain('statement.pdf\u00a0: Téléversé avec succès');
+    expect(screen.queryByText('statement.pdf: Uploaded successfully')).toBeNull();
+  });
 });

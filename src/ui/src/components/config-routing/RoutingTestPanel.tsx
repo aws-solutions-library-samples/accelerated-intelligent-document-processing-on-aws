@@ -242,7 +242,7 @@ const RoutingTestPanel = ({ routing, note, queueName, onResult }: RoutingTestPan
       setResult(answer);
       onResult?.(answer);
     } catch (err) {
-      setError(extractGraphQLErrorMessage(err));
+      setError(extractGraphQLErrorMessage(err, intl));
     } finally {
       setTesting(false);
     }

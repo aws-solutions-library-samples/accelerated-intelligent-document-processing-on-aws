@@ -332,6 +332,26 @@ describe('the document page bar under fr-CA', () => {
   });
 });
 
+describe('the document page Evaluation field for a stored evaluation status', () => {
+  const FR_STATUS = { ...FR_CA, messages: { ...FR, 'documents.evaluationStatus.completed': 'Terminée' } } as const;
+
+  it('spells a known status out from the catalog under fr-CA', async () => {
+    renderPanel(doc({ evaluationStatus: 'COMPLETED' }), FR_STATUS);
+    await waitFor(() => expect(fieldValue('Évaluation')).toBe('Terminée'));
+  });
+
+  it('shows an unknown status as stored under fr-CA', async () => {
+    renderPanel(doc({ evaluationStatus: 'SOMETHING_NEW' }), FR_STATUS);
+    await waitFor(() => expect(fieldValue('Évaluation')).toBe('SOMETHING_NEW'));
+  });
+
+  it('shows the stored value under en', async () => {
+    renderPanel(doc({ evaluationStatus: 'COMPLETED' }));
+    await settle();
+    expect(fieldValue('Evaluation')).toBe('COMPLETED');
+  });
+});
+
 describe('the document page bar under en', () => {
   it('reads its switch, menus, items and buttons and the Evaluation field in English, loading nothing again', async () => {
     renderPanel(doc());

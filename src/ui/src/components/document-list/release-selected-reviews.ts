@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import type { IntlShape } from 'react-intl';
+
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { isReleasableForReview, type MappedDocument } from './documents-table-config';
 
@@ -25,16 +28,18 @@ export interface ReleaseSelectionResult {
 export const releaseSelectedReviews = async (
   selected: readonly MappedDocument[],
   release: (objectKey: string) => Promise<ReleasedReview>,
+  /** Words an error the UI raised itself in the UI's language; without it, its English. */
+  intl?: Pick<IntlShape, 'formatMessage'>,
 ): Promise<ReleaseSelectionResult> => {
   const released: ReleaseSelectionResult['released'] = [];
   const failures: string[] = [];
   for (const item of selected.filter(isReleasableForReview)) {
     try {
       const review = await release(item.objectKey);
-      if (!review) throw new Error('releaseReview returned no document');
+      if (!review) throw new UiError(raisedErrorMessages.noDocument, { operation: 'releaseReview' });
       released.push({ objectKey: item.objectKey, review });
     } catch (e) {
-      failures.push(`${item.objectKey}: ${getErrorMessage(e)}`);
+      failures.push(`${item.objectKey}: ${getErrorMessage(e, intl)}`);
     }
   }
   return { released, failures };
