@@ -23,6 +23,7 @@ assignment,attribution,Noun; feminine.
 assignments,attributions,"Noun, plural; feminine."
 attribute lookup,recherche par attribut,Noun phrase; feminine. Finding documents by an indexed document attribute.
 attribute mapping,mappage d’attribut,Noun phrase; a configuration attribute mapping.
+audit sample,échantillon de contrôle,Noun phrase; the random spot-check of a test set’s documents that worst-first review would not open (Audit sample: Échantillon de contrôle).
 authentication,authentification,Noun.
 author,auteur,Role name; masculine generic.
 AWS Lambda,AWS Lambda,"Product name, unchanged."
@@ -36,6 +37,7 @@ blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock D
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
+bucket,compartiment,"Noun; an Amazon S3 bucket (Source Bucket: Compartiment source; the evaluation baseline bucket: le compartiment de la référence d’évaluation), as the AWS documentation in French names it."
 capacity planning,planification de la capacité,Noun phrase.
 case,dossier,"Noun; a workflow case, one business process a workflow runs, such as a claim or a loan application. Never cas."
 cases,dossiers,"Noun, plural."
@@ -98,6 +100,7 @@ failed policy rules,règles de politique non respectées,"Noun phrase, plural."
 few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
 field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
+file pattern,motif de fichier,"Noun phrase; a test set’s glob over file names, such as *.pdf (File Pattern: Motif de fichier; a broad pattern: un motif large). See pattern; never patron."
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
@@ -229,6 +232,7 @@ tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.
 unread messages,messages non lus,Noun phrase.
+upload,téléverser,"Verb; sending a file from the computer to the stack (Upload: Téléverser; an upload: un téléversement), as the rest of the UI reads. Never charger, nor télécharger, which is download."
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
@@ -236,3 +240,5 @@ version history,historique des versions,Noun phrase.
 viewer,lecteur,"Role name; masculine generic. Never visualiseur or visionneuse: a viewer component (document viewer, PDF viewer, JSON viewer) is une visionneuse."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.
+worst-first,les moins fiables d’abord,Adverb phrase; the order that puts a test set’s documents with the most confidence alerts first (Sort worst-first: Trier les moins fiables d’abord; worst-first review: la révision des moins fiables d’abord).
+zip file,fichier zip,Noun phrase; an archive of documents to upload (Zip File: Fichier zip; a zip alone is also un fichier zip). Keep folder names such as input/ and baseline/ as written.
