@@ -1623,27 +1623,62 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 });
               }
 
+              // Both tables share their columns. They do not wrap, so Metric fits the longest name either can show on
+              // one line: a French name such as « Classification : Exactitude du fractionnement avec ordre » is wider
+              // than its 410 px. A name is measured as plain text, its group in front; the information icon after it
+              // fits in the estimate's margin (8 px a character, against about 7).
+              const plainGroup = (chunks: React.ReactNode[]): string => chunks.join('');
+              const metricKeys = (field: 'accuracyBreakdown' | 'splitClassificationMetrics'): string[] => [
+                ...new Set(
+                  Object.values(completeTestRuns).flatMap((testRun) =>
+                    Object.keys((testRun[field] as Record<string, unknown> | null) ?? {}),
+                  ),
+                ),
+              ];
+              const metricHeader = intl.formatMessage(messages.columnMetric);
+              const metricColumns: TableProps.ColumnDefinition<Record<string, unknown>>[] = [
+                {
+                  id: 'metric',
+                  header: metricHeader,
+                  cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
+                  width: textColumnWidth(
+                    metricHeader,
+                    [
+                      intl.formatMessage(messages.rowWeightedOverallScore, { group: plainGroup }),
+                      intl.formatMessage(messages.rowPageLevelAccuracy, { group: plainGroup }),
+                      intl.formatMessage(messages.rowSplitAccuracyWithOrder, { group: plainGroup }),
+                      ...metricKeys('accuracyBreakdown').map((key) =>
+                        intl.formatMessage(messages.rowExtractionMetric, { group: plainGroup, name: metricRowName(key, intl) }),
+                      ),
+                      ...metricKeys('splitClassificationMetrics').map((key) =>
+                        intl.formatMessage(messages.rowClassificationMetric, { group: plainGroup, name: metricRowName(key, intl) }),
+                      ),
+                      intl.formatMessage(messages.rowAuroc, { group: plainGroup }),
+                      intl.formatMessage(messages.rowEce, { group: plainGroup }),
+                      intl.formatMessage(messages.rowBrier, { group: plainGroup }),
+                      intl.formatMessage(messages.rowEcarb30, { group: plainGroup }),
+                      intl.formatMessage(messages.rowCoverageRatio, { group: plainGroup }),
+                    ],
+                    410,
+                  ),
+                },
+                ...Object.keys(completeTestRuns).map((testRunId) => ({
+                  id: testRunId,
+                  header: createTestRunHeader(testRunId, true),
+                  cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
+                  width: 200,
+                })),
+              ];
+
               return (
                 <>
                   <Table
+                    key={columnWidthsKey(metricColumns)}
                     resizableColumns
                     wrapLines={preferences.wrapLines}
                     preferences={<div />}
                     items={mainItems}
-                    columnDefinitions={[
-                      {
-                        id: 'metric',
-                        header: intl.formatMessage(messages.columnMetric),
-                        cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
-                        width: 410,
-                      },
-                      ...Object.keys(completeTestRuns).map((testRunId) => ({
-                        id: testRunId,
-                        header: createTestRunHeader(testRunId, true),
-                        cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
-                        width: 200,
-                      })),
-                    ]}
+                    columnDefinitions={metricColumns}
                     variant="embedded"
                   />
 
@@ -1651,6 +1686,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   <ExpandableSection headerText={intl.formatMessage(messages.additionalMetrics)}>
                     <Container>
                       <Table
+                        key={columnWidthsKey(metricColumns)}
                         resizableColumns
                         wrapLines={preferences.wrapLines}
                         preferences={<div />}
@@ -1843,20 +1879,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                             return metrics;
                           })(),
                         ]}
-                        columnDefinitions={[
-                          {
-                            id: 'metric',
-                            header: intl.formatMessage(messages.columnMetric),
-                            cell: (item: Record<string, unknown>) => item.metric as React.ReactNode,
-                            width: 410,
-                          },
-                          ...Object.keys(completeTestRuns).map((testRunId) => ({
-                            id: testRunId,
-                            header: createTestRunHeader(testRunId, true),
-                            cell: (item: Record<string, unknown>) => String(item[testRunId] ?? ''),
-                            width: 200,
-                          })),
-                        ]}
+                        columnDefinitions={metricColumns}
                         variant="embedded"
                       />
                     </Container>
