@@ -137,9 +137,13 @@ class SendToReviewService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", f"send at most {limit} documents per request"
             )
+        from idp_common.testrun_documents import RunRecordLookup
+
         from .routing import default_queue
 
         default = default_queue(self.store)
+        # One run-record read per distinct first folder in this request.
+        run_exists = RunRecordLookup(self.tracking_table)
         results: list[DocumentOutcome] = []
         for key in request.object_keys:
             if default is None or not default.enabled:
@@ -148,7 +152,7 @@ class SendToReviewService:
                 )
             else:
                 try:
-                    result = self._send_one(caller, key, request, default)
+                    result = self._send_one(caller, key, request, default, run_exists)
                 except Exception:  # noqa: BLE001 — reported per document
                     logger.error("event=send_to_review_failed", exc_info=True)
                     result = DocumentOutcome(object_key=key, outcome=BulkOutcome.FAILED)
@@ -163,12 +167,16 @@ class SendToReviewService:
     def _classify(
         self,
         caller: ReviewCaller,
+        key: str,
         row: Optional[dict],
         item: Optional[ReviewItemRecord],
+        run_exists: Callable[[str], bool],
     ) -> Optional[BulkOutcome]:
         if not row or not in_scope(caller, row):
             return BulkOutcome.NOT_PERMITTED
-        if is_test_studio(row):
+        if is_test_studio(
+            row, key, tracking_table=self.tracking_table, run_exists=run_exists
+        ):
             return BulkOutcome.TEST_STUDIO_EXCLUDED
         if row.get("ObjectStatus") != _COMPLETED:
             return BulkOutcome.NOT_FINISHED_PROCESSING
@@ -192,10 +200,11 @@ class SendToReviewService:
         key: str,
         request: SendToReviewRequest,
         default: Any,
+        run_exists: Callable[[str], bool],
     ) -> DocumentOutcome:
         row = self._read_row(key)
         old = self.store.get_item(key) if row else None
-        outcome = self._classify(caller, row, old)
+        outcome = self._classify(caller, key, row, old, run_exists)
         if outcome is not None:
             return DocumentOutcome(object_key=key, outcome=outcome)
         assert row is not None
@@ -277,7 +286,10 @@ class SendToReviewService:
         if not self._mark_tracking(record):
             self._delete_item(record)
             row = self._read_row(key)
-            outcome = self._classify(caller, row, None) or BulkOutcome.ALREADY_IN_REVIEW
+            outcome = (
+                self._classify(caller, key, row, None, run_exists)
+                or BulkOutcome.ALREADY_IN_REVIEW
+            )
             return DocumentOutcome(object_key=key, outcome=outcome)
 
         try:

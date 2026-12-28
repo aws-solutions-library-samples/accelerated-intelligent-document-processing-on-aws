@@ -211,6 +211,35 @@ class TestApplying:
             apply_overrides(IDPConfig(), {"extraction.top_p": 4})
 
 
+class TestAHookOnlyProfile:
+    """``model_routing.require_lambda_hook``: every model call goes through a hook."""
+
+    def _config(self):
+        return IDPConfig.model_validate(
+            {
+                "model_routing": {"require_lambda_hook": True},
+                "extraction": {
+                    "model": "LambdaHook",
+                    "model_lambda_hook_arn": (
+                        "arn:aws:lambda:us-east-1:111122223333:function:GENAIIDP-m"
+                    ),
+                },
+            }
+        )
+
+    def test_a_bedrock_model_is_not_applied(self):
+        with pytest.raises(ConfigurationValidationError, match="is hook-only"):
+            apply_overrides(self._config(), {"extraction.model": LARGE})
+
+    def test_settings_that_keep_the_hook_are_applied(self):
+        applied = apply_overrides(
+            self._config(),
+            {"extraction.model": "LambdaHook", "extraction.temperature": 0.3},
+        )
+
+        assert applied.extraction.temperature == 0.3
+
+
 class TestTheSchemaModelList:
     _SCHEMA = {
         "properties": {

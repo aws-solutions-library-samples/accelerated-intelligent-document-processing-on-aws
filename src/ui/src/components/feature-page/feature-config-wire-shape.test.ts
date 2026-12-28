@@ -27,11 +27,10 @@ import { createRestClient } from '../../api/rest-client';
 
 /**
  * The extensions are imported through `@feature-platform/`, an alias only the
- * Vitest configuration defines (vite.config.js `test.alias`). The deployed stack
- * builds the web UI from `src/ui` alone (`UICodeBuildProject` in template.yaml),
- * and its `npm run build` lints and type-checks this file too, so a relative
- * import that leaves `src/ui` fails that build with "Unable to resolve path to
- * module". The types come from src/test-utils/feature-platform.d.ts.
+ * Vitest configuration defines (vite.config.js `test.alias`). The web UI is its
+ * own npm project, and the publisher's bundle stage lints and type-checks this
+ * file too, so a relative import that leaves `src/ui` couples that build to the
+ * rest of the checkout (see build-source-boundary.test.ts). The types come from src/test-utils/feature-platform.d.ts.
  */
 import { getConfig } from '@feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
 import { getPolicyClasses } from '@feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';

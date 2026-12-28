@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useEffect, useRef } from 'react';
+import { colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { ButtonDropdown, Button } from '@cloudscape-design/components';
@@ -287,7 +288,7 @@ const AgentChatHistoryDropdown = ({
           <div style={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: '40px' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 'normal', marginBottom: '2px' }}>{displayText}</div>
-              <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+              <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                 <FormattedMessage {...uiMessages.sessionMeta} values={{ date: dateText, count: session.messageCount }} />
               </div>
             </div>

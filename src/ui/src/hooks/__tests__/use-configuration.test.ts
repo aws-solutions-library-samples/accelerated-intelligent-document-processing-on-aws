@@ -179,6 +179,22 @@ describe('useConfiguration — updateConfiguration', () => {
 
     expect(saved).toBe(false);
     expect(onError).toHaveBeenCalledWith(reason);
+    // The caller shows the reason, so the page's load error, which replaces the whole
+    // configuration page and the editor with it, is not set.
+    expect(result.current.error).toBeNull();
+  });
+
+  it('sets the page error for a refused save when the caller does not handle it', async () => {
+    const reason = "Routing table 'review-routing', rule 'r1': 'Bank-checks' is not a class of this profile";
+    graphql.mockResolvedValue({ data: { updateConfiguration: { success: false, error: { message: reason } } } });
+    const { result } = renderHook(() => useConfiguration(null));
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.updateConfiguration('new-profile', { saveAsVersion: true }, 'desc');
+    });
+
+    expect(saved).toBe(false);
     expect(result.current.error).toBe(`Failed to update configuration for version new-profile: ${reason}`);
   });
 

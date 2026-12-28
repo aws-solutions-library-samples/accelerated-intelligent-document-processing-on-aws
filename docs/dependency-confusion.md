@@ -1,5 +1,6 @@
 ---
 title: "Installing First-Party Packages Safely"
+description: "Why the packages in `lib/` must be installed from a local checkout, never by bare name"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -54,6 +55,8 @@ pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_cli_pkg
 
 # the Feature Platform SDK and the MCP connector have no first-party requirements
 pip install -e lib/idp_feature_sdk
+# ...but idp-feature-cli publish imports the SDK, so to publish install all three
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 pip install -e lib/idp_mcp_connector_pkg
 ```
 

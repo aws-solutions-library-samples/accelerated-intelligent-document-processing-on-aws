@@ -127,7 +127,11 @@ So `> 1000` does not match a missing value, and neither does `not(> 1000)`.
 - **Numbers** are compared exactly, through
   `idp_common.field_paths.exact_numeric_reading`. An `int`, a `float`, a
   `Decimal` and a numeric string are numbers. A boolean is never a number. A
-  string such as `1,000` is not a number.
+  string such as `1,000` is not a number. A `float` is read as its shortest
+  decimal form, `Decimal(float.__repr__(value))`, so `0.8` is the decimal 0.8 and `> 0.8`
+  does not match it. A computed float keeps the digits it prints as: `0.1 + 0.2`
+  is 0.30000000000000004, which is above `0.3`. The Z3 rule validator, which
+  shares `exact_numeric_reading`, still reads a float as its exact binary value.
 - **Strings** are case-sensitive. The string literal `"5"` is not equal to the
   number 5.
 - **Booleans** are `true` and `false`. The string `"true"` is a string.
@@ -260,9 +264,8 @@ are `builtin`'s, so a FIRST table routes alike on both engines:
 - `any` and `all` columns are sent as lists of readings and become `some` and
   `every`; `all` needs a non-empty list. A value that is not a list is sent as a
   list of one.
-- Numbers are exact decimals on the wire. A float is sent as `repr` writes it, the
-  decimal a JSON document wrote. `builtin` reads a float as its binary value, so the
-  two differ only for a float that lies exactly on a test's literal.
+- Numbers are exact decimals on the wire. A float is sent as its shortest decimal
+  form, as `builtin` reads it.
 - Dates are sent and compared as ISO `YYYY-MM-DD` text.
 - The model's decision is `decision` and its rules `rule_<n>`; the answer is mapped
   back to the table's rule ids, using the rule the hit policy selected.

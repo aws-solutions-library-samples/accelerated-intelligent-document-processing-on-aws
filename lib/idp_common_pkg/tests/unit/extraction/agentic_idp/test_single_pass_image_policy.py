@@ -178,3 +178,12 @@ def test_no_double_attachment_when_nothing_is_suppressed():
     captured = _invoke(svc, n_pages=4)
     # Exactly the four pages the substitution placed — not eight.
     assert _images_sent(captured) == 4
+
+
+def test_view_image_pool_holds_every_page_past_the_cap():
+    """#2872: the cap limits what is attached, not what view_image can open, so
+    the pool handed to the agent holds every page of the section."""
+    svc = _service(lazy_images=False, cap=2)
+    captured = _invoke(svc, n_pages=5)
+    assert _images_sent(captured) == 2
+    assert len(captured["page_images"]) == 5

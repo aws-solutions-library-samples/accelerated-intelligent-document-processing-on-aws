@@ -1,0 +1,50 @@
+{
+  "ablation": "TU-06",
+  "verdict": "With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 27 seconds at the median and 59 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 52 and 66 seconds. Those runs processed about 49 pages per minute of invoices, 25 of W-2 forms and 229 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.",
+  "runs": {
+    "realkie": {
+      "Baseline setup": [
+        "RealKIE-FCC-Verified-20261224-075851",
+        "RealKIE-FCC-Verified-20261224-080127",
+        "RealKIE-FCC-Verified-20261224-080351"
+      ]
+    },
+    "fake_w2": {
+      "Baseline setup": [
+        "Fake-W2-Tax-Forms-20261224-080626",
+        "Fake-W2-Tax-Forms-20261224-080759",
+        "Fake-W2-Tax-Forms-20261224-080922"
+      ]
+    },
+    "docsplit": {
+      "Baseline setup": [
+        "DocSplit-Poly-Seq-20261224-081056",
+        "DocSplit-Poly-Seq-20261224-081312",
+        "DocSplit-Poly-Seq-20261224-081528"
+      ]
+    }
+  },
+  "max_failed": {
+    "docsplit": 6
+  },
+  "stack": "b71b-bench",
+  "region": "us-west-2",
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
+  "cache_isolated": [
+    "DocSplit-Poly-Seq-20261224-081056",
+    "DocSplit-Poly-Seq-20261224-081312",
+    "DocSplit-Poly-Seq-20261224-081528",
+    "Fake-W2-Tax-Forms-20261224-080626",
+    "Fake-W2-Tax-Forms-20261224-080759",
+    "Fake-W2-Tax-Forms-20261224-080922",
+    "RealKIE-FCC-Verified-20261224-075851",
+    "RealKIE-FCC-Verified-20261224-080127",
+    "RealKIE-FCC-Verified-20261224-080351"
+  ],
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:8212c05b11d4"
+  }
+}

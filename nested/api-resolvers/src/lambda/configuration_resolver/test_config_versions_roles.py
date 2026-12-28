@@ -100,3 +100,36 @@ def test_a_caller_in_no_group_is_refused_before_the_list_is_read(
     with pytest.raises(Exception, match="Unauthorized"):
         index.handler(_event(groups), None)
     manager.list_config_versions.assert_not_called()
+
+
+def _activate(name, groups=("Admin",)):
+    return {
+        "info": {"fieldName": "setActiveVersion"},
+        "arguments": {"versionName": name},
+        "identity": {
+            "claims": {"cognito:groups": list(groups), "email": "u@example.com"}
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [["Admin"], ["Author"]])
+@pytest.mark.parametrize("name", ["__active", "a b", "", ".."])
+def test_activating_a_name_no_profile_can_have_is_refused(name, groups, manager, scope):
+    scope(None)
+    manager.get_configuration.return_value = {"notes": "a row exists"}
+    result = index.handler(_activate(name, groups), None)
+    assert result["success"] is False
+    assert result["error"]["type"] == "ValidationError"
+    manager.activate_version.assert_not_called()
+
+
+@pytest.mark.unit
+def test_activating_an_ordinary_profile_still_works(manager, scope):
+    scope(None)
+    manager.get_configuration.return_value = MagicMock(
+        model_dump=lambda **_: {"use_aws_blueprints": False}
+    )
+    result = index.handler(_activate("lending"), None)
+    assert result["success"] is True, result
+    manager.activate_version.assert_called_once_with("lending")

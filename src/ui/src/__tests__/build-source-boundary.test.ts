@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The deployed stack builds the web UI from `src/ui` alone: `UICodeBuildProject`
- * in template.yaml reads the web UI source zip, which holds this directory and
- * nothing beside it, and its `npm run build` runs the lint and the type check
- * over every file under `src/`, tests included. A static import that leaves
- * `src/ui` resolves in a checkout, so every local and CI gate passes, and then
- * fails that build with "Unable to resolve path to module". A test that needs
+ * The web UI is its own npm project: the publisher's bundle stage
+ * (lib/idp_sdk/idp_sdk/_core/webui_bundle.py) builds it from `src/ui` with
+ * `npm ci`, the lint and the type check over every file under `src/`, tests
+ * included. A static import that leaves `src/ui` couples that build to whatever
+ * else the checkout holds, and fails "Unable to resolve path to module" the
+ * moment the UI is built anywhere `src/ui` stands alone. A test that needs
  * code from elsewhere in the repository imports it through `@feature-platform/`,
  * an alias only the Vitest configuration defines, with its types declared in
  * src/test-utils/feature-platform.d.ts (see feature-config-wire-shape.test.ts).

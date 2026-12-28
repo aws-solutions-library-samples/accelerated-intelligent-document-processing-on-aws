@@ -13,6 +13,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -53,9 +54,11 @@ const renderComparison = async () => {
   });
 
   render(
-    <MemoryRouter>
-      <TestComparison preSelectedTestRunIds={['run-a', 'run-b', 'run-c']} />
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter>
+        <TestComparison preSelectedTestRunIds={['run-a', 'run-b', 'run-c']} />
+      </MemoryRouter>
+    </IntlProvider>,
   );
 
   // The component pauses 500 ms after the response to show 100% progress.

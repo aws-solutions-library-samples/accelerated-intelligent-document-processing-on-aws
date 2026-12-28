@@ -62,6 +62,7 @@ __all__ = [
     "ModelChoices",
     "OverrideKey",
     "apply_overrides",
+    "hook_only_problem",
     "key_names",
     "override_key",
     "override_problem",
@@ -264,6 +265,24 @@ def override_problem(
     return ""
 
 
+def hook_only_problem(config: Any, overrides: Optional[Mapping[str, Any]]) -> str:
+    """Why a run under ``config`` cannot take ``overrides``; ``""`` when it can.
+
+    A hook-only profile (``model_routing.require_lambda_hook``) promises that every
+    model call goes through a LambdaHook, and an override must not break that.
+    Starts in lower case, as :func:`override_problem`'s answer does.
+    """
+    from idp_common.config.hook_only import override_violations
+
+    found = override_violations(config, overrides)
+    if not found:
+        return ""
+    return (
+        f"the profile the run uses is hook-only, and the overrides would break "
+        f"that: {'; '.join(violation.message.rstrip('.') for violation in found)}"
+    )
+
+
 def apply_overrides(config: Any, overrides: Optional[Mapping[str, Any]]) -> Any:
     """``config`` with ``overrides`` applied, validated as a whole configuration.
 
@@ -273,8 +292,10 @@ def apply_overrides(config: Any, overrides: Optional[Mapping[str, Any]]) -> Any:
     changed.
 
     Raises:
-        ConfigurationValidationError: a key is not on the allowlist, or a value is
-            refused. The message names the keys and not the values.
+        ConfigurationValidationError: a key is not on the allowlist, a value is
+            refused, or the configuration is hook-only and the overrides would call
+            a model without the hook. The message names the keys and not the
+            values, except for a model id a hook-only profile refuses.
     """
     if not overrides:
         return config
@@ -291,6 +312,9 @@ def apply_overrides(config: Any, overrides: Optional[Mapping[str, Any]]) -> Any:
         problem = _value_problem(entry, value)
         if problem:
             raise ConfigurationValidationError(f"The override '{key}' {problem}")
+    problem = hook_only_problem(config, overrides)
+    if problem:
+        raise ConfigurationValidationError(f"{problem[:1].upper()}{problem[1:]}")
     data = config.model_dump(mode="python")
     for key, value in overrides.items():
         *parents, leaf = key.split(".")

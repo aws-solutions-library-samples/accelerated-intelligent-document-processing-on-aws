@@ -87,7 +87,8 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 - **Confidence Data**: ✅ Line- and word-level confidence and bounding boxes.
 - **Text**: page Markdown with tables and layout.
 - **How a page is processed**: Textract Insights has no synchronous operation, so each page image is a short job (`StartDocumentInsights`, polled with `GetDocumentInsights`; about 10 seconds a page when measured). The job's output goes to the working bucket under `<document>/ocr/textract-insights/<page>/`. Its standard output has the same shape as Bedrock Data Automation's, so `bda_ocr.bda_standard_output_to_textract_blocks` converts it to Textract-format blocks unchanged, and `textConfidence.json`, `rawText.json` and the page data are built as for the `bda` backend.
-- **Project**: the stack creates it with the `TextractInsightsOCRProject` custom resource and passes its ARN as `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN`; `ocr.textract_insights_project_arn` overrides it. Where Textract Insights does not answer (a Region it does not serve, or an account without access) the resource deploys with an empty ARN, and a profile that selects this backend fails each page with a message saying so. Granting access later does not create the project on the next stack update, because CloudFormation runs the resource again only when its properties change; set `ocr.textract_insights_project_arn` instead.
+- **Project**: the stack creates it with the `TextractInsightsOCRProjectG2` custom resource and passes its ARN as `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN`; `ocr.textract_insights_project_arn` overrides it. Where Textract Insights does not answer (a Region it does not serve, or an account without access) the resource deploys with an empty ARN, and a profile that selects this backend fails each page with a message saying so. Granting access later does not create the project on the next stack update, because CloudFormation runs the resource again only when its properties change; set `ocr.textract_insights_project_arn` instead.
+- **Concurrent-job limit**: `StartDocumentInsights` answers `LimitExceededException` when the account's open-job limit is full. `run_page` waits that out with jittered exponential backoff (2 s doubling to 30 s, `DEFAULT_JOB_LIMIT_WAIT_SECONDS` = 240 s of waiting, not counting botocore's own retries inside each attempt), sleeping only when the whole backoff fits in what is left of the Lambda invocation (`idp_common.lambda_deadline`, which the OCR handler publishes). When the wait is spent or does not fit, the page fails with `TextractInsightsRetryLater`, whose `retry_later = True` makes `utils.transient_errors.is_transient_error` read it as transient, so the handler raises `TransientError` and `OCRStep` retries the document. Polling a running job ends the same way when the invocation is about to run out; that job is not reused, so the retried page starts and pays for a new one. The shared `LimitExceededException` classification is unchanged, because on other services that code reports a quota a retry cannot clear. botocore's own retries do not cover the limit under load: the client retries the code, but the retry quota it shares across page threads can run out, and the error then arrives unretried (the bare `LimitExceededException` page errors seen in #2662, without botocore's `reached max retries` text).
 - **Metering**: `OCR/textract-insights/documents-extraction`, one page per page.
 - **Requires**: botocore 1.44.8 or later (the OCR function's container image installs a current SDK).
 
@@ -160,6 +161,30 @@ Pillow. `scripts/check_solution_profile.py` reads the routed extensions from
 `routed_file_type`, so a format added there must be described in the solution
 profile.
 
+## Helpers other callers share
+
+Three small modules answer questions about the OCR step without running it, so a
+caller that prices, counts or retries OCR agrees with the step that runs:
+
+| Module | Answers | Used by |
+|---|---|---|
+| `metering.py` | `textract_metering_key(features)`: the key a Textract page is recorded under, `OCR/textract/<api><features>` (for example `OCR/textract/analyze_document-Layout`), with `textract_api_name` and `textract_feature_combo`. Only a non-empty list of feature names requests features, as in `OcrService`; a tuple, a string, `False` or an empty list requests none | `OcrService` itself, and any caller that prices OCR before running it |
+| `page_count.py` | `ocr_page_count(path_or_bytes, file_name)`: the pages `OcrService` reads and bills. A PDF has pypdfium2's page count; an image is one page (a multi-page TIFF too, because only its first frame is read); text, CSV, Excel and Word files are `None`, because they are converted into pages. `PageCountError.problem` is `unsupported-type`, `damaged`, `password-protected` or `no-pages`. `opened_pdf(path_or_bytes)` opens a PDF once and yields `(pages, document)`, for a caller that also reads it | the SDK's fit check, and upload counting before OCR |
+| `recovery.py` | `completed_pages(output_bucket, input_key)`: the pages an earlier attempt finished, each with an `image.*` and every file in `REQUIRED_PAGE_FILES` | the pipeline's OCR Lambda (`discover_existing_ocr_pages`), and any caller that retries OCR |
+
+`metering.py` and `page_count.py` import no third-party package at import time
+(`page_count.py` imports the standard-library-only `file_types.py`, and pypdfium2 when a
+PDF is counted), so neither needs the OCR service's dependencies.
+
+pdfium is not thread-safe, so `page_count.py` holds one module-level lock around
+every call it makes into it, including the block a caller runs inside `opened_pdf`;
+counting from several threads gives the serial answers. Code elsewhere in the process
+that calls pdfium directly does not take that lock. pdfium's last-error code is not
+reliable either, since a failed open can carry the code of an earlier one, so why a
+PDF would not open is read from its bytes: `password-protected` when they carry an
+`/Encrypt` entry, `no-pages` when every page tree node declares `/Count 0` (pdfium
+refuses to open such a file), and `damaged` otherwise.
+
 ## Usage Example
 
 ### New Simplified Pattern (Recommended)
@@ -223,7 +248,7 @@ failing it.
 For a PDF, `process_document` skips a page that already has its image, raw text
 and parsed text URIs on `document.pages`. That is how a retried `OCRStep` avoids
 processing the pages a failed attempt finished: the OCR Lambda finds them in S3
-and hands them in. The failed attempt was billed for those pages, but its metering
+with `idp_common.ocr.recovery.completed_pages` and hands them in. The failed attempt was billed for those pages, but its metering
 was lost with it, so each processed page also writes its own usage to
 `<input_key>/pages/<page_id>/metering.json` (the same dict the page adds to
 `document.metering`: Textract pages under the key for its API and features,

@@ -130,6 +130,27 @@ def test_a_sustained_throttle_on_the_tracking_client_is_transient(
     )
 
 
+def test_a_caller_config_reaches_the_tracking_client(monkeypatch):
+    """A caller that must finish inside a short Lambda timeout (the workflow
+    tracker, #2979) can pass its own timeouts; the default is unchanged."""
+    from botocore.config import Config
+
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _KEY["aws_access_key_id"])
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", _KEY["aws_secret_access_key"])
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    config = Config(
+        read_timeout=5, retries={"mode": "standard", "total_max_attempts": 6}
+    )
+    service = DocumentDynamoDBService(table_name="tracking", client_config=config)
+    built = service.client.dynamodb.meta.client.meta.config
+    assert built.read_timeout == 5
+    assert built.retries["total_max_attempts"] == 6
+    default = DocumentDynamoDBService(table_name="tracking")
+    assert default.client.dynamodb.meta.client.meta.config.read_timeout == 60
+
+
 def test_the_configuration_table_gets_the_same_budget(monkeypatch, configuration_table):
     transport = _Transport(monkeypatch, _throttle())
     with pytest.raises(Exception):

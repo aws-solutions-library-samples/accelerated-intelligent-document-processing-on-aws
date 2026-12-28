@@ -26,6 +26,7 @@ import NoConfigProfilesInScopeAlert from '../common/NoConfigProfilesInScopeAlert
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import { deepMerge } from '../../utils/configUtils';
@@ -541,6 +542,8 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     saveAsNewVersion,
   } = useConfigurationVersions();
   const { isAdmin, canWrite, canDeleteConfig, allowedConfigVersions, loading: roleLoading } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   const { setSuccessMessage } = useAppContext();
   const { listConfigurations, getFile } = useConfigurationLibrary();
   const { settings } = useSettingsContext();
@@ -894,7 +897,8 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
           setImportError(null);
           setShowImportSourceModal(true);
         }}
-        onCreateProfile={() => setShowCreateProfileModal(true)}
+        onCreateProfile={createAbility.offered ? () => setShowCreateProfileModal(true) : undefined}
+        createProfileDisabledReason={createAbility.enabled ? undefined : createAbility.disabledReason}
         onShowHistory={(profileName) => setHistoryProfile(profileName)}
         isAdmin={isAdmin}
         canActivate={canWrite}

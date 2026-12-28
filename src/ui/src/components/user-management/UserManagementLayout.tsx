@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -36,8 +37,602 @@ import {
 } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
+import useLocaleCollection from '../../hooks/use-locale-collection';
+import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
+
+const messages = defineMessages<{
+  testSetsLabel: NoMessageValues;
+  testSetsLabelOptional: { readonly em: MessageTag };
+  testSetsCreateDescription: NoMessageValues;
+  testSetsEditDescription: NoMessageValues;
+  testSetsNoneNote: NoMessageValues;
+  testSetsPlaceholder: NoMessageValues;
+  testSetsEmpty: NoMessageValues;
+  testSetsNoneCell: NoMessageValues;
+  scopeChoosePlaceholder: NoMessageValues;
+  deleteTitle: NoMessageValues;
+  deleteBody: { readonly email: string };
+  deleteCancel: NoMessageValues;
+  deleteConfirm: NoMessageValues;
+  deleteRow: NoMessageValues;
+  deleteAriaLabel: { readonly email: string };
+  removeToken: { readonly name: string };
+  actionsColumn: NoMessageValues;
+  editScope: NoMessageValues;
+  grantedByIdpClaim: NoMessageValues;
+  grantedByApi: NoMessageValues;
+  grantedByUnreadable: NoMessageValues;
+  grantedByChecking: NoMessageValues;
+  emptyScopeStrict: NoMessageValues;
+  emptyScopeOff: NoMessageValues;
+  emptyScopeUnknown: NoMessageValues;
+  scopePlaceholderStrict: NoMessageValues;
+  scopePlaceholderOff: NoMessageValues;
+  scopePlaceholderUnknown: NoMessageValues;
+  roleAdmin: NoMessageValues;
+  roleAuthor: NoMessageValues;
+  roleReviewer: NoMessageValues;
+  roleAnnotator: NoMessageValues;
+  roleViewer: NoMessageValues;
+  roleAdminDescription: NoMessageValues;
+  roleAuthorDescription: NoMessageValues;
+  roleReviewerDescription: NoMessageValues;
+  roleAnnotatorDescription: NoMessageValues;
+  roleViewerDescription: NoMessageValues;
+  versionActive: { readonly name: string };
+  emailInvalid: NoMessageValues;
+  emailDomainNotAllowed: { readonly domains: string };
+  loadUsersFailed: { readonly error: string };
+  emailRequired: NoMessageValues;
+  configNotReady: NoMessageValues;
+  userCreated: { readonly email: string };
+  createFailed: { readonly error: string };
+  noTenantOption: NoMessageValues;
+  scopeUpdated: { readonly email: string };
+  updateScopeFailed: { readonly error: string };
+  userDeleted: { readonly email: string };
+  deleteFailed: { readonly error: string };
+  pageLoading: NoMessageValues;
+  accessDenied: NoMessageValues;
+  noTenantBadge: NoMessageValues;
+  tenantBadge: { readonly tenant: string };
+  viaIdentityProvider: NoMessageValues;
+  viaEntitlementPush: NoMessageValues;
+  allVersions: NoMessageValues;
+  emailColumn: NoMessageValues;
+  roleColumn: NoMessageValues;
+  configScopeColumn: NoMessageValues;
+  testSetScopeColumn: NoMessageValues;
+  statusColumn: NoMessageValues;
+  statusActive: NoMessageValues;
+  createdColumn: NoMessageValues;
+  notAvailable: NoMessageValues;
+  refresh: NoMessageValues;
+  createUserButton: NoMessageValues;
+  pageTitle: NoMessageValues;
+  tableLoading: NoMessageValues;
+  tableEmptyTitle: NoMessageValues;
+  tableEmptyBody: NoMessageValues;
+  tableEmptyCreate: NoMessageValues;
+  tableDescription: NoMessageValues;
+  tableTitle: NoMessageValues;
+  createTitle: NoMessageValues;
+  createCancel: NoMessageValues;
+  createSubmit: NoMessageValues;
+  createEmailLabel: NoMessageValues;
+  createAllowedDomains: { readonly domains: string };
+  createEmailDescription: NoMessageValues;
+  createEmailConstraint: NoMessageValues;
+  createRoleLabel: NoMessageValues;
+  createRoleDescription: NoMessageValues;
+  createScopeLabel: { readonly em: MessageTag };
+  createScopeDescription: { readonly emptyScopeMeaning: string };
+  editTitle: { readonly email: string };
+  editCancel: NoMessageValues;
+  editSave: NoMessageValues;
+  editScopeLabel: NoMessageValues;
+  editScopeDescription: { readonly emptyScopeMeaning: string };
+}>({
+  testSetsLabel: {
+    id: 'userManagement.testSets.label',
+    defaultMessage: 'Assigned test sets',
+    description: 'Label of the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
+  },
+  testSetsLabelOptional: {
+    id: 'userManagement.testSets.labelOptional',
+    defaultMessage: 'Assigned test sets <em>- optional</em>',
+    description:
+      'Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty.',
+  },
+  testSetsCreateDescription: {
+    id: 'userManagement.testSets.createDescription',
+    defaultMessage:
+      'The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.',
+    description: 'Help text under the test-set field in the Create user dialog, shown only when the persona is Annotator.',
+  },
+  testSetsEditDescription: {
+    id: 'userManagement.testSets.editDescription',
+    defaultMessage:
+      'Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.',
+    description: 'Help text under the test-set field in the Edit access scope dialog, shown for a user who holds the Annotator role.',
+  },
+  testSetsNoneNote: {
+    id: 'userManagement.testSets.noneNote',
+    defaultMessage:
+      'With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.',
+    description:
+      'Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. "Eligible Annotators" is the name of a review queue setting.',
+  },
+  testSetsPlaceholder: {
+    id: 'userManagement.testSets.placeholder',
+    defaultMessage: 'Choose test sets',
+    description: 'Placeholder of the test-set selector in the Create user and Edit access scope dialogs.',
+  },
+  testSetsEmpty: {
+    id: 'userManagement.testSets.empty',
+    defaultMessage: 'No test sets found',
+    description: 'Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set.',
+  },
+  testSetsNoneCell: {
+    id: 'userManagement.testSets.noneCell',
+    defaultMessage: 'None (Production queues only)',
+    description:
+      'Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them.',
+  },
+  scopeChoosePlaceholder: {
+    id: 'userManagement.scope.choosePlaceholder',
+    defaultMessage: 'Choose more profiles',
+    description:
+      'Placeholder of the configuration profile scope field in the Create user and Edit access scope dialogs once at least one profile is chosen; the chosen profiles are shown under the field.',
+  },
+  deleteTitle: {
+    id: 'userManagement.delete.title',
+    defaultMessage: 'Delete user',
+    description: 'Title of the dialog that confirms deleting a user in User Management.',
+  },
+  deleteBody: {
+    id: 'userManagement.delete.body',
+    defaultMessage: 'Delete the user {email}? They can no longer sign in. This cannot be undone.',
+    description: "Body of the dialog that confirms deleting a user. {email} is the user's e-mail address.",
+  },
+  deleteCancel: {
+    id: 'userManagement.delete.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Delete user dialog that closes it without deleting.',
+  },
+  deleteConfirm: {
+    id: 'userManagement.delete.confirm',
+    defaultMessage: 'Delete',
+    description: 'Button of the Delete user dialog that deletes the user.',
+  },
+  deleteRow: {
+    id: 'userManagement.delete.row',
+    defaultMessage: 'Delete',
+    description: 'Button in a row of the users table that opens the Delete user dialog for that user.',
+  },
+  deleteAriaLabel: {
+    id: 'userManagement.delete.ariaLabel',
+    defaultMessage: 'Delete {email}',
+    description: "Accessible name of the Delete button in a row of the users table. {email} is that user's e-mail address.",
+  },
+  removeToken: {
+    id: 'userManagement.removeToken',
+    defaultMessage: 'Remove {name}',
+    description:
+      'Accessible name of the button that takes a chosen configuration profile or test set off a field of the Create user and Edit access scope dialogs. {name} is its name.',
+  },
+  actionsColumn: {
+    id: 'userManagement.table.actionsColumn',
+    defaultMessage: 'Actions',
+    description: 'Header of the users table column that holds the Edit scope and Delete buttons of each user.',
+  },
+  editScope: {
+    id: 'userManagement.table.editScope',
+    defaultMessage: 'Edit scope',
+    description:
+      "Button in a row of the users table that opens the Edit access scope dialog for that user's configuration profiles and test sets.",
+  },
+  grantedByIdpClaim: {
+    id: 'userManagement.grantedBy.idpClaim',
+    defaultMessage: "Granted by the identity provider's claim at each sign-in, not editable here.",
+    description:
+      "Help text of the read-only configuration profile scope field in the Create user and Edit access scope dialogs, when the stack takes each user's tenant from a claim the identity provider sends at sign-in.",
+  },
+  grantedByApi: {
+    id: 'userManagement.grantedBy.api',
+    defaultMessage: 'Granted by an entitlement system through setUserTenant, not editable here.',
+    description:
+      'Help text of the read-only configuration profile scope field in the Create user and Edit access scope dialogs, when an external entitlement system sets each user\'s tenant. "setUserTenant" is an API operation name and stays as it is.',
+  },
+  grantedByUnreadable: {
+    id: 'userManagement.grantedBy.unreadable',
+    defaultMessage: 'Who grants tenants on this stack could not be read, so scope is not editable here. Reload to try again.',
+    description:
+      'Help text of the read-only configuration profile scope field in the Create user and Edit access scope dialogs, when the setting that says who grants tenants could not be read.',
+  },
+  grantedByChecking: {
+    id: 'userManagement.grantedBy.checking',
+    defaultMessage: 'Checking who grants tenants on this stack…',
+    description:
+      'Help text of the configuration profile scope field in the Create user and Edit access scope dialogs while the setting that says who grants tenants is being read.',
+  },
+  emptyScopeStrict: {
+    id: 'userManagement.emptyScope.strict',
+    defaultMessage: 'Strict tenant isolation is on, so a non-admin user with no scope sees no documents.',
+    description:
+      'Sentence that ends the help text of the configuration profile scope field, when strict tenant isolation is on: an empty scope then grants no documents.',
+  },
+  emptyScopeOff: {
+    id: 'userManagement.emptyScope.off',
+    defaultMessage: 'Leave empty for unrestricted access to all versions.',
+    description:
+      'Sentence that ends the help text of the configuration profile scope field, when tenant isolation is off: an empty scope then grants every configuration profile ("versions").',
+  },
+  emptyScopeUnknown: {
+    id: 'userManagement.emptyScope.unknown',
+    defaultMessage:
+      'The tenant isolation mode could not be read: an empty scope gives a non-admin user no documents under strict isolation, and every document otherwise.',
+    description:
+      'Sentence that ends the help text of the configuration profile scope field, when the tenant isolation mode could not be read, so both meanings of an empty scope are stated.',
+  },
+  scopePlaceholderStrict: {
+    id: 'userManagement.scopePlaceholder.strict',
+    defaultMessage: 'No profiles (no access)',
+    description: 'Placeholder of the empty configuration profile scope field when strict tenant isolation is on.',
+  },
+  scopePlaceholderOff: {
+    id: 'userManagement.scopePlaceholder.off',
+    defaultMessage: 'All profiles (unrestricted)',
+    description: 'Placeholder of the empty configuration profile scope field when tenant isolation is off.',
+  },
+  scopePlaceholderUnknown: {
+    id: 'userManagement.scopePlaceholder.unknown',
+    defaultMessage: 'No profiles selected',
+    description: 'Placeholder of the empty configuration profile scope field when the tenant isolation mode could not be read.',
+  },
+  roleAdmin: {
+    id: 'userManagement.role.admin',
+    defaultMessage: 'Admin',
+    description: 'Name of the Admin role, in the Role selector of the Create user dialog and the Role column of the users table.',
+  },
+  roleAuthor: {
+    id: 'userManagement.role.author',
+    defaultMessage: 'Author',
+    description: 'Name of the Author role, in the Role selector of the Create user dialog and the Role column of the users table.',
+  },
+  roleReviewer: {
+    id: 'userManagement.role.reviewer',
+    defaultMessage: 'Reviewer',
+    description: 'Name of the Reviewer role, in the Role selector of the Create user dialog and the Role column of the users table.',
+  },
+  roleAnnotator: {
+    id: 'userManagement.role.annotator',
+    defaultMessage: 'Annotator',
+    description: 'Name of the Annotator role, in the Role selector of the Create user dialog and the Role column of the users table.',
+  },
+  roleViewer: {
+    id: 'userManagement.role.viewer',
+    defaultMessage: 'Viewer',
+    description:
+      'Name of the Viewer role (read-only access), in the Role selector of the Create user dialog and the Role column of the users table.',
+  },
+  roleAdminDescription: {
+    id: 'userManagement.role.adminDescription',
+    defaultMessage: 'Full access to all operations including user management',
+    description: 'Description of the Admin role under its name in the Role selector of the Create user dialog.',
+  },
+  roleAuthorDescription: {
+    id: 'userManagement.role.authorDescription',
+    defaultMessage: 'Read + write access to documents, configuration, tests, discovery',
+    description:
+      'Description of the Author role under its name in the Role selector of the Create user dialog. "discovery" is the feature that infers document classes from samples.',
+  },
+  roleReviewerDescription: {
+    id: 'userManagement.role.reviewerDescription',
+    defaultMessage: 'Works Production review queues, with filtered document visibility. No Test Studio access',
+    description:
+      'Description of the Reviewer role under its name in the Role selector of the Create user dialog. "Test Studio" is the name of a page.',
+  },
+  roleAnnotatorDescription: {
+    id: 'userManagement.role.annotatorDescription',
+    defaultMessage:
+      'Labels the Test Studio sets assigned to them and works the Production queues they are eligible for — sees only Home (Inbox, Tasks, Queues)',
+    description:
+      'Description of the Annotator role under its name in the Role selector of the Create user dialog. "Test Studio", "Home", "Inbox", "Tasks" and "Queues" are names of pages.',
+  },
+  roleViewerDescription: {
+    id: 'userManagement.role.viewerDescription',
+    defaultMessage: 'Read-only access to documents, configuration, and agent chat',
+    description: 'Description of the Viewer role under its name in the Role selector of the Create user dialog.',
+  },
+  versionActive: {
+    id: 'userManagement.scope.versionActive',
+    defaultMessage: '{name} (active)',
+    description:
+      'Option of the configuration profile scope field for the profile that is currently active. {name} is the profile name, as stored.',
+  },
+  emailInvalid: {
+    id: 'userManagement.email.invalid',
+    defaultMessage: 'Invalid email format',
+    description: 'Error under the e-mail field of the Create user dialog when the value is not an e-mail address.',
+  },
+  emailDomainNotAllowed: {
+    id: 'userManagement.email.domainNotAllowed',
+    defaultMessage: 'Email domain must be one of: {domains}',
+    description:
+      'Error under the e-mail field of the Create user dialog when its domain is not allowed. {domains} is the comma-separated list of allowed domains.',
+  },
+  loadUsersFailed: {
+    id: 'userManagement.error.loadUsers',
+    defaultMessage: 'Failed to load users: {error}',
+    description:
+      'Error banner of User Management when the user list could not be loaded. {error} is the error text, as the server sent it.',
+  },
+  emailRequired: {
+    id: 'userManagement.error.emailRequired',
+    defaultMessage: 'Email is required',
+    description: 'Error in the Create user dialog when it is submitted with no e-mail address.',
+  },
+  configNotReady: {
+    id: 'userManagement.error.configNotReady',
+    defaultMessage: 'Configuration not ready',
+    description: "Error in User Management when an action is tried before the console's connection settings have loaded.",
+  },
+  userCreated: {
+    id: 'userManagement.success.created',
+    defaultMessage: 'User {email} created successfully',
+    description: "Success banner of User Management after a user is created. {email} is the new user's e-mail address.",
+  },
+  createFailed: {
+    id: 'userManagement.error.create',
+    defaultMessage: 'Failed to create user: {error}',
+    description: 'Error in User Management when a user could not be created. {error} is the error text, as the server sent it.',
+  },
+  noTenantOption: {
+    id: 'userManagement.scope.noTenantOption',
+    defaultMessage: 'No tenant granted',
+    description:
+      'Chosen entry of the configuration profile scope field in the Edit access scope dialog, standing for the marker that says the user was granted no tenant.',
+  },
+  scopeUpdated: {
+    id: 'userManagement.success.scopeUpdated',
+    defaultMessage: 'Scope updated for {email}',
+    description: "Success banner of User Management after a user's access scope is saved. {email} is that user's e-mail address.",
+  },
+  updateScopeFailed: {
+    id: 'userManagement.error.updateScope',
+    defaultMessage: 'Failed to update scope: {error}',
+    description:
+      "Error in User Management when a user's access scope could not be saved. {error} is the error text, as the server sent it.",
+  },
+  userDeleted: {
+    id: 'userManagement.success.deleted',
+    defaultMessage: 'User {email} deleted successfully',
+    description: "Success banner of User Management after a user is deleted. {email} is that user's e-mail address.",
+  },
+  deleteFailed: {
+    id: 'userManagement.error.delete',
+    defaultMessage: 'Failed to delete user: {error}',
+    description: 'Error in User Management when a user could not be deleted. {error} is the error text, as the server sent it.',
+  },
+  pageLoading: {
+    id: 'userManagement.pageLoading',
+    defaultMessage: 'Loading user management...',
+    description: 'Shown while the User Management page reads the signed-in role and connection settings.',
+  },
+  accessDenied: {
+    id: 'userManagement.accessDenied',
+    defaultMessage: 'Access Denied: You must be an administrator to access User Management.',
+    description: 'Error shown instead of the User Management page to a signed-in user who is not an Admin.',
+  },
+  noTenantBadge: {
+    id: 'userManagement.table.noTenantBadge',
+    defaultMessage: 'No tenant granted',
+    description: 'Red badge in the Config Profile Scope column of the users table for a user who was granted no tenant.',
+  },
+  tenantBadge: {
+    id: 'userManagement.table.tenantBadge',
+    defaultMessage: 'Tenant: {tenant}',
+    description:
+      'Badge in the Config Profile Scope column of the users table for a user whose tenant was granted externally. {tenant} is the tenant name.',
+  },
+  viaIdentityProvider: {
+    id: 'userManagement.table.viaIdentityProvider',
+    defaultMessage: 'via identity provider',
+    description: 'Small text beside the tenant badge of the users table: the identity provider granted that tenant at sign-in.',
+  },
+  viaEntitlementPush: {
+    id: 'userManagement.table.viaEntitlementPush',
+    defaultMessage: 'via entitlement push',
+    description: 'Small text beside the tenant badge of the users table: an external entitlement system granted that tenant.',
+  },
+  allVersions: {
+    id: 'userManagement.table.allVersions',
+    defaultMessage: 'All versions',
+    description: 'Config Profile Scope column of the users table for a user with no scope, who may use every configuration profile.',
+  },
+  emailColumn: {
+    id: 'userManagement.table.emailColumn',
+    defaultMessage: 'Email',
+    description: "Header of the users table column holding each user's e-mail address.",
+  },
+  roleColumn: {
+    id: 'userManagement.table.roleColumn',
+    defaultMessage: 'Role',
+    description: "Header of the users table column holding each user's role.",
+  },
+  configScopeColumn: {
+    id: 'userManagement.table.configScopeColumn',
+    defaultMessage: 'Config Profile Scope',
+    description: 'Header of the users table column listing the configuration profiles each user may use.',
+  },
+  testSetScopeColumn: {
+    id: 'userManagement.table.testSetScopeColumn',
+    defaultMessage: 'Test Set Scope',
+    description: 'Header of the users table column listing the test sets each Annotator may open.',
+  },
+  statusColumn: {
+    id: 'userManagement.table.statusColumn',
+    defaultMessage: 'Status',
+    description: "Header of the users table column holding each user's account status.",
+  },
+  statusActive: {
+    id: 'userManagement.table.statusActive',
+    defaultMessage: 'active',
+    description: 'Status column of the users table for an active user account.',
+  },
+  createdColumn: {
+    id: 'userManagement.table.createdColumn',
+    defaultMessage: 'Created',
+    description: 'Header of the users table column holding the date each user was created.',
+  },
+  notAvailable: {
+    id: 'userManagement.table.notAvailable',
+    defaultMessage: 'N/A',
+    description: 'Created column of the users table when the creation date is not known.',
+  },
+  refresh: {
+    id: 'userManagement.refresh',
+    defaultMessage: 'Refresh',
+    description: 'Button in the header of User Management that reloads the user list.',
+  },
+  createUserButton: {
+    id: 'userManagement.createUser',
+    defaultMessage: 'Create User',
+    description: 'Button in the header of User Management that opens the Create user dialog.',
+  },
+  pageTitle: {
+    id: 'userManagement.title',
+    defaultMessage: 'User Management',
+    description: 'Title of the User Management page.',
+  },
+  tableLoading: {
+    id: 'userManagement.table.loading',
+    defaultMessage: 'Loading users...',
+    description: 'Shown in the users table while the user list loads.',
+  },
+  tableEmptyTitle: {
+    id: 'userManagement.table.emptyTitle',
+    defaultMessage: 'No users found',
+    description: 'Title shown in the users table when the deployment has no user.',
+  },
+  tableEmptyBody: {
+    id: 'userManagement.table.emptyBody',
+    defaultMessage: 'Create your first user to get started.',
+    description: 'Text under the title of the empty users table.',
+  },
+  tableEmptyCreate: {
+    id: 'userManagement.table.emptyCreate',
+    defaultMessage: 'Create User',
+    description: 'Button in the empty users table that opens the Create user dialog.',
+  },
+  tableDescription: {
+    id: 'userManagement.table.description',
+    defaultMessage: 'Manage users and their roles in the system',
+    description: 'Description under the title of the users table.',
+  },
+  tableTitle: {
+    id: 'userManagement.table.title',
+    defaultMessage: 'Users',
+    description: 'Title of the users table; the number of users is shown beside it.',
+  },
+  createTitle: {
+    id: 'userManagement.create.title',
+    defaultMessage: 'Create New User',
+    description: 'Title of the Create user dialog.',
+  },
+  createCancel: {
+    id: 'userManagement.create.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Create user dialog that closes it without creating a user.',
+  },
+  createSubmit: {
+    id: 'userManagement.create.submit',
+    defaultMessage: 'Create User',
+    description: 'Button of the Create user dialog that creates the user.',
+  },
+  createEmailLabel: {
+    id: 'userManagement.create.emailLabel',
+    defaultMessage: 'Email Address',
+    description: "Label of the new user's e-mail field in the Create user dialog.",
+  },
+  createAllowedDomains: {
+    id: 'userManagement.create.allowedDomains',
+    defaultMessage: 'Allowed domains: {domains}',
+    description:
+      'Help text under the e-mail field of the Create user dialog when sign-up is limited to some domains. {domains} is the comma-separated list of those domains.',
+  },
+  createEmailDescription: {
+    id: 'userManagement.create.emailDescription',
+    defaultMessage: 'User will receive an email with temporary password',
+    description: 'Help text under the e-mail field of the Create user dialog: the new user is sent a temporary password by e-mail.',
+  },
+  createEmailConstraint: {
+    id: 'userManagement.create.emailConstraint',
+    defaultMessage: 'Email must use an allowed domain',
+    description: 'Constraint text under the e-mail field of the Create user dialog when sign-up is limited to some domains.',
+  },
+  createRoleLabel: {
+    id: 'userManagement.create.roleLabel',
+    defaultMessage: 'Role',
+    description: "Label of the new user's role selector in the Create user dialog.",
+  },
+  createRoleDescription: {
+    id: 'userManagement.create.roleDescription',
+    defaultMessage: 'Select the role that defines what this user can access and modify',
+    description: 'Help text of the role selector in the Create user dialog.',
+  },
+  createScopeLabel: {
+    id: 'userManagement.create.scopeLabel',
+    defaultMessage: 'Configuration Profile Scope <em>- optional</em>',
+    description:
+      'Label of the configuration profile scope field in the Create user dialog. <em> marks the word that says the field may be left empty.',
+  },
+  createScopeDescription: {
+    id: 'userManagement.create.scopeDescription',
+    defaultMessage: 'Restrict this user to specific configuration profiles. {emptyScopeMeaning}',
+    description:
+      'Help text of the configuration profile scope field in the Create user dialog. {emptyScopeMeaning} is a whole sentence, translated separately, saying what an empty scope grants.',
+  },
+  editTitle: {
+    id: 'userManagement.edit.title',
+    defaultMessage: 'Edit access scope — {email}',
+    description: 'Title of the Edit access scope dialog. {email} is the e-mail address of the user being edited.',
+  },
+  editCancel: {
+    id: 'userManagement.edit.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Edit access scope dialog that closes it without saving.',
+  },
+  editSave: {
+    id: 'userManagement.edit.save',
+    defaultMessage: 'Save Scope',
+    description: "Button of the Edit access scope dialog that saves the user's scope.",
+  },
+  editScopeLabel: {
+    id: 'userManagement.edit.scopeLabel',
+    defaultMessage: 'Configuration Profile Scope',
+    description: 'Label of the configuration profile scope field in the Edit access scope dialog.',
+  },
+  editScopeDescription: {
+    id: 'userManagement.edit.scopeDescription',
+    defaultMessage: 'Select which configuration profiles this user can access. {emptyScopeMeaning}',
+    description:
+      'Help text of the configuration profile scope field in the Edit access scope dialog. {emptyScopeMeaning} is a whole sentence, translated separately, saying what an empty scope grants.',
+  },
+});
+
+// Display names of the Cognito groups; the group name itself is what the backend stores.
+const ROLE_NAMES: Readonly<Record<string, (typeof messages)['roleAdmin']>> = {
+  Admin: messages.roleAdmin,
+  Author: messages.roleAuthor,
+  Reviewer: messages.roleReviewer,
+  Annotator: messages.roleAnnotator,
+  Viewer: messages.roleViewer,
+};
 
 interface User {
   userId: string;
@@ -50,9 +645,13 @@ interface User {
   // Set when an identity provider (idp) or entitlement push (api) granted the scope.
   scopeSource?: string | null;
   scopeTenant?: string | null;
+  // Whether the user holds the Annotator role (persona or group membership). Absent when
+  // listUsers could not read the group. See testSetScopeApplies.
+  isAnnotator?: boolean | null;
 }
 
 const UserManagementLayout = (): React.JSX.Element => {
+  const intl = useIntl();
   const { awsConfig } = useAppContext();
   const { settings } = useSettingsContext();
   const { isAdmin, loading: roleLoading } = useUserRole();
@@ -67,29 +666,28 @@ const UserManagementLayout = (): React.JSX.Element => {
   // Read-only unless the source is known to be Manual: an unknown source (the read
   // failed, or the field is absent) must not offer an edit the server may refuse.
   const externalGrants = grantSource !== 'Manual';
-  const grantedByText =
+  const grantedByText = intl.formatMessage(
     grantSource === 'IdpClaim'
-      ? "Granted by the identity provider's claim at each sign-in, not editable here."
+      ? messages.grantedByIdpClaim
       : grantSource === 'Api'
-        ? 'Granted by an entitlement system through setUserTenant, not editable here.'
+        ? messages.grantedByApi
         : tenancyLoaded
-          ? 'Who grants tenants on this stack could not be read, so scope is not editable here. Reload to try again.'
-          : 'Checking who grants tenants on this stack…';
+          ? messages.grantedByUnreadable
+          : messages.grantedByChecking,
+  );
   // `null` when the mode could not be read (listTenants failed). The empty-scope
   // guidance is then stated for both modes rather than defaulting to Off's, which
   // would tell an Admin on a Strict stack the opposite of what an empty scope does.
-  const emptyScopeMeaning =
+  const emptyScopeMeaning = intl.formatMessage(
+    isolationMode === 'Strict' ? messages.emptyScopeStrict : isolationMode === 'Off' ? messages.emptyScopeOff : messages.emptyScopeUnknown,
+  );
+  const scopePlaceholder = intl.formatMessage(
     isolationMode === 'Strict'
-      ? 'Strict tenant isolation is on, so a non-admin user with no scope sees no documents.'
+      ? messages.scopePlaceholderStrict
       : isolationMode === 'Off'
-        ? 'Leave empty for unrestricted access to all versions.'
-        : 'The tenant isolation mode could not be read: an empty scope gives a non-admin user no documents under strict isolation, and every document otherwise.';
-  const scopePlaceholder =
-    isolationMode === 'Strict'
-      ? 'No profiles (no access)'
-      : isolationMode === 'Off'
-        ? 'All profiles (unrestricted)'
-        : 'No profiles selected';
+        ? messages.scopePlaceholderOff
+        : messages.scopePlaceholderUnknown,
+  );
   const { versions, fetchVersions } = useConfigurationVersions();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
@@ -97,6 +695,10 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditScopeModal, setShowEditScopeModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  // The user the Delete dialog asks about; null while it is closed.
+  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
+  const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
   const [persona, setPersona] = useState('Reviewer');
   const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
@@ -108,6 +710,9 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [emailError, setEmailError] = useState('');
+  // Sorted in the browser by the column the admin clicks; no column is sorted until then, so
+  // the list keeps the order listUsers returns.
+  const { items: sortedUsers, collectionProps } = useLocaleCollection(users, { sorting: {} });
 
   const allowedDomains = useMemo(() => {
     const domains = ((settings as Record<string, unknown>)?.AllowedSignUpEmailDomains as string) || '';
@@ -119,31 +724,31 @@ const UserManagementLayout = (): React.JSX.Element => {
       : [];
   }, [settings]);
 
+  // `value` is the Cognito group name the backend stores; only the label and description are shown.
   const personaOptions = [
-    { label: 'Admin', value: 'Admin', description: 'Full access to all operations including user management' },
-    { label: 'Author', value: 'Author', description: 'Read + write access to documents, configuration, tests, discovery' },
+    { label: intl.formatMessage(messages.roleAdmin), value: 'Admin', description: intl.formatMessage(messages.roleAdminDescription) },
+    { label: intl.formatMessage(messages.roleAuthor), value: 'Author', description: intl.formatMessage(messages.roleAuthorDescription) },
     {
-      label: 'Reviewer',
+      label: intl.formatMessage(messages.roleReviewer),
       value: 'Reviewer',
-      description: 'Works Production review queues, with filtered document visibility. No Test Studio access',
+      description: intl.formatMessage(messages.roleReviewerDescription),
     },
     {
-      label: 'Annotator',
+      label: intl.formatMessage(messages.roleAnnotator),
       value: 'Annotator',
-      description:
-        'Labels the Test Studio sets assigned to them and works the Production queues they are eligible for — sees only Home (Inbox, Tasks, Queues)',
+      description: intl.formatMessage(messages.roleAnnotatorDescription),
     },
-    { label: 'Viewer', value: 'Viewer', description: 'Read-only access to documents, configuration, and agent chat' },
+    { label: intl.formatMessage(messages.roleViewer), value: 'Viewer', description: intl.formatMessage(messages.roleViewerDescription) },
   ];
 
   const configVersionOptions = useMemo(() => {
     return [...versions]
       .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
       .map((v) => ({
-        label: v.versionName + (v.isActive ? ' (active)' : ''),
+        label: v.isActive ? intl.formatMessage(messages.versionActive, { name: v.versionName }) : v.versionName,
         value: v.versionName,
       }));
-  }, [versions]);
+  }, [versions, intl]);
 
   const validateEmail = useCallback(
     (emailValue: string): string => {
@@ -152,17 +757,17 @@ const UserManagementLayout = (): React.JSX.Element => {
       }
       const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
       if (!emailPattern.test(emailValue)) {
-        return 'Invalid email format';
+        return intl.formatMessage(messages.emailInvalid);
       }
       if (allowedDomains.length > 0) {
         const domain = emailValue.split('@')[1]?.toLowerCase();
         if (!allowedDomains.includes(domain)) {
-          return `Email domain must be one of: ${allowedDomains.join(', ')}`;
+          return intl.formatMessage(messages.emailDomainNotAllowed, { domains: allowedDomains.join(', ') });
         }
       }
       return '';
     },
-    [allowedDomains],
+    [allowedDomains, intl],
   );
 
   const handleEmailChange = ({ detail }: { detail: { value: string } }): void => {
@@ -213,18 +818,18 @@ const UserManagementLayout = (): React.JSX.Element => {
         setUsers(usersList);
       } catch (err) {
         logger.error('Failed to load users:', err);
-        setError(`Failed to load users: ${getErrorMessage(err)}`);
+        setError(intl.formatMessage(messages.loadUsersFailed, { error: getErrorMessage(err) }));
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [awsConfig],
+    [awsConfig, intl],
   );
 
   const createUser = async () => {
     if (!email) {
-      setError('Email is required');
+      setError(intl.formatMessage(messages.emailRequired));
       return;
     }
 
@@ -234,15 +839,8 @@ const UserManagementLayout = (): React.JSX.Element => {
       return;
     }
 
-    // An Annotator with no assigned test set is denied every set by the server's
-    // scope check, so the account could do nothing. Fail before the invite email.
-    if (persona === 'Annotator' && selectedTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
-
     if (!awsConfig) {
-      setError('Configuration not ready');
+      setError(intl.formatMessage(messages.configNotReady));
       return;
     }
 
@@ -262,7 +860,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       });
 
       logger.debug('User created successfully');
-      setSuccess(`User ${email} created successfully`);
+      setSuccess(intl.formatMessage(messages.userCreated, { email }));
       setShowCreateModal(false);
       setEmail('');
       setPersona('Reviewer');
@@ -271,7 +869,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to create user:', err);
-      setError(`Failed to create user: ${getErrorMessage(err)}`);
+      setError(intl.formatMessage(messages.createFailed, { error: getErrorMessage(err) }));
     } finally {
       setLoading(false);
     }
@@ -285,7 +883,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditScopeVersions(
       currentScope.map((v) => ({
         // The no-tenant marker is never shown as though it were a profile name.
-        label: v === NO_TENANT_GRANTED ? 'No tenant granted' : v,
+        label: v === NO_TENANT_GRANTED ? intl.formatMessage(messages.noTenantOption) : v,
         value: v,
       })),
     );
@@ -293,16 +891,11 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditScopeTestSets(currentTestSets.map((v) => ({ label: v, value: v })));
     setShowEditScopeModal(true);
     fetchVersions();
-    if (user.persona === 'Annotator') loadTestSets();
+    if (testSetScopeApplies(user)) loadTestSets();
   };
 
   const saveEditScope = async () => {
     if (!editingUser || !awsConfig) return;
-
-    if (editingUser.persona === 'Annotator' && editScopeTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
 
     setLoading(true);
     setError('');
@@ -311,15 +904,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     try {
       const client = generateClient();
       const allowedConfigVersions = editScopeVersions.length > 0 ? editScopeVersions.map((opt) => opt.value) : null;
-      // Only send the test-set axis for Annotators: the resolver treats an
+      // Only send the test-set axis when it applies (the user holds Annotator): the resolver treats an
       // argument's *presence* as "change this axis", so sending null for a
-      // non-annotator would clear a scope that was never shown.
+      // user it does not apply to would clear a scope that was never shown.
       // The config-profile axis is sent only when an Admin owns it: its presence
       // means "change this axis", which the server refuses under external grants.
       const variables: Record<string, unknown> = externalGrants
         ? { userId: editingUser.userId }
         : { userId: editingUser.userId, allowedConfigVersions };
-      if (editingUser.persona === 'Annotator') {
+      if (testSetScopeApplies(editingUser)) {
         variables.allowedTestSets = editScopeTestSets.length > 0 ? editScopeTestSets.map((opt) => opt.value) : null;
       }
       logger.debug('Updating user scope:', variables);
@@ -329,7 +922,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       });
 
       logger.debug('User scope updated successfully');
-      setSuccess(`Scope updated for ${editingUser.email}`);
+      setSuccess(intl.formatMessage(messages.scopeUpdated, { email: editingUser.email }));
       setShowEditScopeModal(false);
       setEditingUser(null);
       setEditScopeVersions([]);
@@ -337,23 +930,21 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to update user scope:', err);
-      setError(`Failed to update scope: ${getErrorMessage(err)}`);
+      setError(intl.formatMessage(messages.updateScopeFailed, { error: getErrorMessage(err) }));
     } finally {
       setLoading(false);
     }
   };
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
-    if (!window.confirm(`Are you sure you want to delete user ${userEmail}?`)) {
-      return;
-    }
-
     if (!awsConfig) {
-      setError('Configuration not ready');
+      setDeletingUser(null);
+      setError(intl.formatMessage(messages.configNotReady));
       return;
     }
 
     setLoading(true);
+    setDeleting(true);
     setError('');
     setSuccess('');
 
@@ -366,13 +957,16 @@ const UserManagementLayout = (): React.JSX.Element => {
       });
 
       logger.debug('User deleted successfully');
-      setSuccess(`User ${userEmail} deleted successfully`);
+      setSuccess(intl.formatMessage(messages.userDeleted, { email: userEmail }));
       await loadUsers();
     } catch (err) {
       logger.error('Failed to delete user:', err);
-      setError(`Failed to delete user: ${getErrorMessage(err)}`);
+      setError(intl.formatMessage(messages.deleteFailed, { error: getErrorMessage(err) }));
     } finally {
       setLoading(false);
+      setDeleting(false);
+      // Closed once the call settles, so its Delete button shows the call running.
+      setDeletingUser(null);
     }
   };
 
@@ -418,7 +1012,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     return (
       <Container>
         <Box textAlign="center" padding="xxl">
-          <StatusIndicator type="loading">Loading user management...</StatusIndicator>
+          <StatusIndicator type="loading">{intl.formatMessage(messages.pageLoading)}</StatusIndicator>
         </Box>
       </Container>
     );
@@ -427,23 +1021,23 @@ const UserManagementLayout = (): React.JSX.Element => {
   if (!isAdmin) {
     return (
       <Container>
-        <Alert type="error">Access Denied: You must be an administrator to access User Management.</Alert>
+        <Alert type="error">{intl.formatMessage(messages.accessDenied)}</Alert>
       </Container>
     );
   }
 
   const formatConfigVersions = (userVersions: (string | null)[] | null | undefined, user?: User): React.ReactNode => {
     if (userVersions && userVersions.length === 1 && userVersions[0] === NO_TENANT_GRANTED) {
-      return <Badge color="red">No tenant granted</Badge>;
+      return <Badge color="red">{intl.formatMessage(messages.noTenantBadge)}</Badge>;
     }
     // Only while a grant source owns the scope: a row granted before the stack returned
     // to Manual can still carry the tenant, and showing it would hide the real scope.
     if (user?.scopeTenant && externalGrants) {
       return (
         <SpaceBetween direction="horizontal" size="xxs">
-          <Badge color="blue">Tenant: {user.scopeTenant}</Badge>
+          <Badge color="blue">{intl.formatMessage(messages.tenantBadge, { tenant: user.scopeTenant })}</Badge>
           <Box color="text-body-secondary" fontSize="body-s">
-            via {user.scopeSource === 'idp' ? 'identity provider' : 'entitlement push'}
+            {intl.formatMessage(user.scopeSource === 'idp' ? messages.viaIdentityProvider : messages.viaEntitlementPush)}
           </Box>
         </SpaceBetween>
       );
@@ -451,7 +1045,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     if (!userVersions || userVersions.length === 0) {
       return (
         <Box color="text-body-secondary">
-          <em>All versions</em>
+          <em>{intl.formatMessage(messages.allVersions)}</em>
         </Box>
       );
     }
@@ -467,16 +1061,25 @@ const UserManagementLayout = (): React.JSX.Element => {
     );
   };
 
+  // The role and the status as their columns show them, so each sorts by its label in the UI's
+  // language rather than by the stored Cognito group name or status code.
+  const roleLabel = (item: User): string => {
+    const roleName = ROLE_NAMES[item.persona];
+    return roleName ? intl.formatMessage(roleName) : item.persona;
+  };
+  const statusLabel = (item: User): string =>
+    !item.status || item.status === 'active' ? intl.formatMessage(messages.statusActive) : item.status;
+
   const columnDefinitions = [
     {
       id: 'email',
-      header: 'Email',
+      header: intl.formatMessage(messages.emailColumn),
       cell: (item: User) => item.email,
       sortingField: 'email',
     },
     {
       id: 'persona',
-      header: 'Role',
+      header: intl.formatMessage(messages.roleColumn),
       cell: (item: User) => {
         const colorMap: Record<string, string> = {
           Admin: 'text-status-info',
@@ -485,22 +1088,23 @@ const UserManagementLayout = (): React.JSX.Element => {
           Annotator: 'text-status-warning',
           Viewer: 'text-body-secondary',
         };
-        return <Box {...({ color: colorMap[item.persona] || 'text-body-default' } as Record<string, unknown>)}>{item.persona}</Box>;
+        return <Box {...({ color: colorMap[item.persona] || 'text-body-default' } as Record<string, unknown>)}>{roleLabel(item)}</Box>;
       },
       sortingField: 'persona',
+      sortingComparator: compareByShownText(roleLabel, intl.locale, (item) => item.persona),
     },
     {
       id: 'allowedConfigVersions',
-      header: 'Config Profile Scope',
+      header: intl.formatMessage(messages.configScopeColumn),
       cell: (item: User) => formatConfigVersions(item.allowedConfigVersions, item),
     },
     {
       id: 'allowedTestSets',
-      header: 'Test Set Scope',
+      header: intl.formatMessage(messages.testSetScopeColumn),
       cell: (item: User) => {
-        // Only meaningful for Annotators; for every other role the axis is unused,
+        // Only meaningful for a user who holds Annotator; for every other role the axis is unused,
         // and rendering "All test sets" would wrongly imply they can annotate.
-        if (item.persona !== 'Annotator') {
+        if (!testSetScopeApplies(item)) {
           return (
             <Box color="text-body-secondary">
               <em>—</em>
@@ -509,7 +1113,9 @@ const UserManagementLayout = (): React.JSX.Element => {
         }
         const sets = (item.allowedTestSets ?? []).filter((v): v is string => v !== null);
         if (sets.length === 0) {
-          return <StatusIndicator type="warning">None assigned</StatusIndicator>;
+          // Not a warning: an Annotator with no test set works only the Production
+          // review queues that list them, which is a supported configuration.
+          return <Box color="text-body-secondary">{intl.formatMessage(messages.testSetsNoneCell)}</Box>;
         }
         return (
           <SpaceBetween direction="horizontal" size="xxs">
@@ -524,30 +1130,38 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'status',
-      header: 'Status',
-      cell: (item: User) => (
-        <StatusIndicator type={item.status === 'active' ? 'success' : 'stopped'}>{item.status || 'active'}</StatusIndicator>
-      ),
+      header: intl.formatMessage(messages.statusColumn),
+      // Only 'active' is a known status; any other value is shown as stored.
+      cell: (item: User) => <StatusIndicator type={item.status === 'active' ? 'success' : 'stopped'}>{statusLabel(item)}</StatusIndicator>,
       sortingField: 'status',
+      sortingComparator: compareByShownText(statusLabel, intl.locale, (item) => item.status ?? ''),
     },
     {
       id: 'createdAt',
-      header: 'Created',
-      cell: (item: User) => (item.createdAt ? formatDate(new Date(item.createdAt)) : 'N/A'),
+      header: intl.formatMessage(messages.createdColumn),
+      cell: (item: User) => (item.createdAt ? formatDate(new Date(item.createdAt)) : intl.formatMessage(messages.notAvailable)),
       sortingField: 'createdAt',
     },
     {
       id: 'actions',
-      header: 'Actions',
+      header: intl.formatMessage(messages.actionsColumn),
+      // Wide enough for both buttons on one line; narrower, the column wrapped its
+      // header and buttons one letter per line.
+      minWidth: 240,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
           {item.persona !== 'Admin' && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
-              Edit scope
+              {intl.formatMessage(messages.editScope)}
             </Button>
           )}
-          <Button variant="link" onClick={() => deleteUser(item.userId, item.email)} disabled={loading || refreshing}>
-            Delete
+          <Button
+            variant="link"
+            onClick={() => setDeletingUser(item)}
+            disabled={loading || refreshing}
+            ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
+          >
+            {intl.formatMessage(messages.deleteRow)}
           </Button>
         </SpaceBetween>
       ),
@@ -562,15 +1176,15 @@ const UserManagementLayout = (): React.JSX.Element => {
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               <Button iconName="refresh" onClick={handleRefresh} loading={refreshing} disabled={loading}>
-                Refresh
+                {intl.formatMessage(messages.refresh)}
               </Button>
               <Button variant="primary" onClick={handleCreateModalOpen} disabled={loading || refreshing}>
-                Create User
+                {intl.formatMessage(messages.createUserButton)}
               </Button>
             </SpaceBetween>
           }
         >
-          User Management
+          {intl.formatMessage(messages.pageTitle)}
         </Header>
       }
     >
@@ -588,25 +1202,26 @@ const UserManagementLayout = (): React.JSX.Element => {
         )}
 
         <Table
+          {...collectionProps}
           columnDefinitions={columnDefinitions}
-          items={users}
+          items={sortedUsers}
           loading={loading}
-          loadingText="Loading users..."
+          loadingText={intl.formatMessage(messages.tableLoading)}
           sortingDisabled={loading || refreshing}
           empty={
             <Box textAlign="center" color="inherit">
               <Box variant="strong" textAlign="center" color="inherit">
-                No users found
+                {intl.formatMessage(messages.tableEmptyTitle)}
               </Box>
               <Box variant="p" padding={{ bottom: 's' }} textAlign="center" color="inherit">
-                Create your first user to get started.
+                {intl.formatMessage(messages.tableEmptyBody)}
               </Box>
-              <Button onClick={handleCreateModalOpen}>Create User</Button>
+              <Button onClick={handleCreateModalOpen}>{intl.formatMessage(messages.tableEmptyCreate)}</Button>
             </Box>
           }
           header={
-            <Header counter={`(${users.length})`} description="Manage users and their roles in the system">
-              Users
+            <Header counter={`(${intl.formatNumber(users.length)})`} description={intl.formatMessage(messages.tableDescription)}>
+              {intl.formatMessage(messages.tableTitle)}
             </Header>
           }
         />
@@ -615,15 +1230,15 @@ const UserManagementLayout = (): React.JSX.Element => {
         <Modal
           visible={showCreateModal}
           onDismiss={handleCreateModalClose}
-          header="Create New User"
+          header={intl.formatMessage(messages.createTitle)}
           footer={
             <Box float="right">
               <SpaceBetween direction="horizontal" size="xs">
                 <Button variant="link" onClick={handleCreateModalClose}>
-                  Cancel
+                  {intl.formatMessage(messages.createCancel)}
                 </Button>
                 <Button variant="primary" onClick={createUser} loading={loading}>
-                  Create User
+                  {intl.formatMessage(messages.createSubmit)}
                 </Button>
               </SpaceBetween>
             </Box>
@@ -637,18 +1252,21 @@ const UserManagementLayout = (): React.JSX.Element => {
                   to be visible where the admin is looking. */}
               {error && <Alert type="error">{error}</Alert>}
               <FormField
-                label="Email Address"
+                label={intl.formatMessage(messages.createEmailLabel)}
                 errorText={emailError}
                 description={
                   allowedDomains.length > 0
-                    ? `Allowed domains: ${allowedDomains.join(', ')}`
-                    : 'User will receive an email with temporary password'
+                    ? intl.formatMessage(messages.createAllowedDomains, { domains: allowedDomains.join(', ') })
+                    : intl.formatMessage(messages.createEmailDescription)
                 }
-                constraintText={allowedDomains.length > 0 ? 'Email must use an allowed domain' : ''}
+                constraintText={allowedDomains.length > 0 ? intl.formatMessage(messages.createEmailConstraint) : ''}
               >
                 <Input value={email} onChange={handleEmailChange} placeholder="user@example.com" type="email" />
               </FormField>
-              <FormField label="Role" description="Select the role that defines what this user can access and modify">
+              <FormField
+                label={intl.formatMessage(messages.createRoleLabel)}
+                description={intl.formatMessage(messages.createRoleDescription)}
+              >
                 <Select
                   selectedOption={personaOptions.find((opt) => opt.value === persona) ?? null}
                   onChange={({ detail }) => setPersona(detail.selectedOption.value ?? '')}
@@ -656,39 +1274,37 @@ const UserManagementLayout = (): React.JSX.Element => {
                 />
               </FormField>
               <FormField
-                label={
-                  <span>
-                    Configuration Profile Scope <em>- optional</em>
-                  </span>
-                }
-                description={externalGrants ? grantedByText : `Restrict this user to specific configuration profiles. ${emptyScopeMeaning}`}
+                label={<span>{intl.formatMessage(messages.createScopeLabel, { em: (chunks) => <em>{chunks}</em> })}</span>}
+                description={externalGrants ? grantedByText : intl.formatMessage(messages.createScopeDescription, { emptyScopeMeaning })}
               >
                 <Multiselect
                   disabled={externalGrants}
                   selectedOptions={selectedConfigVersions}
                   onChange={({ detail }) => setSelectedConfigVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={selectedConfigVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
-              {/* Required rather than optional: an annotator with no assigned set is
-                  denied every set by the server, so the account could do nothing. */}
+              {/* Optional: an annotator with no test set opens no test set and works
+                  only the Production review queues that list them. */}
               {persona === 'Annotator' && (
                 <FormField
-                  label="Assigned test sets"
-                  description="The test set(s) this annotator may open and annotate. They will not see any other test set."
-                  errorText={selectedTestSets.length === 0 ? 'An annotator must be assigned at least one test set' : ''}
+                  label={<span>{intl.formatMessage(messages.testSetsLabelOptional, { em: (chunks) => <em>{chunks}</em> })}</span>}
+                  description={intl.formatMessage(messages.testSetsCreateDescription)}
+                  constraintText={selectedTestSets.length === 0 ? intl.formatMessage(messages.testSetsNoneNote) : undefined}
                 >
                   <Multiselect
                     selectedOptions={selectedTestSets}
                     onChange={({ detail }) => setSelectedTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}
@@ -696,19 +1312,45 @@ const UserManagementLayout = (): React.JSX.Element => {
           </Form>
         </Modal>
 
+        <Modal
+          visible={deletingUser != null}
+          onDismiss={() => {
+            if (!deleting) setDeletingUser(null);
+          }}
+          header={intl.formatMessage(messages.deleteTitle)}
+          footer={
+            <Box float="right">
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
+                  {intl.formatMessage(messages.deleteCancel)}
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={deleting}
+                  onClick={() => deletingUser && void deleteUser(deletingUser.userId, deletingUser.email)}
+                >
+                  {intl.formatMessage(messages.deleteConfirm)}
+                </Button>
+              </SpaceBetween>
+            </Box>
+          }
+        >
+          {deletingUser && intl.formatMessage(messages.deleteBody, { email: deletingUser.email })}
+        </Modal>
+
         {/* Edit Scope Modal */}
         <Modal
           visible={showEditScopeModal}
           onDismiss={handleEditScopeModalClose}
-          header={`Edit access scope — ${editingUser?.email ?? ''}`}
+          header={intl.formatMessage(messages.editTitle, { email: editingUser?.email ?? '' })}
           footer={
             <Box float="right">
               <SpaceBetween direction="horizontal" size="xs">
                 <Button variant="link" onClick={handleEditScopeModalClose}>
-                  Cancel
+                  {intl.formatMessage(messages.editCancel)}
                 </Button>
                 <Button variant="primary" onClick={saveEditScope} loading={loading}>
-                  Save Scope
+                  {intl.formatMessage(messages.editSave)}
                 </Button>
               </SpaceBetween>
             </Box>
@@ -719,35 +1361,42 @@ const UserManagementLayout = (): React.JSX.Element => {
               {/* See the create modal: the refusal must be visible over the page. */}
               {error && <Alert type="error">{error}</Alert>}
               <FormField
-                label="Configuration Profile Scope"
-                description={
-                  externalGrants ? grantedByText : `Select which configuration profiles this user can access. ${emptyScopeMeaning}`
-                }
+                label={intl.formatMessage(messages.editScopeLabel)}
+                description={externalGrants ? grantedByText : intl.formatMessage(messages.editScopeDescription, { emptyScopeMeaning })}
               >
                 <Multiselect
                   disabled={externalGrants}
                   selectedOptions={editScopeVersions}
                   onChange={({ detail }) => setEditScopeVersions(detail.selectedOptions as { label: string; value: string }[])}
                   options={configVersionOptions}
-                  placeholder={scopePlaceholder}
+                  placeholder={editScopeVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
                   tokenLimit={3}
+                  deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
                 />
               </FormField>
-              {editingUser?.persona === 'Annotator' && (
+              {/* Shown to anyone holding Annotator; the no-test-set note below stays
+                  Annotator-only, because it says the user works only the Production
+                  queues that list them, which is not true of a higher role. */}
+              {editingUser && testSetScopeApplies(editingUser) && (
                 <FormField
-                  label="Assigned test sets"
-                  description="Test sets this annotator may open. Clearing this revokes access to every set — it does not grant access to all of them."
-                  errorText={editScopeTestSets.length === 0 ? 'Clearing this leaves the annotator unable to access anything' : ''}
+                  label={intl.formatMessage(messages.testSetsLabel)}
+                  description={intl.formatMessage(messages.testSetsEditDescription)}
+                  constraintText={
+                    editScopeTestSets.length === 0 && editingUser.persona === 'Annotator'
+                      ? intl.formatMessage(messages.testSetsNoneNote)
+                      : undefined
+                  }
                 >
                   <Multiselect
                     selectedOptions={editScopeTestSets}
                     onChange={({ detail }) => setEditScopeTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    deselectAriaLabel={(option) => intl.formatMessage(messages.removeToken, { name: option.label ?? option.value ?? '' })}
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}

@@ -1,5 +1,6 @@
 ---
 title: "Z3 Symbolic Rule Validation Engine"
+description: "Deterministic, formal rule validation with the Z3 theorem prover, routed per rule alongside the LLM engine"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

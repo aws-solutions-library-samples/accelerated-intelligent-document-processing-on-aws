@@ -3,7 +3,21 @@
 import React from 'react';
 import { Header, SpaceBetween, Button } from '@cloudscape-design/components';
 import type { IconProps } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 import handlePrint from './PrintUtils';
+
+const messages = defineMessages<{ back: NoMessageValues; print: NoMessageValues }>({
+  back: {
+    id: 'testStudio.header.back',
+    defaultMessage: 'Back to Test Results',
+    description: 'Button in the header of a Test Studio page that returns to the list of test runs.',
+  },
+  print: {
+    id: 'testStudio.header.print',
+    defaultMessage: 'Print',
+    description: 'Button in the header of a Test Studio page that prints the page.',
+  },
+});
 
 interface TestStudioHeaderProps {
   title: string;
@@ -31,7 +45,7 @@ const TestStudioHeader = ({
 
     actions.push(
       <Button key="back" onClick={handleBackClick} iconName="arrow-left">
-        Back to Test Results
+        <FormattedMessage {...messages.back} />
       </Button>,
     );
   }
@@ -41,7 +55,7 @@ const TestStudioHeader = ({
   if (showPrintButton) {
     actions.push(
       <Button key="print" onClick={handlePrint} iconName={'print' as unknown as IconProps.Name}>
-        Print
+        <FormattedMessage {...messages.print} />
       </Button>,
     );
   }

@@ -9,7 +9,6 @@ including handling of ClientError, EventStreamError, and other exceptions.
 """
 
 import asyncio
-import re
 from unittest.mock import patch
 
 import botocore.exceptions
@@ -822,27 +821,3 @@ class TestEventStreamErrorHandling:
             await converse_stream_func()
 
         assert call_count == 1
-
-    def test_error_code_extraction_regex(self):
-        """Test that the regex correctly extracts error codes from exception messages."""
-        test_cases = [
-            (
-                "An error occurred (serviceUnavailableException) when calling the ConverseStream operation",
-                "serviceUnavailableException",
-            ),
-            (
-                "An error occurred (ThrottlingException) when calling the Converse operation",
-                "ThrottlingException",
-            ),
-            (
-                "An error occurred (ModelErrorException) when calling the InvokeModel operation: Model error",
-                "ModelErrorException",
-            ),
-        ]
-
-        for message, expected_code in test_cases:
-            match = re.search(r"\((\w+)\)", message)
-            assert match is not None, f"Failed to match: {message}"
-            assert match.group(1) == expected_code, (
-                f"Expected {expected_code}, got {match.group(1)}"
-            )

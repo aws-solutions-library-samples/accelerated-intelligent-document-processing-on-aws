@@ -108,31 +108,26 @@ global_settings:
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-
-        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2
-        from cdn.sheetjs.com. The advisory has no `fixed` event because npm's xlsx
+        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2,
+        the cdn.sheetjs.com build vendored as src/ui/vendor/xlsx-0.20.2.tgz. The advisory has no `fixed` event because npm's xlsx
         is abandoned, so every version matches its open-ended range.
     - rule_id: 'GHSA-5pgg-2g8v-p4x9'
       path: 'src/ui/**'
       reason: >-
-        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
-        cdn.sheetjs.com — the version the advisory names as the fix. Same
+        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2, the
+        cdn.sheetjs.com build vendored in src/ui/vendor/ — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
-    # The entries below twin allowlist entries marked "unmapped": GitHub has not
-    # yet tied these advisories to a package, so a scanner matching by package
-    # reports them only once it does. The full reasons are in the allowlist.
+    # The entries below twin the remaining allowlist entries. Most are marked
+    # "unmapped": GitHub has not yet tied those advisories to a package, so a
+    # scanner matching by package reports them only once it does. The domutils
+    # entries GHSA-67qx-9g9r-35qr and GHSA-42h4-gpjh-8xhf are mapped. The full
+    # reasons are in the allowlist.
     - rule_id: 'GHSA-6xp2-w4qm-823q'
       path: 'src/ui/**'
       reason: >-
         node-fetch cross-port redirect keeps credentials. Dev-only, under
         @graphql-codegen/cli's loaders; codegen reads a local schema file, so no
         request is made. No fix published.
-    - rule_id: 'GHSA-rwww-8p95-xc5h'
-      path: 'src/ui/**'
-      expiration: '2026-12-18'
-      reason: >-
-        form-data CRLF in part headers. The web UI bundle uses the browser build
-        (window.FormData), not the Node code. Fix 4.0.7 is inside the release-age
-        window; bump on expiry.
     - rule_id: 'GHSA-c283-v27w-33x5'
       path: 'lib/idp_common_pkg/**'
       reason: >-
@@ -143,36 +138,17 @@ global_settings:
       reason: >-
         bleach object data URI. Only via nbconvert in the dev extra; no
         first-party code imports bleach. No fix published.
-    - rule_id: 'GHSA-fxr6-p9fv-8hh3'
+    - rule_id: 'GHSA-67qx-9g9r-35qr'
       path: 'docs-site/**'
       reason: >-
-        domutils getFeed memory exhaustion. Docs build time only; nothing in
-        docs-site parses feeds. No fix svgo 4.1.0 can install.
-    - rule_id: 'GHSA-7qxh-jj2g-65rc'
+        domutils getFeed media-object multiplication. Docs build time only;
+        nothing in docs-site parses feeds. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-42h4-gpjh-8xhf'
       path: 'docs-site/**'
       reason: >-
-        domutils removeSubsets CPU. Docs build time only; svgo replaces
-        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
-    - rule_id: 'GHSA-gvm7-35px-v4r9'
-      path: 'docs-site/**'
-      reason: >-
-        domutils findOne recursion. Docs build time only; svgo replaces
-        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
-    - rule_id: 'GHSA-2ww3-39g3-hf3x'
-      path: 'docs-site/**'
-      reason: >-
-        domutils find/findAll quadratic time. Docs build time only; svgo replaces
-        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
-    - rule_id: 'GHSA-446c-3835-9qww'
-      path: 'docs-site/**'
-      reason: >-
-        domutils getText recursion. Docs build time only; svgo replaces
-        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
-    - rule_id: 'GHSA-2882-6qf8-39v6'
-      path: 'docs-site/**'
-      reason: >-
-        domutils compareDocumentPosition quadratic time. Docs build time only;
-        svgo replaces css-select's domutils adapter. No fix svgo 4.1.0 can install.
+        domutils removeSubsets CPU (republished from the withdrawn GHSA-7qxh-jj2g-65rc). Docs
+        build time only; svgo replaces css-select's domutils adapter with its
+        own. No fix svgo 4.1.0 can install.
     - rule_id: 'GHSA-q489-h3j7-j39m'
       path: '**'
       reason: >-
@@ -184,11 +160,6 @@ global_settings:
       reason: >-
         picomatch ** and newlines. Build and test tooling over the repository's
         own paths only, none containing a newline. No fix published.
-    - rule_id: 'GHSA-fmhg-jj2c-g77v'
-      path: '**'
-      reason: >-
-        Pillow ImageMath INT32_MIN / -1. No first-party code or installed
-        dependency calls ImageMath. No fix published.
 
 # NOT suppressed, deliberately:
 #

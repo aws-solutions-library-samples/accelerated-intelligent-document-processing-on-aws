@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from idp_sdk._core.call_scope import isolated_calls
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import IDPConfigurationError
 from idp_sdk.models.discovery import (
@@ -23,6 +24,7 @@ from idp_sdk.models.discovery import (
 logger = logging.getLogger(__name__)
 
 
+@isolated_calls
 class DiscoveryOperation:
     """Document class discovery operations.
 
@@ -300,7 +302,9 @@ class DiscoveryOperation:
             discovery = ClassesDiscovery(
                 input_bucket="local",
                 input_prefix=doc_path.name,
-                region=self._client._region,
+                # The Region the stack was found in, not the shell's AWS_REGION.
+                region=self._client.config._resolved_region(),
+                lambda_hook_staging_bucket=self._hook_staging_bucket(stack_name),
             )
 
             sections = discovery.auto_detect_sections(
@@ -470,6 +474,7 @@ class DiscoveryOperation:
         try:
             # Table and bucket: this mode saves the schema into a profile.
             self._configure_config_env(stack_name)
+            staging_bucket = self._hook_staging_bucket(stack_name)
 
             from idp_common.discovery.classes_discovery import ClassesDiscovery
 
@@ -479,8 +484,11 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    # The Region the stack was found in, not the shell's
+                    # AWS_REGION.
+                    region=self._client.config._resolved_region(),
                     version=config_version,
+                    lambda_hook_staging_bucket=staging_bucket,
                 )
             except Exception:
                 if config_version is None:
@@ -492,8 +500,9 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    region=self._client.config._resolved_region(),
                     version=None,
+                    lambda_hook_staging_bucket=staging_bucket,
                 )
                 discovery.version = config_version
 
@@ -835,7 +844,8 @@ class DiscoveryOperation:
         # into. A per-call `region` that differs from the client's gets a client
         # of its own, so the stack is looked up where the models are called. A
         # Region resolved from `AWS_REGION` alone needs no such client: the
-        # configuration bridge hands it to the lookup.
+        # configuration operations resolve it the same way for the lookup and
+        # bind it for the call (`ConfigOperation._configure_config_env`).
         client = self._client
         try:
             resolved_region = self._require_region_of(region or client._region)
@@ -1045,9 +1055,33 @@ class DiscoveryOperation:
         save with no `CONFIGURATION_BUCKET` cannot record that profile's revision:
         for a profile that already has history it is refused, and for a new one it
         is saved with no history (#1778). Delegates to the config operations, which
-        own the lookup of both and the region bridge.
+        own the lookup of both and bind them, with the Region, for the current
+        call only (never in ``os.environ``).
         """
         return self._client.config._configure_config_env(stack_name)
+
+    def _hook_staging_bucket(self, stack_name: str) -> Optional[str]:
+        """Where a LambdaHook discovery call for `stack_name` stages its document.
+
+        A discovery model set to `LambdaHook` receives the sample document by S3
+        reference, staged under `temp/lambdahook/`. The discovery Lambdas stage in
+        `DISCOVERY_BUCKET`; from the CLI or SDK it is this stack's
+        `DiscoveryBucket`, looked up per operation and passed to the discovery
+        object rather than written to the process environment, so a second stack
+        in the same process never stages in the first one's bucket. A staging
+        bucket the caller set (`WORKING_BUCKET` or `DISCOVERY_BUCKET`) wins. A
+        stack with no `DiscoveryBucket` (a headless one) gives None, and a hook
+        call that has to stage a document then fails naming both variables.
+        """
+        from idp_common.discovery.lambda_hook import (
+            discovery_lambda_hook_staging_bucket,
+        )
+
+        return discovery_lambda_hook_staging_bucket() or (
+            self._client.config._lookup_stack_resources(
+                stack_name, {"DiscoveryBucket"}
+            ).get("DiscoveryBucket")
+        )
 
 
 # --- Helpers for local mode ---

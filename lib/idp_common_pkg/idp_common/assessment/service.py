@@ -16,12 +16,14 @@ Large list fields (e.g. hundreds of transaction rows) are assessed in batches of
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
 from idp_common import bedrock, image, metrics, s3, utils
 from idp_common.assessment.degradation import (
+    AssessmentTimedOut,
     merge_assessment_issues_into_result,
     skip_section_no_confidence,
 )
@@ -158,6 +160,177 @@ def _extraction_content_filtered(extraction_data: Dict[str, Any]) -> bool:
         return False
     metadata = extraction_data.get("metadata") or {}
     return isinstance(metadata, dict) and metadata.get("content_filtered") is True
+
+
+#: ``confidence_reason`` of a field the cut-off reply did not reach in the row the
+#: cut fell in. Its ``confidence`` is None, which is what the missing-row retry
+#: re-scores.
+CUT_ROW_REASON = (
+    "The confidence reply was cut off inside this row before this field was "
+    "scored; it is re-scored by the missing-row retry when time allows."
+)
+
+
+def _mark_the_cut_row_unscored(
+    assessment: Dict[str, Any], extraction_results: Dict[str, Any]
+) -> None:
+    """Give the row a cut-off reply ended in a null leaf for each field it missed.
+
+    A truncated reply is salvaged up to its last complete field, so the last row
+    of the list the reply was writing keeps the fields scored before the cut and
+    has no leaf at all for the rest. A row judged by the leaves it carries then
+    looks scored, and the missing-row retry never re-scored its other fields. A
+    null leaf for each populated field without one makes the row unscored work
+    for that retry, which re-scores the whole row when the deadline allows and
+    otherwise leaves the scores the row has. Only the reply's last field can be
+    partly written, so only when that field is a list, and only its last row;
+    nested values are left as they are.
+    """
+    if not isinstance(assessment, dict) or not isinstance(extraction_results, dict):
+        return
+    if not assessment:
+        return
+    # The reply is cut in its last field; a list followed by another field is
+    # complete. ``assessment`` keeps the reply's key order.
+    field_name = next(reversed(assessment))
+    if not isinstance(assessment[field_name], list) or not isinstance(
+        extraction_results.get(field_name), list
+    ):
+        return
+    rows, data = assessment[field_name], extraction_results[field_name]
+    if not rows or len(rows) > len(data):
+        return
+    row, data_row = rows[-1], data[len(rows) - 1]
+    if not isinstance(row, dict) or not isinstance(data_row, dict):
+        return
+    if "confidence" in row:  # scored as a whole
+        return
+    from idp_common.field_values import _is_populated_value
+
+    for key, value in data_row.items():
+        if key in row or isinstance(value, (dict, list)):
+            continue
+        if _is_populated_value(value):
+            row[key] = {"confidence": None, "confidence_reason": CUT_ROW_REASON}
+
+
+#: Why a group or simple field carries no score: the confidence reply gave it as
+#: a list that cannot be read as the field (#3035).
+UNREADABLE_LIST_REASON = (
+    "The confidence reply gave this field as a list that does not match its "
+    "schema, so it is not scored; the missing-field retry re-scores it."
+)
+
+
+def _is_confidence_leaf(node: Any) -> bool:
+    return isinstance(node, dict) and "confidence" in node
+
+
+def _group_children(
+    schema: Dict[str, Any], root: Dict[str, Any]
+) -> Dict[str, Dict[str, Any]]:
+    """A group's declared fields, in schema order, each dereferenced."""
+    props = deref_schema(schema, root).get(SCHEMA_PROPERTIES)
+    if not isinstance(props, dict):
+        return {}
+    return {
+        name: deref_schema(spec, root) if isinstance(spec, dict) else {}
+        for name, spec in props.items()
+    }
+
+
+def _field_shape(schema: Dict[str, Any], root: Dict[str, Any]) -> Any:
+    """What an assessment of a field of ``schema`` looks like, for comparing fields."""
+    if schema.get(SCHEMA_TYPE) == TYPE_ARRAY:
+        return "list"
+    if schema.get(SCHEMA_TYPE) == TYPE_OBJECT:
+        return frozenset(_group_children(schema, root))
+    return "leaf"
+
+
+def _fits_field(node: Any, schema: Dict[str, Any], root: Dict[str, Any]) -> bool:
+    """Whether ``node`` has the shape of an assessment of a field of ``schema``."""
+    if _is_confidence_leaf(node):
+        return schema.get(SCHEMA_TYPE) != TYPE_ARRAY
+    if schema.get(SCHEMA_TYPE) == TYPE_ARRAY:
+        return isinstance(node, list)
+    if schema.get(SCHEMA_TYPE) == TYPE_OBJECT and isinstance(node, dict) and node:
+        return set(node) <= set(_group_children(schema, root))
+    return False
+
+
+def normalise_group_assessment(
+    node: Any, schema: Dict[str, Any], root: Dict[str, Any]
+) -> Any:
+    """A group (object) field's assessment in the shape of the group, or None.
+
+    The confidence model sometimes answers a group with a list (#3035). A list is
+    read as the group when its shape says unambiguously which field each entry
+    is for:
+
+    - a one-element list holding a single confidence leaf is that leaf;
+    - objects whose keys are the group's own fields, no key repeated, are merged
+      into one object (this covers a one-element list holding the whole group);
+    - one entry per field of the group, in the schema's order, where each entry
+      has the shape of its field's assessment, is read positionally, but only when
+      no two fields have the same shape. Where they do (``bha_1`` to ``bha_4``,
+      each ``{vibration_feet}``), an entry out of order would put its score on the
+      wrong field, so such a list is not read.
+
+    Groups nested in the group are read the same way. A nested group that cannot
+    be read gets a null-confidence leaf. Returns None when ``node`` itself cannot
+    be read, so the caller can record it as unscored rather than guess.
+    """
+    children = _group_children(schema, root)
+    if isinstance(node, list):
+        if not node or not all(
+            isinstance(entry, (dict, list)) and entry for entry in node
+        ):
+            return None
+        if len(node) == 1 and _is_confidence_leaf(node[0]):
+            return node[0]
+        names = set(children)
+        keyed = all(
+            isinstance(entry, dict)
+            and not _is_confidence_leaf(entry)
+            and set(entry) <= names
+            for entry in node
+        )
+        keys = [key for entry in node if isinstance(entry, dict) for key in entry]
+        if keyed and len(keys) == len(set(keys)):
+            node = {key: value for entry in node for key, value in entry.items()}
+        elif (
+            len(node) == len(children)
+            and len({_field_shape(child, root) for child in children.values()})
+            == len(children)
+            and all(
+                _fits_field(entry, child, root)
+                for entry, child in zip(node, children.values(), strict=True)
+            )
+        ):
+            node = dict(zip(children, node, strict=True))
+        else:
+            return None
+    if not isinstance(node, dict) or _is_confidence_leaf(node):
+        return node
+    out: Dict[str, Any] = {}
+    for key, value in node.items():
+        child = children.get(key)
+        if (
+            child is not None
+            and child.get(SCHEMA_TYPE) == TYPE_OBJECT
+            and isinstance(value, (dict, list))
+            and not _is_confidence_leaf(value)
+        ):
+            read = normalise_group_assessment(value, child, root)
+            out[key] = (
+                read
+                if read is not None
+                else {"confidence": None, "confidence_reason": UNREADABLE_LIST_REASON}
+            )
+        else:
+            out[key] = value
+    return out
 
 
 def _safe_float_conversion(value: Any, default: float = 0.0) -> float:
@@ -1323,6 +1496,14 @@ class AssessmentService:
                         f"Received array with {len(assessment_data)} elements "
                         "instead of single object"
                     )
+            # Valid JSON that is not an object (a bare number, string or null, or
+            # a one-element array of one) carries no per-field assessment. It is
+            # an unparseable reply like any other, not an error that fails the
+            # section in _finalize_assessment.
+            if not isinstance(assessment_data, dict):
+                raise ValueError(
+                    f"Received {type(assessment_data).__name__} instead of an object"
+                )
         except Exception as e:
             # B4 — Salvage the VALIDATED PREFIX of a truncated response instead of
             # discarding the whole call. A truncated confidence body is well-formed
@@ -1385,7 +1566,7 @@ class AssessmentService:
                     }
                 parsing_succeeded = False
 
-        return self._finalize_assessment(
+        result = self._finalize_assessment(
             assessment_data,
             class_schema,
             metering=metering,
@@ -1393,6 +1574,10 @@ class AssessmentService:
             total_duration=total_duration,
             truncated=truncated,
         )
+        if truncated and parsing_succeeded:
+            # Marked after the alerts are built, so an unscored leaf raises none.
+            _mark_the_cut_row_unscored(result.enhanced_assessment, extraction_results)
+        return result
 
     def _assess_with_decision_model(
         self,
@@ -1493,6 +1678,28 @@ class AssessmentService:
             else:
                 attr_type = "simple"
 
+            # A group answered as a list, or with a nested group answered as one,
+            # is read into the group's shape when its shape allows (#3035).
+            if attr_type == "group" and isinstance(attr_assessment, (dict, list)):
+                read = normalise_group_assessment(
+                    attr_assessment, deref_prop_schema, class_schema
+                )
+                if read is not None and read != attr_assessment:
+                    if isinstance(attr_assessment, list):
+                        logger.info(
+                            "Read the list the confidence reply gave for group "
+                            "'%s' as the group",
+                            attr_name,
+                        )
+                    attr_assessment = read
+            elif (
+                attr_type == "simple"
+                and isinstance(attr_assessment, list)
+                and len(attr_assessment) == 1
+                and _is_confidence_leaf(attr_assessment[0])
+            ):
+                attr_assessment = attr_assessment[0]
+
             if isinstance(attr_assessment, dict):
                 enhanced_assessment_data[attr_name] = self._enhance_dict_assessment(
                     attr_assessment, attr_threshold
@@ -1557,14 +1764,17 @@ class AssessmentService:
                                 )
                     enhanced_assessment_data[attr_name] = enhanced_list
                 else:
+                    # Not a made-up score: a null leaf is what the missing-field
+                    # retry re-scores, and what the section reports as unscored
+                    # if the retry cannot (#3035).
                     logger.warning(
                         f"Attribute '{attr_name}' (type: {attr_type}) assessment is a "
-                        "list but attribute is not configured as list type. Using "
-                        "default confidence."
+                        "list that cannot be read as the field; it is left unscored "
+                        "for the missing-field retry."
                     )
                     enhanced_assessment_data[attr_name] = {
-                        "confidence": 0.5,
-                        "confidence_reason": f"The confidence pass returned list format for non-list attribute '{attr_name}'. Using default confidence (0.5) and threshold ({attr_threshold}).",
+                        "confidence": None,
+                        "confidence_reason": UNREADABLE_LIST_REASON,
                         "confidence_threshold": attr_threshold,
                     }
             else:
@@ -1593,6 +1803,7 @@ class AssessmentService:
         document: Document,
         section_id: str,
         deadline_epoch: Optional[float] = None,
+        abandon_event: Optional[threading.Event] = None,
     ) -> Document:
         """
         Process a single section from a Document object to assess extraction confidence.
@@ -1600,6 +1811,15 @@ class AssessmentService:
         Args:
             document: Document object containing section to process
             section_id: ID of the section to process
+            deadline_epoch: Absolute epoch seconds by which the invocation ends;
+                bounds every model-call dispatch (see ``batching``).
+            abandon_event: Set by a caller that has stopped waiting for this call
+                (the Assessment Lambda's hard stop, #2568). When it is set the
+                section's extraction result is NOT rewritten, so a pass that
+                finishes after its caller has already recorded the section as
+                having no confidence cannot overwrite that record; the call
+                raises :class:`~idp_common.assessment.degradation.AssessmentTimedOut`
+                instead, which nobody is waiting to read.
 
         Returns:
             Document: Updated Document object with assessment results appended to extraction results
@@ -1975,6 +2195,7 @@ class AssessmentService:
             # this to tell "nothing matched" from "nothing was available to match
             # against" — see audit_explainability's geometry_available.
             ocr_geometry_available: bool | None = None
+            grounding_outcome = None
             if geometry_mode not in ("llm", "off"):
                 try:
                     from idp_common.assessment.ocr_grounding import (
@@ -1990,13 +2211,26 @@ class AssessmentService:
                         for pd in (page_data_by_page or {}).values()
                     )
                     if page_data_by_page:
+                        # Bounded by the pass's deadline less a reserve for the
+                        # write below, so a long section's sweep cannot spend the
+                        # scores the confidence pass just produced (#2957).
+                        from idp_common.assessment.ocr_grounding import (
+                            GroundingOutcome,
+                            grounding_deadline,
+                        )
+
+                        outcome = GroundingOutcome()
                         enhanced_assessment_data = ground_assessment_geometry(
                             enhanced_assessment_data,
                             extraction_results,
                             page_data_by_page,
                             geometry_mode,
                             self._get_class_schema(class_label),
+                            deadline_epoch=grounding_deadline(deadline_epoch),
+                            outcome=outcome,
                         )
+                        if outcome.stopped_at_deadline:
+                            grounding_outcome = outcome
                         # A list-row score the model read off another line with
                         # the same text is replaced by the grounded line's OCR
                         # confidence, and its alert rebuilt to match.
@@ -2059,6 +2293,16 @@ class AssessmentService:
                 ladder_issues=ladder_issues,
                 geometry_available=ocr_geometry_available,
             )
+            if grounding_outcome is not None:
+                from idp_common.assessment.ocr_grounding import (
+                    geometry_deadline_issue,
+                )
+
+                audit_issues = [
+                    issue
+                    for issue in audit_issues
+                    if getattr(issue, "code", None) != "assessment_geometry_incomplete"
+                ] + [geometry_deadline_issue(grounding_outcome, section_id)]
             processing_issues = ladder_issues + audit_issues
 
             # SOME of the section's pages were absent (the all-absent case
@@ -2112,7 +2356,13 @@ class AssessmentService:
             # with the degrade path, which writes its issue the same way.
             merge_assessment_issues_into_result(extraction_data, processing_issues)
 
-            # Write the updated result back to S3
+            # Write the updated result back to S3 — unless the caller has stopped
+            # waiting for this pass and recorded the section as degraded (#2568).
+            if abandon_event is not None and abandon_event.is_set():
+                raise AssessmentTimedOut(
+                    f"Assessment of section {section_id} finished after its caller "
+                    "had stopped waiting for it; its scores are not written."
+                )
             bucket, key = utils.parse_s3_uri(section.extraction_result_uri)
             s3.write_content(
                 extraction_data, bucket, key, content_type="application/json"

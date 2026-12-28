@@ -312,12 +312,38 @@ def _get(port: int, url: str) -> tuple[int, dict[str, str], bytes]:
 
 
 @pytest.mark.unit
-def test_the_static_hosts_are_pinned_to_the_monaco_cdn_alone() -> None:
-    assert proxy.EGRESS_ALLOWED_STATIC_HOSTS == ("cdn.jsdelivr.net:443",), (
-        "EGRESS_ALLOWED_STATIC_HOSTS is pinned: every host on it is reachable by "
-        "the MR's own page code, so the list is audited when it changes, here and "
-        "in its gate_exemptions.json entry, rather than grown by a one-word edit"
+def test_the_deployed_ui_hosts_are_pinned_to_the_monaco_cdn_alone() -> None:
+    assert proxy.EGRESS_ALLOWED_DEPLOYED_UI_HOSTS == ("cdn.jsdelivr.net:443",), (
+        "EGRESS_ALLOWED_DEPLOYED_UI_HOSTS is pinned: every host on it is reachable "
+        "by the page code the browser renders, so the list is audited when it "
+        "changes, here and in its gate_exemptions.json entry, rather than grown by "
+        "a one-word edit"
     )
+
+
+@pytest.mark.unit
+def test_a_local_build_run_is_not_given_the_deployed_ui_hosts() -> None:
+    """The MR's own build serves the editor from its own origin."""
+    hosts = proxy.stack_rules(_ui_env(), "idp-ux-nightly").hosts
+    for host in proxy.EGRESS_ALLOWED_DEPLOYED_UI_HOSTS:
+        assert host not in hosts
+    deployed = proxy.stack_rules(
+        _ui_env(), "idp-ux-nightly", web_url="https://d1a2b3c4d5e6f7.cloudfront.net/"
+    ).hosts
+    assert set(proxy.EGRESS_ALLOWED_DEPLOYED_UI_HOSTS) <= deployed
+
+
+@pytest.mark.unit
+def test_the_ui_build_no_longer_loads_the_editor_from_the_deployed_ui_hosts() -> None:
+    """Staleness: the local-build carve-out above holds only while the UI's loader
+    is pointed at its own origin. Once no supported stack needs the CDN either, the
+    list should be emptied and its registry entry removed."""
+    config = (
+        SCRIPTS.parent / "src" / "ui" / "src" / "monaco-loader-config.ts"
+    ).read_text()
+    assert "loader.config({ paths: { vs: monacoVsUrl() } })" in config
+    for host in proxy.EGRESS_ALLOWED_DEPLOYED_UI_HOSTS:
+        assert host.split(":")[0] not in config
 
 
 @pytest.mark.unit
@@ -1239,7 +1265,6 @@ def test_stack_rules_name_exactly_the_review_stacks_own_hosts() -> None:
         "idp-ux-nightly-outputbucket-ghi789.s3.amazonaws.com:443",
         "idp-ux-nightly-workingbucket-jkl012.s3.us-east-1.amazonaws.com:443",
         "idp-ux-nightly-workingbucket-jkl012.s3.amazonaws.com:443",
-        "cdn.jsdelivr.net:443",
     }
     assert rules.permits("idp-ux-nightly-outputbucket-ghi789.s3.amazonaws.com", 443)
     assert not rules.permits("s3.amazonaws.com", 443)

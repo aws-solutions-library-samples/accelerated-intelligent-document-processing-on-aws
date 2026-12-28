@@ -24,8 +24,10 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
-from idp_common import bedrock, image
-from idp_common.bedrock.client import document_blocks_unsupported_reason
+from idp_common import bedrock, deployment_env, image
+from idp_common.bedrock.client import (
+    document_blocks_unsupported_reason,
+)
 from idp_common.config import ConfigurationReader
 from idp_common.config.configuration_manager import (
     DISCOVERY_SAVE_ATTEMPTS,
@@ -36,10 +38,14 @@ from idp_common.config.configuration_manager import (
 from idp_common.config.models import IDPConfig
 from idp_common.config.rule_specificity import RuleFinding, find_document_specific_rules
 from idp_common.config.schema_constants import (
+    LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
+    X_AWS_IDP_DOCUMENT_NAME_REGEX,
+    X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_POLICY_GROUP,
     X_AWS_IDP_POLICY_UPLOADS,
 )
 from idp_common.discovery.discovered_text import clean_rule_classes
+from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.models import DiscoveryWarning
 from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils import extract_json_from_text
@@ -541,7 +547,9 @@ class RulesDiscovery:
         """
         self.input_bucket = input_bucket
         self.input_prefix = input_prefix
-        self.region = region or os.environ.get("AWS_REGION")
+        # A caller's deployment scope (the SDK binds one per call) before the
+        # environment, so a stack-mode run reaches the stack's Region.
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.version = version
         # Non-fatal advisories raised by the last save (regex-less classes,
         # duplicated rule names). Surfaced in the discovery job's statusMessage.
@@ -578,8 +586,12 @@ class RulesDiscovery:
         # Get rules discovery model configuration
         self.rules_config = self.config.discovery.rules
 
-        # Initialize Bedrock client
-        self.bedrock_client = bedrock.BedrockClient(region=self.region)
+        # Initialize Bedrock client. A LambdaHook call stages the document in S3
+        # for the hook to read; see discovery_lambda_hook_staging_bucket.
+        self.bedrock_client = bedrock.BedrockClient(
+            region=self.region,
+            lambda_hook_staging_bucket=discovery_lambda_hook_staging_bucket(),
+        )
 
     def discovery_rules_from_document(
         self,
@@ -930,6 +942,7 @@ class RulesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="RulesDiscovery",
+                    model_lambda_hook_arn=self.rules_config.model_lambda_hook_arn,
                 )
 
                 content_text = bedrock.extract_text_from_response(response)
@@ -1104,6 +1117,12 @@ class RulesDiscovery:
         )
         rules_config_override.extraction.agentic.review_agent_model = (
             self.rules_config.agentic.review_agent_model
+        )
+        # With discovery.rules.model LambdaHook, the agent's turns go to the
+        # rules hook (structured_output reads extraction.model_lambda_hook_arn),
+        # and the policy document is staged in the discovery bucket.
+        rules_config_override.extraction.model_lambda_hook_arn = (
+            self.rules_config.model_lambda_hook_arn
         )
 
         try:
@@ -1734,9 +1753,13 @@ class RulesDiscovery:
             return None
 
         def has_regex(pc: Dict[str, Any]) -> bool:
+            # The legacy page-content spelling counts because rule validation
+            # still reads it (with a rename warning) when the current key is
+            # absent.
             return bool(
-                pc.get("x-aws-idp-document-name-regex")
-                or pc.get("x-aws-idp-page-content-regex")
+                pc.get(X_AWS_IDP_DOCUMENT_NAME_REGEX)
+                or pc.get(X_AWS_IDP_PAGE_CONTENT_REGEX)
+                or pc.get(LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX)
             )
 
         unmatched = [

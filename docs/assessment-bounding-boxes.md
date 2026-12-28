@@ -1,5 +1,6 @@
 ---
 title: "Bounding Box Integration in Assessment Service"
+description: "Moved to Extraction & Confidence"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

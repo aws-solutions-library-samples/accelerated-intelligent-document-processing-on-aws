@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Box, SpaceBetween, Input, Checkbox, Button, Badge, ExpandableSection, Alert, Container } from '@cloudscape-design/components';
 import standardClassesCatalog from '../../data/standard-classes.json';
+import { colorBackgroundItemSelected, colorBorderDividerSecondary, colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 
 interface StandardClassEntry {
   schema: Record<string, unknown>;
@@ -105,7 +106,7 @@ const StandardClassCatalog: React.FC<StandardClassCatalogProps> = ({ onImport, e
         style={{
           maxHeight: '400px',
           overflowY: 'auto',
-          border: '1px solid #e9ebed',
+          border: `1px solid ${colorBorderDividerSecondary}`,
           borderRadius: '8px',
         }}
       >
@@ -121,8 +122,8 @@ const StandardClassCatalog: React.FC<StandardClassCatalogProps> = ({ onImport, e
                 key={classId}
                 style={{
                   padding: '12px 16px',
-                  borderBottom: '1px solid #e9ebed',
-                  backgroundColor: isSelected ? '#f2f8fd' : 'transparent',
+                  borderBottom: `1px solid ${colorBorderDividerSecondary}`,
+                  backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
                   cursor: 'pointer',
                   transition: 'background-color 0.15s ease',
                 }}
@@ -196,7 +197,7 @@ const StandardClassCatalog: React.FC<StandardClassCatalogProps> = ({ onImport, e
                             }}
                           >
                             <thead>
-                              <tr style={{ borderBottom: '1px solid #e9ebed' }}>
+                              <tr style={{ borderBottom: `1px solid ${colorBorderDividerSecondary}` }}>
                                 <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 600 }}>Attribute</th>
                                 <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 600 }}>Type</th>
                                 <th style={{ textAlign: 'left', padding: '6px 8px', fontWeight: 600 }}>Description</th>
@@ -204,14 +205,16 @@ const StandardClassCatalog: React.FC<StandardClassCatalogProps> = ({ onImport, e
                             </thead>
                             <tbody>
                               {propNames.map((propName) => (
-                                <tr key={propName} style={{ borderBottom: '1px solid #f2f3f3' }}>
+                                <tr key={propName} style={{ borderBottom: `1px solid ${colorBorderDividerSecondary}` }}>
                                   <td style={{ padding: '4px 8px', fontFamily: 'monospace' }}>{propName}</td>
                                   <td style={{ padding: '4px 8px' }}>
                                     <Badge color={getPropertyType(entry.schema, propName) === 'array' ? 'grey' : 'blue'}>
                                       {getPropertyType(entry.schema, propName)}
                                     </Badge>
                                   </td>
-                                  <td style={{ padding: '4px 8px', color: '#5f6b7a' }}>{getPropertyDescription(entry.schema, propName)}</td>
+                                  <td style={{ padding: '4px 8px', color: colorTextBodySecondary }}>
+                                    {getPropertyDescription(entry.schema, propName)}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>

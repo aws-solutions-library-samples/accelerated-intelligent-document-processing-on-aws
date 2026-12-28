@@ -82,7 +82,7 @@ See the main [README.md](../README.md) for more detailed instructions on creatin
 | Configuration | Description | Special Features |
 |---------------|-------------|------------------|
 | [bank-statement-sample](./bank-statement-sample/) | Bank statement processing with transaction extraction | Large-list confidence batching (classification uses the system defaults: combined strategy, page granularity) |
-| [docsplit](./docsplit/) | DocSplit document classification benchmark (16 classes) | Based on RVL-CDIP |
+| [docsplit](./docsplit/) | DocSplit document classification benchmark (15 classes) | Based on RVL-CDIP |
 | [healthcare-multisection-package](./healthcare-multisection-package/) | Healthcare multi-section document processing | Multi-section document support |
 | [lending-package-sample](./lending-package-sample/) | Lending package processing (payslips, IDs, bank checks, W2s) | 6 document classes |
 | [lending-package-sample-govcloud](./lending-package-sample-govcloud/) | GovCloud-compatible lending package processing | |
@@ -90,5 +90,5 @@ See the main [README.md](../README.md) for more detailed instructions on creatin
 | [realkie-fcc-verified](./realkie-fcc-verified/) | FCC invoices (the RealKIE-FCC-Verified test set) | 1S-TopK reference configuration with one section per file (`config-1s-topk-with-ocr-image.yaml`) |
 | [review-routing-showcase](./review-routing-showcase/) | Review routing: sample documents that each go to a different review queue, and scenario invoices that return to review once for each problem that remains | Routing rules on a section's class, a policy rule verdict, an extracted value and a class the document lacks, each with a reason for the reviewer; needs the queues `specialist`, `compliance` and `approvals` |
 | [rule-validation](./rule-validation/) | Rule validation configuration | Custom validation rules |
-| [rvl-cdip](./rvl-cdip/) | RVL-CDIP document classification benchmark | 16 document classes |
+| [rvl-cdip](./rvl-cdip/) | RVL-CDIP document classification benchmark | 15 document classes |
 | [rvl-cdip-with-few-shot-examples](./rvl-cdip-with-few-shot-examples/) | RVL-CDIP with few-shot learning examples | Custom prompts with `{FEW_SHOT_EXAMPLES}` |

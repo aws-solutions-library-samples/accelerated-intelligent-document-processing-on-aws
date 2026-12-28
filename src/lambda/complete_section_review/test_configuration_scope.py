@@ -165,10 +165,18 @@ def test_an_admin_and_an_unscoped_reviewer_are_unaffected(mod, email, groups):
 
 @pytest.mark.unit
 def test_a_test_set_document_is_left_to_the_annotator_scope(mod):
-    # Outside the Reviewer's configuration scope, but a Test Studio document: the
-    # configuration check does not apply to it.
+    # Outside the caller's configuration scope, but a Test Studio document: the
+    # configuration check does not apply to it. The caller holds Annotator as well,
+    # because a Reviewer alone is refused a Test Studio document by its own rule,
+    # with the same message.
     _not_the_scope_refusal(
-        mod, _event("claimReview", TEST_SET_DOC, "reviewer@example.com", ["Reviewer"])
+        mod,
+        _event(
+            "claimReview",
+            TEST_SET_DOC,
+            "reviewer@example.com",
+            ["Reviewer", "Annotator"],
+        ),
     )
 
 

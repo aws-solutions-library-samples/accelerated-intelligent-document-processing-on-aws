@@ -9,6 +9,7 @@ import logging
 import os
 from typing import Any, Dict, Optional
 
+from idp_common import deployment_env
 from idp_common.regional_models import AGENT_MODEL_ID, regional_default, stack_region
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
     config = {}
 
     # Get AWS region
-    config["aws_region"] = os.getenv("AWS_REGION", "us-east-1")
+    config["aws_region"] = deployment_env.getenv("AWS_REGION", "us-east-1")
 
     # Get general logging configuration
     log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -66,7 +67,7 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
         config["log_level"] = logging.INFO
 
     # Get Strands-specific logging configuration (separate from general logging)
-    strands_log_level_str = os.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
+    strands_log_level_str = deployment_env.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
 
     try:
         config["strands_log_level"] = getattr(logging, strands_log_level_str)
@@ -80,15 +81,18 @@ def get_environment_config(required_keys: Optional[list] = None) -> Dict[str, An
     if required_keys:
         missing_keys = []
         for key in required_keys:
-            value = os.getenv(key)
-            if value is None:
+            value = deployment_env.getenv(key)
+            if not value:
                 missing_keys.append(key)
             else:
                 config[key.lower()] = value
 
         if missing_keys:
+            # Unset, or empty: a ``deployment_env`` scope binds ``""`` for a value
+            # the deployment has none of, and the environment is not read then.
             raise ValueError(
-                f"Missing required environment variables: {', '.join(missing_keys)}"
+                f"Missing required environment variables: {', '.join(missing_keys)} "
+                "(not set, or empty for this deployment)"
             )
 
     logger.info(f"Loaded configuration with keys: {list(config.keys())}")
@@ -118,7 +122,9 @@ def configure_logging(log_level=None, strands_log_level=None):
 
     # Get Strands-specific log level from parameter or environment
     if strands_log_level is None:
-        strands_log_level_str = os.getenv("STRANDS_LOG_LEVEL", "INFO").upper()
+        strands_log_level_str = deployment_env.getenv(
+            "STRANDS_LOG_LEVEL", "INFO"
+        ).upper()
         try:
             strands_log_level = getattr(logging, strands_log_level_str)
         except AttributeError:
@@ -193,9 +199,12 @@ The output of your analysis should be formatted as a JSON object with a `respons
 ```schema.graphql
 type AnalyticsResponse @aws_cognito_user_pools @aws_iam {
   responseType: String!  # "text", "table", "plotData"
-  content: String        # Text response if applicable
-  tableData: AWSJSON     # For table responses
-  plotData: AWSJSON      # For interactive plot data
+  content: String        # For text responses
+  headers: AWSJSON       # For table responses: the column objects
+  rows: AWSJSON          # For table responses: the row objects
+  data: AWSJSON          # For plot responses: Chart.js data with labels and datasets
+  options: AWSJSON       # For plot responses: Chart.js options
+  type: String           # For plot responses: the Chart.js chart type
 }
 ```
 

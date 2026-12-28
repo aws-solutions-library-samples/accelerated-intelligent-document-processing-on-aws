@@ -5,9 +5,9 @@
 Guard against drift between the chat processor sources and the committed
 vendored copies the chat_stream_processor package builds from.
 
-The vendored copies exist because SAM's makefile builder runs against an
-isolated copy of the function's CodeUri and cannot reach sibling Lambda
-directories at build time. If a processor changes without re-running
+The vendored copies exist because the function's image is built from its own
+directory only (Metadata.IdpImage.source), so sibling Lambda directories are not in
+it. If a processor changes without re-running
 scripts/sync_chat_stream_vendored.sh, this test fails.
 """
 

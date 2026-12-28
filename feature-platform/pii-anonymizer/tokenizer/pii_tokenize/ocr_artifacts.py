@@ -26,7 +26,9 @@ punctuated differently.
 After rewriting, :func:`assert_no_residual` scans the serialized artifacts for every
 detected value and raises :class:`ResidualPII` naming the token (never the value)
 when one survives. The hook treats that as a failure, so a value the rewrite missed
-stops the document rather than reaching a model.
+stops the document rather than reaching a model. The confidence column of
+``textConfidence.json`` is left out of that scan, because the rewrite writes those
+scores itself and a value such as ``93`` would match a score such as ``93.0``.
 """
 
 from __future__ import annotations
@@ -56,6 +58,23 @@ PLACEHOLDER_NOTE = (
     "real value. Where that value answers a field, copy the placeholder exactly, "
     "brackets included, as the field's value.]"
 )
+
+
+#: A value needs at least this many letters or digits to be tokenized. A detector can
+#: report a single character ("S" out of "U.S."), and a one-character surface matches
+#: every standalone letter of the page ("customer's"), which is never PII.
+MIN_VALUE_CHARS = 2
+
+
+def is_tokenizable(value: str) -> bool:
+    """Whether ``value`` has enough letters or digits to be tokenized."""
+    return len(regex.findall(r"[\p{L}\p{N}]", value or "")) >= MIN_VALUE_CHARS
+
+
+#: What the host's OCR step writes after handwritten text (``ocr.mark_handwriting``).
+#: The line-based artifacts carry it only in the confidence table this module builds,
+#: so a detected value that includes it would match no Textract line.
+HANDWRITING_MARKER = "(HANDWRITING)"
 
 
 class ResidualPII(RuntimeError):
@@ -277,7 +296,7 @@ def _text_confidence_table(lines: Sequence[Dict[str, Any]]) -> str:
             else "N/A"
         )
         if block.get("TextType") == "HANDWRITING":
-            rows.append(f"| {text} (HANDWRITING) | {confidence} |")
+            rows.append(f"| {text} {HANDWRITING_MARKER} | {confidence} |")
         else:
             rows.append(f"| {text} | {confidence} |")
     return "\n".join(rows)
@@ -302,17 +321,227 @@ def mint_tokens(
     text = canonical_text(raw_text)
     for span in spans:
         value = regex.sub(r"\s+", " ", text[span.start : span.end]).strip()
-        if regex.search(r"[\p{L}\p{N}]", value):
+        if is_tokenizable(value):
             vault.token_for(value, span.entity_type, page_id)
+
+
+def _detected_values(text: str, detectors: Sequence[Detector]) -> List[Tuple[str, str]]:
+    """``(value, entity_type)`` the detectors find on ``text``, one per table cell."""
+    # Tokens from an earlier run are blanked, keeping the offsets, so they are never
+    # detected again. So are handwriting markers: a value detected across one would
+    # carry the marker and match no Textract line, which fails the residual check.
+    text = TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+    text = text.replace(HANDWRITING_MARKER, " " * len(HANDWRITING_MARKER))
+    if not text.strip():
+        return []
+    merged = merge_spans(s for detector in detectors for s in detector(text))
+    found: List[Tuple[str, str]] = []
+    for span in split_address_spans(text, merged):
+        for piece in regex.split(r"[|\n]", text[span.start : span.end]):
+            value = regex.sub(r"\s+", " ", piece).strip(" \t,;:")
+            # A cell holding only a number is a confidence score, not a value.
+            if regex.fullmatch(r"\d+(\.\d+)?", value):
+                continue
+            if is_tokenizable(value):
+                found.append((value, span.entity_type))
+    return found
+
+
+def parsed_text_values(
+    parsed_text: Dict[str, Any], detectors: Sequence[Detector]
+) -> List[Tuple[str, str]]:
+    """``(value, entity_type)`` the detectors find on the page's ``result.json`` text.
+
+    The canonical text puts each Textract LINE on a line of its own, which breaks a
+    table row apart ("ELEANOR ROSE" and "SMITH" end up on different lines, with other
+    cells between them). Detectors, Comprehend in particular, can miss a name in that
+    shape that they find whole in Textract's markdown, where a row stays together.
+    Only the values matter here, not their offsets: they are minted into the vault, and
+    the rewrite then replaces them wherever they appear, as it does a value another
+    page found. A value that crosses a table-cell separator is split into its cells.
+    """
+    text = str((parsed_text or {}).get("text") or "")
+    if text.startswith(PLACEHOLDER_NOTE):
+        text = text[len(PLACEHOLDER_NOTE) :]
+    return _detected_values(text, detectors)
+
+
+def text_confidence_values(
+    text_confidence: Dict[str, Any], detectors: Sequence[Detector]
+) -> List[Tuple[str, str]]:
+    """``(value, entity_type)`` the detectors find on the page's ``textConfidence.json``.
+
+    That file holds one table row per Textract line ("| line | 99.0 |"). A detector can
+    read a name whole in a row, with its separators, where it stops short in the plain
+    lines or in the markdown (a judge's "ELIZABETH V. VANCE" was found whole only
+    there). The values are used like those of :func:`parsed_text_values`.
+    """
+    return _detected_values(str((text_confidence or {}).get("text") or ""), detectors)
+
+
+def line_parts(raw_text: Dict[str, Any], value: str) -> List[str]:
+    """The Textract lines that, in order, make up a multi-word ``value``.
+
+    A value found on the markdown text can be spread over several LINE blocks in the
+    canonical text ("ELEANOR ROSE", then, further down, "SMITH"), where the whole
+    value never appears. When whole lines, in order, hold exactly the value's words,
+    each line's text is returned so it can be tokenized on its own. Nothing is
+    returned unless every word is accounted for, and a line that holds anything
+    besides the value's words is never used, so an unrelated line that merely shares a
+    word is left alone.
+    """
+    wanted = [w.casefold() for w in regex.findall(r"[\p{L}\p{N}]+", value)]
+    if len(wanted) < 2:
+        return []
+    parts: List[str] = []
+    done = 0
+    for line in canonical_text(raw_text).split("\n"):
+        words = regex.findall(r"[\p{L}\p{N}]+", line)
+        folded = [w.casefold() for w in words]
+        if not folded or len(folded) > len(wanted) - done:
+            continue
+        if wanted[done : done + len(folded)] == folded:
+            parts.append(" ".join(words))
+            done += len(folded)
+            if done == len(wanted):
+                return parts
+    return []
+
+
+def covered_by_vault(value: str, vault: TokenVault) -> bool:
+    """Whether values the vault already holds make up ``value``, word for word.
+
+    The extra detection passes read renderings in which a line can stand alone ("NV
+    89052" as a row of its own), so a detector can find, as one value and under a
+    type of its own, what the line-based detection already split into components (a
+    STATE and a ZIP). Minted, the whole value would win the rewrite as the longer
+    match and replace both components with one token. A value whose words are, in
+    order, a run of values the vault already holds is protected already, so nothing
+    more is minted for it.
+    """
+    words = regex.findall(r"[\p{L}\p{N}]+", value)
+    if not words:
+        return False
+    start = 0
+    while start < len(words):
+        for end in range(len(words), start, -1):
+            if vault.lookup(" ".join(words[start:end])):
+                start = end
+                break
+        else:
+            return False
+    return True
+
+
+def values_to_mint(
+    raw_text: Dict[str, Any], value: str, entity_type: str
+) -> List[Tuple[str, str]]:
+    """``(value, entity_type)`` to mint for a value another rendering of the page found.
+
+    A value is minted whole, and also line by line where whole Textract lines hold
+    its words in order (:func:`line_parts`), so a name split over a table's lines is
+    tokenized in the line-based artifacts too.
+
+    An address is the exception. Textract's markdown joins consecutive lines into one
+    paragraph ("2006 Upton Drive Henderson NV 89052"), so a detector reading it finds
+    a whole address, or two unrelated street lines, as one value with no comma or line
+    break left to split on. Minted whole, that value would replace every line it spans
+    with a single ADDRESS token, because the rewrite matches across line breaks, and
+    the street, city, state and ZIP could no longer be extracted or restored apart. So
+    an address that spans several lines is minted only as its lines, each split into
+    its components the way the line-based detection splits them; the joined value is
+    not minted.
+    """
+    parts = line_parts(raw_text, value)
+    if entity_type != "ADDRESS" or len(parts) < 2:
+        return [(value, entity_type)] + [(part, entity_type) for part in parts]
+    text = "\n".join(parts)
+    spans: List[Span] = []
+    offset = 0
+    for part in parts:
+        spans.append(Span(offset, offset + len(part), "ADDRESS"))
+        offset += len(part) + 1
+    found: List[Tuple[str, str]] = []
+    for span in split_address_spans(text, spans):
+        piece = regex.sub(r"\s+", " ", text[span.start : span.end]).strip(" \t,;:")
+        if is_tokenizable(piece):
+            found.append((piece, span.entity_type))
+    return found
+
+
+#: A misread must be at least this long to be matched: shorter words are too likely
+#: to be ordinary words one letter away from a name.
+_MISREAD_MIN_LETTERS = 6
+
+
+def _edit_distance(a: str, b: str, limit: int) -> int:
+    """Levenshtein distance of ``a`` and ``b``, or ``limit + 1`` once it exceeds it."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(
+                min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + (ca != cb),
+                )
+            )
+        if min(current) > limit:
+            return limit + 1
+        previous = current
+    return previous[-1]
+
+
+def misread_name_variants(raw_text: Dict[str, Any], vault: TokenVault) -> List[str]:
+    """Handwritten words that look like a misread of a name the vault already holds.
+
+    OCR misreads handwriting ("Vacentine" for "Valentine"), and a detector does not flag
+    the misspelling as a name even when the correct spelling was detected elsewhere on
+    the page. A word is returned when Textract typed it as handwriting, it has at least
+    six letters, it starts with the same letter as a word of a NAME the vault holds, and
+    it is one edit away from that word (two for a word of nine letters or more). Printed
+    words are never matched: a printed word one letter off a name is far more likely to
+    be a different word than a misread.
+    """
+    names: Dict[str, str] = {}
+    for record in vault.by_token.values():
+        if record.entity_type != "NAME":
+            continue
+        for text in [record.first_spelling, *(e.get("text") for e in record.spellings)]:
+            for word in regex.findall(r"\p{L}+", str(text or "")):
+                if len(word) >= _MISREAD_MIN_LETTERS:
+                    names.setdefault(word.casefold(), word)
+    if not names:
+        return []
+    found: List[str] = []
+    for block in raw_text.get("Blocks") or []:
+        if block.get("BlockType") != "WORD" or block.get("TextType") != "HANDWRITING":
+            continue
+        text = regex.sub(r"[^\p{L}]", "", str(block.get("Text") or ""))
+        folded = text.casefold()
+        if len(folded) < _MISREAD_MIN_LETTERS or folded in names:
+            continue
+        limit = 2 if len(folded) >= 9 else 1
+        if any(
+            name[0] == folded[0] and _edit_distance(folded, name, limit) <= limit
+            for name in names
+        ):
+            if text not in found:
+                found.append(text)
+    return found
 
 
 def vault_surfaces(vault: TokenVault) -> SurfaceMap:
     """Every spelling the vault holds, for the whole upload."""
     surfaces = SurfaceMap()
     for record in vault.by_token.values():
-        surfaces.add(record.first_spelling, record.token)
-        for entry in record.spellings:
-            surfaces.add(str(entry.get("text") or ""), record.token)
+        # A vault written before MIN_VALUE_CHARS can hold one-character values.
+        for text in [record.first_spelling, *(e.get("text") for e in record.spellings)]:
+            if is_tokenizable(str(text or "")):
+                surfaces.add(str(text), record.token)
     return surfaces
 
 
@@ -360,7 +589,7 @@ def tokenize_page(
     for span in all_spans:
         surface = canonical[span.start : span.end]
         value = regex.sub(r"\s+", " ", surface).strip()
-        if not regex.search(r"[\p{L}\p{N}]", value):
+        if not is_tokenizable(value):
             continue
         token = vault.token_for(value, span.entity_type, page_id)
         edits.append(Edit(span.start, span.end, token))
@@ -488,19 +717,54 @@ def tokenize_page(
     return result
 
 
+#: The confidence cell that ends each row of the ``textConfidence.json`` table
+#: (``| <line> | 93.0 |``): a number, or ``N/A``, written by :func:`_text_confidence_table`
+#: from the line's OCR confidence. Only the last cell of a row matches (the end
+#: anchor), only when another cell comes before it on the row, and never at a pipe a
+#: line's own text holds, which the table escapes as ``\|``.
+_CONFIDENCE_CELL = regex.compile(
+    r"(?<=[^\\\n])\|[ \t]*(?:\d+(?:\.\d+)?|N/A)[ \t]*\|[ \t]*$", regex.MULTILINE
+)
+
+
+def _without_confidence_scores(text_confidence: Dict[str, Any]) -> Dict[str, Any]:
+    """``textConfidence.json`` with each row's confidence cell blanked.
+
+    The confidence column is not document text: the rewrite rebuilds the table from
+    the tokenized lines and writes each score itself. A detected value spelled like a
+    score (Comprehend can report the ``93`` of an amount ``9061.93`` as an address)
+    would otherwise match a score such as ``93.0`` and fail a document whose text holds
+    no copy of it. Every other character of the file, the lines' text included, is
+    still checked.
+    """
+    copy = dict(text_confidence)
+    text = copy.get("text")
+    if isinstance(text, str):
+        copy["text"] = _CONFIDENCE_CELL.sub("|", text)
+    return copy
+
+
 def assert_no_residual(result: PageResult, surfaces: SurfaceMap) -> None:
     """Raise :class:`ResidualPII` if any detected value survives in any artifact."""
     artifacts = {
         "rawText.json": result.raw_text,
-        "textConfidence.json": result.text_confidence,
+        "textConfidence.json": (
+            _without_confidence_scores(result.text_confidence)
+            if result.text_confidence is not None
+            else None
+        ),
         "pageData.json": result.page_data,
         "result.json": result.parsed_text,
     }
     for name, artifact in artifacts.items():
         if artifact is None:
             continue
-        # Tokens stripped once per string, then every detected value checked.
-        stripped_strings = [TOKEN_RE.sub(" ", text) for text in _strings(artifact)]
+        # Tokens stripped once per string, then every detected value checked. The
+        # placeholder note is the tokenizer's own text, not the document's.
+        stripped_strings = [
+            TOKEN_RE.sub(" ", text.replace(PLACEHOLDER_NOTE, " "))
+            for text in _strings(artifact)
+        ]
         for pattern, token, _surface in surfaces.patterns():
             for stripped in stripped_strings:
                 if pattern.search(stripped):

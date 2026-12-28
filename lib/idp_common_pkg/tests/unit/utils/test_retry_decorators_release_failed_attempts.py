@@ -142,7 +142,10 @@ def test_a_failed_attempt_is_freed_before_the_next_one_begins(runtime, failure):
     client, marks, state = runtime
     state["fail"], wrapped = _FAILURES[failure]
     call = _decorated(client, wrapped)
-    gc.collect()
+    # No gc.collect() first: tracemalloc counts only what is allocated after it
+    # starts, so garbage left by earlier tests is not measured either way, while a
+    # full collection walks every object the worker holds, which grows with every
+    # test the worker ran before this one.
     gc.disable()
     tracemalloc.start()
     try:

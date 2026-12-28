@@ -411,8 +411,9 @@ def test_build_all_publishes_the_host_under_the_host_prefix(
     calls, pack_project: Path
 ) -> None:
     """Host artifacts and feature artifacts share one bucket and must not share
-    a prefix — the public-read bucket policy grants `host/*` and `extensions/*`
-    separately, so a host published under the feature prefix is unreadable."""
+    a prefix — with --public each gets its own prefix-scoped bucket-policy grant,
+    so the two are kept apart rather than one publish's grant covering the
+    other's artifacts."""
     result = _run(
         *_required(
             "--from-code",
@@ -543,3 +544,36 @@ def test_an_unreadable_from_code_path_is_a_usage_error(calls, tmp_path: Path) ->
     result = _run(*_required("--from-code", str(tmp_path / "missing")))
     assert result.exit_code == 2
     assert calls.bucket == []
+
+
+# ---------------------------------------------------------------------------
+# The image build's flags reach the pack publish
+# ---------------------------------------------------------------------------
+
+
+def test_from_code_hands_the_image_flags_and_the_platform_checkout_to_the_publish(
+    calls, pack_project: Path
+) -> None:
+    """A pack outside the checkout is published with the checkout it names; without
+    the flag here, deploy-pack could not publish a pack whose functions are images
+    from outside a checkout at all."""
+    result = _run(
+        *_required(
+            "--from-code",
+            str(pack_project),
+            "--host-template-url",
+            _HOST_URL,
+            "--platform-checkout",
+            "/checkouts/idp",
+            "--remote-arm64-builder",
+            "never",
+        )
+    )
+    assert result.exit_code == 0, result.output
+    (published,) = calls.pack_publish
+    assert published["image_request"] == {
+        "mirror_flags": {},
+        "remote_arm64_builder": "never",
+        "platform_checkout": "/checkouts/idp",
+        "extension_root": None,
+    }

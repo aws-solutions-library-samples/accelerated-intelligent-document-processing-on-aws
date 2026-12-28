@@ -206,8 +206,20 @@ class TestWhereABlankTextPageIsNotKnownToBeEmpty:
         return list(limited.pages), reads
 
     def test_the_stub_sees_a_read_when_blank_pages_are_skipped(self):
-        """The control for the cases below: images off, every page read."""
-        assert self._sample(_limited("page")) == (["1", "2", "3"], ["1", "2", "3"])
+        """The control for the cases below: images off, every page read.
+
+        The order of the reads is not asserted, because it is not part of the
+        contract. ``_sample_page_ids`` reads in rounds: the first reads only the
+        pages a sample with no blank page needs (page 1 here), and each later
+        round reads up to ``max_workers`` pages concurrently, so pages 2 and 3
+        reach the stub in whichever order the threads run. The verdicts are
+        consumed in page order, so the sample chosen does not depend on it. What
+        is asserted is the sample and that every page was read exactly once; the
+        size of the first round is pinned by
+        ``test_a_sample_with_text_reads_nothing_beyond_itself``."""
+        sample, reads = self._sample(_limited("page"))
+        assert sample == ["1", "2", "3"]
+        assert sorted(reads) == ["1", "2", "3"]
 
     def test_with_images_on_the_sample_is_the_first_pages(self):
         """A page with no text still has an image the call is sent, so it is

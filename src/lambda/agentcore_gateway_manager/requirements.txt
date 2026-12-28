@@ -1,4 +1,5 @@
-# cfnresponse is vendored as cfnresponse.py beside index.py, not installed.
+# The custom-resource contract (idp_common.cfn), installed by path from this checkout.
+../../../lib/idp_common_pkg[cfn]
 # create_mcp_gateway(enable_observability=...) needs >=0.2.0; the floor is
 # 0.3.14, the oldest release the dependency scan accepts.
 bedrock_agentcore_starter_toolkit>=0.3.14

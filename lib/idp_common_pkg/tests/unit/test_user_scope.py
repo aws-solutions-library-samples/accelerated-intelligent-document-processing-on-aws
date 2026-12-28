@@ -258,6 +258,37 @@ def test_a_grant_by_email_alone_refuses_an_ambiguous_address():
 
 
 @pytest.mark.unit
+def test_find_user_row_reads_every_email_page():
+    """A second row for the address on a later page still makes the address
+    ambiguous, and still loses to the row recording the caller's sub."""
+
+    class Paged:
+        def __init__(self, pages):
+            self.pages = pages
+            self.calls = []
+
+        def get_item(self, Key):  # noqa: N803 - boto3's keyword
+            return {}
+
+        def query(self, **kwargs):
+            self.calls.append(kwargs)
+            index = (kwargs.get("ExclusiveStartKey") or {}).get("page", 0)
+            response = {"Items": list(self.pages[index])}
+            if index + 1 < len(self.pages):
+                response["LastEvaluatedKey"] = {"page": index + 1}
+            return response
+
+    first = {"PK": "USER#u1", "SK": "USER#u1", "userId": "u1", "email": "a@x"}
+    second = dict(first, PK="USER#u2", SK="USER#u2", userId="u2", cognitoSub="s-2")
+
+    with pytest.raises(ValueError, match="More than one user record"):
+        us.find_user_row(Paged([[first], [second]]), email="a@x", unique=True)
+    table = Paged([[first], [second]])
+    assert us.find_user_row(table, email="a@x", cognito_sub="s-2") == second
+    assert len(table.calls) == 2
+
+
+@pytest.mark.unit
 @mock_aws
 def test_a_grant_whose_pointer_cannot_be_written_raises(monkeypatch):
     """The pointer decides resolution ahead of the email join, so a grant whose

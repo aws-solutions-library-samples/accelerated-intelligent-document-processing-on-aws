@@ -189,6 +189,102 @@ def test_scaffold_creates_project_with_substituted_placeholders(
     assert not (target / "feature-api" / "__pycache__").exists()
 
 
+_IMAGE_FUNCTION = (
+    "Resources:\n  FeatureApiFunction:\n    Metadata:\n      IdpImage: "
+    "{{source: {prefix}feature-api, recipe: python}}\n"
+)
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside-checkout", "outside"])
+def test_scaffold_points_the_image_sources_at_the_new_project(
+    fake_repo: Path, tmp_path: Path, inside: bool
+) -> None:
+    """An image source is repository-relative; a copy that kept the scaffold's would
+    build the scaffold's code instead of the project's."""
+    # The fixture stages the legacy subscription-features/ layout; the template's
+    # sources name the open-source path either way, as the real scaffold's do.
+    template = (
+        fake_repo
+        / "subscription-features/feature-platform/feature-template/template.yaml"
+    )
+    template.write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/"),
+        encoding="utf-8",
+    )
+    target = (
+        fake_repo / "features" / "docs-by-status"
+        if inside
+        else tmp_path / "elsewhere" / "docs-by-status"
+    )
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    expected = "features/docs-by-status/feature-api" if inside else "feature-api"
+    assert f"{{source: {expected}, recipe: python}}" in text
+    assert "feature-template" not in text
+
+
+def test_scaffold_points_the_image_bootstrap_at_the_new_template(
+    fake_repo: Path,
+) -> None:
+    """ImageBootstrap copies the images whose `stacks` name its Stacks entry; a copy
+    that kept the scaffold's path would copy none of the project's images, and every
+    function would then fail to create."""
+    template = (
+        fake_repo
+        / "subscription-features/feature-platform/feature-template/template.yaml"
+    )
+    template.write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/")
+        + "  ImageBootstrap:\n    Properties:\n      Stacks:\n"
+        "        - feature-platform/feature-template/template.yaml\n",
+        encoding="utf-8",
+    )
+    target = fake_repo / "features" / "docs-by-status"
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    assert "        - features/docs-by-status/template.yaml\n" in text
+    assert "feature-template" not in text
+
+
+def test_the_checkout_root_is_found_in_either_layout(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _checkout_root
+
+    assert (
+        _checkout_root(tmp_path / "feature-platform" / "feature-template") == tmp_path
+    )
+    legacy = (
+        tmp_path / "subscription-features" / "feature-platform" / "feature-template"
+    )
+    assert _checkout_root(legacy) == tmp_path
+    assert _checkout_root(tmp_path / "loose" / "feature-template") == tmp_path / "loose"
+
+
+def test_a_scaffold_without_a_template_is_left_alone(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _retarget_image_sources
+
+    _retarget_image_sources(tmp_path / "template.yaml", tmp_path, tmp_path / "p")
+    assert not (tmp_path / "template.yaml").exists()
+
+
+def test_the_real_scaffold_names_its_own_image_sources() -> None:
+    """The retargeting above has something to retarget in the real scaffold."""
+    real = Path(__file__).resolve().parents[3] / "feature-platform" / "feature-template"
+    text = (real / "template.yaml").read_text(encoding="utf-8")
+    assert "IdpImage: {source: feature-platform/feature-template/feature-api," in text
+    assert "IdpImage: {source: feature-platform/feature-template/ui-deployer," in text
+    assert "        - feature-platform/feature-template/template.yaml\n" in text
+
+
 def test_scaffold_default_version_is_010(fake_repo: Path) -> None:
     """Omitting --version keeps the template's 0.1.0 default."""
     target = fake_repo / "default-version-feature"
@@ -228,3 +324,134 @@ def test_scaffold_raises_when_template_missing(tmp_path: Path, monkeypatch) -> N
                 display_name="X",
             )
         )
+
+
+# --------------------------------------------------------------------------- #
+# A project scaffolded outside the checkout (published with --platform-checkout)
+# --------------------------------------------------------------------------- #
+
+_CHECKOUT_FUNCTION = (
+    "  UpgradeNeutraliserFunction:\n    Metadata:\n      IdpImage: "
+    "{source: src/lambda/upgrade_neutraliser, recipe: python}\n"
+)
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside-checkout", "outside"])
+def test_scaffold_names_the_checkouts_own_code_through_the_placeholder_outside_it(
+    fake_repo: Path, tmp_path: Path, inside: bool
+) -> None:
+    """The neutraliser's source is the checkout's; from outside the checkout it can be
+    named only through ``${IDP_PLATFORM_CHECKOUT}``, quoted so the flow mapping
+    still parses, and its first-party requirement likewise."""
+    template_dir = fake_repo / "subscription-features/feature-platform/feature-template"
+    (template_dir / "template.yaml").write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/")
+        + _CHECKOUT_FUNCTION,
+        encoding="utf-8",
+    )
+    (template_dir / "ui-deployer").mkdir()
+    (template_dir / "ui-deployer" / "requirements.txt").write_text(
+        "# the contract\n../../../lib/idp_common_pkg[cfn]\nboto3\n", encoding="utf-8"
+    )
+    target = (
+        fake_repo / "features" / "docs-by-status"
+        if inside
+        else tmp_path / "elsewhere" / "docs-by-status"
+    )
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    import yaml
+
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    sources = {
+        name: body["Metadata"]["IdpImage"]["source"]
+        for name, body in yaml.safe_load(text)["Resources"].items()
+    }
+    requirements = (target / "ui-deployer" / "requirements.txt").read_text()
+    if inside:
+        assert sources["UpgradeNeutraliserFunction"] == "src/lambda/upgrade_neutraliser"
+        assert "../../../lib/idp_common_pkg[cfn]" in requirements
+    else:
+        assert sources["UpgradeNeutraliserFunction"] == (
+            "${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser"
+        )
+        assert requirements == (
+            "# the contract\n${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]\nboto3\n"
+        )
+
+
+def test_the_real_scaffold_outside_the_checkout_plans_with_platform_checkout(
+    tmp_path_factory, monkeypatch
+) -> None:
+    """End to end on the real scaffold: scaffolded outside the checkout, its images
+    plan against the named checkout with project-relative paths."""
+    repo = Path(__file__).resolve().parents[3]
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("IDP_ALLOW_FOREIGN_FIRST_PARTY", "1")
+    monkeypatch.setenv("BUILDKIT_IMAGE", "placeholder")
+    target = tmp_path_factory.mktemp("ext-repo") / "features" / "docs-by-status"
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    from idp_sdk import IDPClient
+
+    images = IDPClient(region="us-west-2").publish.extension_images(
+        str(target),
+        str(target / "template.yaml"),
+        platform_checkout=str(repo),
+        remote_arm64_builder="never",
+    )
+    assert images.template == "template.yaml"
+    assert {s.key: s.source for s in images.specs} == {
+        "docs-by-status/feature-api": "feature-api",
+        "docs-by-status/ui-deployer": "ui-deployer",
+        "docs-by-status/upgrade-neutraliser": (
+            "${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser"
+        ),
+    }
+
+
+def test_requirements_under_node_modules_are_left_alone(tmp_path: Path) -> None:
+    """A bundler's own vendored files are not the project's requirements."""
+    from idp_feature_sdk.scaffold import _retarget_first_party_requirements
+
+    vendored = tmp_path / "feature-ui" / "node_modules" / "pkg" / "requirements.txt"
+    vendored.parent.mkdir(parents=True)
+    vendored.write_text("../../../lib/idp_common_pkg\n", encoding="utf-8")
+    own = tmp_path / "ui-deployer" / "requirements.txt"
+    own.parent.mkdir()
+    own.write_text("../../../lib/idp_common_pkg[cfn]\n", encoding="utf-8")
+
+    _retarget_first_party_requirements(tmp_path)
+
+    assert vendored.read_text() == "../../../lib/idp_common_pkg\n"
+    assert own.read_text() == "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]\n"
+
+
+def test_only_the_neutralisers_source_is_named_through_the_checkout(
+    fake_repo: Path, tmp_path: Path
+) -> None:
+    """A project directory of the scaffold's that happens to be called src/ is the
+    project's own code, not the checkout's."""
+    template_dir = fake_repo / "subscription-features/feature-platform/feature-template"
+    (template_dir / "template.yaml").write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/src/")
+        + _CHECKOUT_FUNCTION,
+        encoding="utf-8",
+    )
+    target = tmp_path / "elsewhere" / "docs-by-status"
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    assert "{source: src/feature-api, recipe: python}" in text
+    assert "source: '${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser'" in text

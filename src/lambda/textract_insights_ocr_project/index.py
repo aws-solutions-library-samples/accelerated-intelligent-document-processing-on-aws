@@ -22,6 +22,14 @@ ARN instead of replacing it with an empty one. The settings must stay identical 
 ``idp_common.ocr.textract_insights_ocr.ocr_extraction_configuration``, which
 this function cannot import (SAM builds it from an isolated copy of this
 directory); ``tests/test_index.py`` asserts they match.
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``): Create is
+adopt-or-create (a project with the fixed per-stack name that already exists is
+adopted and its settings brought current); Delete removes the project named in the
+physical id on a stack delete, and on a rollback only when this resource's own Create
+made it, so a project the rolled-back resource still uses survives; a Delete when an
+update removed or replaced the resource removes the project it names (the contract's
+default), because a replacement names a different project.
 """
 
 import hashlib
@@ -29,15 +37,17 @@ import logging
 import os
 
 import boto3
-import cfnresponse
 from botocore.config import Config
 from botocore.exceptions import (
     ClientError,
+    ConnectTimeoutError,
     EndpointConnectionError,
     NoRegionError,
     UnknownServiceError,
 )
-from log_sanitizer import sanitize_event_for_logging
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -77,10 +87,42 @@ def ocr_project_name(stack_name):
     return f"{(cleaned.strip('-') or 'idp')[:124]}-ocr"
 
 
+#: A short connect timeout and few attempts, so a Textract endpoint that cannot be
+#: reached (a VPC with neither an endpoint nor NAT) fails within the function's own
+#: timeout instead of leaving CloudFormation waiting an hour for an answer.
+CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=60,
+    retries={"mode": "standard", "max_attempts": 3},
+)
+
+#: Appended to a failure the stack can avoid by not creating the project.
+SWITCH_HINT = (
+    " To deploy without the Amazon Textract Insights OCR project, set the stack"
+    " parameter EnableTextractInsightsOCRProject to 'false'; the 'textract-insights'"
+    " OCR backend is then unavailable in this stack."
+)
+
+
+def failure_reason(exc):
+    """The reason a failed create or update reports, with the way out where one
+    applies: an endpoint that cannot be reached, or a call that is denied."""
+    reason = str(exc)
+    if isinstance(exc, ConnectTimeoutError):
+        return (
+            f"Could not reach Amazon Textract ({reason}). In a VPC, add a textract "
+            "interface endpoint." + SWITCH_HINT
+        )
+    if isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") in (
+        "AccessDeniedException",
+        "AccessDenied",
+    ):
+        return reason + SWITCH_HINT
+    return reason
+
+
 def _client():
-    return boto3.client(
-        "textract", config=Config(retries={"mode": "adaptive", "max_attempts": 10})
-    )
+    return boto3.client("textract", config=CLIENT_CONFIG)
 
 
 def find_project_arn(client, name):
@@ -99,13 +141,18 @@ def find_project_arn(client, name):
 
 def find_or_create_project(client, name, stack_name):
     """The project's ARN, created if absent and its settings brought current."""
+    return find_or_create_project_adopting(client, name, stack_name)[0]
+
+
+def find_or_create_project_adopting(client, name, stack_name):
+    """``(project ARN, whether an existing project was adopted)``."""
     arn = find_project_arn(client, name)
     if arn:
         client.update_project(
             ProjectArn=arn, ExtractionConfiguration=ocr_extraction_configuration()
         )
         logger.info("Textract Insights OCR project %s exists: %s", name, arn)
-        return arn
+        return arn, True
     response = client.create_project(
         ProjectName=name,
         ProjectDescription=f"Pipeline mode OCR for IDP stack {stack_name}"[:300],
@@ -121,7 +168,7 @@ def find_or_create_project(client, name, stack_name):
     logger.info(
         "Created Textract Insights OCR project %s: %s", name, response["ProjectArn"]
     )
-    return response["ProjectArn"]
+    return response["ProjectArn"], False
 
 
 def delete_project_by_name(client, name):
@@ -151,69 +198,92 @@ def _unavailable(error):
     return False
 
 
-def _name_to_delete(event, fallback):
-    physical = event.get("PhysicalResourceId") or ""
+def _name_to_delete(request, fallback):
+    physical = request.physical_id
     if physical.startswith(_PHYSICAL_ID_PREFIX):
         return physical[len(_PHYSICAL_ID_PREFIX) :] or fallback
     return fallback
 
 
-def _may_degrade(event):
+def _may_degrade(request):
     """Whether an unavailable service may be answered with an empty ARN: on
     create, and on an update of a resource that never had a project."""
-    if event.get("RequestType") == "Create":
+    if request.request_type == "Create":
         return True
-    return (event.get("PhysicalResourceId") or "").startswith(_UNAVAILABLE_PREFIX)
+    return request.physical_id.startswith(_UNAVAILABLE_PREFIX)
 
 
-def handler(event, context):
-    logger.info("Event received: %s", sanitize_event_for_logging(event))
-    props = event.get("ResourceProperties", {}) or {}
-    stack_name = props.get("StackName") or os.environ.get("STACK_NAME", "")
-    name = ocr_project_name(stack_name)
-    physical_id = f"{_PHYSICAL_ID_PREFIX}{name}"
+def _names(request):
+    stack_name = request.properties.get("StackName") or os.environ.get("STACK_NAME", "")
+    return stack_name, ocr_project_name(stack_name)
+
+
+def _ensure(request):
+    """``(physical id, ProjectArn, adopted)``, degrading where the service is
+    unavailable and degrading is allowed."""
+    stack_name, name = _names(request)
     try:
-        client = _client()
-        if event.get("RequestType") == "Delete":
-            if not (event.get("PhysicalResourceId") or "").startswith(
-                _UNAVAILABLE_PREFIX
-            ):
-                delete_project_by_name(client, _name_to_delete(event, name))
-            arn = ""
-        else:
-            arn = find_or_create_project(client, name, stack_name)
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {"ProjectArn": arn},
-            physicalResourceId=physical_id,
-        )
+        arn, adopted = find_or_create_project_adopting(_client(), name, stack_name)
+        return f"{_PHYSICAL_ID_PREFIX}{name}", arn, adopted
     except Exception as e:
-        if _unavailable(e) and _may_degrade(event):
+        if _unavailable(e) and _may_degrade(request):
             logger.error(
                 "Amazon Textract Insights is not available to this account in this "
                 "Region (%s); returning an empty ProjectArn. The 'textract-insights' "
                 "OCR backend will be unavailable in this stack.",
                 e,
             )
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"ProjectArn": ""},
-                physicalResourceId=f"{_UNAVAILABLE_PREFIX}{name}",
-            )
-            return
+            return f"{_UNAVAILABLE_PREFIX}{name}", "", False
         logger.error(
             "Error managing the Textract Insights OCR project: %s", e, exc_info=True
         )
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {"Error": str(e)},
-            physicalResourceId=physical_id,
-            reason=str(e),
+        raise custom_resource.CustomResourceError(failure_reason(e)) from e
+
+
+def create_project(request):
+    physical, arn, adopted = _ensure(request)
+    return custom_resource.Created(
+        physical_id=physical, data={"ProjectArn": arn}, adopted=adopted
+    )
+
+
+def update_project(request):
+    """Bring the settings current. A changed physical id (a project made where
+    there was none, or a new name) is a replacement, which CloudFormation follows
+    with a Delete of the old id."""
+    physical, arn, adopted = _ensure(request)
+    if physical == request.physical_id:
+        return custom_resource.Updated(data={"ProjectArn": arn})
+    return custom_resource.Updated(
+        data={"ProjectArn": arn},
+        physical_id=custom_resource.physical_id_with(physical, adopted=adopted),
+    )
+
+
+def delete_project(request):
+    """Delete the project the physical id names; a resource that degraded never
+    had one. Never fails."""
+    if request.physical_id.startswith(_UNAVAILABLE_PREFIX):
+        return "no project was ever made"
+    _stack_name, name = _names(request)
+    target = _name_to_delete(request, name)
+    try:
+        client = _client()
+    except Exception:
+        logger.error(
+            "Could not build a Textract client to delete %s", target, exc_info=True
         )
-        raise
+        return f"could not reach Textract to delete {target}"
+    delete_project_by_name(client, target)
+    return f"deleted {target} if it existed"
+
+
+def handler(event, context):
+    logger.info("Event received: %s", sanitize_event_for_logging(event))
+    return custom_resource.run(
+        event,
+        context,
+        create=create_project,
+        update=update_project,
+        destroy=delete_project,
+    )

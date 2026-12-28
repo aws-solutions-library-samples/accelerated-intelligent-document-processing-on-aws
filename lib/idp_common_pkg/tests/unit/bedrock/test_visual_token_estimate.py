@@ -23,6 +23,8 @@ from idp_common.bedrock.model_utils import (
     _HIGH_RES_VISUAL_TOKEN_CAP,
     _STANDARD_VISUAL_TOKEN_CAP,
     estimate_image_tokens,
+    image_token_estimate_is_exact,
+    image_token_rule,
     visual_token_cap_for_model,
 )
 
@@ -84,12 +86,15 @@ class TestEstimateImageTokens:
         est = estimate_image_tokens(2550, 3301, "us.anthropic.claude-sonnet-5")
         assert abs(est - 4761) / 4761 < 0.10
 
-    def test_non_claude_families_keep_the_legacy_figure(self):
-        """Nova budgets images by payload size, not patches, and there is no
-        published patch equivalent — over-stating is the safe direction for a
-        warning message, so the generous legacy number stays."""
-        assert estimate_image_tokens(1500, 3000, "us.amazon.nova-pro-v1:0") == 6000
-        assert estimate_image_tokens(1500, 3000, None) == 6000
+    @pytest.mark.parametrize(
+        "model_id", [None, "", "us.xai.grok-4.6", "us.meta.llama4-maverick-v1:0"]
+    )
+    def test_a_model_with_no_documented_rule_keeps_the_legacy_figure(self, model_id):
+        """xAI documents no image token rule; (w*h)/750 is the conservative
+        fallback for a model whose rule is unknown."""
+        assert estimate_image_tokens(1500, 3000, model_id) == 6000
+        assert image_token_rule(model_id) == "unknown"
+        assert image_token_estimate_is_exact(model_id) is False
 
     @pytest.mark.parametrize("width,height", [(0, 100), (100, 0), (-1, -1)])
     def test_degenerate_dimensions_never_return_zero_or_negative(self, width, height):

@@ -162,6 +162,9 @@ class TestFeaturePublisher:
         monkeypatch.setattr(
             _FP, "_sam_build_and_package", _fake_sam(sam_calls, demo_feature_project)
         )
+        # The anonymous read check sends no credentials and so no owner; moto
+        # does not evaluate bucket policies for it anyway.
+        monkeypatch.setattr(_FP, "_verify_anonymous_read", lambda self, *a: None)
         with mock_aws():
             boto3.client("s3", region_name=REGION).create_bucket(Bucket=BUCKET)
             recorded.clear()
@@ -173,7 +176,9 @@ class TestFeaturePublisher:
         # Owner confirmed before sam package, which cannot take the parameter.
         assert ops[0] == "HeadBucket", ops
         assert sam_calls == [BUCKET]
-        assert {"PutObject", "ListObjectsV2", "PutObjectAcl"} <= set(ops), ops
+        # --public is a bucket-policy grant on the prefix, never an object ACL.
+        assert {"PutObject", "PutBucketPolicy"} <= set(ops), ops
+        assert "PutObjectAcl" not in ops, ops
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
 
@@ -203,8 +208,10 @@ class TestFeaturePublisher:
         monkeypatch,
         feature_bucket,
     ):
-        """No ownership rule, no extra request and no STS call for a bucket the
-        operator named (``feature_bucket`` is ``test-feature-bucket``)."""
+        """No ownership rule and no STS call for a bucket the operator named
+        (``feature_bucket`` is ``test-feature-bucket``). Its one extra request
+        is the HeadBucket that creates it when missing (#2885), and that carries
+        no owner either."""
         monkeypatch.setattr(
             _FP, "_sam_build_and_package", _fake_sam([], demo_feature_project)
         )
@@ -224,7 +231,9 @@ class TestFeaturePublisher:
         )
         requests = _to_bucket(recorded, feature_bucket)
         assert requests
-        assert "HeadBucket" not in [name for name, _ in requests]
+        ops = [name for name, _ in requests]
+        assert ops[0] == "HeadBucket" and ops.count("HeadBucket") == 1, ops
+        assert "CreateBucket" not in ops and "PutBucketPolicy" not in ops, ops
         for _name, params in requests:
             assert "ExpectedBucketOwner" not in params
 
@@ -292,7 +301,15 @@ class TestPublishEndpointPointer:
             result = self._invoke(monkeypatch)
         assert result.exit_code == 0, result.output
         requests = _to_bucket(recorded)
-        assert [name for name, _ in requests] == ["HeadBucket", "PutObject"]
+        # The public-read grant is a bucket-policy statement written before the
+        # pointer (#3059), and every one of those requests carries the owner too.
+        assert [name for name, _ in requests] == [
+            "HeadBucket",
+            "GetPublicAccessBlock",
+            "GetBucketPolicy",
+            "PutBucketPolicy",
+            "PutObject",
+        ]
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
 

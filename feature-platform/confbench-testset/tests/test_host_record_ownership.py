@@ -605,16 +605,23 @@ def _writes_tracking_table(statement):
 
 
 def _tracking_table_writers():
-    """Each ingest function whose handler module reads HOST_TRACKING_TABLE."""
+    """Each ingest function whose handler module reads HOST_TRACKING_TABLE.
+
+    The functions are container images: the code is the image's
+    ``Metadata.IdpImage.source`` and the handler is ``ImageConfig.Command``, or the
+    python recipe's default ``index.handler`` when the template gives none.
+    """
     resources = _extension_template()["Resources"]
     found = {}
     for name, resource in resources.items():
         props = resource.get("Properties") or {}
         if resource.get("Type") != "AWS::Serverless::Function":
             continue
-        if props.get("CodeUri") != "ingest/":
+        image = (resource.get("Metadata") or {}).get("IdpImage") or {}
+        if image.get("source") != "feature-platform/confbench-testset/ingest":
             continue
-        module = props["Handler"].split(".")[0]
+        command = (props.get("ImageConfig") or {}).get("Command") or ["index.handler"]
+        module = command[0].split(".")[0]
         source = (_ROOT / "ingest" / f"{module}.py").read_text(encoding="utf-8")
         if 'os.environ["HOST_TRACKING_TABLE"]' in source:
             found[name] = props

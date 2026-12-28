@@ -27,6 +27,8 @@ from botocore.credentials import (
 )
 from botocore.session import Session as BotocoreSession
 
+from idp_common import deployment_env
+
 logger = logging.getLogger(__name__)
 
 # Lambda function names are <= 64 chars, but RoleSessionName allows up
@@ -59,7 +61,8 @@ def get_bedrock_session(region: Optional[str] = None) -> boto3.Session:
         used in CloudTrail. Defaults to ``AWS_LAMBDA_FUNCTION_NAME`` for
         easy attribution.
 
-    The returned session is cached per-process keyed on ``region``.
+    The returned session is cached per process for the most recent ``region``:
+    a call for another Region builds (and caches) a new one.
 
     Args:
         region: AWS region for the session and STS call. Defaults to
@@ -69,6 +72,10 @@ def get_bedrock_session(region: Optional[str] = None) -> boto3.Session:
         A ``boto3.Session`` ready to construct Bedrock clients from.
     """
     global _cached_session, _cached_region
+
+    # A process serving several stacks (the SDK's chat) binds each call's Region
+    # with ``deployment_env``, which boto3's own resolution does not read.
+    region = region or deployment_env.bound_region()
 
     with _session_lock:
         if _cached_session is not None and _cached_region == region:

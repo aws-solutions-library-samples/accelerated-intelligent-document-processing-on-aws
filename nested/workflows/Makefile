@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 #
-# The workflows DMN engine, built and tested in a JDK 21 container so a developer
-# needs Docker but no local JDK. CodeBuild builds the deployed jar the same way.
+# The DMN engine, built and tested in a JDK 21 container so a developer
+# needs Docker but no local JDK. A publish builds the engine's image the same way.
 
 MAVEN_IMAGE ?= public.ecr.aws/docker/library/maven:3-amazoncorretto-21
 M2_CACHE ?= $(HOME)/.cache/m2-idp-workflows

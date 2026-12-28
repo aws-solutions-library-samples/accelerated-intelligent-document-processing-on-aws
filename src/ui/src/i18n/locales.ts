@@ -10,8 +10,13 @@
 // ./virtual-catalogs.d.ts).
 import { availableLocales } from 'virtual:i18n-catalogs';
 
-/** Every locale the UI has code for. `en-XA` is the pseudo-locale that reveals clipped layouts. */
-export const KNOWN_LOCALES = ['en', 'fr-CA', 'en-XA'] as const;
+/**
+ * Every locale the UI has code for, in the order the language menu lists them. `ko` carries no
+ * region: Korean has one variety for a user interface, and the bare tag is the one Cloudscape's
+ * `all.ko`, Amplify UI's `ko` dictionary and the browser's `ko-KR` (by language subtag) all
+ * resolve to. `en-XA` is the pseudo-locale that reveals clipped layouts.
+ */
+export const KNOWN_LOCALES = ['en', 'fr-CA', 'ko', 'en-XA'] as const;
 
 export type Locale = (typeof KNOWN_LOCALES)[number];
 
@@ -20,8 +25,8 @@ export const DEFAULT_LOCALE: Locale = 'en';
 /**
  * Locales a user can get: the known locales whose catalog file (`src/i18n/<locale>.json`)
  * the build found, in `KNOWN_LOCALES` order. `en` is always there because `en.json`,
- * the extracted English source catalog, is committed. `fr-CA` joins the moment its
- * reviewed catalog lands, and `en-XA` only on builds that write the pseudo-locale
+ * the extracted English source catalog, is committed. `fr-CA` and `ko` are enabled by
+ * their committed catalogs, and `en-XA` only on builds that write the pseudo-locale
  * catalog. A catalog file nobody declared in `KNOWN_LOCALES` enables nothing.
  */
 export const ENABLED_LOCALES: readonly Locale[] = KNOWN_LOCALES.filter((locale) => availableLocales.includes(locale));
@@ -33,6 +38,7 @@ export const LOCALE_STORAGE_KEY = 'idp-locale';
 export const LOCALE_DISPLAY_NAMES: Readonly<Record<Locale, string>> = {
   en: 'English',
   'fr-CA': 'Français (Canada)',
+  ko: '한국어',
   'en-XA': 'Pseudo-locale (test)',
 };
 

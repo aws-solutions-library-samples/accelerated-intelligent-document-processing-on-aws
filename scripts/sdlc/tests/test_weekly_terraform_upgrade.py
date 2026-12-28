@@ -277,7 +277,7 @@ def test_main_refuses_before_publish_and_dispatches_the_upgrade_driver():
     assert "IAC_TERRAFORM if migration or upgrade or no_cloudformation else iac" in main
     branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
     branch = branch.split("os._exit(", 1)[0]
-    assert "if migration or upgrade or no_cloudformation:" in branch
+    assert "if migration or upgrade or no_cloudformation or cfn_upgrade:" in branch
     assert "ok, migration_summary = run_terraform_upgrade(" in branch
     assert branch.index("print(DEPLOYMENT_SUMMARY_LOG_MARKER)") < branch.index(
         "print(text)"

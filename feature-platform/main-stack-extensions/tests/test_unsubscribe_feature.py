@@ -208,7 +208,7 @@ def test_missing_product_code_simulator_mode_synthesizes(
     )
     captured: dict = {}
 
-    def fake_post(url, body):  # noqa: ARG001
+    def fake_post(url, body, signing_region=None):  # noqa: ARG001
         captured["body"] = body
         return {"expiresAt": None}
 
@@ -383,3 +383,134 @@ def test_falls_back_expires_at_when_simulator_omits_it(
             None,
         )
     assert result["expiresAt"].endswith("Z")
+
+
+# --- IAM-authorized simulator control endpoint ------------------------------
+
+CONTROL_ENDPOINT = "https://abc123def456.lambda-url.us-west-2.on.aws/"
+_FAKE_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+
+
+def _preload_with_control(monkeypatch, load_lambda, table_name, control):
+    monkeypatch.setenv("SIMULATOR_CONTROL_ENDPOINT", control)
+    mod = _preload(monkeypatch, load_lambda, table_name=table_name)
+    # Credentials the signer reads, set after _preload so they are what it sees.
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_KEY_ID)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret-for-tests")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "fake-session-token")
+    monkeypatch.delenv("AWS_SECURITY_TOKEN", raising=False)
+    return mod
+
+
+def _unsubscribe(mod):
+    return mod.handler(
+        make_appsync_event(
+            "unsubscribeFeature", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+
+
+def test_a_control_endpoint_gets_the_expire_call_signed_for_lambda(
+    monkeypatch, load_lambda, installed_features_table
+):
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    mod = _preload_with_control(
+        monkeypatch, load_lambda, installed_features_table, CONTROL_ENDPOINT
+    )
+    with _mock_urlopen_response(mod, {"state": "EXPIRED"}) as patched:
+        result = _unsubscribe(mod)
+    req = patched.call_args.args[0]
+    # The control endpoint, not SIMULATOR_ADMIN_ENDPOINT.
+    assert req.full_url == (
+        "https://abc123def456.lambda-url.us-west-2.on.aws/admin/entitlements/expire"
+    )
+    auth = req.get_header("Authorization")
+    assert auth.startswith(f"AWS4-HMAC-SHA256 Credential={_FAKE_KEY_ID}/")
+    # Service lambda, in the Region the URL names (not the function's own).
+    assert "/us-west-2/lambda/aws4_request" in auth
+    assert req.get_header("X-amz-security-token") == "fake-session-token"
+    assert json.loads(req.data)["productCode"] == "prod123"
+    assert result["state"] == "EXPIRED"
+
+
+def test_without_a_control_endpoint_the_expire_call_is_unsigned(
+    monkeypatch, load_lambda, installed_features_table
+):
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    monkeypatch.setenv("SIMULATOR_CONTROL_ENDPOINT", "")
+    mod = _preload(monkeypatch, load_lambda, table_name=installed_features_table)
+    with _mock_urlopen_response(mod, {"state": "EXPIRED"}) as patched:
+        _unsubscribe(mod)
+    req = patched.call_args.args[0]
+    assert req.full_url == "http://sim.example.com/admin/entitlements/expire"
+    assert req.get_header("Authorization") is None
+
+
+def test_a_refused_signed_call_names_the_missing_grant(
+    monkeypatch, load_lambda, installed_features_table
+):
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    mod = _preload_with_control(
+        monkeypatch, load_lambda, installed_features_table, CONTROL_ENDPOINT
+    )
+    err = HTTPError(
+        url=CONTROL_ENDPOINT, code=403, msg="Forbidden", hdrs=None, fp=io.BytesIO(b"")
+    )
+    with patch.object(mod.urllib.request, "urlopen", side_effect=err):
+        with pytest.raises(mod.UnsubscribeError, match="lambda:InvokeFunctionUrl"):
+            _unsubscribe(mod)
+
+
+def test_a_control_endpoint_that_is_not_a_function_url_is_refused_not_sent_unsigned(
+    monkeypatch, load_lambda, installed_features_table
+):
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    mod = _preload_with_control(
+        monkeypatch, load_lambda, installed_features_table, "http://sim.example.com"
+    )
+    with patch.object(mod.urllib.request, "urlopen") as patched:
+        with pytest.raises(mod.UnsubscribeError, match="function URL"):
+            _unsubscribe(mod)
+    patched.assert_not_called()
+
+
+def test_no_credentials_fail_the_call_without_sending_it(
+    monkeypatch, load_lambda, installed_features_table
+):
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    mod = _preload_with_control(
+        monkeypatch, load_lambda, installed_features_table, CONTROL_ENDPOINT
+    )
+
+    class _NoCredentials:
+        def get_credentials(self):
+            return None
+
+    monkeypatch.setattr("boto3.Session", lambda *a, **k: _NoCredentials())
+    with patch.object(mod.urllib.request, "urlopen") as patched:
+        with pytest.raises(mod.UnsubscribeError, match="No AWS credentials"):
+            _unsubscribe(mod)
+    patched.assert_not_called()
+
+
+def test_signing_at_debug_logs_no_token_or_signature(
+    monkeypatch, load_lambda, installed_features_table, caplog
+):
+    """LOG_LEVEL=DEBUG must not put the session token or signature in the logs.
+
+    botocore's ``botocore.auth`` logger writes the canonical request (headers
+    included) at DEBUG; the signer holds it at INFO while it signs.
+    """
+    _seed_row(installed_features_table, "docs-by-status", product_code="prod123")
+    mod = _preload_with_control(
+        monkeypatch, load_lambda, installed_features_table, CONTROL_ENDPOINT
+    )
+    caplog.set_level("DEBUG")
+    with _mock_urlopen_response(mod, {"state": "EXPIRED"}) as patched:
+        _unsubscribe(mod)
+    auth = patched.call_args.args[0].get_header("Authorization")
+    signature = auth.rsplit("Signature=", 1)[1]
+    assert "fake-session-token" not in caplog.text
+    assert signature not in caplog.text
+    assert "signed=True" in caplog.text

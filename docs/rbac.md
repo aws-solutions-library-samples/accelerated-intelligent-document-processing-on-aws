@@ -1,5 +1,6 @@
 ---
 title: "Role-Based Access Control (RBAC)"
+description: "Server-side role enforcement at the API layer, UI controls, and configuration-profile scoping"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -49,7 +50,9 @@ whose fields otherwise show tokens such as `[PII_NAME_0001]`.
   `Metadata: idp:group-kind: capability`, and the RBAC manifest generator leaves capability
   groups out of the "any role" floor, so holding it admits no operation by itself.
 - **Every reveal is checked and recorded.** The resolver checks the document against the
-  caller's configuration-profile scope and requires the document's profile to name a
+  caller's configuration-profile scope, refuses a Test Studio run's document to a
+  caller without Test Studio (see [Test Studio run documents](#test-studio-run-documents)),
+  and requires the document's profile to name a
   value-protection provider (`value_protection` in the configuration). The provider
   records each reveal and each edit conversion, with the caller's Cognito `sub` and no
   values.
@@ -60,6 +63,10 @@ whose fields otherwise show tokens such as `[PII_NAME_0001]`.
 ### Multi-Group Support
 
 Users can belong to multiple groups. Permissions are the **union** of all group permissions. For example, a user in both `Author` and `Reviewer` groups can both write documents and perform HITL reviews.
+
+### Group names
+
+A group name must not contain a comma, whitespace, a square bracket (`[` or `]`) or a double quote (`"`). The `cognito:groups` claim reaches the server as a string an authorizer builds from the list: the REST API's Cognito authorizer joins the names with commas (`Admin,Reviewer`), and the HTTP API JWT authorizer that extension backends use sends `[Admin Reviewer]`. Every reader parses that string with `idp_common.cognito_groups.groups_from_claim`, which also reads a JSON-encoded list (`["Admin","Reviewer"]`), so those characters are syntax there: a group named `Admin,Reviewer` would read as the two groups `Admin` and `Reviewer` and be granted what both grant. Cognito itself allows them, so keeping to letters, digits, hyphens and underscores is up to the administrator who creates a group in the Cognito console or API. The groups the stack creates follow the rule, and `scripts/tests/test_cognito_groups_vendored.py` checks them. The external identity provider mapping (`ExternalIdP*GroupName`) only adds users to those groups, so an identity provider's own group names never reach the claim.
 
 ## The Annotator Role
 
@@ -106,8 +113,11 @@ it came from, and an Annotator attempting a document with no `TestSetId` (a prod
 document) is refused outright. An Annotator works production review through the
 review-queue operations instead. The reverse holds for a Reviewer who is not also an
 Admin, Author or Annotator: `claimReview`, `releaseReview`, `skipAllSectionsReview`,
-`saveSectionReviewEdits`, `completeSectionReview`, `processChanges` and
-`updateDocumentSections` refuse them a document that carries a `TestSetId`.
+`saveSectionReviewEdits`, `completeSectionReview`, `processChanges`,
+`getProcessChangesPlan` and `updateDocumentSections` refuse them a document a Test
+Studio run submitted, recognised by any of the three markers described in
+[Test Studio run documents](#test-studio-run-documents), not by `TestSetId` alone,
+and a key no document is tracked under, with the same refusal.
 
 **Where membership and scope come from.** The `Annotator` group itself can be
 assigned in User Management or from an external IdP group claim, by setting
@@ -199,8 +209,9 @@ the Annotator role.
   - Review routing: `testRoutingTable` (run a routing table on a processed document;
     it reads the document and changes nothing) and `getReviewQueueReferences` (which
     profiles' routing rules send documents to a queue). Changing a profile's routing
-    rules is Admin-only too, although `updateConfiguration` admits Authors: see
-    [Routing rules are Admin-only](#routing-rules-are-admin-only).
+    rules, its human-review settings or its other Admin-only settings is Admin-only
+    too, although `updateConfiguration` admits Authors: see
+    [Routing rules and other Admin-only settings](#routing-rules-and-other-admin-only-settings).
   - Assignment: `reassignReviewItem` (assign), `takeOverReviewItem` (take an item
     assigned to someone else), `forceReleaseReviewItem` (unassign),
     `assignTestSetDocuments`, `unassignTestSetDocuments`.
@@ -246,7 +257,10 @@ the Annotator role.
   every role, Admins included, skips a production review-queue item only when it is
   waiting or is the caller's own claim (any claim for an Admin), refuses a review
   another reviewer holds for a caller who is not an Admin (**Held by another
-  reviewer**), and never skips a Test Studio document.
+  reviewer**), and never skips a Test Studio document. Bulk Skip All Reviews and
+  `sendToReview` recognise one as the document reads do (see
+  [Test Studio run documents](#test-studio-run-documents)) and report it as
+  **Test Studio excluded**, for every role.
   On a production document `completeSectionReview` refuses a finished review
   (`REVIEW_FINISHED`) for every role, and for a caller who is not an Admin requires
   owning the review, as `saveSectionReviewEdits` does. A Test Studio review copy is
@@ -291,7 +305,7 @@ first folder of its key names a test run that has a `testrun#<id>` record in the
 tracking table. Only the test runner writes that record, so a customer folder that
 happens to look like a run id is not mistaken for one. The rule and the group list
 are in `idp_common/testrun_documents.py`, which the two document-list resolvers and
-the object-read resolver vendor because they carry no `idp_common` layer.
+the object-read resolver vendor because their images do not include `idp_common`.
 
 For a caller without Test Studio:
 
@@ -309,18 +323,57 @@ For a caller without Test Studio:
   bounded, possibly approximate tally.
 - **Reads refuse them**, with the refusal an out-of-scope document gets:
   `getDocument`, `listDocumentVersions`, `getDocumentVersion`,
-  `compareDocumentVersions`, `getStepFunctionExecution`, chat with the document
-  (`sendChatDocumentMessage` and the streaming route), the Error Analyzer agent's
+  `compareDocumentVersions`, `getStepFunctionExecution`, the Error Analyzer agent's
   document tools (see [Agent tools answer as the caller](#agent-tools-answer-as-the-caller)),
+  the MCP `get_results` tool,
   and the three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
   any Input, Output or Evaluation Baseline object the document owns, which includes
-  its evaluation report and its staged ground truth. An object under a run's folder
-  whose document row is gone is refused on its key. `getDocument` refuses a missing
-  key under a run's folder too, so the answer does not say which test-run documents
-  exist.
+  its evaluation report and its staged ground truth. The three object-read operations
+  also refuse an object in those buckets that no tracked document owns, wherever it
+  is stored, so an object under a run's folder whose document row is gone and a
+  missing object anywhere else get the same 403; the one store they serve outside a
+  document is a workflow case's review result under the Output bucket's `cases/`
+  folder, which a Reviewer reads. `getDocument`,
+  `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+  `listDocumentHistory`, a document chat turn, `revealProtectedValues`,
+  `protectReviewEdits`, the Error Analyzer agent's document tools and the Analytics
+  agent's section search refuse a key no document is tracked under too, wherever it is, with the same message, so the answer says
+  neither which test-run documents nor which runs exist. `getStepFunctionExecution`
+  answers a name no execution has with the refusal an out-of-scope execution gets,
+  for the same reason, to every caller but an Admin and an unscoped caller with
+  Test Studio. The MCP `status` tool and `get_results` for a batch leave them out of
+  their counts and pages, and a batch holding nothing else reads as one that does
+  not exist; `status` for documents named by id, like `get_results` for one
+  document, refuses the request when one of them is a run's document or names no
+  tracked document.
+- **Review operations refuse them.** A Reviewer who holds none of Admin, Author
+  and Annotator is refused one by the legacy review operations, `processChanges`,
+  `getProcessChangesPlan` and `updateDocumentSections` (see
+  [The Annotator Role](#the-annotator-role)). Every review-queue operation that
+  names a document refuses one, before the item is looked up, to a caller without
+  Test Studio, with the refusal an out-of-scope document gets, and so do
+  `revealProtectedValues` and `protectReviewEdits`. Each of these operations
+  refuses such a caller a key no document is tracked under too, with the same 403,
+  so the answer to a key that names no document is the same whether or not it sits
+  under a test run's folder. Bulk Skip All Reviews and
+  `sendToReview` leave one out for every role, and review routing never places one
+  in a queue: it recognises one by `TestSetId`, by `SubmissionSource` or by its
+  run's folder, as above. The review-queue listings
+  (`listReviewQueueItems`, `getMyReviewQueues` and `listMyReviewWork`) and
+  `claimNextReviewItem` leave out, item by item, an item of a run's document for a
+  caller without Test Studio; the queue counts are not adjusted. An item of a run's
+  document that an earlier release placed is withdrawn when the document runs again,
+  or when a caller without Test Studio who holds it lists or claims their items.
+- **Chat refuses them.** A chat turn on one (`sendChatDocumentMessage` and the
+  streaming route) is refused before it is accepted, with the 403 `getDocument`
+  gives, and a key no document is tracked under gets the same 403, so the chat does
+  not say whether the document exists. The processor, which checks again, answers
+  one as a key that tracks nothing.
 - **Knowledge Base answers that draw on them are withheld.** The knowledge base
   indexes the whole Output bucket, so `queryKnowledgeBase` checks every document an
-  answer cites. When one is a test-run document, its reference is removed and the
+  answer cites (the same check applies the caller's configuration scope; see
+  [Scope Enforcement Points](#scope-enforcement-points)). When one is a test-run
+  document, its reference is removed and the
   generated answer is replaced by a message saying it drew on documents the caller
   does not have access to, because the text was written from them; references to
   other documents stay. A citation that cannot be checked withholds the answer the
@@ -332,8 +385,11 @@ For a caller without Test Studio:
 
 `getDocument` also returns `IsTestRunDocument`, computed from the same rule for
 every caller it serves. The document page and the edit page read it to hide **Use
-As Evaluation Baseline** on a test-run document, which `copyToBaseline` refuses:
-such a document's ground truth is its test set's, edited in Test Studio.
+As Evaluation Baseline** on a test-run document, which `copyToBaseline` refuses,
+and the edit page does not offer its baseline for editing, which
+`saveDocumentSectionEdits` refuses when a save carries one: such a document's
+ground truth is its test set's, edited in Test Studio. Both refusals apply to
+every role.
 
 ## Permission Matrix
 
@@ -368,7 +424,7 @@ CONFIGURATION
   View config profiles             ✅      ✅†      ✅†       ✅†       ✅†
   View configuration               ✅      ✅†      ❌        ✅†       ❌
   Edit configuration               ✅      ✅†      ❌        ❌        ❌
-  Save as Profile (new profile)    ✅      ❌       ❌        ❌        ❌
+  Save as Profile (new profile)    ✅      ✅†      ❌        ❌        ❌
   Save as Default                  ✅      ❌       ❌        ❌        ❌
   Delete config profile            ✅      ❌       ❌        ❌        ❌
   Set active profile               ✅      ✅†      ❌        ❌        ❌
@@ -432,17 +488,20 @@ Claim/Release review, Complete section review: an Annotator only on a document o
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
-Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
+Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes a profile that is neither default nor stack-managed, except its Admin-only settings (see Routing rules and other Admin-only settings below); writing default or a stack-managed profile is Admin-only on every route (see Profiles only an Admin writes below). Restore, Label and Sync BDA write only a profile that already exists; a save and discovery may also create one within the Author's scope
+Save as Profile (new profile): an Author creates a profile within their configuration scope, by Save as Profile, Create profile, discovery's Create profile or a save that names a new profile. An Author with no scope may create any new name, and an Author scoped by a pattern only a name one of their patterns matches; an Author scoped to exact names creates nothing. default and the stack-managed names, prefix mappings and deleting a profile stay Admin-only, and a profile an Author copies must also be in their scope (see Who can create a profile in docs/configuration-profiles.md)
 Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
 Label a revision: a label keeps a revision from retention pruning, so an Author may label an unlabelled revision but only an Admin may clear or replace an existing label
-Delete config profile: a linked BDA project is deleted with the profile only when this deployment created it for that profile and no other profile links it; otherwise the profile is unlinked and the project left in place
+Delete config profile: a linked BDA or Textract Insights project is deleted with the profile only when this deployment created it for that profile and no other profile links it, and then the blueprints this stack created for it that no other project uses; otherwise the profile is unlinked and the project left in place. `idp-cli config-delete` and the SDK's `config.delete` run the same delete with the caller's AWS credentials
 View config profiles: getConfigVersions answers a Reviewer or an Annotator with the profiles in their scope, for the profile pickers of the pages they work on (Skip All Reviews by profile, a document's page, the test-set item editor); each row carries a profile's name, description, timestamps, BDA sync state and write rule, never its configuration, and the Configuration page itself stays closed to them
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
-Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
+Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, which is Admin-only for Quick Start, so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
 Delete a document version: deleteDocumentVersion, Admin only; listing and viewing versions follow View document details (see docs/document-versions.md)
 List/declare/delete tenants: listTenants, putTenant and deleteTenant, Admin only (see docs/multi-tenancy.md)
 List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY), but the Custom Models page and a fine-tuning job's page open for Admins and Authors only, because they exist to create and delete jobs (see Layer 3 below)
+Delete a fine-tuning job: an Admin deletes any job; an Author only a job they started (the job records the starter's Cognito sub). A job that records no starter is deleted by an Admin
+Run a configuration revision: uploading or reprocessing a document under a revision other than its profile's published one is decided as restoring that revision is: an Author may for a profile they may write, and only an Admin may for default or a stack-managed profile (see Running a chosen revision below)
 ```
 
 ## Configuration-Profile Scoping (Use Case Isolation)
@@ -481,11 +540,48 @@ used by `updateConfiguration`, so there is exactly one rule to get right.
 
 This is also why an Author scoped to a profile may **restore** and **label** its
 revisions (within [Profiles only an Admin writes](#profiles-only-an-admin-writes),
-and without clearing or replacing an existing label) but still may not create a new profile: moving content inside a profile
-they already own is ordinary authoring, while minting a profile creates a new
-access-control object and stays Admin-only. Before revisions existed, keeping a
-previous configuration *required* creating a new profile (`saveAsVersion`), which is
-why a scoped Author could not iterate without an admin.
+and without clearing or replacing an existing label). Creating a new profile is
+different, because a profile is an access-control object: a scope pattern decides
+who sees it. A scoped Author may create a profile only under a name one of their
+**pattern** entries matches, so the new profile is one their scope already covers
+and the create widens no one's access (see
+[Profiles only an Admin writes](#profiles-only-an-admin-writes)).
+
+Each revision records who saved it as `createdBy`, the email address of the user
+whose save cut it (or `system`, or `feature:<id>` for a revision an extension's
+preset wrote). `listConfigProfileRevisions` shows another user's address only to an
+Admin, who may read the user directory (`listUsers`). Every other caller sees their
+own address, `system` and `feature:<id>` as recorded, and `null` for a revision
+another user saved; the revision history shows that as `-`.
+
+### Running a chosen revision
+
+Uploading a document (`uploadDocument`, `uploadSampleDocument`) or reprocessing it
+(`reprocessDocument`) can name a `revision` of the profile it runs under, and a Test
+Studio run (`startTestRun`, and the draft-labeling run `generateDraftLabels` starts)
+can name a `configRevision`. Choosing the
+revision new output is produced from is the same decision as restoring that revision,
+so it follows the same rule for a caller who is not an Admin:
+
+- With no revision named, a document runs its profile's published revision, and
+  anyone who may use the profile may run it. Naming the published revision is the
+  same.
+- Another revision of a profile the caller may write is allowed, since they could
+  restore it and run it anyway.
+- Another revision of `default` or of a stack-managed profile is Admin-only, as
+  restoring it is. The request is refused with **403** before anything is uploaded or
+  queued.
+
+For a reprocess the rule applies to every profile the named revision would run on: a
+document's own profile, the profile the request names, or the active profile for a
+document that records none. A revision a prefix or attribute mapping assigns is the
+mapping's and is not checked. For a Test Studio run the rule applies to the run's
+profile, the one named or, with none named, the active profile: an Author compares
+any revisions of a profile they may write, and only an Admin runs an older revision
+of `default` or of a stack-managed profile. The test runner applies it to a run
+`startTestRun` starts and to one `generateDraftLabels` starts on the caller's behalf,
+and the refusal is a **403** before the run is recorded.
+`ConfigurationManager.revision_run_refusal` is the one statement of the rule.
 
 ### Matching Rules
 
@@ -495,18 +591,23 @@ Scope entries are matched against the profile name with two deliberate rules:
 - **A set scope fails closed.** A profile or document with no name to match against
   is denied, not admitted. In particular, a scoped user does **not** see documents
   that carry no `ConfigVersion` (documents processed before profile stamping,
-  or whose stamp failed) — an unnamed object cannot be proven in scope.
+  or whose stamp failed) — an unnamed object cannot be proven in scope. The
+  Analytics agent's reporting rows follow a different rule, because the reporting
+  writer records an unstamped document under the profile `default` (see
+  [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)).
 
 Entries may be exact names (`lending`) or **glob patterns** (`lending-*`,
 `uc?-prod`). Patterns exist for deployments that predate revision history and encode
 iterations in the name (`usecaseA_v1`, `usecaseA_v2`, …), where scoping a user to a
 use case would otherwise mean re-granting on every iteration. Only an Admin can set
-a scope entry and only an Admin can create a profile, so a pattern cannot be used to
-widen one's own access. New deployments should prefer one profile per use case with
+a scope entry, and an Author may create a profile only under a name their own scope
+already covers (an unscoped Author any name, a scoped Author a name one of their
+patterns matches), so a pattern cannot be used to widen one's own access. To let a
+scoped Author create profiles, give them a pattern such as `claims-*`. New deployments should prefer one profile per use case with
 revisions for its history, and exact-name scope entries.
 
 The matcher lives in `idp_common/config_scope.py`. The two document-list resolvers
-carry no `idp_common` layer (they are on the hottest UI query and are kept
+do not include `idp_common` in their images (they are on the hottest UI query and are kept
 dependency-free), so they vendor that file verbatim; a unit test fails if the copies
 drift, because a scope matcher that differs between call sites is a
 privilege-escalation bug.
@@ -536,10 +637,13 @@ key spaces on the same table**:
   case-sensitive while mail systems are not. Each of those reads as "no row", which
   means unrestricted — so keying on the `sub` is what keeps the restriction applied.
   See [External IdP integration](./external-idp.md).
-- **Every consumer passes the claims as issued.** The email and `sub` reach the lookup
-  exactly as `caller_email_from_claims` and `caller_sub_from_claims` return them
-  (stripped, never case-changed), including when they are recorded for a later
-  re-check, as a bulk review job records `RequesterIssuedEmail`. User management stores
+- **Every consumer passes the identifiers as issued.** For a caller, the email and
+  `sub` reach the lookup exactly as `caller_email_from_claims` and
+  `caller_sub_from_claims` return them (stripped, never case-changed), including when
+  they are recorded for a later re-check, as a bulk review job records
+  `RequesterIssuedEmail`. For the Annotator an Admin assigns an item to, who presents
+  no token, they are the `email` and `sub` attributes of their Cognito account, read
+  as stored. User management stores
   the address as typed and `EmailIndex` matches it exactly, so a lowercased address
   would miss a row whose address has capitals and read as unrestricted. Where an
   address is compared case-insensitively (queue membership, owners, history) or shown,
@@ -578,10 +682,10 @@ pointer can only ever *tighten*. **Every** reader enforces the same invariant fr
 side — a pointer that resolves an unscoped row is treated as stale, logged, and the email
 join is tried instead — and *every* is load-bearing: the claim is about the deployment,
 not about one module, so a single reader that believed such a pointer would make it
-untrue. The implementations, across five spellings, are
-`resolve_allowed_config_versions` and the vendored `config_scope` copies that inherit
-it byte-for-byte; the Chat-with-Document processor and its vendored twin; the
-PII-anonymizer feature API; and `getMyProfile`. Rule **SCOPE6** in
+untrue. The implementations, across two spellings, are `find_scope_row` in
+`idp_common.config_scope` — which `resolve_allowed_config_versions`, the vendored
+`config_scope` copies (byte-for-byte), the PII-anonymizer feature API and `getMyProfile`
+all reach — and the Chat-with-Document processor with its vendored twin. Rule **SCOPE6** in
 `scripts/tests/test_scope_lookup_fail_closed.py` holds it as a class — any module that
 reads the pointer key space and does not normalise the row it finds fails the gate —
 because per-reader tests alone are what allowed one of them to spell the check with raw
@@ -644,16 +748,16 @@ their own code instead:
 
 | Artifact | Files | Why it is not an import |
 |---|---|---|
-| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` layer — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
-| `src/lambda/user_management` | 1 | Has the layer and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
-| `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, so it cannot depend on the host's layer. States both key rules, the scope normaliser and the glob matcher |
+| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` in their images — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
+| `src/lambda/user_management` | 1 | Finds its own-profile row with `find_scope_row`, but derives the caller's claims in its own code, and is the **writer** for the `sub` pointer |
+| `feature-platform/pii-anonymizer/feature-api` | 1 | Finds the row with `find_scope_row`, and reads the host's isolation mode and grant source from Parameter Store, so it judges the row in its own code: it states the claim rules, the scope normaliser and the glob matcher |
 | The Chat-with-Document processor | 2 | Imports the matcher but implements its own lookup, and is vendored into the chat-streaming bundle |
 
 The vendored `config_scope.py` copies (in `list_documents_gsi_resolver`,
 `list_documents_range_resolver` and `get_file_contents_resolver`) are byte-identical by
 construction. The **restatements** are not, and are not claimed to be: the
-PII-anonymizer copy omits the canonical lookup's per-container cache, which is
-performance rather than policy. Its matcher is behaviourally identical to
+PII-anonymizer feature API omits the canonical lookup's per-container cache, which is
+performance rather than policy, though the row it finds is the canonical lookup's. Its matcher is behaviourally identical to
 `scope_allows` today — both delegate to `fnmatchcase` under the same
 normalise-and-deny-unnamed rules — and nothing mechanical holds it there.
 
@@ -698,8 +802,8 @@ can be one of another surface that the page did not return; and `getTestSetDocum
 the test set, the `objectKey` and the `search`, so a token from a search is refused
 without it and one from the whole set is refused under a search. A position that
 opens but names another partition is refused too. `listAgentJobs` is served by the
-API dispatcher itself, and `listChatSessions` by a resolver with no `idp_common`
-layer, which carries a byte-identical copy of `idp_common.page_tokens` like the two
+API dispatcher itself, and `listChatSessions` by a resolver whose image has no `idp_common`,
+which carries a byte-identical copy of `idp_common.page_tokens` like the two
 document-list resolvers.
 
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
@@ -745,10 +849,12 @@ document-list resolvers.
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
 | **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, `listDocumentHistory`, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges`, `saveDocumentSectionEdits` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
 | **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered, and for the same reason they are declared for Admin, Author and Annotator only (see [Test Studio run documents](#test-studio-run-documents)). The web UI does not call them |
-| **Agent Tools** (server-side) | The Error Analyzer agent's tools apply the rules of the operations above to the user the agent answers, on both Agent Chat routes and on `submitAgentQuery`: a document's record, execution history, trace and logs take the single-document rule, a read across every document takes the raw-index rule, and a named profile takes the `getConfigVersion` rule. See [Agent tools answer as the caller](#agent-tools-answer-as-the-caller) |
-| **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. `listDiscoveryJobs` returns only the jobs whose profile is in the caller's scope (a job that records no profile is hidden), and `deleteDiscoveryJob` refuses a job outside it. A multi-document zip upload gets a key of its own under the uploader's Cognito `sub`, and `startMultiDocDiscovery` starts a zip job only on a key `uploadMultiDocDiscoveryZip` returned to the same caller for that file name, for every caller, Admins included. `autoDetectSections` returns page ranges and short labels only. Admins are never looked up |
+| **Agent Tools** (server-side) | The Error Analyzer agent's tools apply the rules of the operations above to the user the agent answers, on both Agent Chat routes and on `submitAgentQuery`: a document's record, execution history, trace and logs take the single-document rule, a read across every document takes the raw-index rule, and a named profile takes the `getConfigVersion` rule. See [Agent tools answer as the caller](#agent-tools-answer-as-the-caller). The Analytics agent's section search returns a section only when its document passes the single-document rule ([Section search returns only the caller's documents](#section-search-returns-only-the-callers-documents)) |
+| **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. `listDiscoveryJobs` returns only the jobs whose profile is in the caller's scope (a job that records no profile is hidden), and `deleteDiscoveryJob` refuses a job outside it. A caller who is not an Admin also lists and deletes only the jobs they started (the job row records the starter's Cognito `sub`; a row that records none is shown to Admins only). `deleteDiscoveryJob` also refuses, for every caller, a job that is still running (one that has not finished and has written its status within the last hour), since its processing would carry on and save its result regardless. Every status write, from the processing Lambdas and from the multi-document state machine, is conditional on the job's row existing, so a deleted job's row is not recreated, and a multi-document job deleted while it ran saves nothing into its profile. Every discovery upload gets a key under the uploader's Cognito `sub`: `uploadDiscoveryDocument` issues `discovery-uploads/<sub>/...` (a `prefix` argument is a folder inside that area), and a multi-document zip gets `multi-doc-discovery/uploads/<sub>/<upload id>/<file name>`. Every operation that reads an upload back by a key the caller names is held to those areas, for every caller, Admins included: `startMultiDocDiscovery` starts a zip job only on a key `uploadMultiDocDiscoveryZip` returned to the same caller for that file name; `autoDetectSections` reads only a Discovery-bucket key in the caller's own areas; and a `startMultiDocDiscovery` prefix job in the Discovery bucket reads only a prefix that starts with one of them. A prefix job in any bucket must name a folder: an empty `s3Prefix` is refused for every caller. `autoDetectSections` returns page ranges and short labels only, in page order and never overlapping, so at most one label per page. Admins are never looked up for scope |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, `estimateReviewEffort` reads the set's own profile, and `reextractTestSetDocument` runs the set's own profile when the set has one. Otherwise a run with no profile named, and every `generateDraftLabels` run with none named, uses the active profile, which is held to the caller's scope unless it is the set's own, as on `startTestRun`. The set itself is governed by `allowedTestSets`, and Admins are never looked up |
 | **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus`, `compareTestRuns`, `abortTestRuns` and `deleteTests` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
+| **Review Assignment** (server-side) | `reassignReviewItem` (**Assign to…**) assigns an item only to an Annotator whose `allowedConfigVersions` admits the item's profile; a scope that cannot be read refuses the assignment, and an assignee who is an Admin is unscoped. This is the one check applied to someone other than the caller |
+| **Knowledge Base** (server-side) | `queryKnowledgeBase` finds the document that owns each object an answer cites, walking the key's `/` boundaries longest-first against the tracking table, and matches its `ConfigVersion` against `allowedConfigVersions`. When a cited document is outside the scope, records no profile or is not tracked, its reference is removed and the generated answer is withheld, as for a Test Studio run document, and the Bedrock session behind it is not continued. A scope that cannot be evaluated refuses the request before the knowledge base is queried. The rule reads what the answer cites, so a passage the model used without citing it is not seen |
 | **Config Profile List** (server-side) | `getConfigVersions` Lambda resolver filters returned profiles |
 | **Config Profile Access** (server-side) | `getConfigVersion` Lambda resolver rejects requests for out-of-scope profiles |
 | **Revision Operations** (server-side) | All five `*ConfigProfileRevision*` operations reject out-of-scope profiles before doing any work |
@@ -811,7 +917,7 @@ All pages with configuration profile selectors automatically respect scope:
 |------|----------|
 | **View/Edit Configuration** | Shows only scoped profiles in the Configuration Profiles table. Waits for that list, then opens the active profile if it is in scope, otherwise the first scoped one; a `?version=` link opens its profile directly. When no existing profile is in the user's scope the page says so instead of opening one |
 | **Upload Documents** | Profile picker shows only scoped profiles |
-| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins only |
+| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins and to Authors who may create a profile within their scope, and disabled, with the reason, for an Author scoped to exact names and for an unscoped Author under `TenantIsolationMode=Strict` or an external tenant grant, whose scope the server resolves to no profile, or whose scope could not be read (`getMyProfile` reports either as `configScopeDenied`) |
 | **Test Studio** | Test runner profile picker shows only scoped profiles |
 | **Capacity Planning** | Profile picker shows only scoped profiles, and says so when none is in the user's scope |
 | **Reprocess Document** | Defaults to the document's current profile (`ConfigVersion`), if in scope |
@@ -824,6 +930,10 @@ Admins can manage user scope via the **User Management** page:
 1. **Create user with scope**: When creating a new user, optionally select configuration profiles from the multiselect
 2. **Edit user scope**: Click "Edit scope" on any non-Admin user row to add/remove configuration profiles
 3. **Remove scope**: Clear all selections to make a user unrestricted
+4. **Let a scoped Author create profiles**: add a pattern entry such as `claims-*`.
+   The Author may then create profiles whose names it matches (`claims-auto`), and
+   every user whose scope matches a new profile's name sees it. An Author whose
+   entries are all exact names creates no profile.
 
 Admin users' scope cannot be edited (they are always unrestricted).
 
@@ -932,7 +1042,7 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 208 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 211 |
 | `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
@@ -1223,8 +1333,8 @@ enforcement itself is Layer 2.
 | `createUser`, `updateUser`, `deleteUser` | Admin |
 | `updatePricing`, `restoreDefaultPricing` | Admin |
 | `updateModelConfigLimits`, `restoreDefaultModelConfigLimits` | Admin |
-| `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author |
-| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in Blueprint mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
+| `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author. `setActiveVersion` applies the profile-name rule `updateConfiguration` applies, so a name no profile can have, including the table's reserved names, is refused |
+| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in Blueprint mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `uploadDocument` and `uploadSampleDocument` refuse a `version` that names no existing profile, or a `revision` the profile does not keep, as `reprocessDocument` refuses a profile that does not exist. All three hold a named revision to the rule in [Running a chosen revision](#running-a-chosen-revision). An Input-bucket upload to the key of a tracked document replaces it, so that document's own profile must be inside the caller's scope (refused with the same message as an out-of-scope artifact) and a document in a review queue is refused for every role (`QUEUE_MANAGED`); `uploadSampleDocument` checks every file of a sample before it copies any. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
 | `getReprocessOptions` | Admin, Author. The steps each named document can be reprocessed from; scope-checked like `reprocessDocument`, and it reads only |
 | `getProcessChangesPlan` | Admin, Reviewer. What `processChanges` would run for the document as saved: the step the run starts at, its steps and the sections extracted again. It starts no run and writes nothing. A caller who is not an Admin passes the same review-ownership, review-state, document-status and configuration-scope checks as for `processChanges`; a document in a review queue is refused (`QUEUE_MANAGED`) |
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |
@@ -1234,18 +1344,18 @@ enforcement itself is Layer 2.
 | `convertRoutingDmn` | Admin, Author, Viewer. A pure conversion between a routing section and DMN XML: it reads no profile and no document |
 | `addTestSet`, `addDocumentsToTestSet`, `listBucketFiles` (import by file pattern searches a whole bucket, so it is not offered to Authors) | Admin |
 | `startTestRun`, `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
-| `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author |
-| `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author |
+| `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author. `updateTestSet`'s `claimLeaseMinutes` is the test set's queue time limit, an Admin-only queue setting (`updateTestSetQueue`), so a request from anyone else that sends it is refused |
+| `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author. A `syncBdaIdp` (`syncBlueprints`) that names a project with `bdaProjectArn` writes every profile that uses that project, so for a caller who is not an Admin each other profile the deployment associates with it (one that links it, or one it was created for) must be inside the caller's scope and one they may write; otherwise the sync is refused without naming that profile |
 | `copyToBaseline` | Admin, Author |
-| `createFinetuningJob`, `deleteFinetuningJob` | Admin, Author |
+| `createFinetuningJob`, `deleteFinetuningJob` | Admin, Author. `createFinetuningJob` records the starter's Cognito `sub` on the job, and an Author deletes only a job whose recorded `sub` is their own; an Admin deletes any job, and a job that records no starter only an Admin. Anyone else is refused with **403** |
 | `processChanges` (a caller who is not an Admin must own the document's open review, the review must not be finished, the document must not be processing, and the document must be inside the caller's configuration-profile scope — the same checks as `saveSectionReviewEdits`, plus the document-status and scope checks) | Admin, Reviewer |
 | `skipAllSectionsReview` | Admin, Reviewer |
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
-| `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job) | Admin, Reviewer |
+| `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job). Deleting a job removes its document results with it and frees the one-running-job lock if it held it; a `clientRequestId` returns the job it created while that job exists, and starts a new one after it is deleted | Admin, Reviewer |
 | `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
 | `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `releaseTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
-| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`)) | Admin, Author |
+| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`); a save carrying a baseline is refused for a Test Studio run's document, as `copyToBaseline` refuses it) | Admin, Author |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
 | `markInboxMessages`, `markAllInboxMessagesRead`, `deleteInboxMessages`, `clearReadInboxMessages`, `updateInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |
@@ -1264,9 +1374,9 @@ enforcement itself is Layer 2.
 | `listIndexedAttributeKeys` | Any assigned group (`ANY_GROUP`). Returns the indexed attribute key names only, no document |
 | `getDocumentVersion`, `compareDocumentVersions` | Any assigned group (`ANY_GROUP`) |
 | `listDocumentHistory` | Any assigned group (`ANY_GROUP`), scope-checked: the same document scope and Test Studio run rule as `listDocumentVersions`. Returns the document's history entries newest first, review notes included, for every group whose scope covers the document; the `nextToken` is sealed to the caller, the document and the kind |
-| `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input, Output and Evaluation Baseline buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
+| `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`) and the bucket allow-list, **plus** the read rule each allow-listed bucket declares in `READ_SCOPE_RULES` (`nested/api-resolvers/src/lambda/get_file_contents_resolver/index.py`). `document` (Input, Output and Evaluation Baseline buckets): the owning document's configuration profile must be within the caller's `allowedConfigVersions`, and Test Studio run documents are withheld as [Test Studio run documents](#test-studio-run-documents) describes. `profile-or-library` (Configuration bucket): a `config_revisions/<profile>/` key's profile must be within `allowedConfigVersions`, while `config_library/` and `samples/` are bundled content any group reads. `test-set` (Test Set bucket): Admins and Authors read every test set, an Annotator reads only the test sets in its `allowedTestSets` (none when it has no scope), and every other group reads none. `unpartitioned` (Working, Reporting and Discovery buckets): no per-user partition is declared, so the group floor and the allow-list are the whole control, and wiring one of these buckets to the resolver would make every object in it readable by any assigned group unless its rule is changed first. The template does not wire the Working, Reporting and Discovery buckets to the resolver, so the allow-list refuses every read of them (403). The `allowedConfigVersions` rules narrow a **scoped** caller only; a caller whose row sets none is deliberately unrestricted, which is every user until an Admin sets a scope, so in a default deployment any assigned group reads the Input, Output and Evaluation Baseline objects and the Configuration bucket's revision bodies, apart from Test Studio run documents, which a caller holding none of Admin, Author and Annotator cannot read. A document's review data in the Output bucket, and any copy of it in the Evaluation Baseline bucket (under `<ObjectKey>/review/`: its review status object, the drafts reviewers save and the copies a review keeps, and a workflow case's review result under `cases/<case>/<step>/review/`) is read only by Admin, Reviewer and Annotator, the groups `getReviewItem` admits, whatever the caller's scope. A bucket outside the allow-list, or an object outside a scoped caller's scope, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
 | `listDocumentsDateHour`, `listDocumentsDateShard` | Admin, Author, Annotator. Raw index rows carrying object keys, Test Studio run documents included, with nothing on the row to filter those on; also refused to any caller with a configuration scope |
-| `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top; both of the narrowings available to them stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
+| `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top, and `getStepFunctionExecution` returns the stack traces of failed processing functions to an Admin only (every other group sees each failure's error type and message, and the Error Analyzer agent's tools apply the same rule to the logs, execution history, records and traces they return; see [Agent tools answer as the caller](#agent-tools-answer-as-the-caller)); the narrowings above other than the Admin-only stack traces stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
 | `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
 | `getConfigVersions` | Admin, Author, Viewer, Reviewer, Annotator, filtered to the caller's `allowedConfigVersions`. A row is a profile's name, description, timestamps, BDA project and sync state and whether only an Admin writes it, never its configuration |
 | `getConfigVersion` | Admin, Author, Viewer, Reviewer, Annotator. A Reviewer or an Annotator receives only the profile's class names and descriptions, which the annotation class dropdown reads, never the rest of the configuration |
@@ -1281,24 +1391,80 @@ enforcement itself is Layer 2.
 | `getTestRun`, `getTestRuns`, `getTestRunStatus`, `compareTestRuns`, `getTestSets`, `validateTestFileName` | Admin, Author |
 | `listFinetuningJobs`, `getFinetuningJob` | All authenticated — whole-deployment job, model and deployment state, with no per-caller scope (the rows record no owner). The UI surfaces them to Admin and Author only. The projection deliberately carries no dataset location, and `finetuning_jobs_resolver/test_projected_keys.py` pins its key set so that cannot change silently |
 | `validateTestSetForFinetuning`, `listAvailableModels` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, so default-deny refuses them to every caller including Admin |
-| `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one. For a caller without Test Studio, an answer citing a Test Studio run document is withheld (see [Test Studio run documents](#test-studio-run-documents)) |
-| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, and forward the caller's verified claims, from which the processor enforces `allowedConfigVersions` scope on the target document; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
+| `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one. For a caller without Test Studio, an answer citing a Test Studio run document is withheld (see [Test Studio run documents](#test-studio-run-documents)), and for a caller with a configuration scope, an answer citing a document outside it (see [Scope Enforcement Points](#scope-enforcement-points)) |
+| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, then refuse a turn on a document the caller may not read with the 403 `getDocument` gives (the caller's `allowedConfigVersions`, and a Test Studio run's document for a role without Test Studio; an untracked key gets the same 403), and forward the caller's verified claims, from which the processor enforces the scope again; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)). A call with one of the processor's `assistant_*` methods that carries a user identity is refused unless the owner registry already records that user as the session's owner, and never creates an owner record; only a call with no identity at all is the processor's own |
 | `onChatDocumentMessageUpdate` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, and the manifest the dispatcher authorizes against carries no subscription fields at all, so default-deny refuses it to every caller including Admin. Its one UI call site is gated off under the `httpapi` transport; replies arrive over the streaming Function URL instead |
 | `listUsers` | **Admin** — it returns every user's email and role. A non-admin reads their own record through `getMyProfile` instead |
 | `getMyProfile` | All authenticated |
 | `listInboxMessages`, `getInboxUnreadCount`, `getInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |
 
-**Note**: The `updateConfiguration` mutation is schema-level restricted to Admin+Author, but the resolver additionally enforces that `saveAsVersion` and `saveAsDefault` operations within that mutation are **Admin-only**.
+**Note**: The `updateConfiguration` mutation is schema-level restricted to Admin+Author, but the resolver additionally enforces that a `saveAsDefault` operation within that mutation is **Admin-only**. Save as Profile (`saveAsVersion`) follows the profile write rule below, so an Author may create a profile within their scope.
 
-#### Routing rules are Admin-only
+#### Routing rules and other Admin-only settings
 
 A profile's `routing` section decides which documents are reviewed and by whom, so
-only an Admin may change it. `updateConfiguration` and
-`restoreConfigProfileRevision` compare the `routing` section before and after the
-save; when it differs and the caller is not an Admin, the save is
-refused with **403** and nothing is written. The same caller's save of any other
-section goes through. The Routing Rules tab is read-only for other roles, which is a
-convenience: the refusal is the control.
+only an Admin may change it. The same holds for the settings that decide what the
+pipeline's own roles invoke and which safety policy a document is held to:
+
+- `hitl`, the human-review switch and its thresholds;
+- `malware_scanning`, the policy applied to malware-scan verdicts;
+- `model_routing`, the hook-only model policy;
+- `preprocessing` and `postprocessing`, the standalone pipeline hooks, and every
+  step's `postHook` list;
+- `value_protection`;
+- every field naming a function or resource a step invokes, at any depth: a field
+  named `arn` or `endpoint` or ending in `_arn`, such as a LambdaHook model's
+  `model_lambda_hook_arn` and a decision model's `endpoint`.
+
+The list is in `idp_common.config.admin_settings`, and the function fields are found
+from the configuration model's declared fields, so a new one is covered without
+being listed. Class schemas are not searched, because their property names are the
+user's own.
+
+`updateConfiguration` (in every mode: an edit, Save as Profile, Reset to default)
+and `restoreConfigProfileRevision` compare these settings before and after the save;
+when one differs and the caller is not an Admin, the save is refused with **403**,
+the refusal names the settings, and nothing is written. A new profile is compared
+with the profile it copies, or with `default`, so an Author's copy keeps the hooks it
+copied but cannot add or change one. The same caller's save of any other setting
+goes through. For other roles the Configuration editor shows every one of these
+settings read-only, with a note saying only an Admin can change it, and the Routing
+Rules tab is read-only; that is a convenience, and the refusal is the control. The
+editor learns which settings to show read-only from the schema `getConfigVersion`
+returns, which the API marks `adminOnly` from the same `admin_settings` definition the
+refusal uses, so the two cannot differ. The JSON and YAML views of the editor are not
+restricted field by field: a change made there to one of these settings is refused on
+save like any other. A configuration uploaded with the CLI or the SDK is not
+role-checked; it is authorised by the caller's AWS credentials.
+
+A LambdaHook function is named in any of the forms Lambda accepts (a full ARN, an ARN
+with an alias, a bare name, `name:alias`), and in every form its name must start with
+`GENAIIDP-`, the prefix the pipeline roles' invoke grants are scoped to. A decision
+model whose backend is `lambda` follows the same rule for its `endpoint`. Both are
+checked when a profile is saved from the web UI, for an Admin as for an Author: a
+save that sets or changes one of them to a function without the prefix is refused as
+a `ValidationError` naming the setting and the reason, instead of being stored and
+failing on the first document. On an edit of a profile that already exists, a value
+already stored is not re-checked by a save that leaves it unchanged, so a profile
+saved before the rule stays editable. Save as Default compares with the stored
+`default`, so a non-prefixed value it would carry into `default` is refused until it
+is corrected.
+
+A save that creates a profile is checked in full: every LambdaHook and `lambda`
+decision-model function the new profile names must have the prefix, including one
+copied unchanged from another profile. That covers Save as Profile with or without a
+profile to copy, the PII anonymizer's pairing and the Custom Models create-profile
+flow, an ordinary save to a name that does not exist yet, and a CLI or SDK upload to
+a new profile name. A stored non-prefixed value therefore cannot spread to a new
+profile through any of these saves; Reset to default onto a new name is the one
+exception, below, and copies `default` as it is. When a refused value is the one stored in `default`, or in the profile
+Save as Profile copies, the refusal names that profile. A new profile
+starts from `default`, so while `default` names a function without the prefix, a
+new profile that keeps that setting is refused; an Admin corrects it in `default`. A
+revision restore and Reset to default are not checked, because they are
+the ways back from a bad profile; for those, and for a CLI or SDK upload to an
+existing profile, the call itself still refuses such a name when a document is
+processed.
 
 Each of these writes is conditional on the configuration the operation read. When
 another save lands between that read and the write, the change is applied again
@@ -1310,20 +1476,40 @@ configuration is refused.
 
 #### Profiles only an Admin writes
 
-Three kinds of profile are written by Admins only, whichever operation writes
-them: `default`, a stack-managed profile, and a profile that does not exist yet
-(writing one creates it, and only an Admin creates a profile). The rule is decided
+Two kinds of profile are written by Admins only, whichever operation writes
+them: `default` and a stack-managed profile. A profile that does not exist yet is
+created by the write, and an Author may create one within their configuration
+scope: an Author with no scope any new name, an Author scoped by pattern only a name
+one of their pattern entries matches, and an Author scoped to exact names none.
+`default` and the names a stack deployment writes as stack-managed profiles
+(`STACK_MANAGED_PROFILE_NAMES`, one per directory of `config_library/managed_config`)
+are Admin-only to create too, whether or not this deployment holds them yet. A new
+profile is neither active nor mapped to a prefix; prefix mappings and deleting a
+profile stay Admin-only. An Author's Save as Profile only creates (naming an existing
+profile is refused), and the profile it copies (`copyOf`) must be within the caller's
+scope, checked before it is read; the copy keeps that profile's routing rules, which
+the Author may not change. A restore and a label never create a profile. The rule is decided
 from the stored profile rather than from the request, so it holds on every route
 that writes a profile's configuration: `updateConfiguration` in every mode,
 `restoreConfigProfileRevision`, `labelConfigProfileRevision` (a label keeps a
 revision from retention pruning), `syncBdaIdp` (every direction, since
-`cleanup_orphaned` records the profile's BDA link too), and discovery
+`cleanup_orphaned` records the profile's BDA link too), discovery
 (`uploadDiscoveryDocument` when it creates a
 job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
-checked before any upload URL is issued and before **Replace** clears anything.
+checked before any upload URL is issued and before **Replace** clears anything,
+and the Test Set Generator extension, which writes a document class into a profile
+(see [Who can write which profile](./extensions/idp-data-generator.md#who-can-write-which-profile)).
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
-in-band `Unauthorized` result. The rule is enforced in
-`ConfigurationManager.profile_write_refusal`.
+in-band `Unauthorized` result, or for a name outside their scope with
+`updateConfiguration`'s in-band `Unauthorized` result, which names their scope and
+reads the same whether or not the profile exists. The rule is enforced in
+`ConfigurationManager.profile_write_check` (`profile_create_refusal` for a new
+name); `syncBdaIdp` creates no profile for an Author. `syncBdaIdp` writes no
+profile for an Admin either: in every direction it refuses a `versionName` that names
+no profile, or none, with an in-band `NOT_FOUND` result before it reads the profile's
+project or writes its tracking row, because the blueprint service would read the missing
+profile as one with no classes, and `cleanup_orphaned` would then delete every blueprint
+of the named project that the stack owns.
 
 On a profile an Author may write, an Author may set a label on an unlabelled
 revision, re-send its label and change its notes, but clearing or replacing an
@@ -1371,6 +1557,11 @@ authorization model, and the deployment keeps that set narrow:
   handler's reprocess tool, a review queue send-back, deleting or aborting a Test
   Studio run, starting a run from a test set, and two resolvers that re-invoke
   themselves asynchronously.
+- The upgrade neutraliser, which probes the previous release's custom-resource
+  functions during an upgrade with an event its shim answers, is denied every
+  function carrying the resolver tag. The MCP credential manager is one of its
+  targets, and no released copy of it carries the tag, so the probe reaches the
+  old copy while the current one is denied.
 - Every resolver carries the tag `idp:api-resolver=true`, and the roles whose invoke
   grants are patterns — the pipeline's `GENAIIDP-*` decision-model and custom-prompt
   Lambdas, and the pipeline-hook dispatcher's `GENAIIDP-*` and `idp:feature-id` tag
@@ -1434,7 +1625,7 @@ two controls that answer opposite questions produce it:
 | Question | Control | Label |
 |---|---|---|
 | "do this caller's **groups** admit this operation?" | the field-level floor in `authz.py` — including an undeclared field and an `IAM_ONLY` operation | `api-group-floor` |
-| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to | `resource` |
+| "may this caller reach the **object** they named?" | a per-object control inside a resolver: the bucket allow-list, the write-once key rule, a chat session they do not own, a discovery job they did not start (or one that does not exist, which is refused the same way), a document selection that is unfinished or out of their configuration scope, the configuration profile of the document an object read belongs to, and a document or test run the caller may not act on under `idp_common.document_scope`'s rules (out of their configuration scope, no profile recorded, a Test Studio run's document for a role without Test Studio, or a key or run id nothing is tracked under, all refused alike), on every operation that lets that refusal through: `getDocument`, the document version and history operations, the test-run operations (`getTestRun`, `getTestRunStatus`, `compareTestRuns`, `deleteTests`, `abortTestRuns`) and the other one-document operations. The review operations (the review-queue item operations, the legacy section-review operations, `processChanges`, `getProcessChangesPlan` and `updateDocumentSections`) apply the same rule. An operation that catches such a refusal and raises its own, as `getStepFunctionExecution` does, carries its own refusal's label | `resource` |
 | neither is established | a resolver refusal that did not declare which control it was. A resolver's own group check is here, and so is every fail-closed refusal about the **deployment** or the **principal** — a scope that could not be evaluated, a tracking-table read that stayed throttled, a table name the template did not wire | `resolver` |
 | an invocation asserted its own `identity` | `normalize_event`, reachable only with `lambda:InvokeFunction` on the dispatcher | `unverified-identity` |
 
@@ -1471,7 +1662,7 @@ resolver author happened to write.
 **To declare a per-object refusal, raise `ResourceAccessDenied`**
 (`idp_common.api_adapter`, a `PermissionError` subclass, so every mapping that keyed
 on `PermissionError` still applies). It is recognised by **class name** across the
-invoke boundary like `ResourceNotFound`, so a resolver with no `idp_common` layer may
+invoke boundary like `ResourceNotFound`, so a resolver whose image has no `idp_common` may
 declare its own class of that name — the read-path copy of the S3 helper does. Keep
 the `Unauthorized` message prefix, which is what maps the refusal to 403 rather than
 500 on a dispatcher that predates the class.
@@ -1487,6 +1678,22 @@ controls the live matrix cannot currently reach (`key_scope`'s refusals, the
 profile-scope refusals in the reprocess, upload and list paths, and the
 in-band `{success:false,error:{type:"Unauthorized"}}` 200 the configuration and sync
 resolvers return, which the dispatcher passes through and never sees).
+`deleteDiscoveryJob`'s refusals are labelled `resource` although the live matrix
+no longer provokes them: it drives that operation with a job the matrix Author
+started, so that the group floor is what its cells measure, and the label is
+pinned offline instead. The same holds for `getDocument`, `listDocumentHistory`,
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls`: a Viewer or
+Reviewer is refused a key no document is tracked under, so the matrix drives them
+with a document it seeds for the run, one every role may read, and removes it in
+teardown. The review operations that name a document refuse a Reviewer the same key,
+so the matrix drives the review-queue item operations, `claimReview`,
+`releaseReview`, `completeSectionReview` and `updateDocumentSections` with that
+document too. It is in no review queue and its legacy review is finished, so each
+answers not found or refuses the finished review without acting on it.
+`skipAllSectionsReview`, `saveSectionReviewEdits`, `processChanges` and
+`getProcessChangesPlan`, which could act on it for an Admin, are driven with an empty
+key, which they refuse as a bad argument before reading anything.
 
 So, for any refusal you add: raise `PermissionError` for an authorization refusal
 about the caller's groups — or `ResourceAccessDenied`, its subclass, when the
@@ -1619,6 +1826,17 @@ tool that reads only aggregate figures is open to every agent caller:
 | `fetch_pipeline_configuration` | The named profile must be in the caller's scope; a scoped caller naming none is refused | `getConfigVersion` |
 | `analyze_system_performance` | Any agent caller: it returns this stack's aggregate trace counts, error and throttle rates and the names of its functions and state machines, and no document's content, record or log lines | none (aggregate figures only) |
 
+Stack traces follow `getStepFunctionExecution`'s rule: only an Admin is shown them.
+For every other caller, the tools in the first two rows remove every stack frame
+from what they return before the agent reads it: Python and Node.js frames in log
+lines (plain or inside a JSON log line), the `stackTrace` of a Lambda error payload
+and of a Step Functions cause built from one, and the `stack` of an X-Ray
+exception. The error type and message of every failure are kept, so the agent can
+still say why a document failed. The redaction is the one the API uses
+(`idp_common.stack_traces`). `fetch_pipeline_configuration` and
+`analyze_system_performance` return no log, execution or trace text, so nothing is
+removed from them.
+
 The claims come from the invoking transport only: `sendAgentChatMessage` and
 `submitAgentQuery` forward the groups, `email` and `sub` the dispatcher verified,
 and `POST /chat/agent` forwards those of the ID token it verifies. A turn with no
@@ -1644,6 +1862,29 @@ caller-supplied look-back, log-group
 count or event count is clamped to the advertised maximum (168 hours, 50 groups, 50
 events).
 
+### Section search returns only the caller's documents
+
+On a stack with [section search](section-search.md), the Analytics agent's
+`search_document_sections` tool reads a vector index holding a section vector for
+every stored document, whatever its profile. It applies the caller's limits itself
+(`idp_common.agents.analytics.tools.section_search_tool`):
+
+- With no recorded caller, it refuses before reading anything.
+- For a caller whose `allowedConfigVersions` holds only literal profile names, the
+  query itself is filtered on those profiles. A scope with a `*`/`?` pattern cannot
+  be expressed as an S3 Vectors filter, so it is matched against each hit's
+  profile instead, by the same rule the document APIs use.
+- Every hit then passes the single-document rule (`caller_context.authorize_document`):
+  the profile on the document's own tracking row must be in scope, and a Test Studio
+  run's document is withheld from a caller without Test Studio. A hit whose
+  document no longer exists is dropped for a scoped caller and for a caller without
+  Test Studio.
+
+A result names a document, a section, its class, pages and profile, and a
+similarity, never page content. When hits were withheld and fewer results than
+asked for remain, the result says so (`incomplete`), so the answer does not present
+a short list as the whole.
+
 ### Analytics queries return only the caller's rows
 
 The Analytics agent answers a question by writing SQL that its Athena tool runs
@@ -1660,7 +1901,12 @@ the limits `caller_context` records for the turn:
   the roles that reach the agent, a Viewer), the subquery also leaves out the rows of every document a
   Test Studio run submitted: those under a run's `<run_id>/` prefix, and those the
   tracking table records as test-run documents. Both are read from the tracking
-  table's `TypeDateIndex`, and reused for up to 30 seconds within one function
+  table's `TypeDateIndex`. A run that has been deleted is no longer listed there,
+  while its documents' reporting rows remain, so the subquery also leaves out every
+  row whose key's first folder has a run id's shape, `<test set name>-YYYYMMDD-HHMMSS`
+  (an upload folder named in that shape is left out with them; the batch ids the
+  SDK and CLI generate end in a random suffix and do not match). The run list is
+  reused for up to 30 seconds within one function
   instance. The index is complete only once the backfill an upgrade starts has
   finished, so the list is read only when the newest execution of the stack's
   `GSIBackfill` state machine succeeded (or there is none); while it runs, or if
@@ -1712,6 +1958,13 @@ model, is refused with a 400 before the turn starts; the chat processor applies 
 same check before it calls Bedrock (`idp_common.chat_models`). An empty `modelId`
 uses the profile's model.
 
+When the profile's chat model is `LambdaHook`, the processor ignores `modelId` and
+sends the turn to the profile's hook, so a request cannot route a turn around the
+hook to a Bedrock model; a value the schema does not offer is still refused with a
+400 by the two entry points. `LambdaHook` itself names no Bedrock model, so a
+request naming it is accepted only when it is the profile's own chat model, and
+refused with a 400 for a profile on a Bedrock model.
+
 ### Layer 3: UI Adaptation (UX Convenience)
 
 The UI adapts based on the user's role and scope:
@@ -1738,7 +1991,7 @@ The UI adapts based on the user's role and scope:
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or Blueprint mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)
-- **Admin-only buttons**: "Save as Profile", "Save as Default" in Configuration; Import/Restore/Save in Pricing and Model Limits
+- **Admin-only buttons**: "Save as Default" in Configuration; Import/Restore/Save in Pricing and Model Limits. "Save as Profile" and "Create profile" are shown to Admins and to Authors who may create a profile within their scope, name the patterns a scoped Author may use, check the name as it is typed, and are disabled, with the reason, for an Author scoped to exact names
 - **Pricing page**: Shows "View Pricing" (read-only) for non-admin; "Pricing Configuration" (editable) for admin
 - **Model Limits page**: Shows "View Model Limits" (read-only) for non-admin; "Model Limits Configuration" (editable) for admin
 
@@ -1774,8 +2027,8 @@ the same roles and configuration scope as UI users.
 | Tool | Admin | Author | Reviewer | Viewer | Corresponds to |
 |---|---|---|---|---|---|
 | `search` | ✅ | ✅ | ❌ | ✅ | Agent Chat (`sendAgentChatMessage`); refused to any caller with a configuration scope |
-| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; counts only documents in scope |
-| `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope |
+| `status` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents (a batch omits them, named `document_ids` are refused) |
+| `get_results` | ✅ | ✅ | ✅ | ✅ | `getDocument`; refuses or omits documents outside scope, and for a Viewer or Reviewer a Test Studio run's documents |
 | `process` | ✅ | ✅ | ❌ | ❌ | `uploadDocument`; refuses a destination profile outside scope |
 | `reprocess` | ✅ | ✅ | ❌ | ❌ | `reprocessDocument`; refuses if any named document is outside scope |
 | `lookup_documents` | ✅ | ✅ | ❌ | ✅ | `lookupDocumentsByAttribute`; omits documents outside scope and a Test Studio run's documents for every caller, and returns no resume token |
@@ -1816,6 +2069,14 @@ Admins can create users with any of the five roles via the User Management page.
 | `scopeTenant` | The tenant the grant gave, absent when it gave none |
 | `source` | `cognito` on a row the sign-in trigger created for an existing Cognito user, so the user-sync stream does not create a second account |
 | `createdAt` | Creation timestamp |
+
+`listUsers` also returns `isAnnotator`, which is not stored in the table: whether the
+user holds the Annotator role, as their persona or through membership of the Annotator
+group read from Cognito for every listed user. It is left out
+when the group cannot be read. `persona` is the highest role a user holds, so a Reviewer
+who is also in the Annotator group has `persona` Reviewer and `isAnnotator` true, and
+User Management shows and edits their `allowedTestSets`, which the test-set scope check
+applies to anyone in the Annotator group. Admin and Author are never test-set scoped.
 
 ## Architecture
 
@@ -1874,10 +2135,9 @@ To add a new role:
 - **A row that records no Cognito `sub` is still keyed on an email address, which can stop matching it.** Scope is resolved from the immutable `sub` first and the `email` claim second, so a divergence no longer lifts the restriction for any row that records a `sub` — see [Resolving *whose* Scope](#resolving-whose-scope--two-keys-and-the-lookup-fails-closed). A row that does not yet record one falls back to the email join and keeps the original exposure: matching is exact, so a difference in letter case is a miss, while Cognito re-applies the external-IdP attribute mapping on every federated sign-in; on a pool created with `ExternalIdPEmailMutable=true` a user can change their own address, where email verification stops them adopting someone else's but not orphaning their own row. The `sub` is recorded by `createUser` and back-filled by the Cognito sync that runs on every Admin `listUsers`, so in practice a row reaches an administrator with one — but a deployment whose administrator has never opened User Management since upgrading has none. The back-fill matches a Cognito account to its row on the recorded `sub`, the exact address, or the **case-folded** address, so it does **not** reach a row whose address changed beyond case before it ever ran; that row keeps the email-only exposure indefinitely. The scan above lists exactly which rows are in that state. See [External IdP integration](./external-idp.md) for the detail and the mitigations.
 - **User deletion removes the table row before the Cognito account**, warning rather than failing if the second step does not complete. The orphaned Cognito account then has no row, which means unrestricted.
 - **`allowedTestSets` has no `sub` join.** The Annotator test-set axis (`idp_common/testset_scope.py`) still resolves its row from `EmailIndex` alone, and from a fallback chain of claims rather than the `email` claim by itself. Its polarity is the opposite of `allowedConfigVersions` — `assert_can_access_test_set` requires an *explicit* scope, so an Annotator whose row cannot be found is **denied** rather than granted everything — which makes a diverged address an availability problem (a locked annotation queue) rather than a widening one. `scripts/tests/test_scope_lookup_fail_closed.py` discovers this module and carries it in `PENDING_FIX` with its two rules named, so the suppression is visible and removable; giving that axis the same two-key lookup is the follow-up.
-- **Knowledge Base queries** do not currently enforce configuration-profile scope. KB results may include documents from out-of-scope profiles.
 - **Analytics queries limit rows, not the questions that can be asked.** The Analytics agent's queries return only the caller's rows (see [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)), but some tables cannot be limited and are refused instead: a scoped caller cannot read the rule-validation tables or the stack's Lambda cost tables, and a caller without Test Studio cannot read the metering rollups. A document whose tracking row marks it as a Test Studio document only through `TestSetId`, outside a run's prefix, and that the index does not list as a test-run document, is not recognised. A run started in the last 30 seconds can be missing from a function instance's cached run list. The reporting tables record an unstamped document under the profile `default`, so a scope that allows `default` (or `*`) reads those documents' rows, while the document APIs hide unstamped documents from every scoped caller. The agent describes tables from the active profile's schema whatever the caller's scope; rows stay limited to the caller's access.
 - **Documents with no `ConfigVersion`** are now hidden from scoped users rather than shown (the filters fail closed). If a scoped user reports documents disappearing after an upgrade, those documents were processed before profile stamping; reprocessing them under a profile in that user's scope restores visibility.
 - **Custom Model Fine-tuning** jobs are global — not scoped by `allowedConfigVersions`. A scoped Author can see all fine-tuning jobs and create jobs from any test set. However, when applying a custom model to create a configuration profile (via the "Create Configuration Profile with Custom Model" modal), the profile scope IS enforced — the Author can only target profiles within their scope.
 - **A principal with `s3:PutObject` on the Input bucket chooses its own Configuration Profile.** `uploadDocument` and `uploadSampleDocument` now scope-check the **resolved** profile — covering both the `version` argument and the destination prefix once [prefix mappings](configuration-profiles.md) are in use — but that check lives in the API layer, and a write that does not go through the API never reaches it. An S3 replication rule, a partner role, an appliance, or the SDK running with its own credentials picks its own prefix and its own `x-amz-meta-config-version`, and nothing in this product sees the request. Bound this with the IAM policy on whatever writes to that bucket; the admin UI's mapping table is a routing policy, not an ingest boundary.
-- **Discovery uploads are not scoped per object.** The discovery bucket is a shared workspace for Admins and Authors: a single-document upload records no profile or uploader, so `autoDetectSections` checks the profile it reads but not the document key it is given. What it returns for that key is a page map — a page range and a label of at most 64 letters, digits, hyphens and underscores per section — not text from the document. Discovery job rows record their profile and the Cognito `sub` of the user who started them; `listDiscoveryJobs` and `deleteDiscoveryJob` follow the caller's configuration-profile scope, so a caller with no scope (an Admin, or an Author when tenant isolation is off) lists and deletes every job, whoever started it. The recorded `sub` is not used to decide access.
+- **Discovery uploads are bound to their uploader, not to a profile.** Each upload's key sits under the uploader's Cognito `sub`, and the operations that read one back accept only the caller's own (see the Discovery row above); nothing in the Discovery bucket records a profile. An upload stored before this rule, at a key outside every `discovery-uploads/<sub>/` and `multi-doc-discovery/uploads/<sub>/` area, is no longer readable by `autoDetectSections` or a prefix job; upload it again. What `autoDetectSections` returns is a page map — page ranges in page order, never overlapping, each with a label of at most 64 letters, digits, hyphens and underscores — not text from the document. Discovery job rows record their profile and the Cognito `sub` of the user who started them. `listDiscoveryJobs` and `deleteDiscoveryJob` follow the caller's configuration-profile scope, and an Author lists and deletes only the jobs whose recorded `sub` is their own, so an Author does not see the document keys or the classes of another user's job. An Admin lists and deletes every job, whoever started it.
 - These limitations are tracked for Phase 3 implementation.

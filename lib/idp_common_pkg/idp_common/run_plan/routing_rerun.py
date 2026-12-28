@@ -373,14 +373,30 @@ def _eligibility(
     return answer
 
 
-def _overrides_refusal(overrides: Mapping[str, Any], start_at: str) -> str:
+def _overrides_refusal(
+    overrides: Mapping[str, Any],
+    start_at: str,
+    document: Any,
+    profile: str,
+    context: EligibilityContext,
+) -> str:
     """Why the overrides cannot be applied to a run from ``start_at``, as a
-    sentence; ``""`` when they can (``config.run_overrides.override_problem``)."""
+    sentence; ``""`` when they can (``config.run_overrides.override_problem``, and
+    ``hook_only_problem`` for the revision the run will be pinned to)."""
     if not overrides:
         return ""
-    from idp_common.config.run_overrides import override_problem
+    from idp_common.config.run_overrides import hook_only_problem, override_problem
 
     problem = override_problem(overrides, start_at)
+    if not problem:
+        if _keeps_its_profile(document, profile):
+            pin = (
+                getattr(document, "config_version", None),
+                getattr(document, "config_revision", None),
+            )
+        else:
+            pin = (profile, context.published_revision(profile))
+        problem = hook_only_problem(context.mode_for(*pin).config, overrides)
     return f"{problem[:1].upper()}{problem[1:]}." if problem else ""
 
 
@@ -407,7 +423,9 @@ def rerun_check(document: Any, manager: Any) -> Callable[..., str]:
         found = _eligibility(document, start_at, profile, context)
         if not found.ok:
             return found.message
-        return _overrides_refusal(overrides or {}, found.start)
+        return _overrides_refusal(
+            overrides or {}, found.start, document, profile, context
+        )
 
     return answer
 
@@ -652,7 +670,9 @@ class RoutingRerunSender:
         if not answer.ok:
             not_run(answer.code, answer.message)
             raise RerunRefused(answer.code, answer.message)
-        refusal = _overrides_refusal(request.overrides, answer.start)
+        refusal = _overrides_refusal(
+            request.overrides, answer.start, document, request.profile, context
+        )
         if refusal:
             not_run(OVERRIDES_REFUSED, refusal)
             raise RerunRefused(OVERRIDES_REFUSED, refusal)

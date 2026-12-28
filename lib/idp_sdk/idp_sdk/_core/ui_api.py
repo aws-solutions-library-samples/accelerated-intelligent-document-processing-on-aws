@@ -51,9 +51,45 @@ class UiContext:
     users_table: str
 
 
-def resolve_ui_context(stack: str, region: Optional[str], cfn: Any = None) -> UiContext:
-    """The Cognito pool and client, the API base URL and the UsersTable of a stack."""
+#: The contract names ``resolve_ui_context`` reads, by ``UiContext`` field
+#: (revision 3 for ``HttpApiEndpoint``, revision 1 for the rest).
+UI_CONTEXT_CONTRACT = {
+    "user_pool": "UserPoolId",
+    "client": "UserPoolClientId",
+    "api_base": "HttpApiEndpoint",
+    "users_table": "UsersTableName",
+}
+
+
+def resolve_ui_context(
+    stack: str, region: Optional[str], cfn: Any = None, ssm: Any = None
+) -> UiContext:
+    """The Cognito pool and client, the API base URL and the UsersTable of a stack.
+
+    From the host's Parameter Store contract when it publishes all four
+    (``idp_sdk._core.stack_info``, revision 3), otherwise from the stack and its API
+    resolver stack, as before.
+    """
     import boto3
+
+    from idp_sdk._core.stack_info import CLIENT_VALUES_REVISION, read_contract
+
+    answer = read_contract(
+        ssm or boto3.client("ssm", region_name=region),
+        stack,
+        UI_CONTEXT_CONTRACT.values(),
+        CLIENT_VALUES_REVISION,
+    )
+    if answer is not None:
+        values = {field: answer[name] for field, name in UI_CONTEXT_CONTRACT.items()}
+        return UiContext(
+            stack=stack,
+            region=region,
+            user_pool=values["user_pool"],
+            client=values["client"],
+            api_base=values["api_base"].rstrip("/"),
+            users_table=values["users_table"],
+        )
 
     cfn = cfn or boto3.client("cloudformation", region_name=region)
 

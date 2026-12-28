@@ -15,6 +15,7 @@ from datetime import datetime
 
 import boto3
 from botocore.exceptions import ClientError
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 # Configure logging
@@ -28,7 +29,7 @@ lambda_client = boto3.client("lambda")
 # Get environment variables
 AGENT_TABLE = os.environ.get("AGENT_TABLE")
 AGENT_PROCESSOR_FUNCTION = os.environ.get("AGENT_PROCESSOR_FUNCTION")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 _QUICK_START_AGENT_ID = "Quick-Start-Agent"
 
 
@@ -60,9 +61,7 @@ def validate_user_identity(identity):
 def _forwarded_identity(identity):
     """The ``identity`` the agent processor reads, built from the verified one."""
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     return {
         "claims": {
             "cognito:groups": [str(group) for group in groups],
@@ -102,6 +101,14 @@ def handler(event, context):
         arguments = event.get("arguments", {})
         query = arguments.get("query")
         agent_ids = arguments.get("agentIds", [])
+        # The language the caller's web UI is in. Passed on only as a short
+        # string; the processor uses it only when it is exactly one of the
+        # translated UI languages (idp_common.ui_language.resolve_ui_locale), so
+        # any other value, or none, reads as English there. The same bound as the
+        # agent chat resolver's.
+        locale = arguments.get("locale")
+        if not isinstance(locale, str) or len(locale) > 35:
+            locale = ""
         
         if not query:
             error_msg = "Query parameter is required"
@@ -133,9 +140,7 @@ def handler(event, context):
         # Cognito authorizer only authenticates, so re-enforce the group check
         # here (dispatcher maps PermissionError -> 403).
         claims = identity.get("claims") or {}
-        groups = claims.get("cognito:groups") or []
-        if isinstance(groups, str):
-            groups = [groups]
+        groups = groups_from_claim(claims.get("cognito:groups"))
         if not ({"Admin", "Author", "Viewer"}.intersection(groups)):
             logger.warning(
                 "Forbidden: caller %s (groups=%s) attempted submitAgentQuery",
@@ -207,6 +212,7 @@ def handler(event, context):
                 # the group floor on reads across every document). Only the
                 # three it reads; the processor refuses those tools without it.
                 "identity": _forwarded_identity(identity),
+                "locale": locale,
             })
         )
         logger.info(f"Invoked agent processor for job: {job_id}")

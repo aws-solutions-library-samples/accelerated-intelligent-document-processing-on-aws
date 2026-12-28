@@ -225,14 +225,42 @@ class TestSummarizationSwitchedOff:
 
 
 def _stub_client(reply: str) -> BedrockClient:
+    """A client whose runtime answers ``reply``, whole or streamed."""
+    usage = {"inputTokens": 40, "outputTokens": 6, "totalTokens": 46}
     client = BedrockClient(region="us-east-1", metrics_enabled=False)
     client._client = MagicMock()
     client._client.converse.return_value = {
         "output": {"message": {"content": [{"text": reply}]}},
         "stopReason": "end_turn",
-        "usage": {"inputTokens": 40, "outputTokens": 6, "totalTokens": 46},
+        "usage": usage,
+    }
+    client._client.converse_stream.side_effect = lambda **request: {
+        "stream": iter(
+            [
+                {"messageStart": {"role": "assistant"}},
+                {
+                    "contentBlockDelta": {
+                        "contentBlockIndex": 0,
+                        "delta": {"text": reply},
+                    }
+                },
+                {"contentBlockStop": {"contentBlockIndex": 0}},
+                {"messageStop": {"stopReason": "end_turn"}},
+                {"metadata": {"usage": usage, "metrics": {"latencyMs": 1}}},
+            ]
+        )
     }
     return client
+
+
+def _models_called(client: BedrockClient) -> list[str]:
+    """The model of each request the runtime got, whole or streamed."""
+    runtime: Any = client._client
+    return [
+        call.kwargs["modelId"]
+        for method in (runtime.converse, runtime.converse_stream)
+        for call in method.call_args_list
+    ]
 
 
 class TestTheUsageIsMeteredUnderTheOverriddenModel:
@@ -276,10 +304,11 @@ class TestTheUsageIsMeteredUnderTheOverriddenModel:
                 ),
             )
 
-        assert list(result.metering) == [
-            f"Extraction/bedrock/{metering_model_id(LARGE)}"
-        ]
-        assert client._client.converse.call_args.kwargs["modelId"] == LARGE
+        metered = f"Extraction/bedrock/{metering_model_id(LARGE)}"
+        assert list(result.metering) == [metered]
+        assert result.metering[metered]["inputTokens"] == 40
+        assert result.metering[metered]["outputTokens"] == 6
+        assert _models_called(client) == [LARGE]
 
     def test_the_documents_usage_keeps_both_runs_by_model(self):
         """The queue processor moves the first run's usage into the baseline."""

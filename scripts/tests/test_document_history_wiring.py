@@ -37,8 +37,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Set
 
+import idp_common_carriers
 import pytest
 import yaml
+
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 pytestmark = pytest.mark.unit
 
@@ -147,8 +152,8 @@ STORE_MARKERS = (
 # --------------------------------------------------------------------------- yaml
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
 def _tag_to_python(loader, tag_suffix, node):
@@ -373,11 +378,13 @@ def test_inventory_names_real_functions():
         assert wiring.why.strip(), f"{logical_id} needs a reason"
 
 
-def _source_dir(template: str, properties: Dict[str, Any]) -> Optional[Path]:
+def _source_dir(template: str, resource: Dict[str, Any]) -> Optional[Path]:
+    properties = resource.get("Properties") or {}
     base = (REPO_ROOT / template).parent
-    code_uri = properties.get("CodeUri")
-    if isinstance(code_uri, str):
-        return (base / code_uri).resolve()
+    # CodeUri, or a digest-form image's Metadata.IdpImage.source.
+    found = idp_common_carriers.function_code_dir(template, resource)
+    if found is not None:
+        return found
     image = properties.get("ImageUri")
     if isinstance(image, dict) and "Fn::Sub" in image:
         text = image["Fn::Sub"]
@@ -406,7 +413,7 @@ def test_every_store_building_function_is_inventoried():
         for logical_id, resource in _resources(template).items():
             if resource.get("Type") != "AWS::Serverless::Function":
                 continue
-            directory = _source_dir(template, resource.get("Properties") or {})
+            directory = _source_dir(template, resource)
             if directory is None or not directory.is_dir():
                 continue
             if _builds_a_store(directory) and logical_id not in WIRING:

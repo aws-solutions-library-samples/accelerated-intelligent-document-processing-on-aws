@@ -8,7 +8,7 @@ key and every reference is the supplied ARN. Each reference is therefore one
 ``Fn::If`` whose branches are complementary by construction:
 
 - ``UseSuppliedKmsKey`` (the parameter is non-empty) selects ``!GetAtt
-  CustomerManagedKmsKeyCheck.KeyArn``, the supplied ARN as the check echoes it,
+  CustomerManagedKmsKeyCheckG2.KeyArn``, the supplied ARN as the check echoes it,
   so nothing uses a supplied key before the check has accepted it;
 - otherwise the key the stack creates, which carries ``Condition:
   CreateStackKmsKey`` (the parameter is empty).
@@ -31,7 +31,7 @@ KEY = "CustomerManagedEncryptionKey"
 PARAMETER = "CustomerManagedKmsKeyArn"
 USE_SUPPLIED = "UseSuppliedKmsKey"
 CREATE_OWN = "CreateStackKmsKey"
-CHECK = "CustomerManagedKmsKeyCheck"
+CHECK = "CustomerManagedKmsKeyCheckG2"
 
 
 def _one(node: Any, *names: str) -> Any:
@@ -58,7 +58,7 @@ def is_key_id(node: Any) -> bool:
 
 
 def is_checked_supplied_key(node: Any) -> bool:
-    """``!GetAtt CustomerManagedKmsKeyCheck.KeyArn`` in any spelling."""
+    """``!GetAtt CustomerManagedKmsKeyCheckG2.KeyArn`` in any spelling."""
     v = _one(node, "Fn::GetAtt", "!GetAtt")
     return v in (f"{CHECK}.KeyArn", [CHECK, "KeyArn"])
 

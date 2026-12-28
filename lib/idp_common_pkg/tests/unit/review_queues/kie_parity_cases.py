@@ -52,11 +52,6 @@ RECORDED = REPO / "nested/workflows/src/dmn_engine/src/test/resources/routing"
 class Case:
     name: str
     values: Mapping[str, Any]
-    #: The engines are known to differ here, for the reason given (see the module
-    #: comment in ``decision_tables.kie``): each engine's own answer is asserted.
-    differs: str = ""
-    #: The rule each engine matches, when ``differs`` is set: ``(builtin, kie)``.
-    rules: tuple[str, str] = ("", "")
 
 
 @dataclass(frozen=True)
@@ -349,15 +344,7 @@ EDGE_TABLES = (
         (
             Case("a-decimal", {RATE: ["0.1"]}),
             Case("a-dyadic-float", {RATE: [0.5]}),
-            Case(
-                "a-float-on-the-literal",
-                {RATE: [0.1]},
-                differs=(
-                    "builtin reads the float 0.1 as its binary value, a little over "
-                    "0.1; kie reads the decimal the document wrote"
-                ),
-                rules=("", "rate"),
-            ),
+            Case("a-float-on-the-literal", {RATE: [0.1]}),
         ),
     ),
 )

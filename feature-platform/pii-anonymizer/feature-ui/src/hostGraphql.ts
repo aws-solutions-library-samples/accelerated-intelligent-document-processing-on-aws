@@ -19,8 +19,10 @@
  *                                            (saveAsVersion:true creates a new one)
  *   setActiveVersion(versionName)          — activate a version
  *
- * updateConfiguration + saveAsVersion require the Admin role (enforced
- * server-side in configuration_resolver.py). A non-Admin sees a friendly error.
+ * updateConfiguration + saveAsVersion is decided server-side by the host's
+ * profile write rule (configuration_resolver.py): an Admin, or an Author whose
+ * configuration scope covers the new profile's name. A refusal is shown as an
+ * error.
  */
 
 interface GraphqlClient {
@@ -55,7 +57,7 @@ const GET_CONFIG_VERSIONS = /* GraphQL */ `
   query GetConfigVersions {
     getConfigVersions {
       success
-      versions { versionName isActive description }
+      versions { versionName isActive description requireLambdaHook }
       error { message }
     }
   }
@@ -132,8 +134,15 @@ export interface ConfigVersion {
   versionName: string;
   isActive?: boolean;
   description?: string;
+  // True when the profile is hook-only: every model call it selects must go
+  // through a LambdaHook. The wizard warns, because this extension's detection
+  // calls Bedrock directly (see hookOnly.ts).
+  requireLambdaHook?: boolean | null;
 }
 
+// The host's client sends only the operation name and its arguments, never the
+// selection set, so a host whose resolver predates `requireLambdaHook` simply
+// leaves it out of the reply and the wizard shows no hook-only warning.
 export async function listConfigVersions(): Promise<ConfigVersion[]> {
   const result = await getClient().graphql({ query: GET_CONFIG_VERSIONS });
   const data = unwrap<{
@@ -205,8 +214,14 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
 }
 
 /**
- * Create (or overwrite) a configuration profile with the given full config object.
- * Sets saveAsVersion:true so the host writes it as a NEW non-active version.
+ * Create (or, for an Admin, replace) a configuration profile with the given full
+ * config object, copied from
+ * the profile `copyOf`. Sets saveAsVersion:true so the host writes it as a NEW
+ * non-active version.
+ *
+ * `copyOf` names the source as the host's own copy flow does, so settings copied
+ * from it unchanged (its routing rules and class patterns) that no longer pass the
+ * save checks are saved with a warning rather than refused.
  *
  * Returns the host's warnings: what the saved configuration will not do although
  * the save was accepted (empty when there are none).
@@ -215,8 +230,9 @@ export async function saveConfigVersion(
   versionName: string,
   config: Record<string, unknown>,
   description: string,
+  copyOf: string,
 ): Promise<string[]> {
-  const customConfig = JSON.stringify({ ...config, saveAsVersion: true });
+  const customConfig = JSON.stringify({ ...config, saveAsVersion: true, copyOf });
   const result = await getClient().graphql({
     query: UPDATE_CONFIGURATION,
     variables: { versionName, customConfig, description },

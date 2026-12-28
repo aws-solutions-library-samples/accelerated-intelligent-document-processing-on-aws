@@ -734,8 +734,10 @@ class TestScoreDocWithholdsAPartialCost:
 
     # Three metering keys in ONE phase, with counts chosen so that rounding each
     # accumulation step to five places gives a different answer from rounding the sum
-    # once. `round(a, 5)` then `round(a + b, 5)` yields 0.00009 here; `round(a + b +
-    # c, 5)` yields 0.00010. The keys are three that appear together on real rows.
+    # once. At the rates in config_library/pricing.yaml, rounding after each of the
+    # three keys yields 0.00011 here and rounding their sum once yields 0.00012. The
+    # counts depend on those rates, so a rate change can need new ones; the test
+    # below fails when it does. The keys are three that appear together on real rows.
     #
     # ⚠️ A fixture with one key per phase cannot discriminate the rounding order at
     # all — there is no accumulation to round. Measured: with one key per phase,
@@ -744,7 +746,7 @@ class TestScoreDocWithholdsAPartialCost:
     _ROUNDING_SENSITIVE = {
         "Extraction/bedrock/us.amazon.nova-lite-v1:0": {"inputTokens": 1000},
         "Extraction/lambda/requests": {"requests": 9},
-        "Extraction/lambda/duration": {"gb_seconds": 2},
+        "Extraction/lambda/duration": {"gb_seconds": 4},
     }
 
     @staticmethod

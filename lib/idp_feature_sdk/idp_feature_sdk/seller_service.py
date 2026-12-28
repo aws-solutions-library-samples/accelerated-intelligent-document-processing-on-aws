@@ -514,9 +514,18 @@ def publish_activation_pointer(
 ) -> list[str]:
     """Write the pointer for each feature into one regional bucket.
 
-    Returns the keys written. Public-read by default: the reader is an extension
+    Returns the keys written. Public by default: the reader is an extension
     running in an arbitrary buyer account, exactly like the template and
-    `latest.json` it sits beside.
+    `latest.json` it sits beside. Public read is granted on each pointer object
+    and nothing wider, through a bucket-policy statement written before the
+    object, and never by an object ACL: S3's default Object Ownership
+    (``BucketOwnerEnforced``) refuses every request that sets one (#3059). A
+    bucket whose Block Public Access blocks public policies is refused before
+    anything is written. With ``make_public=False`` the statement an earlier
+    public publish added for each pointer is removed before the pointer is
+    written, so the pointer is private again as it was when the grant was an ACL;
+    a wider statement covering it (an extension's ``--public`` prefix grant) is
+    not touched.
     """
     if "publicKey" in document or "publicKeyPem" in document or "key" in document:
         raise SellerServiceError(
@@ -525,15 +534,28 @@ def publish_activation_pointer(
             "verification key belongs embedded in the extension."
         )
     body = json.dumps(document, indent=2, sort_keys=True).encode("utf-8")
-    extra: dict[str, Any] = {"ContentType": "application/json"}
+    keys = [activation_pointer_key(feature_id, s3_prefix) for feature_id in feature_ids]
     if make_public:
-        extra["ACL"] = "public-read"
+        from .pack import grant_public_read_on_objects
+
+        try:
+            grant_public_read_on_objects(s3_client, bucket, keys)
+        except (RuntimeError, ValueError) as exc:
+            raise SellerServiceError(str(exc)) from exc
+    else:
+        from .pack import revoke_public_read_on_objects
+
+        try:
+            revoke_public_read_on_objects(s3_client, bucket, keys)
+        except RuntimeError as exc:
+            raise SellerServiceError(str(exc)) from exc
 
     written = []
-    for feature_id in feature_ids:
-        key = activation_pointer_key(feature_id, s3_prefix)
+    for key in keys:
         try:
-            s3_client.put_object(Bucket=bucket, Key=key, Body=body, **extra)
+            s3_client.put_object(
+                Bucket=bucket, Key=key, Body=body, ContentType="application/json"
+            )
         except Exception as exc:  # noqa: BLE001
             raise SellerServiceError(
                 f"could not write s3://{bucket}/{key}: {exc}"

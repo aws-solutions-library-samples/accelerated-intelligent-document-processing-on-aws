@@ -54,16 +54,17 @@ class FakeLambda:
     def invoke(self, FunctionName, InvocationType, Payload):  # noqa: N803
         event = json.loads(Payload)
         self.events.append(event)
-        status, physical, data, reason = self.replies.pop(0)
+        status, physical, data, reason, *no_echo = self.replies.pop(0)
         key = urlparse(event["ResponseURL"]).path.split("/", 2)[2]
-        self.s3.objects[key] = json.dumps(
-            {
-                "Status": status,
-                "PhysicalResourceId": physical,
-                "Data": data,
-                "Reason": reason,
-            }
-        ).encode()
+        reply = {
+            "Status": status,
+            "PhysicalResourceId": physical,
+            "Data": data,
+            "Reason": reason,
+        }
+        if no_echo:
+            reply["NoEcho"] = no_echo[0]
+        self.s3.objects[key] = json.dumps(reply).encode()
 
 
 @pytest.fixture
@@ -124,6 +125,21 @@ def test_create_builds_a_cloudformation_event_and_returns_data(bridge):
     assert json.loads(s3.objects["state/stk/Thing.json"]) == {
         "PhysicalResourceId": "phys-1"
     }
+
+
+@pytest.mark.parametrize("no_echo", [True, "true"])
+def test_a_no_echo_response_returns_no_data(bridge, no_echo):
+    """The invocation's result is not sensitive and plan output shows it, so a
+    NoEcho response's Data stays out of it, as CloudFormation masks it."""
+    wire(bridge, [("SUCCESS", "phys-1", {"SecretValue": "s"}, "", no_echo)])
+    out = bridge.handler(event("create", {}), context())
+    assert out == {"PhysicalResourceId": "phys-1", "Data": {}}
+
+
+def test_a_response_that_is_not_no_echo_keeps_its_data(bridge):
+    wire(bridge, [("SUCCESS", "phys-1", {"Out": "v"}, "", False)])
+    out = bridge.handler(event("create", {}), context())
+    assert out == {"PhysicalResourceId": "phys-1", "Data": {"Out": "v"}}
 
 
 def test_update_passes_old_properties_and_the_recorded_physical_id(bridge):
@@ -216,3 +232,22 @@ def test_reads_refused_while_iam_propagates_are_retried(bridge):
     s3, _ = wire(bridge, [("SUCCESS", "p", {}, "")])
     s3.denied_reads = 2
     assert bridge.handler(event("create", {}), context())["PhysicalResourceId"] == "p"
+
+
+def test_the_stack_id_is_the_one_the_image_bootstrap_recognises(bridge):
+    """The image bootstrap makes no CloudFormation call for the bridge's stack id,
+    which it recognises by its last segment (``TERRAFORM_STACK_ID_SUFFIX`` in
+    ``image_bootstrap_handler.py``, inline code that cannot import this module). Read
+    from that file's source, so a change to either side fails here."""
+    import re
+
+    handler = (
+        BRIDGE_DIR.parents[1] / "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py"
+    ).read_text(encoding="utf-8")
+    suffix = re.search(r'^TERRAFORM_STACK_ID_SUFFIX = "([^"]+)"$', handler, re.M)
+    assert suffix, "image_bootstrap_handler.py no longer declares the suffix"
+    _s3, lam = wire(bridge, [("SUCCESS", "phys-1", {}, "")])
+    bridge.handler(event("create", {}), context())
+    sent = lam.events[0]["StackId"]
+    assert sent == "arn:aws:cloudformation:us-west-2:111122223333:stack/stk/terraform"
+    assert sent.endswith(suffix.group(1))

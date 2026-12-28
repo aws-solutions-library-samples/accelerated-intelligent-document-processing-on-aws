@@ -2181,7 +2181,7 @@ def test_a_missing_idp_sdk_points_at_the_local_checkout_and_exits_one(
     assert result.exit_code == 1, result.output
     assert "idp-sdk is required" in result.output
     assert "make setup" in result.output
-    assert "pip install -e lib/idp_sdk" in result.output
+    assert "pip install -e lib/idp_common_pkg -e lib/idp_sdk" in result.output
     assert "pip install idp-sdk" not in result.output
     assert "Underlying import error" in result.output
     sdk.assert_never_constructed()

@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 import botocore.session
 import botocore.validate
 import handler
+import legacy_send
 import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.exceptions import (
@@ -65,7 +66,7 @@ def agent(monkeypatch):
     sleeps: list[float] = []
     monkeypatch.setattr("time.sleep", sleeps.append)
     send = MagicMock()
-    monkeypatch.setattr(handler.cfnresponse, "send", send)
+    legacy_send.capture(monkeypatch, send)
     with stubber:
         yield SimpleNamespace(
             stubber=stubber, send=send, sleeps=sleeps, calls=calls, tokens=tokens
@@ -376,6 +377,10 @@ def _create_response():
 
 
 def _expect_create(stubber):
+    # A Create first looks for a knowledge base of the same name to adopt.
+    stubber.add_response(
+        "list_knowledge_bases", {"knowledgeBaseSummaries": []}, {"maxResults": 100}
+    )
     stubber.add_response(
         "create_knowledge_base",
         _create_response(),
@@ -491,7 +496,7 @@ class _SlowBedrock:
         monkeypatch.setattr(handler.boto3, "client", client)
         monkeypatch.setattr("time.sleep", self._sleep)
         send = MagicMock(side_effect=self._send)
-        monkeypatch.setattr(handler.cfnresponse, "send", send)
+        legacy_send.capture(monkeypatch, send)
         self.send = send
 
     def get_remaining_time_in_millis(self) -> int:
@@ -559,7 +564,7 @@ def test_create_and_update_keep_the_default_retry_budget(monkeypatch, request_ty
         raise RuntimeError("stop after the client is built")
 
     monkeypatch.setattr(handler.boto3, "client", client)
-    monkeypatch.setattr(handler.cfnresponse, "send", MagicMock())
+    legacy_send.capture(monkeypatch, MagicMock())
 
     handler.lambda_handler(_event(request_type), SimpleNamespace(log_stream_name="ls"))
 

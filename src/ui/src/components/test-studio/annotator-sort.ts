@@ -9,17 +9,20 @@
 export const ANNOTATOR_SORTING_COLUMN = { sortingField: 'assignedTo' };
 
 /**
- * Documents by assignee (A to Z, or Z to A), keeping their order among one assignee's
- * documents. Unassigned documents come last either way.
+ * Documents by assignee (A to Z, or Z to A), collated for `locale` (`intl.locale`) rather than
+ * the browser's language, keeping their order among one assignee's documents. Unassigned
+ * documents come last either way.
  */
-export const sortByAnnotator = <T extends { assignedTo?: string | null }>(docs: readonly T[], descending: boolean): T[] =>
-  docs
+export const sortByAnnotator = <T extends { assignedTo?: string | null }>(docs: readonly T[], descending: boolean, locale: string): T[] => {
+  const collator = new Intl.Collator(locale);
+  return docs
     .map((d, i) => ({ d, i }))
     .sort((a, b) => {
       const x = a.d.assignedTo ?? '';
       const y = b.d.assignedTo ?? '';
       if (!x || !y) return x === y ? a.i - b.i : x ? -1 : 1;
-      const by = x.localeCompare(y);
+      const by = collator.compare(x, y);
       return (descending ? -by : by) || a.i - b.i;
     })
     .map(({ d }) => d);
+};

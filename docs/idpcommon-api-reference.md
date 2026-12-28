@@ -1,5 +1,6 @@
 ---
 title: "idp_common API Reference"
+description: "The core shared Python library: its services per pipeline step, the `Document` model and utilities"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

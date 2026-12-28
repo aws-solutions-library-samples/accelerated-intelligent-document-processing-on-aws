@@ -17,6 +17,8 @@ from typing import NoReturn
 
 import pytest
 from idp_tf.cli import TEMPLATE_VARIANTS, main
+from idp_tf.expand import load_template
+from idp_tf.translate import NO_ECHO_CUSTOM_READS
 
 #: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
 #: both CIs) once the gate has filled the cache. There a missing binary or provider
@@ -423,6 +425,84 @@ def test_every_bridge_takes_the_stack_key_and_logs_to_the_logging_bucket(
     assert key and "is_stackname_length_ok" not in key.group(1)
 
 
+_LOCAL_LINE = re.compile(r"^\s+(c_\w+)\s+= (.*)$", re.M)
+_LOCAL_REF = re.compile(r"\blocal\.(c_\w+)\b")
+
+
+def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
+    standard_module, tmp_path
+):
+    """#2737: Terraform evaluates the root bridge's ``vpc_config`` guard and its
+    VPC access grant's ``for_each`` with ``deploy_in_vpc`` true and false: one
+    block and the grant keyed by the policy's name when true, neither when false.
+    The guard's conditions and the module's variables are copied out, and the
+    partition is stubbed, so nothing reads AWS. Skipped without the binary cache
+    ``make terraform-check`` leaves."""
+    text = (standard_module / "bridge.tf").read_text()
+    fn = text[text.index('resource "aws_lambda_function" "cfn_bridge" {') :]
+    fn = fn[: fn.index("\n}\n")]
+    guards = re.findall(r'dynamic "vpc_config" \{\s*for_each = (.*)$', fn, re.M)
+    assert guards == ["(local.c_deploy_in_vpc) ? [1] : []"], guards
+    assert "subnet_ids         = var.private_subnet_ids" in fn
+    assert "security_group_ids = [var.lambda_security_group_id]" in fn
+    grant = re.search(
+        r'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" \{\s*'
+        r"for_each\s+= (.*)$",
+        text,
+        re.M,
+    )
+    assert grant, "the bridge role has no VPC access grant"
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform("no cached terraform binary; run `make terraform-check`")
+    exe, _ = cached
+    defined = dict(_LOCAL_LINE.findall((standard_module / "locals.tf").read_text()))
+    wanted = {"pseudo": '{ partition = "aws" }'}
+    todo = _LOCAL_REF.findall(guards[0] + grant.group(1))
+    while todo:
+        name = todo.pop()
+        if name not in wanted:
+            wanted[name] = defined[name]
+            todo += _LOCAL_REF.findall(defined[name])
+    (tmp_path / "variables.tf").write_text(
+        (standard_module / "variables.tf").read_text()
+    )
+    (tmp_path / "locals.tf").write_text(
+        "locals {\n" + "".join(f"  {k} = {v}\n" for k, v in wanted.items()) + "}\n"
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+    subprocess.run(  # nosec B603 - fixed argv, no shell
+        [str(exe), "init", "-backend=false", "-input=false", "-no-color"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    query = f"jsonencode({{blocks = {guards[0]}, grants = keys({grant.group(1)})}})\n"
+
+    def evaluate(deploy_in_vpc: str) -> dict:
+        argv = [str(exe), "console", "-var", "stack_name=idp"]
+        argv += ["-var", "admin_email=a@example.com"]
+        argv += ["-var", f"deploy_in_vpc={deploy_in_vpc}"]
+        run = subprocess.run(  # nosec B603 - fixed argv, no shell
+            argv,
+            cwd=tmp_path,
+            env=env,
+            input=query,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(json.loads(run.stdout.strip()))
+
+    assert evaluate("true") == {
+        "blocks": [1],
+        "grants": ["AWSLambdaVPCAccessExecutionRole"],
+    }
+    assert evaluate("false") == {"blocks": [], "grants": []}
+
+
 def test_translation_is_deterministic(standard_module, tmp_path):
     """Translating twice gives identical files, so a re-plan after the role
     rename is empty: nothing in a name depends on when it was generated."""
@@ -481,6 +561,35 @@ def test_a_permission_granted_to_a_role_survives_the_role_being_replaced(
             ):
                 problems.append(f"{module.name}: {m.group(1)}")
     assert not problems, problems[:20]
+
+
+def test_every_function_url_caller_keeps_both_invoke_actions(standard_module):
+    """The Lambda guide requires lambda:InvokeFunctionUrl and lambda:InvokeFunction
+    for an AWS_IAM function URL caller. scripts/tests/test_function_url_invoke_grants.py
+    holds that in the templates; this holds it in the generated module, for every
+    statement naming the function behind an aws_lambda_function_url."""
+    checked = 0
+    problems = []
+    for module in _modules(standard_module):
+        text = _module_text(module)
+        targets = re.findall(
+            r'^resource "aws_lambda_function_url" "\w+" \{\n'
+            r"\s*function_name\s+= aws_lambda_function\.(\w+)\.function_name",
+            text,
+            re.M,
+        )
+        for target in targets:
+            for m in re.finditer(
+                r'"Action"\s+= (\[[^\]]*\]|"[^"]*")\n\s*"Resource"\s+= '
+                rf"aws_lambda_function\.{target}\.arn\n",
+                text,
+            ):
+                checked += 1
+                actions = set(re.findall(r'"(lambda:[A-Za-z*]+)"', m.group(1)))
+                if actions != {"lambda:InvokeFunction", "lambda:InvokeFunctionUrl"}:
+                    problems.append(f"{module.name}: {target}: {sorted(actions)}")
+    assert checked, "no function URL caller found in the generated module"
+    assert not problems, problems
 
 
 # ------------------------------------------------- partition independence
@@ -599,11 +708,38 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
     so the stacks whose conditions only ask whether VpcId is empty are given a
     known stand-in and a VPC created in the same apply can be planned."""
     main_tf = (standard_module / "main.tf").read_text()
-    for name in ("patternstack", "multidocdiscoverystack"):
+    # The multi-document-discovery stack took VpcId only for its CodeBuild image
+    # build, which is gone, so the pattern stack is the one left.
+    for name in ("patternstack",):
         start = main_tf.index(f'module "{name}" {{')
         block = main_tf[start : main_tf.index("\n}\n", start)]
         assert _attr(block, "vpc_id__cond", '(local.c_deploy_in_vpc ? "present" : "")')
         assert _attr(block, "vpc_id", '(local.c_deploy_in_vpc ? var.vpc_id : "")')
+
+
+#: A value other than the rule's literal for each rule parameter that carries an
+#: ``AllowedPattern``, which a generated ``x-<name>`` would fail, so the plan would
+#: refuse the variable instead of evaluating the rule.
+RULE_PATTERN_SAMPLES = {
+    "CognitoEmailSesIdentityArn": "arn:aws:ses:us-east-1:123456789012:identity/example.com",
+    "CognitoEmailFromAddress": "idp@example.com",
+    "FeaturePlatformSimulatorControlEndpoint": (
+        "https://abc123def456.lambda-url.us-east-1.on.aws/"
+    ),
+    "FeaturePlatformSimulatorControlFunctionArn": (
+        "arn:aws:lambda:us-east-1:123456789012:function:simulator-control"
+    ),
+}
+
+
+def _pattern_sample(name: str, pattern: str, literal: str) -> str:
+    assert name in RULE_PATTERN_SAMPLES, (
+        f"{name} has an AllowedPattern and a rule reads it: add a value matching "
+        f"{pattern!r} to RULE_PATTERN_SAMPLES"
+    )
+    sample = RULE_PATTERN_SAMPLES[name]
+    assert re.fullmatch(pattern, sample) and sample != literal, (name, sample)
+    return sample
 
 
 def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
@@ -633,8 +769,12 @@ def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
         allowed = params[p].get("AllowedValues")
         if want:
             env[p] = lit
+        elif allowed:
+            env[p] = next(a for a in allowed if a != lit)
+        elif "AllowedPattern" in params[p]:
+            env[p] = _pattern_sample(p, params[p]["AllowedPattern"], lit)
         else:
-            env[p] = next(a for a in allowed if a != lit) if allowed else f"x-{p}"
+            env[p] = f"x-{p}"
 
     def refused(env):
         return {
@@ -798,10 +938,13 @@ def test_every_security_header_the_policy_can_carry_is_set(variant, variant_tree
         config = _braced(block, "security_headers_config {")
         unset = [m for m in members if not re.search(rf"^\s*{m} \{{", config, re.M)]
         assert not unset, unset
-        # The header the template documents: X-XSS-Protection: 0.
+        # The header the template documents: X-XSS-Protection: 0. ModeBlock is
+        # named because the provider always sends it, so a CloudFormation stack
+        # stores the same policy (parity compares the two).
         xss = _braced(config, "xss_protection {")
         lines = xss[1:-1].strip().splitlines()
         assert sorted(re.sub(r"\s+=", " =", ln.strip()) for ln in lines) == [
+            "mode_block = false",
             "override = true",
             "protection = false",
         ], xss
@@ -845,9 +988,56 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_label_resource_changes_when_its_settings_do(variant, variant_trees):
+    """CloudFormation performs no update when only a stack's parameter values or
+    outputs change, and the aws provider reports that as success, so the label
+    stack's one resource must change whenever they do. Otherwise the label keeps
+    its first apply's values, and ``idp-cli deploy --terraform`` reads them back as
+    the deployment's settings and re-applies them (measured live: an update that
+    changed ConfigurationPreset left the label on the old preset, and the next
+    deploy without --parameters planned to restore it)."""
+    label = (variant_trees(variant) / "label.tf").read_text()
+    start = label.index("TerraformDeploymentLabel = {")
+    resource = label[start : label.index("Outputs = local.cfn_label_outputs", start)]
+    metadata = resource[resource.index("Metadata = {") :]
+    hashed = re.findall(r"^\s*\w+\s*=\s*md5\(jsonencode\((.*)\)\)\s*$", metadata, re.M)
+    assert len(hashed) == 1, metadata
+    assert "local.cfn_label_parameter_values" in hashed[0], hashed
+    assert "local.cfn_label_outputs" in hashed[0], hashed
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_module_owns_the_whole_oss_data_access_policy(variant, variant_trees):
+    """The OpenSearch Serverless data access policy names the index custom
+    resource's role and sets its description, and nothing in it is ignored but the
+    generated name. The custom resource used to add its own session and write a
+    description at run time, which the provider then planned to clear and the
+    service refused ("No changes detected in policy or policy description"),
+    failing every apply after the first update (measured live on the GovCloud
+    module's second update, #3096)."""
+    found = []
+    for module in _modules(variant_trees(variant)):
+        text = _module_text(module)
+        marker = 'resource "aws_opensearchserverless_access_policy" '
+        start = text.find(marker)
+        while start >= 0:
+            block = text[start : text.index("\n}\n", start)]
+            if re.search(r'^\s*type\s+=\s+"data"$', block, re.M):
+                found.append(block)
+            start = text.find(marker, start + 1)
+    if not found:
+        pytest.skip(f"{variant or 'standard'} has no OSS data access policy")
+    for block in found:
+        assert re.search(r'^\s*description\s+=\s+"[^"]+"$', block, re.M), block
+        assert "aws_iam_role.open_search_lambda_execution_role" in block, block
+        ignored = re.search(r"ignore_changes = \[([^\]]*)\]", block)
+        assert ignored is None or ignored.group(1).split(", ") == ["name"], block
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     """In every variant that has the Cognito client, the client ignores later
-    changes to its URL lists and ``WebUIClientOAuthUrls`` runs in every hosting
+    changes to its URL lists and ``WebUIClientOAuthUrlsG2`` runs in every hosting
     mode with the declared lists, so a second apply cannot revert the API Gateway
     Web UI's URLs (idp_tf/oauth_urls.py)."""
     text = (variant_trees(variant) / "main.tf").read_text()
@@ -856,7 +1046,9 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
         pytest.skip(f"{variant or 'standard'} has no Cognito client")
     client = text[start : text.index("\n}\n", start)]
     assert "ignore_changes = [generate_secret, callback_urls, logout_urls]" in client
-    start = text.index('resource "aws_lambda_invocation" "web_ui_client_o_auth_urls"')
+    start = text.index(
+        'resource "aws_lambda_invocation" "web_ui_client_o_auth_urls_g2"'
+    )
     invocation = text[start : text.index("\n}\n", start)]
     assert (
         "count           = local.c_terraform_writes_o_auth_urls ? 1 : 0" in invocation
@@ -869,3 +1061,209 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     assert (
         "aws_cognito_user_pool_client.user_pool_client" in manifest["statefulAddresses"]
     )
+
+
+# ------------------------------------------- generated values in plan output
+#: Types whose ``id`` is a generated secret value. Terraform prints a resource's
+#: or data source's ``id`` in plan and apply output (``Read complete [id=...]``,
+#: ``Creation complete [id=...]``) and never treats it as sensitive, so none of
+#: these may appear in a generated module.
+_TYPES_WHOSE_ID_IS_THE_VALUE = {
+    ("data", "aws_secretsmanager_random_password"): "id is the generated password",
+    ("resource", "random_string"): "id is result, and result is not sensitive",
+    ("resource", "random_id"): "id is the generated value, base64url encoded",
+}
+
+#: Every data source type a generated module may read, and what its ``id`` is.
+#: A data source is read on every plan and its id printed each time, so a new
+#: type fails here until its id has been checked to hold no secret.
+_DATA_SOURCE_IDS = {
+    "aws_caller_identity": "the account id",
+    "aws_partition": "the partition name",
+    "aws_region": "the Region name",
+    # NO_ECHO_CUSTOM_READS: the external OIDC client secret. Its value is
+    # secret_string, which the provider marks sensitive.
+    "aws_secretsmanager_secret_version": "<secret ARN>|<version stage>",
+}
+
+#: The only ``hashicorp/random`` resource a module may hold: its ``result`` is
+#: sensitive and its ``id`` is the constant ``none``.
+_RANDOM_RESOURCES = {"random_password"}
+
+_BLOCK_HEADER = re.compile(
+    r'^(resource|data|ephemeral) "([a-z0-9_]+)" "([a-z0-9_]+)"', re.M
+)
+
+
+def _block_headers(root: Path) -> list[tuple[str, str, str, str]]:
+    """``(module, kind, type, name)`` of every block in the tree."""
+    return [
+        (str(module.relative_to(root)), kind, tf_type, name)
+        for module in _modules(root)
+        for kind, tf_type, name in _BLOCK_HEADER.findall(_module_text(module))
+    ]
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_no_generated_secret_is_an_id_or_a_displayed_attribute(variant, variant_trees):
+    """A generated secret value must never reach plan or apply output.
+
+    Terraform prints every resource's and data source's ``id`` and masks only
+    attributes the provider marks sensitive. The MCP caller signing secret's
+    value came from ``aws_secretsmanager_random_password``, whose ``id`` is the
+    value, so it was printed by every plan. This holds the module to types whose
+    id is not a value, to data sources whose id has been checked, and to the one
+    random resource whose result is sensitive, and checks that the generated
+    secret reaches Secrets Manager only through that sensitive result."""
+    root = variant_trees(variant)
+    headers = _block_headers(root)
+    found = [h for h in headers if (h[1], h[2]) in _TYPES_WHOSE_ID_IS_THE_VALUE]
+    assert not found, found
+    unchecked = sorted(
+        {h[2] for h in headers if h[1] == "data"} - set(_DATA_SOURCE_IDS)
+    )
+    assert not unchecked, (
+        f"data sources whose id has not been checked for a secret: {unchecked}; "
+        "add each to _DATA_SOURCE_IDS with what its id is"
+    )
+    random = sorted({h[2] for h in headers if h[2].startswith("random_")})
+    assert set(random) <= _RANDOM_RESOURCES, random
+    # The generated value is used once: as the seeded version's secret_string,
+    # which the aws provider marks sensitive.
+    text = "\n".join(_module_text(m) for m in _modules(root))
+    uses = re.findall(
+        r"^\s*(\w+)\s*=\s*.*random_password\.\w+(?:\[0\])?\.result", text, re.M
+    )
+    assert uses == ["secret_string"] * len(uses), uses
+    assert "nonsensitive(random_password" not in text
+    if variant != "headless":
+        assert uses, "the MCP caller signing secret's value is no longer generated"
+        assert ("resource", "random_password") in {(h[1], h[2]) for h in headers}
+    # A NoEcho custom resource's attribute is read from its source, never from the
+    # invocation's result, which the bridge leaves without Data and which plan
+    # output shows unmasked.
+    no_echo = sorted({attr for (_, attr) in NO_ECHO_CUSTOM_READS})
+    assert no_echo, "NO_ECHO_CUSTOM_READS is empty; the check below would match ''"
+    from_result = re.findall(
+        r"\.result\)\.Data\.(" + "|".join(map(re.escape, no_echo)) + r")\b", text
+    )
+    assert not from_result, from_result
+    assert "nonsensitive(data.aws_secretsmanager_secret_version" not in text
+
+
+def _handler_sources() -> dict[str, set[str]]:
+    """``{custom type: {handler source directory}}`` over the main template,
+    every nested template and every extension template, from each custom
+    resource's ServiceToken function's
+    ``Metadata.IdpImage.source``."""
+    out: dict[str, set[str]] = {}
+    paths = [
+        REPO / "template.yaml",
+        *sorted(REPO.glob("nested/*/template.yaml")),
+        *sorted(REPO.glob("patterns/*/template.yaml")),
+        *sorted(REPO.glob("feature-platform/*/template.yaml")),
+    ]
+    for path in paths:
+        resources = load_template(path).get("Resources", {})
+        for res in resources.values():
+            kind = str(res.get("Type", ""))
+            if not kind.startswith("Custom::"):
+                continue
+            token = (res.get("Properties") or {}).get("ServiceToken")
+            if not (isinstance(token, dict) and "Fn::GetAtt" in token):
+                continue
+            target = token["Fn::GetAtt"]
+            name = target[0] if isinstance(target, list) else target.split(".")[0]
+            source = (
+                (resources.get(name, {}).get("Metadata") or {})
+                .get("IdpImage", {})
+                .get("source")
+            )
+            if isinstance(source, str):
+                out.setdefault(kind, set()).add(source)
+    return out
+
+
+_NO_ECHO_ANSWER = re.compile(r'no_echo\s*=\s*True|noEcho\s*=\s*True|"NoEcho":\s*True')
+
+
+def test_every_custom_resource_that_answers_no_echo_is_read_from_its_source():
+    """The bridge drops a NoEcho response's Data, so a custom resource type
+    whose handler answers NoEcho must have its attributes in
+    NO_ECHO_CUSTOM_READS, or a GetAtt of it reads nothing; and an entry there
+    must name a type whose handler does answer NoEcho."""
+    sources = _handler_sources()
+    assert sources, "no custom resource handler found; the scan is broken"
+    answering = set()
+    for kind, dirs in sources.items():
+        for d in dirs:
+            code = "\n".join(
+                p.read_text()
+                for p in sorted((REPO / d).rglob("*.py"))
+                if "test" not in p.name and "tests" not in p.parts
+            )
+            if _NO_ECHO_ANSWER.search(code):
+                answering.add(kind)
+    assert answering == {kind for (kind, _) in NO_ECHO_CUSTOM_READS}, answering
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_every_vpc_function_keeps_its_role_through_the_eni_release_wait(
+    variant, variant_trees
+):
+    """Issue 3044: in the root module of every variant, each function with a
+    ``vpc_config`` (the bridge included) depends on
+    ``time_sleep.lambda_eni_release``, and that wait depends on the function's
+    role and its managed-policy attachments, so a destroy deletes the function,
+    waits, and only then deletes the role Lambda deletes the network interface
+    with. A function outside the VPC does not wait, and no nested module has a
+    wait: its roles go before the root's functions whatever it does."""
+    root = variant_trees(variant)
+    problems = []
+    checked = 0
+    for module in _modules(root)[1:]:
+        if "lambda_eni_release" in _module_text(module):
+            problems.append(f"{module.name}: a nested module has a wait")
+    for module in _modules(root)[:1]:
+        text = _module_text(module)
+        blocks = re.split(r"\n(?=resource |data |module |output |variable )", text)
+        sleep = next((b for b in blocks if b.startswith(_ENI_SLEEP_HEADER)), None)
+        holds = (
+            set(DEPENDS_ON.findall(sleep)[0].replace(",", " ").split())
+            if sleep
+            else set()
+        )
+        declared = {
+            f"{t}.{n}"
+            for kind, t, n in RESOURCE_BLOCK.findall(text)
+            if kind == "resource"
+        }
+        for b in blocks:
+            m = re.match(r'resource "aws_lambda_function" "([a-z0-9_]+)"', b)
+            if not m:
+                continue
+            deps = " ".join(DEPENDS_ON.findall(b))
+            waits = "time_sleep.lambda_eni_release" in deps
+            if "vpc_config" not in b:
+                if waits:
+                    problems.append(f"{module.name}/{m.group(1)}: waits outside a VPC")
+                continue
+            checked += 1
+            if not waits:
+                problems.append(f"{module.name}/{m.group(1)}: does not wait")
+            role = re.search(r"\brole\s+= (?:one\()?aws_iam_role\.([a-z0-9_]+)", b)
+            if role is None:
+                problems.append(f"{module.name}/{m.group(1)}: role not in module")
+                continue
+            for address in (
+                f"aws_iam_role.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}_vpc",
+            ):
+                if address in declared and address not in holds:
+                    problems.append(f"{module.name}: wait does not hold {address}")
+    assert checked, "no VPC-attached function found"
+    assert not problems, problems
+
+
+_ENI_SLEEP_HEADER = 'resource "time_sleep" "lambda_eni_release"'

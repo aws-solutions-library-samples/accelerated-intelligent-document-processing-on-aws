@@ -118,6 +118,63 @@ def test_rest_api_renders_every_property_the_templates_set(vendored):
     assert _adoptions(tr, "Api") == [("aws_api_gateway_rest_api.api", "{rest_api_id}")]
 
 
+def test_the_policy_names_its_api_by_a_full_arn(vendored):
+    """API Gateway stores ``execute-api:/...`` expanded to the API's ARN, so a
+    policy rendered with the shorthand never converges: every plan after the apply
+    updates it again. The rendered policy names the ARN with a wildcard API id,
+    which API Gateway stores as given."""
+    t = _template({})
+    t["Resources"]["Api"] = _private_api()
+    t["Resources"]["Api"]["Properties"]["Policy"]["Fn::If"][1]["Statement"][0][
+        "Resource"
+    ] = "execute-api:/*/POST/op/*"
+    _, main = _translate(t, vendored)
+    api = _block(main, 'resource "aws_api_gateway_rest_api" "api"')
+    assert "execute-api:/" not in api
+    assert (
+        '"Resource" = "arn:${local.pseudo.partition}:execute-api:'
+        '${local.pseudo.region}:${local.pseudo.account_id}:*/*/POST/op/*"'
+    ) in api
+
+
+def test_the_shorthand_is_expanded_only_where_it_leads_a_string():
+    from idp_tf.aws_mappers_apigw import expand_execute_api_shorthand
+
+    doc = {
+        "Statement": [
+            {"Resource": ["execute-api:/*", "arn:aws:s3:::b/execute-api:/x"]},
+            {"Condition": {"Fn::If": ["C", "execute-api:/a", {"Ref": "X"}]}},
+        ]
+    }
+    out = expand_execute_api_shorthand(doc)
+    assert out["Statement"][0]["Resource"] == [
+        {
+            "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+            "${AWS::AccountId}:*/*"
+        },
+        "arn:aws:s3:::b/execute-api:/x",
+    ]
+    assert out["Statement"][1]["Condition"]["Fn::If"][2] == {"Ref": "X"}
+    # A Sub template keeps its variables, in either form.
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": "execute-api:/${Stage}/POST/a"}
+    ) == {
+        "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+        "${AWS::AccountId}:*/${Stage}/POST/a"
+    }
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": ["execute-api:/${S}/x", {"S": "v"}]}
+    ) == {
+        "Fn::Sub": [
+            "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/${S}/x",
+            {"S": "v"},
+        ]
+    }
+    assert expand_execute_api_shorthand({"Fn::Sub": "arn:${X}"}) == {
+        "Fn::Sub": "arn:${X}"
+    }
+
+
 def test_a_body_defined_api_is_named_after_its_title(vendored):
     """SAM's AWS::Serverless::Api sets Body and no Name."""
     t = _template({})
@@ -255,6 +312,52 @@ def test_resource_ref_is_the_resource_id(vendored):
 
 
 # --------------------------------------------------------------------- account
+def test_a_retained_role_keeps_its_policies(vendored):
+    """CloudFormation keeps a retained role's managed and inline policies as part
+    of the role; here each is its own resource, so each is retained with it. A
+    delete that kept only ApiGatewayCloudWatchRole destroyed its
+    AmazonAPIGatewayPushToCloudWatchLogs attachment, leaving the Region's API
+    Gateway account setting naming a role that cannot write logs."""
+    t = _template(
+        {
+            "Role": {
+                "Type": "AWS::IAM::Role",
+                "DeletionPolicy": "Retain",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        {
+                            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/"
+                            "service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+                        }
+                    ],
+                    "Policies": [
+                        {
+                            "PolicyName": "inline",
+                            "PolicyDocument": {"Version": "2012-10-17"},
+                        }
+                    ],
+                },
+            },
+            "Unretained": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        "arn:aws:iam::aws:policy/X"
+                    ],  # arn-partition-ok: test fixture
+                },
+            },
+        }
+    )
+    tr, _ = _translate(t, vendored)
+    retained = tr.retained_addresses()
+    assert "aws_iam_role.role" in retained
+    assert "aws_iam_role_policy_attachment.role" in retained
+    assert any(a.startswith("aws_iam_role_policy.") for a in retained), retained
+    assert not any("unretained" in a for a in retained), retained
+
+
 def test_account_is_retained_and_adopted_by_account_id(vendored):
     t = _template(
         {
@@ -673,11 +776,62 @@ def test_an_unlisted_stage_property_fails(vendored):
         _translate(t, vendored)
 
 
+# ------------------------------------------------------------ HTTP API stage
+@pytest.mark.parametrize(
+    "getatt", [{"Fn::GetAtt": ["Logs", "Arn"]}, {"Fn::GetAtt": "Logs.Arn"}]
+)
+def test_an_http_api_stage_carries_its_access_log_settings(vendored, getatt):
+    """An HTTP API stage's ``AccessLogSettings`` becomes the provider's
+    ``access_log_settings`` block, naming the log group's bare ARN as a REST
+    stage's destination does; a destination that is not a log group's ARN is
+    left as written."""
+    firehose = "arn:aws:firehose:us-east-1:111122223333:deliverystream/x"
+    t = {
+        "Resources": {
+            "Logs": {"Type": "AWS::Logs::LogGroup", "Properties": {}},
+            "Stage": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "$default",
+                    "AccessLogSettings": {
+                        "DestinationArn": getatt,
+                        "Format": '{"requestId":"$context.requestId"}',
+                    },
+                },
+            },
+            "Other": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "other",
+                    "AccessLogSettings": {"DestinationArn": firehose, "Format": "{}"},
+                },
+            },
+        }
+    }
+    _, main = _translate(t, vendored)
+    stage = _lines(_block(main, 'resource "aws_apigatewayv2_stage" "stage"'))
+    assert {
+        "access_log_settings {",
+        "destination_arn = aws_cloudwatch_log_group.logs.arn",
+        'format = "{\\"requestId\\":\\"$context.requestId\\"}"',
+    } <= stage, stage
+    other = _block(main, 'resource "aws_apigatewayv2_stage" "other"')
+    assert f'destination_arn = "{firehose}"' in other, other
+
+
 # -------------------------------------------------------------------- registry
-def test_every_apigateway_type_is_mapped_and_declares_adoption():
+def test_every_apigateway_type_is_mapped_and_declares_adoption(vendored):
     from idp_tf import aws_mappers_apigw
 
-    assert set(aws_mappers_apigw.MAPPERS) == {
+    # The HTTP API (v2) types never went through awscc (they are not in the
+    # vendored schema), so no deployment holds one to adopt.
+    v2 = {t for t in aws_mappers_apigw.MAPPERS if t.startswith("AWS::ApiGatewayV2::")}
+    assert v2 == {"AWS::ApiGatewayV2::Api", "AWS::ApiGatewayV2::Stage"}
+    schema = vendored
+    assert not any(schema.has(t) for t in v2)
+    assert set(aws_mappers_apigw.MAPPERS) - v2 == {
         API + t
         for t in (
             "Account",
@@ -690,7 +844,9 @@ def test_every_apigateway_type_is_mapped_and_declares_adoption():
             "Stage",
         )
     }
-    for mapper in aws_mappers_apigw.MAPPERS.values():
+    for cfn_type, mapper in aws_mappers_apigw.MAPPERS.items():
+        if cfn_type in v2:
+            continue
         assert callable(getattr(mapper, "adoptions", None)) or getattr(
             mapper, "import_id", None
         )

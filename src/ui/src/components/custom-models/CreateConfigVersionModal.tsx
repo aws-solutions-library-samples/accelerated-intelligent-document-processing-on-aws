@@ -1,8 +1,10 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useContext } from 'react';
+import { IntlContext, type IntlShape } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Checkbox, Alert } from '@cloudscape-design/components';
+import { activeProfileLabel } from '../../hooks/use-configuration-versions';
 import { setClassificationModel } from '../../utils/classification-config';
 
 interface SelectOption {
@@ -32,6 +34,8 @@ const CreateConfigVersionModal = ({
   jobName,
   onSuccess,
 }: CreateConfigVersionModalProps): React.JSX.Element => {
+  // The active profile's label in the UI's language; English without a provider.
+  const intl = useContext(IntlContext) as IntlShape | null;
   const [configVersions, setConfigVersions] = useState<ConfigVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [selectedSourceVersion, setSelectedSourceVersion] = useState<SelectOption | null>(null);
@@ -265,7 +269,7 @@ const CreateConfigVersionModal = ({
   const versionOptions: SelectOption[] = [...configVersions]
     .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
     .map((v) => ({
-      label: v.isActive ? `${v.versionName} (Active)` : v.versionName,
+      label: v.isActive ? activeProfileLabel(intl, v.versionName) : v.versionName,
       value: v.versionName,
       description: v.description || undefined,
     }));

@@ -8,10 +8,18 @@ Cognito, Secrets Manager and DynamoDB are moto, so a created credential is a rea
 Gateway, so the gateway is a small fake that keeps one configuration and validates
 every ``UpdateGateway`` request against the real botocore service model, and that
 replaces the configuration on update exactly as the live API was measured to.
+
+No test here depends on how fast the machine is. ``mcp_gateway`` is given its own
+clock (``world`` replaces the module's ``time`` with a namespace whose ``sleep``
+returns at once, rather than patching ``time.sleep`` for the whole process), and a
+test that needs a deadline to pass runs on :class:`_Clock`, which moves only when the
+code sleeps. A deadline measured on the real clock was reached, on a loaded runner,
+before moto had finished the calls that come ahead of it.
 """
 
 import json
-import threading
+import time
+import types
 from datetime import datetime, timedelta, timezone
 
 import boto3
@@ -139,7 +147,13 @@ def world(monkeypatch):
             tenants=lambda: list(TENANTS),
             notify=lambda **kw: notes.append(kw),
         )
-        monkeypatch.setattr(mcp_gateway.time, "sleep", lambda _s: None)
+        # The module's own clock, not the process's: patching ``time.sleep`` itself
+        # would also replace the suite's sleep budget and every other caller.
+        monkeypatch.setattr(
+            mcp_gateway,
+            "time",
+            types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda _s: None),
+        )
         yield {"svc": services, "gw": gateway, "notes": notes, "pool": pool}
 
 
@@ -921,8 +935,6 @@ def _client_exists(world, cid):
 
 
 def _past():
-    import time
-
     return time.monotonic() - 1
 
 
@@ -1030,8 +1042,6 @@ def test_a_create_past_the_gateway_deadline_keeps_the_credential_and_its_secret(
 def test_a_create_whose_gateway_update_was_sent_is_finished_without_a_second_one(
     world, monkeypatch
 ):
-    import time
-
     gw = world["gw"]
     real_update = gw.update_gateway
     reads = {"updating": 0}
@@ -1051,11 +1061,17 @@ def test_a_create_whose_gateway_update_was_sent_is_finished_without_a_second_one
 
     monkeypatch.setattr(gw, "update_gateway", slow_update)
     monkeypatch.setattr(gw, "get_gateway", slow_get)
-    # time.sleep is already patched out by the fixture; wait for real, briefly.
-    pause = threading.Event()
-    monkeypatch.setattr(mcp_gateway.time, "sleep", lambda s: pause.wait(min(s, 0.01)))
+    # The deadline is on a clock that moves only while the gateway wait sleeps, so
+    # the update is always sent before it passes, however long moto takes for the
+    # client, the secret and the row ahead of it.
+    clock = _Clock()
+    monkeypatch.setattr(
+        mcp_gateway,
+        "time",
+        types.SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep),
+    )
     _deferring(world)
-    out = create(world, gateway_deadline=time.monotonic() + 0.2)
+    out = create(world, gateway_deadline=clock.now + 0.2)
     cid = out["clientId"]
     assert mc.get_row(world["svc"].table, cid)[mc.GATEWAY_PENDING] is True
     reads["updating"] = 0
@@ -1065,8 +1081,6 @@ def test_a_create_whose_gateway_update_was_sent_is_finished_without_a_second_one
 
 
 def test_a_create_that_fails_other_than_by_the_deadline_is_withdrawn(world):
-    import time
-
     world["gw"].fail_next_update = True
     asked = _deferring(world)
     with pytest.raises(RuntimeError, match="UpdateGateway failed"):
@@ -1193,9 +1207,10 @@ def test_a_gateway_wait_past_its_deadline_reads_nothing(world):
 
 def _slow_gateway(world, monkeypatch):
     """A gateway that stays UPDATING after every update until ``state['slow']`` is
-    cleared. Sleeps really pass at a fiftieth of their length, so an unbounded
-    wait (60 polls of 5 seconds) still takes seconds while a deadline is reached
-    in a fraction of one."""
+    cleared, on a simulated clock shared by ``mcp_gateway`` and ``mcp_credentials``
+    that moves only when they sleep. An unbounded wait (60 polls of 5 seconds)
+    then costs 300 simulated seconds and a bounded one no more than its deadline,
+    whatever the machine's speed. Returns ``(state, clock)``."""
     gw = world["gw"]
     state = {"slow": True, "updating": False}
     real_update, real_get = gw.update_gateway, gw.get_gateway
@@ -1213,9 +1228,11 @@ def _slow_gateway(world, monkeypatch):
 
     monkeypatch.setattr(gw, "update_gateway", update)
     monkeypatch.setattr(gw, "get_gateway", get)
-    pause = threading.Event()
-    monkeypatch.setattr(mcp_gateway.time, "sleep", lambda s: pause.wait(s / 50))
-    return state
+    clock = _Clock()
+    fake_time = types.SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep)
+    monkeypatch.setattr(mcp_gateway, "time", fake_time)
+    monkeypatch.setattr(mc, "time", fake_time)
+    return state, clock
 
 
 def test_a_no_overlap_rotation_keeps_the_old_credential_until_the_new_one_works(
@@ -1275,21 +1292,20 @@ def test_activation_revokes_only_the_credential_it_replaced(world):
 
 
 def test_the_sweep_is_bounded_when_the_gateway_never_settles(world, monkeypatch):
-    import time
-
     asked = _deferring(world)
     svc = world["svc"]
     live = create(world, name="live")["clientId"]
     gone = create(world, name="gone", expires_in_days=1)["clientId"]
-    _slow_gateway(world, monkeypatch)
-    started = time.monotonic()
+    _state, clock = _slow_gateway(world, monkeypatch)
     result = mc.sweep(
         svc,
         now=NOW + timedelta(days=2),
         seconds_left=lambda: mc.CLEANUP_RESERVE_SECONDS + 0.3,
     )
-    # Without deadlines each gateway wait runs 60 polls of 5 seconds.
-    assert time.monotonic() - started < 5
+    # Without deadlines each gateway wait runs 60 polls of 5 seconds. With them the
+    # reconciliation gets half of the 0.3 s left and the one task the 0.3 s, and no
+    # sleep runs past a deadline.
+    assert 0 < clock.now <= 0.3 / 2 + 0.3 + 1e-9
     assert result["expired"] == [gone]
     assert result["reconciled"]["ok"] is False
     # The expired credential is refused at once and its cleanup is left marked.

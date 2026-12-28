@@ -12,10 +12,14 @@ Server-Sent-Events (SSE) body incrementally.
 
 Two routes:
   * ``POST /chat/document`` — Chat-with-Document. Body:
-    ``{sessionId, prompt, s3Uri, modelId, turnId?}``.
+    ``{sessionId, prompt, s3Uri, modelId, turnId?, locale?}``.
   * ``POST /chat/agent``    — Agent chat. Body:
     ``{sessionId, prompt, method?, enableCodeIntelligence?,
-    enableExternalMcpAgents?}``.
+    enableExternalMcpAgents?, locale?}``.
+
+``locale`` is the language the web UI is in. It is passed to the processor, which
+uses it only when it is exactly one of the translated UI languages
+(``idp_common.ui_language.resolve_ui_locale``).
 
 Each emitted event is written as one SSE frame::
 
@@ -28,8 +32,9 @@ are reused unchanged — only the source of the events differs.
 Auth model
 ----------
 The Function URL is ``AuthType=AWS_IAM``; the browser signs the request with
-SigV4 using the authenticated Cognito Identity Pool role, which is granted
-``lambda:InvokeFunction`` on this function. That proves the caller is a signed-in
+SigV4 using the authenticated Cognito Identity Pool role, which is granted the
+pair ``lambda:InvokeFunctionUrl`` and ``lambda:InvokeFunction`` on this function,
+as the Lambda guide requires for a function URL caller. That proves the caller is a signed-in
 user of this deployment and nothing more: the credentials are the same for every
 user of the pool (see the measured note in ``sse.py``), and the transport forwards
 no Cognito claims.
@@ -82,6 +87,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from sse import now_iso, sse
 
+from idp_common import document_scope
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.chat_session_owner import (
@@ -89,6 +95,7 @@ from idp_common.chat_session_owner import (
     has_stored_messages,
     holds_session_row,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.cognito_id_token import IdTokenRejected, verify_id_token
 
 logger = logging.getLogger()
@@ -104,7 +111,7 @@ _DONE = object()
 #: the SigV4 signature the Function URL itself checks.
 ID_TOKEN_HEADER = "x-idp-id-token"  # nosec B105 - HTTP header name, not a credential
 
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 # --- request schemas ---------------------------------------------------------
@@ -133,6 +140,11 @@ class _ChatRequest(BaseModel):
 
     sessionId: str = Field(default="", max_length=128)
     prompt: str = Field(default="", max_length=100_000)
+    # The language the web UI is in (``fr-CA``). Bounded here; the processor uses
+    # it only when it is exactly one of the translated UI languages, so any other
+    # string reads as English. The same 35-character bound is applied by
+    # nested/api-resolvers/src/lambda/agent_chat_resolver/index.py.
+    locale: str = Field(default="", max_length=35)
 
 
 class DocumentChatRequest(_ChatRequest):
@@ -171,10 +183,7 @@ def _verified_caller(request: Request) -> dict:
 
 
 def _groups(claims: dict) -> list[str]:
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return [str(g) for g in groups]
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_identity(claims: dict) -> dict:
@@ -252,7 +261,7 @@ def _claim_session_or_403(session_id: str, claims: dict) -> None:
         raise refusal
 
 
-def _check_chat_model_or_400(model_id: str, object_key: str) -> None:
+def _check_chat_model_or_400(model_id: str, object_key: str, groups: list[str]) -> None:
     """Refuse a document chat turn on a model the chat panel does not offer.
 
     Raised in the route, before the stream is committed, so the refusal is a real
@@ -264,9 +273,39 @@ def _check_chat_model_or_400(model_id: str, object_key: str) -> None:
             model_id,
             object_key,
             tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+            caller_groups=groups,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+#: Per-container cache of resolved configuration scopes (successful lookups only).
+_user_scope_cache: dict = {}
+
+
+def _check_document_access_or_403(identity: dict, object_key: str) -> None:
+    """Refuse a document chat turn on a document the caller may not read, as a 403.
+
+    The REST route's resolver applies the same rule
+    (``idp_common.document_scope.authorize_document_read``): the caller's
+    configuration scope must allow the document, a caller without Test Studio is
+    refused a Test Studio run's document, and a key no document is tracked under
+    is refused to either kind of caller with the same message. Raised here, before
+    the stream is committed, so the refusal is a status and not a frame in a 200
+    body. The processor applies the scope again before it calls Bedrock.
+    """
+    try:
+        document_scope.authorize_document_read(
+            {"identity": identity},
+            object_key,
+            users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+            dynamodb=_dynamodb,
+            tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+            cache=_user_scope_cache,
+        )
+    except PermissionError as exc:
+        logger.warning("Rejecting document chat: %s", exc)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 def _dynamodb():
@@ -292,6 +331,38 @@ def _enforce_groups_or_403(identity: dict, method: str) -> None:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
+#: The ``Retry-After`` of a 503 for an unconfirmed model-routing policy: a few
+#: seconds, against a profile read that failed transiently.
+RETRY_AFTER_SECONDS = 5
+
+
+def _refuse_hook_only_or_409(method: str) -> None:
+    """Refuse an agent chat turn while the active profile is hook-only, as a 409.
+
+    Delegates to the processor's ``_refuse_if_hook_only``, so the stream and REST
+    paths apply one rule. Raised here, ahead of ``StreamingResponse``, so the
+    refusal is an HTTP status rather than a frame in a 200 body. 409 Conflict and
+    not 403 or 400: the caller is authorized and the request is well formed; it
+    conflicts with the deployment's current state, the active profile, and
+    succeeds unchanged once a profile that is not hook-only is active.
+
+    503 with ``Retry-After`` instead for ``HookOnlyPolicyUnconfirmed``: the
+    profile could not be read and no earlier reading is known, so whether it is
+    hook-only is not known and the turn does not run, but a retry can succeed.
+    """
+    try:
+        agent_proc._refuse_if_hook_only(method)
+    except agent_proc.HookOnlyFeatureRefused as exc:
+        logger.info("Refusing agent chat: %s", exc)
+        if getattr(exc, "retry_later", False) is True:
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc),
+                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            ) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 def _require_a_group_or_403(identity: dict) -> None:
     """Chat-with-Document's floor: the caller must hold at least one group.
 
@@ -299,7 +370,7 @@ def _require_a_group_or_403(identity: dict) -> None:
     ``sendChatDocumentMessage``. A signed-in user in no group is what a
     domain-scoped self-signup produces before an administrator assigns a role.
     """
-    if not identity["claims"]["cognito:groups"]:
+    if not groups_from_claim(identity["claims"].get("cognito:groups")):
         logger.warning("Rejecting document chat: caller is in no group")
         raise HTTPException(
             status_code=403,
@@ -373,7 +444,12 @@ async def chat_document(
     identity = _caller_identity(claims)
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
-    _check_chat_model_or_400(body.modelId, body.s3Uri)
+    _check_document_access_or_403(identity, body.s3Uri)
+    _check_chat_model_or_400(
+        body.modelId,
+        body.s3Uri,
+        groups_from_claim(identity["claims"].get("cognito:groups")),
+    )
 
     q: "queue.Queue" = queue.Queue()
 
@@ -411,6 +487,7 @@ async def chat_document(
                     "prompt": body.prompt,
                     "s3Uri": body.s3Uri,
                     "modelId": body.modelId,
+                    "locale": body.locale,
                     # Claims from the verified ID token. The processor resolves
                     # the caller's allowedConfigVersions from them.
                     "identity": identity,
@@ -433,6 +510,7 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
     # only reachable before StreamingResponse is returned.
     _enforce_groups_or_403(identity, body.method or "chat")
     _claim_session_or_403(session_id, claims)
+    _refuse_hook_only_or_409(body.method or "chat")
 
     q: "queue.Queue" = queue.Queue()
 
@@ -442,9 +520,11 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
         method: str,
         is_processing: bool = True,
         tool_metadata=None,
+        result_format=None,
     ) -> None:
         # Mirror the AppSync subscription payload shape (onAgentChatMessageUpdate):
-        # the UI reads role/content/method (messageType)/isProcessing/toolMetadata.
+        # the UI reads role/content/method (messageType)/isProcessing/toolMetadata,
+        # and resultFormat on the final message (see stream_agent_response).
         payload = {
             "sessionId": session_id,
             "role": "assistant",
@@ -456,6 +536,8 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
         }
         if tool_metadata:
             payload["toolMetadata"] = tool_metadata
+        if result_format is not None:
+            payload["resultFormat"] = bool(result_format)
         q.put(sse(payload))
 
     def _produce() -> None:
@@ -471,6 +553,7 @@ async def chat_agent(request: Request, body: AgentChatRequest) -> StreamingRespo
                     # rejected with a 422 before reaching here.
                     "enableCodeIntelligence": body.enableCodeIntelligence,
                     "enableExternalMcpAgents": body.enableExternalMcpAgents,
+                    "locale": body.locale,
                     # The id the caller's session list is filed under, from the
                     # verified token. The processor files the turn there.
                     "callerSub": _session_user_id(claims),

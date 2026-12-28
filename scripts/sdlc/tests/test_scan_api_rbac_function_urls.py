@@ -97,6 +97,28 @@ def test_lambda_url_resources_reads_auth_type_and_target():
     )
 
 
+@pytest.mark.unit
+def test_an_image_function_resolves_to_its_image_source():
+    template = """Resources:
+  MyStreamFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage:
+        source: src/lambda/my_stream
+        recipe: python-lwa
+    Properties:
+      PackageType: Image
+  NoCode:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+"""
+    assert scanner.function_code_uri(template, "MyStreamFunction") == (
+        "src/lambda/my_stream"
+    )
+    assert scanner.function_code_uri(template, "NoCode") == ""
+
+
 # --- S7: the verified identity must be resolved first ------------------------
 #
 # S7 compares the position of the first client-supplied-identity token against
