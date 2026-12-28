@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT-0
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { I18nProvider } from '@cloudscape-design/components/i18n';
-import { IntlProvider, ReactIntlErrorCode, type IntlConfig } from 'react-intl';
+import { createIntl, IntlProvider, ReactIntlErrorCode, type IntlConfig } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { applyAmplifyLanguage, registerAmplifyVocabularies } from './amplify';
-import { useCloudscapeMessages } from './cloudscape';
+import { cloudscapeOverrides, EMPTY_CLOUDSCAPE_MESSAGES, useCloudscapeMessages } from './cloudscape';
 import { formattingLocale } from './format';
 import { EMPTY_CATALOG, loadCatalog, type CatalogMessages } from './loadCatalog';
 import { DEFAULT_LOCALE, ENABLED_LOCALES, LOCALE_STORAGE_KEY, isEnabledLocale, type Locale } from './locales';
@@ -116,7 +116,18 @@ export const LocaleProvider = ({ children, enabledLocales = ENABLED_LOCALES }: L
     return resolved;
   });
   const messages = useCatalogMessages(locale);
-  const cloudscapeMessages = useCloudscapeMessages(locale);
+  const cloudscapeBundle = useCloudscapeMessages(locale);
+  // The overrides follow the bundle so they win, and only exist once the bundle has loaded.
+  const cloudscapeMessages = useMemo(
+    () =>
+      cloudscapeBundle === EMPTY_CLOUDSCAPE_MESSAGES
+        ? cloudscapeBundle
+        : [
+            ...cloudscapeBundle,
+            ...cloudscapeOverrides(locale, createIntl({ locale, defaultLocale: DEFAULT_LOCALE, messages, onError: onIntlError })),
+          ],
+    [cloudscapeBundle, locale, messages],
+  );
 
   useEffect(() => {
     document.documentElement.lang = locale;

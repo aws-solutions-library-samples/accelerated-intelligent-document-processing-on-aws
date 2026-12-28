@@ -20,7 +20,7 @@ import AgentResultDisplay from '../document-agents-layout/AgentResultDisplay';
 import AgentMessagesDisplay from '../document-agents-layout/AgentMessagesDisplay';
 import './TroubleshootModal.css';
 import useDeploymentContext from '../../hooks/use-deployment-context';
-import { buildBugReportUrl, buildFullDetailsText, type DocumentContext } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFullDetailsText, feedbackNotes, type DocumentContext } from '../../utils/github-feedback';
 import { extractFindingsText } from './troubleshootFindings';
 
 interface DocumentItem {
@@ -200,7 +200,8 @@ const TroubleshootModal = ({
   const intl = useIntl();
   const deploymentContext = useDeploymentContext();
 
-  // English on purpose: the request the agent reads, which its results also print as "Results for: …".
+  // English on purpose (README "Text the UI sends to an agent"): the request the error-analyzer agent reads. The results panel echoes
+  // the same sent text after "Results for:", so what is shown is exactly what was sent; it stays counted by the string-debt gate.
   const query = `Troubleshoot ${documentItem?.objectKey} for failures or performance issues.`;
 
   // A terminal (COMPLETED/FAILED) job with either findings or an error is worth
@@ -220,10 +221,10 @@ const TroubleshootModal = ({
     findings: findings || undefined,
   };
 
-  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext);
+  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext, undefined, feedbackNotes(intl));
 
   const handleCopyFullDetails = async (): Promise<void> => {
-    const text = buildFullDetailsText(deploymentContext, docContext);
+    const text = buildFullDetailsText(deploymentContext, docContext, feedbackNotes(intl));
     try {
       await navigator.clipboard.writeText(text);
     } catch {

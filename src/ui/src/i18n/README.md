@@ -435,8 +435,7 @@ re-measure it, and the figures will shrink as the conversion PRs land):
 1. **ALL-CAPS constants.** `eslint-plugin-i18next` skips every string inside a
    `const ALL_CAPS = ...` declaration unconditionally (not an option): **679 strings in 184
    constants across 78 files** are invisible to the gate, 552 of them inside object or array
-   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`,
-   `LANGUAGE_CODES`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
+   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
    in arrow functions and templates. Each conversion PR converts the ALL-CAPS constants of its
    folders along with the visible strings, the everyday-screen folders must be at zero before
    `fr-CA` is enabled, and a supplementary count for strings under ALL-CAPS names is a committed
