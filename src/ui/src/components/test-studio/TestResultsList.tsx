@@ -769,8 +769,9 @@ const TestResultsList = ({
     if (selectedItems.length > 1) {
       const testRunIds = selectedItems.map((item) => item.testRunId);
       const testIdsParam = testRunIds.join(',');
-      const query = new URLSearchParams({ tab: 'comparison', testIds: testIdsParam, timePeriod: String(timePeriodHours) });
-      window.location.hash = `#${TEST_STUDIO_PATH}?${query.toString()}`;
+      // The ids stay joined by a bare comma, as develop wrote them; URLSearchParams would write %2C.
+      const query = ['tab=comparison', `testIds=${testIdsParam}`, `timePeriod=${timePeriodHours}`].join('&');
+      window.location.hash = `#${TEST_STUDIO_PATH}?${query}`;
     }
   };
 

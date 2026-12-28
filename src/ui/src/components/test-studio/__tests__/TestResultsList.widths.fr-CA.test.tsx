@@ -7,7 +7,7 @@
  * did, with the run ids joined by a bare comma.
  */
 
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import React, { useState } from 'react';
 import { IntlProvider } from 'react-intl';
@@ -80,5 +80,15 @@ describe('the run list in French (Canada)', () => {
       const width = parseFloat((th as HTMLElement).style.width);
       expect(width, `${text} (${(th as HTMLElement).style.width})`).toBeGreaterThanOrEqual(text.length * 8 + 72);
     }
+  });
+
+  it('writes the comparison link with the run ids joined by a bare comma', async () => {
+    const table = await renderList();
+    act(() => table.findRowSelectionArea(1)!.click());
+    act(() => table.findRowSelectionArea(2)!.click());
+    const compare = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent ?? '').includes('Comparaison des tests (2'));
+    expect(compare, 'Compare button').toBeTruthy();
+    act(() => compare!.click());
+    expect(window.location.hash).toMatch(/^#\/test-studio\?tab=comparison&testIds=run-[ab],run-[ab]&timePeriod=336$/);
   });
 });
