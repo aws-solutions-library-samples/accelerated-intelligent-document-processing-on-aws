@@ -1683,6 +1683,18 @@
     "defaultMessage": "Select custom date range",
     "description": "Title of the dialog that picks a custom date range for a list."
   },
+  "common.discoveryZipUpload.noUploadUrl": {
+    "defaultMessage": "Failed to get an upload URL",
+    "description": "Error shown when the server gave no address to upload the zip of documents for multi-document discovery to."
+  },
+  "common.discoveryZipUpload.uploadHttpError": {
+    "defaultMessage": "Upload failed: HTTP {status} {statusText}",
+    "description": "Error shown when the storage refused the upload of the zip of documents for multi-document discovery. Keep HTTP as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is."
+  },
+  "common.discoveryZipUpload.uploadHttpStatus": {
+    "defaultMessage": "Upload failed: HTTP {status}",
+    "description": "Error shown when the storage refused the upload of the zip of documents for multi-document discovery and gave no text. Keep HTTP as it is. {status} is the HTTP status code, such as 403."
+  },
   "common.documentGrouping.notSaved": {
     "defaultMessage": "The page grouping could not be saved.",
     "description": "Error in the Edit Page Grouping dialog when the server refused to save the page grouping and gave no reason."
