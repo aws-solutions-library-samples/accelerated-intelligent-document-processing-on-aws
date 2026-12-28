@@ -27,7 +27,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { deleteTestSets, getTestSets, estimateReviewEffort, getDraftLabelJob, updateTestSet } from '../../graphql/generated';
 import type { DocumentClassType } from '../../graphql/generated/schema-types';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { describeServerText, extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import GenerateSyntheticDataModal from './GenerateSyntheticDataModal';
 import CreateTestSetWizard from './CreateTestSetWizard';
@@ -1313,7 +1313,7 @@ const TestSets = (): React.JSX.Element => {
           // trigger leaves the indicator a plain span, so nothing is focusable and a
           // keyboard user can never reach the reason.
           return (
-            <Popover dismissButton={false} position="top" size="large" triggerType="text" content={item.error}>
+            <Popover dismissButton={false} position="top" size="large" triggerType="text" content={describeServerText(item.error, intl)}>
               <StatusIndicator type="error">
                 <FormattedMessage {...messages.failedWhy} />
               </StatusIndicator>

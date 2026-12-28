@@ -201,6 +201,29 @@ describe('the Test Sets page under fr-CA', () => {
     expect(outside()).toEqual([]);
   });
 
+  it('words a code that starts the failure reason, and leaves other reasons as sent', async () => {
+    const coded = { ...ROWS[5], id: 'coded', name: 'Coded', error: 'INVALID_STATE: Set is copying' };
+    serve([[coded]]);
+    renderPage();
+    await screen.findByText('Coded');
+    fireEvent.click(screen.getByText(/⟦FAILED — why\?⟧/));
+    await screen.findByText(/⟦INVALID_STATE: ⟧Set is copying/);
+    expect(screen.queryByText('INVALID_STATE: Set is copying')).toBeNull();
+  });
+
+  it('leaves a coded failure reason as sent in English', async () => {
+    serve([[{ ...ROWS[5], id: 'coded', name: 'Coded', error: 'INVALID_STATE: Set is copying' }]]);
+    renderWithIntl(
+      <MemoryRouter>
+        <TestSets />
+      </MemoryRouter>,
+      { locale: 'en' },
+    );
+    await screen.findByText('Coded');
+    fireEvent.click(screen.getByText('FAILED — why?'));
+    await screen.findByText('INVALID_STATE: Set is copying');
+  });
+
   it('takes the Edit Test Set dialog, its errors and its outcome from the catalog', async () => {
     serve([ROWS], { updateTestSet: new Error(SERVER_REASON) });
     renderPage();
