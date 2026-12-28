@@ -3,8 +3,8 @@
 
 /**
  * The test-set option lists take their labels from the catalog in the UI's language, and
- * follow a change of language; the values the API takes stay as they are. The two English
- * lists AddDocumentsModals.tsx still reads keep their labels and values.
+ * follow a change of language; the values the API takes stay as they are. A picked option is
+ * shown in the current language.
  */
 
 import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
@@ -13,12 +13,11 @@ import { describe, expect, it } from 'vitest';
 
 import { markedCatalog } from '../../../test-utils/markedCatalog';
 import {
-  BUCKET_OPTIONS,
   CREATE_SOURCES,
-  TIME_FILTER_OPTIONS,
   bucketOptions,
   documentClassTypeLabel,
   documentClassTypeOptions,
+  inUiLanguage,
   timeFilterOptions,
 } from '../testSetOptions';
 
@@ -66,11 +65,9 @@ describe('the test-set option lists', () => {
     }
   });
 
-  it('keeps the English lists AddDocumentsModals.tsx reads', () => {
-    expect(BUCKET_OPTIONS).toEqual([
-      { label: 'Input Bucket', value: 'input' },
-      { label: 'Test Set Bucket', value: 'testset' },
-    ]);
-    expect(TIME_FILTER_OPTIONS).toEqual(timeFilterOptions(english));
+  it('shows an option picked in English in the current language, and one it does not list as picked', () => {
+    const picked = bucketOptions(english)[1];
+    expect(inUiLanguage(bucketOptions(french), picked)).toEqual({ label: '⟦Test Set Bucket⟧', value: 'testset' });
+    expect(inUiLanguage(bucketOptions(french), { label: 'Elsewhere', value: 'other' })).toEqual({ label: 'Elsewhere', value: 'other' });
   });
 });

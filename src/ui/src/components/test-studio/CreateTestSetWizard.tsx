@@ -48,6 +48,7 @@ import {
   bucketOptions,
   CREATE_SOURCES,
   documentClassTypeOptions,
+  inUiLanguage,
   timeFilterOptions,
   validateDescription,
   validateTestSetName,
@@ -711,10 +712,6 @@ const ZIP_TREE_AFTER_NOTE = [
 const EXAMPLE_PATTERN = '*.pdf';
 /** The format the custom time field takes, kept as is: the time input and the error message name it. */
 const TIME_FORMAT_PLACEHOLDER = 'HH:mm:ss';
-
-/** The option of `choices` with the value of `chosen`: state keeps the option picked, the label shown is the current language's. */
-const inUiLanguage = (choices: SelectProps.Option[], chosen: SelectProps.Option): SelectProps.Option =>
-  choices.find((option) => option.value === chosen.value) ?? chosen;
 
 const CreateTestSetWizard = ({
   visible,

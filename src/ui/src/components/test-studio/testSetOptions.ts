@@ -254,14 +254,9 @@ export const documentClassTypeLabel = (intl: IntlShape, value: string): string =
   return choice ? intl.formatMessage(choice.label) : value;
 };
 
-const englishOptions = (choices: OptionChoice[]): SelectProps.Option[] =>
-  choices.map((choice) => ({ label: String(choice.label.defaultMessage), value: choice.value }));
-
-// shortcut: English for AddDocumentsModals.tsx (PR 1) until it formats bucketOptions(intl); drop it then.
-export const BUCKET_OPTIONS: SelectProps.Option[] = englishOptions(BUCKET_CHOICES);
-
-// shortcut: English for AddDocumentsModals.tsx (PR 1) until it formats timeFilterOptions(intl); drop it then.
-export const TIME_FILTER_OPTIONS: SelectProps.Option[] = englishOptions(TIME_FILTER_CHOICES);
+/** The option of `choices` with the value of `chosen`: state keeps the option picked, the label shown is the current language's. */
+export const inUiLanguage = (choices: SelectProps.Option[], chosen: SelectProps.Option): SelectProps.Option =>
+  choices.find((option) => option.value === chosen.value) ?? chosen;
 
 /** Mirrors the resolver's validate_test_set_name. */
 export const validateTestSetName = (name: string): boolean => /^[a-zA-Z0-9 _-]+$/.test(name) && name.length <= 50;

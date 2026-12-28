@@ -28,7 +28,7 @@ import {
 import { generateClient } from '../../api/client-shim';
 import { addDocumentsToTestSet, addDocumentsToTestSetFromUpload, listBucketFiles } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { BUCKET_OPTIONS, TIME_FILTER_OPTIONS } from './testSetOptions';
+import { bucketOptions, inUiLanguage, timeFilterOptions } from './testSetOptions';
 import { customCutoffIsInvalid, modifiedAfterMessages, resolveModifiedAfter } from './modifiedAfter';
 import AddProcessedDocumentsModal from './AddProcessedDocumentsModal';
 import { createLatestResponseGuard } from './latestResponseOnly';
@@ -370,9 +370,11 @@ interface AddDocumentsModalsProps {
 const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocumentsModalsProps): React.JSX.Element => {
   const { formatFixed } = useFormatters();
   const intl = useIntl();
+  const bucketChoices = bucketOptions(intl);
+  const timeFilterChoices = timeFilterOptions(intl);
   const [filePattern, setFilePattern] = useState('');
-  const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option>(BUCKET_OPTIONS[0]);
-  const [selectedTimeFilter, setSelectedTimeFilter] = useState<SelectProps.Option>(TIME_FILTER_OPTIONS[0]);
+  const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option>(bucketChoices[0]);
+  const [selectedTimeFilter, setSelectedTimeFilter] = useState<SelectProps.Option>(timeFilterChoices[0]);
   const [customDate, setCustomDate] = useState('');
   const [customTime, setCustomTime] = useState('00:00:00');
   const [matchingFiles, setMatchingFiles] = useState<string[]>([]);
@@ -398,8 +400,8 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
     checkGuard.current.claim();
     if (!mode) return;
     setFilePattern(mode === 'pattern' ? (testSet?.filePattern ?? '') : '');
-    setSelectedBucket(BUCKET_OPTIONS[0]);
-    setSelectedTimeFilter(TIME_FILTER_OPTIONS[0]);
+    setSelectedBucket(bucketChoices[0]);
+    setSelectedTimeFilter(timeFilterChoices[0]);
     setCustomDate('');
     setCustomTime('00:00:00');
     setMatchingFiles([]);
@@ -580,12 +582,12 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
             description={intl.formatMessage(messages.sourceBucketDescription)}
           >
             <Select
-              selectedOption={selectedBucket}
+              selectedOption={inUiLanguage(bucketChoices, selectedBucket)}
               onChange={({ detail }) => {
                 setSelectedBucket(detail.selectedOption);
                 clearCheck();
               }}
-              options={BUCKET_OPTIONS}
+              options={bucketChoices}
             />
           </FormField>
 
@@ -620,12 +622,12 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
             >
               <SpaceBetween size="xs">
                 <Select
-                  selectedOption={selectedTimeFilter}
+                  selectedOption={inUiLanguage(timeFilterChoices, selectedTimeFilter)}
                   onChange={({ detail }) => {
                     setSelectedTimeFilter(detail.selectedOption);
                     clearCheck();
                   }}
-                  options={TIME_FILTER_OPTIONS}
+                  options={timeFilterChoices}
                 />
                 {selectedTimeFilter.value === 'custom' && (
                   <SpaceBetween size="xs" direction="horizontal">
