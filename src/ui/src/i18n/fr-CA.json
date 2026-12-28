@@ -12348,7 +12348,7 @@
     "sourceHash": "3ee7851988d5bb2d"
   },
   "documents.evaluationReport.help.splitMetrics": {
-    "message": "Métriques de découpage",
+    "message": "Métriques de fractionnement",
     "sourceHash": "5c89791cc5c00be3"
   },
   "documents.evaluationReport.help.splitWithOrder": {
@@ -17688,7 +17688,7 @@
     "sourceHash": "c70336d7d67b2248"
   },
   "guidedTour.step.discovery.content": {
-    "message": "Déduire automatiquement des classes de document et un schéma à partir d’un ensemble d’exemples de documents.",
+    "message": "Déduisez automatiquement des classes de document et un schéma à partir d’un ensemble d’exemples de documents.",
     "sourceHash": "f30f526157f532e5"
   },
   "guidedTour.step.discovery.title": {
