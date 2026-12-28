@@ -3017,9 +3017,11 @@ def test_the_long_lived_stack_stands_while_an_old_run_beside_it_is_reaped(
 def test_a_lookalike_of_the_long_lived_stack_gets_no_such_protection(
     cbd, monkeypatch, capsys, sweep, lookalike
 ):
-    """A different stack, so it is reaped like any other leftover.
+    """A different stack, which carries no run prefix, so it is not reaped.
 
-    Nor is it counted as the long-lived stack's.
+    Nor is it counted as the long-lived stack's: it is counted on the line for
+    names this harness did not give, which a stack or bucket of somebody else's
+    that opens with `idp-` is.
     """
     aws, _ = _install_beside_long_lived(
         cbd, monkeypatch, sweep, [LONG_LIVED_STACK, lookalike]
@@ -3028,14 +3030,15 @@ def test_a_lookalike_of_the_long_lived_stack_gets_no_such_protection(
     findings = _run(cbd, sweep)
 
     assert findings == [], findings
-    reaped = _reaped_of(sweep, lookalike)
-    assert sorted(aws.deleted) == sorted(reaped), (
+    assert aws.deleted == [], (
         f"{sweep} deleted {aws.deleted} with {lookalike} beside {LONG_LIVED_STACK}; "
-        f"expected {reaped}"
+        f"a name with no run prefix is not this harness's to reap"
     )
-    assert _printed_long_lived_count(capsys.readouterr().out) == len(
+    out = capsys.readouterr().out
+    assert _printed_long_lived_count(out) == len(
         _resources_of(sweep, LONG_LIVED_STACK)
     ), f"{sweep} counted {lookalike}'s resources as the long-lived stack's"
+    assert "not named for a test run, not examined" in out, out
 
 
 @pytest.mark.parametrize("sweep", _long_lived_sweeps())
@@ -3643,17 +3646,17 @@ def test_the_stack_sweep_does_not_count_the_long_lived_stacks_nested_stacks(
     ), "the long-lived stack's nested stacks were counted as set aside for it"
 
 
-def test_a_top_level_stack_named_after_the_long_lived_one_is_still_reaped(
+def test_a_top_level_stack_named_after_the_long_lived_one_is_left_standing(
     cbd, monkeypatch, capsys
 ):
-    """`idp-ux-nightly-test` goes (its pre-stack on a later run); the long-lived
-    pair stands.
+    """`idp-ux-nightly-test` and its pre-stack stand, and so does the long-lived
+    pair; only the old run goes.
 
     All of them are top-level and older than the age gate. The long-lived stack
-    and `idp-ux-nightly-iam` are counted as set aside for it, and the throwaway is
-    reaped with the old run, so a sweep that spared every `idp-ux-nightly-<x>`
-    fails here, and so does one that stopped sparing either of the two names it
-    keeps.
+    and `idp-ux-nightly-iam` are counted as set aside for it, and the throwaway,
+    whose name carries no run prefix, is counted as not named for a test run, so
+    a sweep that reaped every old `idp-` stack fails here, and so does one that
+    counted the throwaway as the long-lived stack's.
     """
     sweep = "cleanup_stale_idp_stacks"
     owners = [LONG_LIVED_STACK, OLD_RUN_STACK]
@@ -3670,16 +3673,18 @@ def test_a_top_level_stack_named_after_the_long_lived_one_is_still_reaped(
     findings = cbd.cleanup_stale_idp_stacks()
 
     assert findings == [], findings
-    # The throwaway's -iam pre-stack waits for its main stack's delete to finish.
-    reaped = [*_reaped_of(sweep, OLD_RUN_STACK), throwaway[0]]
+    reaped = _reaped_of(sweep, OLD_RUN_STACK)
     assert sorted(aws.deleted) == sorted(reaped), (
         f"the stack sweep deleted {aws.deleted}; expected exactly {reaped}. "
-        f"{throwaway[0]} is a top-level stack of its own, and anything of "
-        f"{LONG_LIVED_STACK} or {LONG_LIVED_STACK}-iam is the long-lived stack lost"
+        f"{throwaway} carry no run prefix, so they are not this harness's to "
+        f"reap, and anything of {LONG_LIVED_STACK} or {LONG_LIVED_STACK}-iam is "
+        f"the long-lived stack lost"
     )
-    assert _printed_long_lived_count(capsys.readouterr().out) == len(
+    out = capsys.readouterr().out
+    assert _printed_long_lived_count(out) == len(
         _resources_of(sweep, LONG_LIVED_STACK)
     ), f"{throwaway} was counted as set aside for the long-lived stack"
+    assert "(2 idp- stack(s) not named for a test run, not examined)" in out, out
 
 
 @pytest.mark.parametrize("marker", ["future", "expired", "unreadable"])
