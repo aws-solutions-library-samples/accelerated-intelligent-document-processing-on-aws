@@ -22780,7 +22780,7 @@
     "sourceHash": "bae015bc70988b6e"
   },
   "testStudio.annotationEditFlags.groundTruthReadOnly": {
-    "message": "Seule la personne à qui il est attribué, un administrateur ou un auteur peut le modifier — vous pouvez consulter les valeurs ci-dessous.",
+    "message": "Seuls la personne à qui il est attribué, un administrateur ou un auteur peuvent le modifier — vous pouvez consulter les valeurs ci-dessous.",
     "sourceHash": "10e03ce9845e0cbe"
   },
   "testStudio.annotationEditFlags.noReviewRecord": {
@@ -23792,7 +23792,7 @@
     "sourceHash": "1b81da9d0213b270"
   },
   "testStudio.createTestSetWizard.modifiedAfterLabel": {
-    "message": "Modifié après — facultatif",
+    "message": "Modifié depuis — facultatif",
     "sourceHash": "104867c2a6c17db6"
   },
   "testStudio.createTestSetWizard.nameCheckFailed": {
@@ -23844,7 +23844,7 @@
     "sourceHash": "044de171f5d5a592"
   },
   "testStudio.createTestSetWizard.notChecked": {
-    "message": "non vérifié",
+    "message": "non vérifiés",
     "sourceHash": "62849b956e0e29ae"
   },
   "testStudio.createTestSetWizard.optional": {
@@ -24284,7 +24284,7 @@
     "sourceHash": "0998d9c35a84efc3"
   },
   "testStudio.generateSyntheticForm.nameRules": {
-    "message": "Lettres, chiffres, espaces, traits d’union et traits de soulignement seulement (50 caractères max.)",
+    "message": "Lettres non accentuées, chiffres, espaces, traits d’union et traits de soulignement seulement (50 caractères max.)",
     "sourceHash": "93be577e8f2f46a6"
   },
   "testStudio.generateSyntheticForm.nameTaken": {
@@ -26080,7 +26080,7 @@
     "sourceHash": "7af05e30124dcef6"
   },
   "testStudio.reviewEffort.nothingBody": {
-    "message": "Chaque document de ce jeu a déjà sa vérité terrain; il n’y a donc aucune ébauche d’étiquettes à vérifier. Lancez un test pour évaluer une configuration par rapport à celle-ci, ou ajoutez des documents et générez des ébauches d’étiquettes pour ceux-ci. Les étiquettes peuvent toujours être corrigées un document à la fois : choisissez {reviewDocuments} et ouvrez l’action Modifier d’un document.",
+    "message": "Chaque document de ce jeu a déjà sa vérité terrain; il n’y a donc aucune ébauche d’étiquettes à vérifier. Lancez un test pour évaluer une configuration par rapport à ce jeu, ou ajoutez des documents et générez des ébauches d’étiquettes pour ceux-ci. Les étiquettes peuvent toujours être corrigées un document à la fois : choisissez {reviewDocuments} et ouvrez l’action Modifier d’un document.",
     "sourceHash": "dc73579a24d6ee7e"
   },
   "testStudio.reviewEffort.nothingHeader": {
@@ -26104,7 +26104,7 @@
     "sourceHash": "61cd5f9cb4f69cad"
   },
   "testStudio.reviewEffort.partialBody": {
-    "message": "Une partie de ce jeu a été observée, mais les tranches peu fournies sont encore mêlées à une estimation a priori. La plage se resserrera à mesure que d’autres documents seront révisés ou notés.",
+    "message": "Une partie de ce jeu a été observée, mais les tranches peu fournies sont encore mêlées à une estimation a priori. La plage se resserrera à mesure que d’autres documents seront révisés ou évalués.",
     "sourceHash": "2a7431daca841f74"
   },
   "testStudio.reviewEffort.partialHeader": {
@@ -26112,7 +26112,7 @@
     "sourceHash": "0231f69bebf43f16"
   },
   "testStudio.reviewEffort.priorBody": {
-    "message": "Fondé sur une courbe de confiance générique, commune à tous les jeux. Elle se corrige d’elle-même à mesure que votre équipe révise et que les notations mesurent la plage de confiance élevée que la révision n’ouvre jamais.",
+    "message": "Fondé sur une courbe de confiance générique, commune à tous les jeux. Elle se corrige d’elle-même à mesure que votre équipe révise et que les exécutions de test qui évaluent le jeu mesurent la plage de confiance élevée que la révision n’ouvre jamais.",
     "sourceHash": "05e1b32a3b7642fc"
   },
   "testStudio.reviewEffort.priorHeader": {
@@ -26164,7 +26164,7 @@
     "sourceHash": "3961b9f489218a41"
   },
   "testStudio.reviewEffort.showMath": {
-    "message": "Afficher le calcul — viser une exactitude des étiquettes précise",
+    "message": "Afficher le calcul — viser une exactitude des étiquettes donnée",
     "sourceHash": "22dacb6f37391482"
   },
   "testStudio.reviewEffort.strategyLabel": {
@@ -26200,11 +26200,11 @@
     "sourceHash": "0f6d98276193b91a"
   },
   "testStudio.reviewEffort.undiscriminatingBody": {
-    "message": "La confiance ne classe pas l’exactitude mieux que le hasard : réviser les documents ayant le plus d’alertes de confiance ne trouverait pas plus d’erreurs qu’une révision au hasard. Révisez tout, ou changez le modèle de confiance de ce profil de configuration et notez de nouveau.",
+    "message": "La confiance ne classe pas l’exactitude mieux que le hasard : réviser les documents ayant le plus d’alertes de confiance ne trouverait pas plus d’erreurs qu’une révision au hasard. Révisez tout, ou changez le modèle de confiance de ce profil de configuration et réévaluez.",
     "sourceHash": "45fd24c7cedf647f"
   },
   "testStudio.reviewEffort.undiscriminatingBodyAuroc": {
-    "message": "La confiance ne classe pas l’exactitude mieux que le hasard (AUROC {auroc}, où {coinFlip} équivaut à pile ou face) : réviser les documents ayant le plus d’alertes de confiance ne trouverait pas plus d’erreurs qu’une révision au hasard. Révisez tout, ou changez le modèle de confiance de ce profil de configuration et notez de nouveau.",
+    "message": "La confiance ne classe pas l’exactitude mieux que le hasard (AUROC {auroc}, où {coinFlip} équivaut à pile ou face) : réviser les documents ayant le plus d’alertes de confiance ne trouverait pas plus d’erreurs qu’une révision au hasard. Révisez tout, ou changez le modèle de confiance de ce profil de configuration et réévaluez.",
     "sourceHash": "008a635de0b9b422"
   },
   "testStudio.reviewEffort.undiscriminatingHeader": {
@@ -26896,11 +26896,11 @@
     "sourceHash": "a41ec4bb9dd5a497"
   },
   "testStudio.testSetDetail.resetBody": {
-    "message": "Cette action supprime <b>toutes</b> les étiquettes de ce jeu de tests : annotations révisées et confirmées, vérité terrain téléversée, historique des révisions et mesures d’étalonnage recueillies lors des révisions passées. Les documents eux-mêmes sont conservés. Le jeu de tests revient à l’état <b>Sans étiquette</b>, comme s’il venait d’être créé.",
+    "message": "Cette action supprime <b>toutes</b> les étiquettes de ce jeu de tests : annotations révisées et confirmées, vérité terrain téléversée, historique des révisions et mesures d’étalonnage recueillies lors des révisions passées. Les documents eux-mêmes sont conservés. Le jeu de tests revient à l’état <b>Non étiqueté</b>, comme s’il venait d’être créé.",
     "sourceHash": "cd6d63b1c3ed5939"
   },
   "testStudio.testSetDetail.resetConfirmLabel": {
-    "message": "Pour confirmer, tapez <b>{testSetId}</b>",
+    "message": "Pour confirmer, saisissez <b>{testSetId}</b>",
     "sourceHash": "d327115d1c3b3fa8"
   },
   "testStudio.testSetDetail.resetFailed": {
@@ -26920,7 +26920,7 @@
     "sourceHash": "1b07da8e9939c006"
   },
   "testStudio.testSetDetail.reviewStateUnlabeled": {
-    "message": "Sans étiquette",
+    "message": "Non étiqueté",
     "sourceHash": "e3561d324a21fa4c"
   },
   "testStudio.testSetDetail.reviewed": {
@@ -27016,7 +27016,7 @@
     "sourceHash": "659d4f926df64572"
   },
   "testStudio.testSetOptions.classTypePacketSplitting": {
-    "message": "Fractionnement de lots",
+    "message": "Fractionnement de paquets",
     "sourceHash": "a8c7b9bee0d244e6"
   },
   "testStudio.testSetOptions.classTypeSingleClass": {
@@ -27140,7 +27140,7 @@
     "sourceHash": "33b673908ac5ac6f"
   },
   "testStudio.testSets.columnCreated": {
-    "message": "Création",
+    "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
   },
   "testStudio.testSets.columnDescription": {
@@ -27344,7 +27344,7 @@
     "sourceHash": "f93807170c6b0d80"
   },
   "testStudio.testSets.pageDescription": {
-    "message": "Gérer les jeux de tests pour le traitement de documents",
+    "message": "Gérez les jeux de tests pour le traitement de documents",
     "sourceHash": "50e393b7266efc67"
   },
   "testStudio.testSets.refresh": {
