@@ -1,0 +1,225 @@
+{
+ "advanced": {
+  "bedrock_runs": [
+   16.53,
+   13.27
+  ],
+  "cell_accuracy_runs": [
+   19.8,
+   19.3
+  ],
+  "cost_runs": [
+   27.11,
+   23.83
+  ],
+  "docs_moving_10_points_value_f1": 2,
+  "value_f1_runs": [
+   36.5,
+   36.4
+  ]
+ },
+ "advcorr": {
+  "bedrock_runs": [
+   21.27,
+   22.43
+  ],
+  "cell_accuracy_runs": [
+   23.1,
+   22.6
+  ],
+  "cost_runs": [
+   31.94,
+   33.14
+  ],
+  "docs_moving_10_points_value_f1": 6,
+  "value_f1_runs": [
+   39.6,
+   39.3
+  ]
+ },
+ "correction_pass_cost_increase": {
+  "basis": "summed metered cost of each arm's two runs (Bedrock, Textract and Lambda), and Bedrock alone",
+  "bedrock_over_both_runs": 0.466,
+  "total_over_both_runs": 0.278
+ },
+ "pairs": {
+  "cell_accuracy:advcorr-advanced:all": {
+   "documents": 26,
+   "higher": 9,
+   "higher_beyond_tolerance": 8,
+   "lower": 6,
+   "lower_beyond_tolerance": 4,
+   "mean": 3.3,
+   "same": 11,
+   "tolerance": 0.5,
+   "two_se": 3.6
+  },
+  "cell_accuracy:advcorr-advanced:sharded": {
+   "documents": 20,
+   "higher": 8,
+   "higher_beyond_tolerance": 7,
+   "lower": 3,
+   "lower_beyond_tolerance": 2,
+   "mean": 3.4,
+   "same": 9,
+   "tolerance": 0.5,
+   "two_se": 4.0
+  },
+  "cell_accuracy:simple-advanced:all": {
+   "documents": 26,
+   "higher": 15,
+   "higher_beyond_tolerance": 15,
+   "lower": 4,
+   "lower_beyond_tolerance": 4,
+   "mean": 24.7,
+   "same": 7,
+   "tolerance": 0.5,
+   "two_se": 13.6
+  },
+  "cell_accuracy:simple-advcorr:all": {
+   "documents": 26,
+   "higher": 15,
+   "higher_beyond_tolerance": 15,
+   "lower": 5,
+   "lower_beyond_tolerance": 5,
+   "mean": 21.4,
+   "same": 6,
+   "tolerance": 0.5,
+   "two_se": 13.4
+  },
+  "value_f1:advcorr-advanced:all": {
+   "documents": 26,
+   "higher": 12,
+   "higher_beyond_tolerance": 11,
+   "lower": 7,
+   "lower_beyond_tolerance": 6,
+   "mean": 3.0,
+   "same": 7,
+   "tolerance": 0.5,
+   "two_se": 3.1
+  },
+  "value_f1:advcorr-advanced:sharded": {
+   "documents": 20,
+   "higher": 11,
+   "higher_beyond_tolerance": 10,
+   "lower": 4,
+   "lower_beyond_tolerance": 4,
+   "mean": 4.3,
+   "same": 5,
+   "tolerance": 0.5,
+   "two_se": 3.4
+  },
+  "value_f1:simple-advanced:all": {
+   "documents": 26,
+   "higher": 17,
+   "higher_beyond_tolerance": 17,
+   "lower": 6,
+   "lower_beyond_tolerance": 6,
+   "mean": 16.9,
+   "same": 3,
+   "tolerance": 0.5,
+   "two_se": 14.3
+  },
+  "value_f1:simple-advcorr:all": {
+   "documents": 26,
+   "higher": 18,
+   "higher_beyond_tolerance": 18,
+   "lower": 6,
+   "lower_beyond_tolerance": 6,
+   "mean": 13.9,
+   "same": 2,
+   "tolerance": 0.5,
+   "two_se": 13.8
+  },
+  "weighted_accuracy:advcorr-advanced:all": {
+   "documents": 26,
+   "higher": 13,
+   "higher_beyond_tolerance": 12,
+   "lower": 5,
+   "lower_beyond_tolerance": 4,
+   "mean": 0.064,
+   "same": 8,
+   "tolerance": 0.005,
+   "two_se": 0.06
+  },
+  "weighted_accuracy:advcorr-advanced:sharded": {
+   "documents": 20,
+   "higher": 11,
+   "higher_beyond_tolerance": 10,
+   "lower": 3,
+   "lower_beyond_tolerance": 2,
+   "mean": 0.07,
+   "same": 6,
+   "tolerance": 0.005,
+   "two_se": 0.071
+  },
+  "weighted_accuracy:simple-advanced:all": {
+   "documents": 26,
+   "higher": 18,
+   "higher_beyond_tolerance": 17,
+   "lower": 5,
+   "lower_beyond_tolerance": 5,
+   "mean": 0.192,
+   "same": 3,
+   "tolerance": 0.005,
+   "two_se": 0.134
+  },
+  "weighted_accuracy:simple-advcorr:all": {
+   "documents": 26,
+   "higher": 18,
+   "higher_beyond_tolerance": 16,
+   "lower": 6,
+   "lower_beyond_tolerance": 6,
+   "mean": 0.128,
+   "same": 2,
+   "tolerance": 0.005,
+   "two_se": 0.13
+  }
+ },
+ "sharded_documents": [
+  "care_home_census_review_01",
+  "container_demurrage_claim_01",
+  "contractor_dispute_binder_01",
+  "customs_entry_7501_01",
+  "demand_response_settlement_01",
+  "drilling_report_bundle_01",
+  "engine_utilisation_return_01",
+  "grant_award_form_01",
+  "insurance_programme_file_02",
+  "insurance_schedule_01",
+  "mortgage_servicing_report_01",
+  "one_line_commissioning_binder_01",
+  "parking_variance_hearing_01",
+  "payment_remittance_01",
+  "payroll_audit_packet_01",
+  "rezoning_notice_packet_01",
+  "show_entry_check_01",
+  "tournament_results_pack_01",
+  "transit_ridership_review_01",
+  "utility_invoice_02"
+ ],
+ "simple": {
+  "bedrock_runs": [
+   18.14,
+   16.68
+  ],
+  "cell_accuracy_runs": [
+   46.3,
+   42.1
+  ],
+  "cost_runs": [
+   29.05,
+   27.56
+  ],
+  "docs_moving_10_points_value_f1": 7,
+  "value_f1_runs": [
+   55.2,
+   51.5
+  ]
+ },
+ "tie_tolerance": {
+  "cell_accuracy": 0.5,
+  "value_f1": 0.5,
+  "weighted_accuracy": 0.005
+ }
+}
