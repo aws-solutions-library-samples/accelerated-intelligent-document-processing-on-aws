@@ -21647,6 +21647,474 @@
     "defaultMessage": "Click a rule to view its properties, or click the expand arrow to preview nested content.",
     "description": "Description under the Rules heading of the Policy Schema editor when the configuration profile is read-only, so rules cannot be changed or reordered."
   },
+  "schemaBuilder.constraints.array.advancedHeader": {
+    "defaultMessage": "Advanced: Pattern Matching (Contains)",
+    "description": "Header of the collapsed section holding the contains rule of a list attribute in the schema builder. \"Contains\" is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.array.header": {
+    "defaultMessage": "Array Constraints",
+    "description": "Heading of the group of constraint fields shown in the attribute inspector of the schema builder for a list (array) attribute."
+  },
+  "schemaBuilder.constraints.array.maxContainsDescription": {
+    "defaultMessage": "Maximum number of items that can match the contains schema. Leave empty for unlimited.",
+    "description": "Help under the Max Contains field of a list attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.array.maxContainsLabel": {
+    "defaultMessage": "Max Contains",
+    "description": "Label of the field for the maximum number of items that can match the contains rule of a list attribute (the JSON Schema maxContains keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.array.maxContainsPlaceholder": {
+    "defaultMessage": "e.g., 5",
+    "description": "Example shown in the empty Max Contains field of a list attribute in the schema builder. The number is an example."
+  },
+  "schemaBuilder.constraints.array.maxItemsDescription": {
+    "defaultMessage": "Maximum number of items allowed in the array. Leave empty for unlimited.",
+    "description": "Help under the Max Items field of a list attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.array.maxItemsLabel": {
+    "defaultMessage": "Max Items",
+    "description": "Label of the field for the maximum number of items of a list attribute (the JSON Schema maxItems keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.array.maxItemsPlaceholder": {
+    "defaultMessage": "e.g., 10",
+    "description": "Example shown in the empty Max Items field of a list attribute in the schema builder. The number is an example."
+  },
+  "schemaBuilder.constraints.array.minContainsDescription": {
+    "defaultMessage": "Minimum number of items that must match the contains schema. Leave empty for at least 1.",
+    "description": "Help under the Min Contains field of a list attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.array.minContainsLabel": {
+    "defaultMessage": "Min Contains",
+    "description": "Label of the field for the minimum number of items that must match the contains rule of a list attribute (the JSON Schema minContains keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.array.minContainsPlaceholder": {
+    "defaultMessage": "e.g., 2",
+    "description": "Example shown in the empty Min Contains field of a list attribute in the schema builder. The number is an example."
+  },
+  "schemaBuilder.constraints.array.minItemsDescription": {
+    "defaultMessage": "Minimum number of items required in the array. Leave empty for no floor. In Advanced extraction this is a hard floor enforced while the agent works — and per shard when the section is sharded, which it is on the shipped defaults — so a floor a document (or one shard) cannot reach fails extraction and keeps no rows. Set only a floor you are willing to fail on; to be warned instead, leave this empty and rely on the extraction setting \"Truncated list outcome\" (default: warn), which is evaluated once on the merged section and keeps the rows it did extract.",
+    "description": "Help under the Min Items field of a list attribute in the schema builder. Advanced extraction is a mode of the extraction setting; a shard is a part of a long section handled separately; \"Truncated list outcome\" is the label of an extraction setting of the configuration editor and \"warn\" its default value; keep them worded as there."
+  },
+  "schemaBuilder.constraints.array.minItemsLabel": {
+    "defaultMessage": "Min Items",
+    "description": "Label of the field for the minimum number of items of a list attribute (the JSON Schema minItems keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.array.minItemsPlaceholder": {
+    "defaultMessage": "empty = no floor",
+    "description": "Placeholder of the empty Min Items field of a list attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.array.uniqueItems": {
+    "defaultMessage": "Unique Items (all array elements must be unique, no duplicates allowed)",
+    "description": "Text of the checkbox that requires the items of a list attribute to be distinct (the JSON Schema uniqueItems keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.classOptionDescription": {
+    "defaultMessage": "Reference {name} class",
+    "description": "Description under a class option of the Select Class drop-down in the schema builder when the class has no description. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.constraints.contains.conditionConst": {
+    "defaultMessage": "Equals (const)",
+    "description": "Option of the Condition drop-down of the contains rule of a list attribute in the schema builder: the item property must equal a value. const is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.contains.conditionConstDescription": {
+    "defaultMessage": "Exact value match",
+    "description": "Explanation under the Equals (const) option of the Condition drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionEnum": {
+    "defaultMessage": "One of (enum)",
+    "description": "Option of the Condition drop-down of the contains rule of a list attribute in the schema builder: the item property is one of a list of values. enum is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.contains.conditionEnumDescription": {
+    "defaultMessage": "Comma-separated list of values",
+    "description": "Explanation under the One of (enum) option of the Condition drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionHelp": {
+    "defaultMessage": "Type of validation to apply",
+    "description": "Help under the Condition drop-down of the contains rule in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionLabel": {
+    "defaultMessage": "Condition",
+    "description": "Label of the drop-down that picks the kind of check of the contains rule, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionMaximum": {
+    "defaultMessage": "Maximum",
+    "description": "Option of the Condition drop-down of the contains rule of a list attribute in the schema builder: the item property is at most a value."
+  },
+  "schemaBuilder.constraints.contains.conditionMaximumDescription": {
+    "defaultMessage": "Maximum value (for numbers)",
+    "description": "Explanation under the Maximum option of the Condition drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionMinimum": {
+    "defaultMessage": "Minimum",
+    "description": "Option of the Condition drop-down of the contains rule of a list attribute in the schema builder: the item property is at least a value."
+  },
+  "schemaBuilder.constraints.contains.conditionMinimumDescription": {
+    "defaultMessage": "Minimum value (for numbers)",
+    "description": "Explanation under the Minimum option of the Condition drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.conditionPattern": {
+    "defaultMessage": "Pattern (regex)",
+    "description": "Option of the Condition drop-down of the contains rule of a list attribute in the schema builder: the item property matches a regular expression."
+  },
+  "schemaBuilder.constraints.contains.conditionPatternDescription": {
+    "defaultMessage": "Regular expression match",
+    "description": "Explanation under the Pattern (regex) option of the Condition drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.customHelp": {
+    "defaultMessage": "JSON Schema that array items must match. Changes applied when valid JSON is entered.",
+    "description": "Help under the Custom Contains Schema field in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.customLabel": {
+    "defaultMessage": "Custom Contains Schema",
+    "description": "Label of the field holding the contains rule written as JSON Schema, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.modeClass": {
+    "defaultMessage": "Match existing class",
+    "description": "Option of the Contains Validation Mode choice in the schema builder: items must match a class."
+  },
+  "schemaBuilder.constraints.contains.modeClassDescription": {
+    "defaultMessage": "Array must contain items that match a defined class",
+    "description": "Explanation under the Match existing class option of the Contains Validation Mode choice in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.modeCustom": {
+    "defaultMessage": "Custom JSON Schema",
+    "description": "Option of the Contains Validation Mode choice in the schema builder: the rule is written as JSON Schema."
+  },
+  "schemaBuilder.constraints.contains.modeCustomDescription": {
+    "defaultMessage": "Advanced: Define custom validation schema",
+    "description": "Explanation under the Custom JSON Schema option of the Contains Validation Mode choice in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.modeLabel": {
+    "defaultMessage": "Contains Validation Mode",
+    "description": "Label of the choice of how the contains rule of a list attribute is written, in the schema builder. \"Contains\" is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.contains.modeProperty": {
+    "defaultMessage": "Match property values",
+    "description": "Option of the Contains Validation Mode choice in the schema builder: items must have given property values."
+  },
+  "schemaBuilder.constraints.contains.modePropertyDescription": {
+    "defaultMessage": "Array must contain items with specific property values",
+    "description": "Explanation under the Match property values option of the Contains Validation Mode choice in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.previewHeader": {
+    "defaultMessage": "Preview Generated Schema",
+    "description": "Header of the collapsed section showing the JSON Schema the contains rule produces, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.propertyNameHelp": {
+    "defaultMessage": "Name of the property to check in array items",
+    "description": "Help under the Property Name field of the contains rule in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.propertyNameLabel": {
+    "defaultMessage": "Property Name",
+    "description": "Label of the field holding the name of the item property the contains rule checks, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.propertyNamePlaceholder": {
+    "defaultMessage": "e.g., Status, Type, Category",
+    "description": "Example shown in the empty Property Name field of the contains rule in the schema builder. The three names are samples."
+  },
+  "schemaBuilder.constraints.contains.selectClassEmpty": {
+    "defaultMessage": "No classes available",
+    "description": "Text of the Select Class drop-down in the schema builder when there is no class to pick."
+  },
+  "schemaBuilder.constraints.contains.selectClassHelp": {
+    "defaultMessage": "Choose a class definition that array items must match",
+    "description": "Help under the Select Class drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.selectClassLabel": {
+    "defaultMessage": "Select Class",
+    "description": "Label of the drop-down that picks the class the items of a list attribute must match, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.selectClassPlaceholder": {
+    "defaultMessage": "Select a class...",
+    "description": "Placeholder of the Select Class drop-down in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.valueHelpEnum": {
+    "defaultMessage": "Comma-separated list of allowed values",
+    "description": "Help under the Value field of the contains rule when the condition is One of (enum), in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.valueHelpOther": {
+    "defaultMessage": "Value to match against",
+    "description": "Help under the Value field of the contains rule in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.valueLabel": {
+    "defaultMessage": "Value",
+    "description": "Label of the field holding the value the contains rule compares with, in the schema builder."
+  },
+  "schemaBuilder.constraints.contains.valuePlaceholderEnum": {
+    "defaultMessage": "e.g., approved, pending, rejected",
+    "description": "Example shown in the empty Value field of the contains rule when the condition is One of (enum), in the schema builder. The words are sample values."
+  },
+  "schemaBuilder.constraints.contains.valuePlaceholderOther": {
+    "defaultMessage": "e.g., approved",
+    "description": "Example shown in the empty Value field of the contains rule in the schema builder. The word is a sample value."
+  },
+  "schemaBuilder.constraints.examples.addDescription": {
+    "defaultMessage": "Add few-shot examples to improve classification and extraction accuracy",
+    "description": "Description under the Few-Shot Examples heading of a document class in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.addExample": {
+    "defaultMessage": "Add Example",
+    "description": "Button under the Few-Shot Examples heading of a document class that adds one example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.attributesPromptHelp": {
+    "defaultMessage": "Used by extraction service to extract field values. Show expected output format and values. Left empty, this example is skipped for extraction.",
+    "description": "Help under the Extraction Prompt field of a few-shot example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.attributesPromptLabel": {
+    "defaultMessage": "Extraction Prompt (x-aws-idp-attributes-prompt)",
+    "description": "Label of the field holding the extraction prompt of a few-shot example in the schema builder. x-aws-idp-attributes-prompt is the name of the stored key and stays as it is."
+  },
+  "schemaBuilder.constraints.examples.attributesPromptPlaceholder": {
+    "defaultMessage": "Expected attributes are:",
+    "description": "First line of the example text shown in the empty Extraction Prompt field of a few-shot example in the schema builder. A JSON object with sample data follows it on the next lines and is not part of this message."
+  },
+  "schemaBuilder.constraints.examples.classPromptHelp": {
+    "defaultMessage": "Used by classification service to identify document type. Describe what makes this example match this class. Left empty, this example is skipped for classification.",
+    "description": "Help under the Classification Prompt field of a few-shot example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.classPromptLabel": {
+    "defaultMessage": "Classification Prompt (x-aws-idp-class-prompt)",
+    "description": "Label of the field holding the classification prompt of a few-shot example in the schema builder. x-aws-idp-class-prompt is the name of the stored key and stays as it is."
+  },
+  "schemaBuilder.constraints.examples.classPromptPlaceholder": {
+    "defaultMessage": "This is an example of the class 'Invoice'. Key characteristics: Has invoice number, date, line items, and total amount.",
+    "description": "Example text shown in the empty Classification Prompt field of a few-shot example in the schema builder. \"Invoice\" is a sample class name."
+  },
+  "schemaBuilder.constraints.examples.classificationService": {
+    "defaultMessage": "Classification Service",
+    "description": "Title, in the notice under a few-shot example in the schema builder, of the column naming the keys the classification service uses."
+  },
+  "schemaBuilder.constraints.examples.classificationUses": {
+    "defaultMessage": "Uses <code>x-aws-idp-class-prompt</code> and <code>x-aws-idp-image-path</code>",
+    "description": "Line under the Classification Service title in the notice under a few-shot example in the schema builder. The <code> tags mark stored key names, which stay as they are."
+  },
+  "schemaBuilder.constraints.examples.defaultName": {
+    "defaultMessage": "Example {number}",
+    "description": "Name of a few-shot example in the schema builder: the default name given to a new example, which is stored in the configuration and shown later as stored, and the heading of an example that has no name. {number} is its position in the list, starting at 1."
+  },
+  "schemaBuilder.constraints.examples.extractionService": {
+    "defaultMessage": "Extraction Service",
+    "description": "Title, in the notice under a few-shot example in the schema builder, of the column naming the keys the extraction service uses."
+  },
+  "schemaBuilder.constraints.examples.extractionUses": {
+    "defaultMessage": "Uses <code>x-aws-idp-attributes-prompt</code> and <code>x-aws-idp-image-path</code>",
+    "description": "Line under the Extraction Service title in the notice under a few-shot example in the schema builder. The <code> tags mark stored key names, which stay as they are."
+  },
+  "schemaBuilder.constraints.examples.header": {
+    "defaultMessage": "Few-Shot Examples ({count})",
+    "description": "Heading of the few-shot examples section of a document class in the schema builder. {count} is how many examples the class has."
+  },
+  "schemaBuilder.constraints.examples.imagePathHelp": {
+    "defaultMessage": "S3 URI in the Configuration bucket (s3://configuration-bucket/path), or a key or folder in that bucket. Supports folders for multiple images. Images in other buckets are not read; if the path cannot be read, the example is still sent as text.",
+    "description": "Help under the Image Path field of a few-shot example in the schema builder. s3://configuration-bucket/path is a sample location and stays as it is."
+  },
+  "schemaBuilder.constraints.examples.imagePathLabel": {
+    "defaultMessage": "Image Path (x-aws-idp-image-path)",
+    "description": "Label of the field holding the image location of a few-shot example in the schema builder. x-aws-idp-image-path is the name of the stored key and stays as it is."
+  },
+  "schemaBuilder.constraints.examples.imagePathPlaceholder": {
+    "defaultMessage": "s3://configuration-bucket/examples/invoice-1.png or config_library/examples/",
+    "description": "Example shown in the empty Image Path field of a few-shot example in the schema builder. The two locations are samples and stay as they are; \"or\" joins them."
+  },
+  "schemaBuilder.constraints.examples.nameHelp": {
+    "defaultMessage": "Unique identifier for this example",
+    "description": "Help under the Example Name field of a few-shot example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.nameLabel": {
+    "defaultMessage": "Example Name",
+    "description": "Label of the name field of a few-shot example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.namePlaceholder": {
+    "defaultMessage": "e.g., Invoice Example 1",
+    "description": "Example shown in the empty Example Name field of a few-shot example in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.noneBody": {
+    "defaultMessage": "Add examples to provide the model with sample inputs and expected outputs. Examples help improve accuracy for both classification and extraction tasks.",
+    "description": "Body of the notice shown when a document class has no few-shot examples, in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.noneHeader": {
+    "defaultMessage": "No examples defined",
+    "description": "Header of the notice shown when a document class has no few-shot examples, in the schema builder."
+  },
+  "schemaBuilder.constraints.examples.note": {
+    "defaultMessage": "Each service only sends examples that have its own prompt filled in, and only when the corresponding task prompt contains the <code>'{'FEW_SHOT_EXAMPLES'}'</code> placeholder (present in the shipped prompts).",
+    "description": "Note at the bottom of the notice under a few-shot example in the schema builder. The <code> tags mark the prompt placeholder {FEW_SHOT_EXAMPLES}, braces included, which stays exactly as written."
+  },
+  "schemaBuilder.constraints.examples.removeExample": {
+    "defaultMessage": "Remove example",
+    "description": "Accessible label of the icon button that deletes one few-shot example of a document class, in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.defaultHelp": {
+    "defaultMessage": "Fallback value to use if this field is not found or cannot be extracted from the document.",
+    "description": "Help under the Default Value field of an attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.defaultLabel": {
+    "defaultMessage": "Default Value",
+    "description": "Label of the field holding the fallback value of an attribute (the JSON Schema default keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.defaultPlaceholder": {
+    "defaultMessage": "e.g., 0, N/A, or a JSON value",
+    "description": "Example shown in the empty Default Value field of an attribute in the schema builder. 0 and N/A are sample values."
+  },
+  "schemaBuilder.constraints.metadata.descriptionHelp": {
+    "defaultMessage": "Describe what information to extract and provide specific instructions for the LLM. Be clear about format, units, and any special handling needed.",
+    "description": "Help under the Description field of an attribute in the schema builder. LLM is an acronym for large language model."
+  },
+  "schemaBuilder.constraints.metadata.descriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Label of the description field of an attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.descriptionPlaceholder": {
+    "defaultMessage": "e.g., The total amount due including tax, formatted as a decimal number",
+    "description": "Example shown in the empty Description field of an attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.examplesHelp": {
+    "defaultMessage": "Provide example values to guide extraction. This helps the LLM understand the expected format and content. Enter comma-separated values or a JSON array.",
+    "description": "Help under the Examples field of an attribute in the schema builder. LLM is an acronym for large language model."
+  },
+  "schemaBuilder.constraints.metadata.examplesLabel": {
+    "defaultMessage": "Examples",
+    "description": "Label of the field holding example values of an attribute (the JSON Schema examples keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.metadata.examplesPlaceholder": {
+    "defaultMessage": "e.g., \"INV-2024-001\", \"PO-12345\" or [\"John Doe\", \"Jane Smith\"]",
+    "description": "Example shown in the empty Examples field of an attribute in the schema builder. The quoted values and the bracketed JSON array are sample data and stay as they are; \"or\" joins the two ways of writing them."
+  },
+  "schemaBuilder.constraints.number.exclusiveMaximumDescription": {
+    "defaultMessage": "Maximum value (exclusive, value must be less than this)",
+    "description": "Help under the Exclusive Maximum field of a number attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.number.exclusiveMaximumLabel": {
+    "defaultMessage": "Exclusive Maximum",
+    "description": "Label of the field for the upper bound a number must stay under (the JSON Schema exclusiveMaximum keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.number.exclusiveMinimumDescription": {
+    "defaultMessage": "Minimum value (exclusive, value must be greater than this)",
+    "description": "Help under the Exclusive Minimum field of a number attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.number.exclusiveMinimumLabel": {
+    "defaultMessage": "Exclusive Minimum",
+    "description": "Label of the field for the lower bound a number must exceed (the JSON Schema exclusiveMinimum keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.number.header": {
+    "defaultMessage": "Number Constraints",
+    "description": "Heading of the group of constraint fields shown in the attribute inspector of the schema builder for a number or integer attribute."
+  },
+  "schemaBuilder.constraints.number.maximumDescription": {
+    "defaultMessage": "Maximum value (inclusive)",
+    "description": "Help under the Maximum field of a number attribute in the schema builder. Inclusive means the value itself is allowed."
+  },
+  "schemaBuilder.constraints.number.maximumLabel": {
+    "defaultMessage": "Maximum",
+    "description": "Label of the field for the largest allowed value of a number attribute (the JSON Schema maximum keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.number.minimumDescription": {
+    "defaultMessage": "Minimum value (inclusive)",
+    "description": "Help under the Minimum field of a number attribute in the schema builder. Inclusive means the value itself is allowed."
+  },
+  "schemaBuilder.constraints.number.minimumLabel": {
+    "defaultMessage": "Minimum",
+    "description": "Label of the field for the smallest allowed value of a number attribute (the JSON Schema minimum keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.number.multipleOfDescription": {
+    "defaultMessage": "Value must be a multiple of this number",
+    "description": "Help under the Multiple Of field of a number attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.number.multipleOfLabel": {
+    "defaultMessage": "Multiple Of",
+    "description": "Label of the field for the number a value must be a multiple of (the JSON Schema multipleOf keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.number.multipleOfPlaceholder": {
+    "defaultMessage": "e.g., 0.01 for currency, 5 for intervals",
+    "description": "Example shown in the empty Multiple Of field of a number attribute in the schema builder. The numbers are examples."
+  },
+  "schemaBuilder.constraints.object.disallowAdditional": {
+    "defaultMessage": "Disallow Additional Properties",
+    "description": "Text of the checkbox that forbids properties an object attribute does not declare (the JSON Schema additionalProperties keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.object.header": {
+    "defaultMessage": "Object Constraints",
+    "description": "Heading of the group of constraint fields shown in the attribute inspector of the schema builder for an object attribute."
+  },
+  "schemaBuilder.constraints.object.maxPropertiesDescription": {
+    "defaultMessage": "Maximum number of properties",
+    "description": "Help under the Max Properties field of an object attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.object.maxPropertiesLabel": {
+    "defaultMessage": "Max Properties",
+    "description": "Label of the field for the maximum number of properties of an object attribute (the JSON Schema maxProperties keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.object.minPropertiesDescription": {
+    "defaultMessage": "Minimum number of properties",
+    "description": "Help under the Min Properties field of an object attribute in the schema builder."
+  },
+  "schemaBuilder.constraints.object.minPropertiesLabel": {
+    "defaultMessage": "Min Properties",
+    "description": "Label of the field for the minimum number of properties of an object attribute (the JSON Schema minProperties keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.addDescription": {
+    "defaultMessage": "Declare page sub-types this class can include. Each entry's regex is matched against per-page OCR text to detect which pages were submitted. Properties can declare 'Source Page Types' referencing names defined here.",
+    "description": "Description under the Page Types heading of a document class in the schema builder. \"Source Page Types\" is the label of a field of the attribute inspector; keep it worded as there."
+  },
+  "schemaBuilder.constraints.pageTypes.addPageType": {
+    "defaultMessage": "Add Page Type",
+    "description": "Button under the Page Types heading of a document class that adds one page type in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.defaultName": {
+    "defaultMessage": "Page Type {number}",
+    "description": "Heading of a page type when it has no name, in the page types section of a document class in the schema builder. {number} is its position in the list, starting at 1."
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionHelp": {
+    "defaultMessage": "Human-readable note describing this page sub-type.",
+    "description": "Help under the Description field of a page type in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionLabel": {
+    "defaultMessage": "Description (Optional)",
+    "description": "Label of the description field of a page type in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionPlaceholder": {
+    "defaultMessage": "e.g., First page with account holder + summary",
+    "description": "Example shown in the empty Description field of a page type in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.header": {
+    "defaultMessage": "Page Types ({count})",
+    "description": "Heading of the page types section of a document class in the schema builder. {count} is how many page types the class declares."
+  },
+  "schemaBuilder.constraints.pageTypes.nameHelp": {
+    "defaultMessage": "Identifier referenced by properties' Source Page Types. Must be unique within this class.",
+    "description": "Help under the Name field of a page type in the schema builder. \"Source Page Types\" is the label of a field of the attribute inspector; keep it worded as there."
+  },
+  "schemaBuilder.constraints.pageTypes.nameLabel": {
+    "defaultMessage": "Name",
+    "description": "Label of the name field of a page type in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.namePlaceholder": {
+    "defaultMessage": "e.g., AccountSummary, TransactionsWorksheet",
+    "description": "Example shown in the empty Name field of a page type in the schema builder. The two identifiers are samples."
+  },
+  "schemaBuilder.constraints.pageTypes.noneBody": {
+    "defaultMessage": "Add page types when this class can be submitted with optional sub-sections (e.g. an \"International Transfers\" supplement that may be omitted). When defined, properties that source from absent page types are marked as MISSING in extraction output instead of being silently empty.",
+    "description": "Body of the notice shown when a document class declares no page types, in the schema builder. \"International Transfers\" is a sample page type name; MISSING is a value of the extraction output and stays as it is."
+  },
+  "schemaBuilder.constraints.pageTypes.noneHeader": {
+    "defaultMessage": "No page types defined",
+    "description": "Header of the notice shown when a document class declares no page types, in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.regexHelp": {
+    "defaultMessage": "Regex matched against per-page OCR text. First match wins. Use case-insensitive flags like (?i) when needed.",
+    "description": "Help under the Page Content Regex field of a page type in the schema builder. OCR is text recognition from images; (?i) is a regular expression flag and stays as it is."
+  },
+  "schemaBuilder.constraints.pageTypes.regexLabel": {
+    "defaultMessage": "Page Content Regex",
+    "description": "Label of the field holding the regular expression that detects a page type in the text of a page, in the schema builder."
+  },
+  "schemaBuilder.constraints.pageTypes.regexPlaceholder": {
+    "defaultMessage": "e.g., (?i)account summary",
+    "description": "Example shown in the empty Page Content Regex field of a page type in the schema builder. The regular expression stays as it is."
+  },
+  "schemaBuilder.constraints.pageTypes.removePageType": {
+    "defaultMessage": "Remove page type",
+    "description": "Accessible label of the icon button that deletes one page type of a document class, in the schema builder."
+  },
   "schemaBuilder.constraints.string.formatConstraint": {
     "defaultMessage": "Select a format to enforce validation on extracted values",
     "description": "Hint under the Format (JSON Schema) drop-down of a string attribute in the schema builder."
@@ -21698,6 +22166,74 @@
   "schemaBuilder.constraints.string.patternPlaceholder": {
     "defaultMessage": "e.g., ^\\d'{'3'}'-\\d'{'2'}'-\\d'{'4'}'$ for SSN format",
     "description": "Example shown in the empty Pattern (regex) field of a string attribute in the schema builder. The regular expression ^\\d{3}-\\d{2}-\\d{4}$ is an example to keep as it is; only \"e.g.,\" and the words around it are translated. SSN is the United States social security number."
+  },
+  "schemaBuilder.constraints.value.clearAll": {
+    "defaultMessage": "Clear all enum values",
+    "description": "Button under the value tokens of the Enum field of an attribute that removes every value in the schema builder."
+  },
+  "schemaBuilder.constraints.value.constConstraint": {
+    "defaultMessage": "Example: {example}",
+    "description": "Hint under the Const field of an attribute in the schema builder. {example} is a sample value written as an example, such as \"e.g., 42\"."
+  },
+  "schemaBuilder.constraints.value.constDescriptionArray": {
+    "defaultMessage": "Each item in the array must be exactly this value (JSON Schema const).",
+    "description": "Help under the Const field of a list attribute with simple items in the schema builder. const is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.value.constDescriptionField": {
+    "defaultMessage": "Field must be exactly this value (JSON Schema const).",
+    "description": "Help under the Const field of an attribute in the schema builder. const is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.value.constLabel": {
+    "defaultMessage": "Const (Single Constant Value)",
+    "description": "Label of the field holding the one value an attribute must have (the JSON Schema const keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.value.constPlaceholderBoolean": {
+    "defaultMessage": "e.g., true",
+    "description": "Example shown in the empty Const field of a boolean attribute in the schema builder. true is the JSON value and stays as it is."
+  },
+  "schemaBuilder.constraints.value.constPlaceholderDefault": {
+    "defaultMessage": "e.g., active",
+    "description": "Example shown in the empty Const field of a text attribute in the schema builder. \"active\" is a sample value."
+  },
+  "schemaBuilder.constraints.value.constPlaceholderNumber": {
+    "defaultMessage": "e.g., 42",
+    "description": "Example shown in the empty Const field of a number attribute in the schema builder. The number is an example."
+  },
+  "schemaBuilder.constraints.value.enumConstraint": {
+    "defaultMessage": "Example: {example} - Values are comma-separated",
+    "description": "Hint under the Enum field of an attribute in the schema builder. {example} is a sample list of values written as an example, such as \"e.g., 1, 2, 3\"."
+  },
+  "schemaBuilder.constraints.value.enumDescriptionArray": {
+    "defaultMessage": "Allowed values for each item in the array (JSON Schema enum). Comma-separated list.",
+    "description": "Help under the Enum field of a list attribute with simple items in the schema builder. enum is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.value.enumDescriptionField": {
+    "defaultMessage": "Allowed values for this field (JSON Schema enum). Comma-separated list.",
+    "description": "Help under the Enum field of an attribute in the schema builder. enum is the JSON Schema keyword."
+  },
+  "schemaBuilder.constraints.value.enumLabel": {
+    "defaultMessage": "Enum (Allowed Values)",
+    "description": "Label of the field holding the values an attribute may take (the JSON Schema enum keyword) in the schema builder."
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderBoolean": {
+    "defaultMessage": "e.g., true, false",
+    "description": "Example shown in the empty Enum field of a boolean attribute in the schema builder. true and false are the JSON values and stay as they are."
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderDefault": {
+    "defaultMessage": "e.g., active, pending, completed",
+    "description": "Example shown in the empty Enum field of a text attribute in the schema builder. The words are sample values."
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderNumber": {
+    "defaultMessage": "e.g., 1, 2, 3",
+    "description": "Example shown in the empty Enum field of a number attribute in the schema builder. The numbers are examples."
+  },
+  "schemaBuilder.constraints.value.header": {
+    "defaultMessage": "Value Constraints (JSON Schema)",
+    "description": "Heading of the group of value constraint fields (const and enum) shown in the attribute inspector of the schema builder. JSON Schema is the name of the standard."
+  },
+  "schemaBuilder.constraints.value.removeValue": {
+    "defaultMessage": "Remove {value}",
+    "description": "Accessible label of the dismiss button of one value token of the Enum field in the schema builder. {value} is the value, shown as stored."
   },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",
