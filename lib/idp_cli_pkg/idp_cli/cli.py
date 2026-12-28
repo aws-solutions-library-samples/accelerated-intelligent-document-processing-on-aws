@@ -6722,7 +6722,7 @@ def config_routing_import(
         Path(output).write_text(text, encoding="utf-8")
         tables = len(section["routing"]["tables"])
         console.print(
-            f"[green]✓ Wrote the routing section ({tables} table(s)) to "
+            f"[green]✓ Wrote the routing section ({escape(str(tables))} table(s)) to "
             f"{escape(str(output))}[/green]"
         )
     except Exception as e:
