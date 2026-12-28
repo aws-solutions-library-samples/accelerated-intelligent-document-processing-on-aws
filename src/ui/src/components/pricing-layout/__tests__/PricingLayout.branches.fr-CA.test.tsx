@@ -170,7 +170,9 @@ describe('Pricing page branches, fr-CA', () => {
     const price = add.querySelector('input[aria-label="⟦Unit price⟧"]')!;
     expect(price).toBeTruthy();
     fireEvent.change(price, { target: { value: 'abc' } });
-    await waitFor(() => expect(add.textContent).toContain('⟦Enter a non-negative decimal number with no spaces, such as 0.0015 or 6.0E-8.⟧'));
+    await waitFor(() =>
+      expect(add.textContent).toContain('⟦Enter a non-negative decimal number with no spaces, such as 0.0015 or 6.0E-8.⟧'),
+    );
     expect(textOutsideCatalog(add, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
   });
 

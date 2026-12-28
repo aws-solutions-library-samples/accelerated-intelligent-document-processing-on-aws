@@ -285,8 +285,8 @@ describe('the Prefix Mappings page under fr-CA, failures', () => {
     fireEvent.change(within(dialog).getByPlaceholderText('acme-*'), { target: { value: 'newco-*' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /⟦Save tenant⟧/ }));
     await within(dialog).findByText(/⟦Failed to save the tenant⟧/);
-    expect(
-      textOutsideCatalog(dialog, { allowed: [...ALLOWED, 'newco', 'clients/newco/', 'newco-*'], attributes: ['aria-label'] }),
-    ).toEqual([]);
+    expect(textOutsideCatalog(dialog, { allowed: [...ALLOWED, 'newco', 'clients/newco/', 'newco-*'], attributes: ['aria-label'] })).toEqual(
+      [],
+    );
   });
 });

@@ -347,7 +347,7 @@ describe('Capacity Planning document picker states in fr-CA', () => {
   it('tells that only the most recent documents were read when more than 25 are waiting, from the catalog only', async () => {
     documentsAre(Array.from({ length: 27 }, (_, n) => record(`docs/ok-${n}.pdf`, ['Payslip'], { minute: n })));
     const user = userEvent.setup();
-    const { container } = renderWithIntl(<CapacityPlanningLayout />, FR);
+    renderWithIntl(<CapacityPlanningLayout />, FR);
     await screen.findByText(/⟦Capacity Planning⟧/);
     const dialog = await openPicker(user);
     expect(await within(dialog).findAllByText(said('Read 25 completed documents; 2 older ones have not been read yet.'))).not.toHaveLength(
