@@ -12,7 +12,7 @@
 //
 // The dialog is shown to every role. For anyone but an Admin it is read-only: the same
 // groups, nothing to change, and Close in place of Cancel and Save.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -71,6 +71,7 @@ const messages = defineMessages<{
   labelTooLong: { readonly max: number };
   closeAria: NoMessageValues;
   unsavedDraft: NoMessageValues;
+  discardDraft: NoMessageValues;
   enabledLabel: NoMessageValues;
   enabledDescription: NoMessageValues;
   enabledOn: NoMessageValues;
@@ -178,6 +179,12 @@ const messages = defineMessages<{
     description:
       'Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule.',
   },
+  discardDraft: {
+    id: 'routing.ruleModal.discardDraft',
+    defaultMessage: 'The routing rule dialog has changes that are not in the table yet. Discard them and open the other routing rule?',
+    description:
+      'Browser confirmation when the user picks a routing rule on the Workflow tab while the dialog of another routing rule holds edits not yet kept with Save routing rule. Cancel goes back to those edits.',
+  },
   closeAria: {
     id: 'routing.ruleModal.closeAria',
     defaultMessage: 'Close dialog',
@@ -258,6 +265,16 @@ const newRule = (stage: string): RoutingRule => ({
   reason: '',
 });
 
+/** A routing rule dialog that is open. */
+export interface OpenRuleDialog {
+  tableId?: string;
+  /** None for a new routing rule. */
+  ruleId?: string;
+  /** Asks before a change in the dialog is discarded. True to go on; true without asking when nothing changed. */
+  confirmDiscard: () => boolean;
+  close: () => void;
+}
+
 interface RoutingRuleModalProps {
   visible: boolean;
   /** The routing rule being edited; null adds a new one. */
@@ -288,6 +305,11 @@ interface RoutingRuleModalProps {
   lastTest?: RoutingTestResult | null;
   /** False while another tab of the page is shown: the dialog hides with its tab. */
   tabShown?: boolean;
+  /**
+   * Holds this dialog while it is open, hidden or not. The dialogs of the page's routing
+   * tables share it, so that opening a routing rule closes the one already open.
+   */
+  openDialog?: React.MutableRefObject<OpenRuleDialog | null>;
   onDismiss: () => void;
   onSave: (rule: RoutingRule) => void;
 }
@@ -308,6 +330,7 @@ const RoutingRuleModal = ({
   readOnly = false,
   lastTest = null,
   tabShown = true,
+  openDialog,
   onDismiss,
   onSave,
 }: RoutingRuleModalProps): React.JSX.Element => {
@@ -326,6 +349,28 @@ const RoutingRuleModal = ({
   const changed =
     visible && !readOnly && (JSON.stringify(draft) !== JSON.stringify(initial) || !sameOutcome(outcome, outcomeOf(initial.actions)));
   useUnsavedChangesGuard(changed, intl.formatMessage(messages.unsavedDraft));
+
+  // Kept up to date on each render and cleared only once closed, so a table that opens a
+  // routing rule in the same render as this dialog changes still finds it.
+  const self = useRef<OpenRuleDialog | null>(null);
+  const leaveOpenDialog = (): void => {
+    if (openDialog && openDialog.current === self.current) openDialog.current = null;
+  };
+  useEffect(() => {
+    if (!openDialog) return;
+    if (!visible) {
+      leaveOpenDialog();
+      return;
+    }
+    self.current = {
+      tableId,
+      ruleId: rule?.id,
+      confirmDiscard: () => !changed || window.confirm(intl.formatMessage(messages.discardDraft)),
+      close: onDismiss,
+    };
+    openDialog.current = self.current;
+  });
+  useEffect(() => leaveOpenDialog, []);
 
   // The dialog hides while another tab is shown, as browser Back can do under it. A change
   // is kept, and shows again with the tab; with none there is nothing to keep, so it closes.

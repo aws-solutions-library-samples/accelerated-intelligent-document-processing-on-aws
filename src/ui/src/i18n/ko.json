@@ -21891,6 +21891,10 @@
     "message": "라우팅 규칙 추가",
     "sourceHash": "f0b5b553a838c5ce"
   },
+  "routing.ruleModal.discardDraft": {
+    "message": "라우팅 규칙 대화 상자에 아직 테이블에 반영되지 않은 변경 사항이 있습니다. 변경 사항을 취소하고 다른 라우팅 규칙을 여시겠습니까?",
+    "sourceHash": "0c40389f293d7b2b"
+  },
   "routing.ruleModal.editHeader": {
     "message": "라우팅 규칙 {id} 편집",
     "sourceHash": "32162dca2ec17be3"

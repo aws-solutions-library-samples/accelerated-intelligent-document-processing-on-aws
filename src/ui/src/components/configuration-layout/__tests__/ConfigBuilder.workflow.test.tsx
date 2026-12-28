@@ -253,3 +253,83 @@ describe('a routing rule the Workflow tab opened, after browser Back', () => {
     expect(visibleModals()).toEqual(['Routing rule claims-first']);
   });
 });
+
+describe('opening another routing rule from the Workflow tab over one with unkept changes', () => {
+  const rule = (id: string) => ({ ...ROUTING.tables[0].rules[0], id, label: id });
+  const table = (id: string, stage: string, ...rules: string[]) => ({
+    id,
+    stage,
+    rules: rules.map(rule),
+    default_outcome: { actions: [], reason: '' },
+  });
+  // A table before and one after the table whose routing rule is edited.
+  const TABLES = {
+    tables: [
+      table('scans', 'post_ocr', 'poor-scan'),
+      table('classes', 'post_classification', 'edited', 'sibling'),
+      table('review-routing', 'after_policy_rule_validation', 'reviewed'),
+    ],
+    max_consecutive_placements: 3,
+  };
+  const labelFields = (): HTMLInputElement[] =>
+    dialogs().map(
+      (modal) =>
+        modal
+          .findContent()
+          .findAllFormFields()
+          .find((field) => field.findLabel()?.getElement().textContent === 'Label')!
+          .findControl()!
+          .findInput()!
+          .findNativeInput()
+          .getElement() as HTMLInputElement,
+    );
+  const dialogs = () =>
+    createWrapper(document.body)
+      .findAllModals()
+      .filter((modal) => modal.isVisible());
+  const open = (): string[] => dialogs().map((modal) => modal.findHeader().getElement().textContent ?? '');
+  const pick = async (id: string): Promise<void> => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^\\d · ${id}`) }));
+    });
+  };
+  const confirm = vi.spyOn(window, 'confirm');
+
+  beforeEach(async () => {
+    confirm.mockReset();
+    renderBuilder({ routing: TABLES, routingReadOnly: false, onRoutingChange: vi.fn(), formValues: { ...FORM, routing: TABLES } });
+    await pick('edited');
+    fireEvent.change(labelFields()[0], { target: { value: 'Typed' } });
+    // As browser Back does, under the dialog.
+    act(() => tabs().findTabLinkById('workflow')!.click());
+  });
+
+  it.each(['poor-scan', 'sibling', 'reviewed'])('asks, and goes back to the changes when they are kept: %s', async (other) => {
+    confirm.mockReturnValue(false);
+
+    await pick(other);
+
+    expect(confirm.mock.calls).toEqual([
+      ['The routing rule dialog has changes that are not in the table yet. Discard them and open the other routing rule?'],
+    ]);
+    expect(open()).toEqual(['Edit routing rule edited']);
+    expect(labelFields()[0].value).toBe('Typed');
+  });
+
+  it.each(['poor-scan', 'sibling', 'reviewed'])('opens only the other routing rule once they are discarded: %s', async (other) => {
+    confirm.mockReturnValue(true);
+
+    await pick(other);
+
+    expect(open()).toEqual([`Edit routing rule ${other}`]);
+    expect(labelFields()[0].value).toBe(other);
+  });
+
+  it('goes back to the changes with no question when the same routing rule is picked', async () => {
+    await pick('edited');
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(open()).toEqual(['Edit routing rule edited']);
+    expect(labelFields()[0].value).toBe('Typed');
+  });
+});

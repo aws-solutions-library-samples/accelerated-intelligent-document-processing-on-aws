@@ -725,7 +725,8 @@ settings on the page, unsaved changes included, and changes nothing.
 - Selecting a step or a hook opens its section in **Processing Settings**. Selecting a
   routing rule opens it on the **Routing Rules** tab. Browser **Back** returns to the
   Workflow tab, and the routing rule closes. If you changed it, it waits for you, with
-  your change, on the **Routing Rules** tab.
+  your change, on the **Routing Rules** tab. Selecting another routing rule then asks
+  before it discards your change.
 - A hook or routing table that the drawing leaves out is listed under it, with the
   reason.
 - A screen reader reads each step and routing rule, then the arrows between them as a

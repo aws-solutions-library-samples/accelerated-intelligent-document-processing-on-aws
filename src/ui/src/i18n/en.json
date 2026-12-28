@@ -21891,6 +21891,10 @@
     "defaultMessage": "Add routing rule",
     "description": "Title of the dialog that adds a routing rule."
   },
+  "routing.ruleModal.discardDraft": {
+    "defaultMessage": "The routing rule dialog has changes that are not in the table yet. Discard them and open the other routing rule?",
+    "description": "Browser confirmation when the user picks a routing rule on the Workflow tab while the dialog of another routing rule holds edits not yet kept with Save routing rule. Cancel goes back to those edits."
+  },
   "routing.ruleModal.editHeader": {
     "defaultMessage": "Edit routing rule {id}",
     "description": "Title of the dialog that edits a routing rule. {id} is the id of the routing rule."
