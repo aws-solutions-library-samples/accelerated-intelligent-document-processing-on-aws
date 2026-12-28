@@ -6883,6 +6883,10 @@
     "defaultMessage": "File name",
     "description": "Label of the field for the name of the downloaded file in the Export Configuration dialog."
   },
+  "configuration.layout.fileNamePlaceholder": {
+    "defaultMessage": "configuration",
+    "description": "Placeholder of the File name field in the Export Configuration dialog when no configuration profile is open: an example file name, without its extension, in lowercase. Shown only while the field is empty; the downloaded file keeps whatever name is typed."
+  },
   "configuration.layout.formatJson": {
     "defaultMessage": "Format JSON",
     "description": "Configuration page: button, in the JSON view, that reformats the JSON in the editor."
@@ -7642,6 +7646,22 @@
   "configuration.promptPreview.rawSystemNotSent": {
     "defaultMessage": "Not sent in Advanced extraction mode: the agent uses its own built-in system prompt.",
     "description": "Note on the Raw System Template tab of the Preview prompts dialog in Advanced extraction mode, above the configured system prompt."
+  },
+  "configuration.promptPreview.setting.forcedTool": {
+    "defaultMessage": "Schema Enforcement: Forced Tool",
+    "description": "The name of a setting, shown in bold in the warnings of the Preview prompts dialog: the Forced Tool section of the configuration editor (Schema Enforcement), without its \"(experimental)\" suffix. Use the same wording as that section heading."
+  },
+  "configuration.promptPreview.setting.multiInstance": {
+    "defaultMessage": "Multi-instance Sections",
+    "description": "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the document class option (in the Document Schema editor) that wraps a class in a list of instances. Use the same wording as that option's label."
+  },
+  "configuration.promptPreview.setting.multiInstanceDetection": {
+    "defaultMessage": "Multi-instance Section Detection",
+    "description": "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the extraction option that asks the model how many instances a section holds. Use the same wording as that section heading in the configuration editor."
+  },
+  "configuration.promptPreview.setting.restateSchema": {
+    "defaultMessage": "Repeat the document schema in the agent's system prompt",
+    "description": "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the Advanced extraction option that repeats the document schema in the agent's system prompt."
   },
   "configuration.promptPreview.stat.covers": {
     "defaultMessage": "Covers the system prompt and task prompt. Excludes document text and page images, few-shot examples, and the model's reply.",

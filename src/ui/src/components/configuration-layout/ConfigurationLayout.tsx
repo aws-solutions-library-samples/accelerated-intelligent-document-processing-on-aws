@@ -52,6 +52,11 @@ import { describeApiError } from '../../hooks/utils/graphql-error';
 
 /** The `?tab=` value of the former Prompt Preview tab, kept so old links open the dialog. */
 const PROMPT_PREVIEW_TAB_PARAM = 'prompt-preview';
+
+// The start of the server's text when a class sync fails, matched and stripped to list the class errors.
+const SYNC_CLASSES_ERROR_PREFIX = 'Failed to sync classes: ';
+// The file name the export starts from when no profile is open: a file name, kept as it is in every language.
+const DEFAULT_EXPORT_FILE_NAME = 'configuration';
 /** The views of the profile's view switch; the first is the default. */
 const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
@@ -384,6 +389,7 @@ const pageMessages = defineMessages<{
   exportConfirm: NoMessageValues;
   fileFormatLabel: NoMessageValues;
   fileNameLabel: NoMessageValues;
+  fileNamePlaceholder: NoMessageValues;
   formatJson: NoMessageValues;
   formatYaml: NoMessageValues;
   refresh: NoMessageValues;
@@ -589,6 +595,12 @@ const pageMessages = defineMessages<{
     id: 'configuration.layout.fileNameLabel',
     defaultMessage: 'File name',
     description: 'Label of the field for the name of the downloaded file in the Export Configuration dialog.',
+  },
+  fileNamePlaceholder: {
+    id: 'configuration.layout.fileNamePlaceholder',
+    defaultMessage: 'configuration',
+    description:
+      'Placeholder of the File name field in the Export Configuration dialog when no configuration profile is open: an example file name, without its extension, in lowercase. Shown only while the field is empty; the downloaded file keeps whatever name is typed.',
   },
   formatJson: {
     id: 'configuration.layout.formatJson',
@@ -1123,7 +1135,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // Update description when version changes
   useEffect(() => {
     setVersionDescription(currentVersion?.description || '');
-    setExportFileName(currentVersionName || 'configuration'); // Update export filename when version changes
+    setExportFileName(currentVersionName || DEFAULT_EXPORT_FILE_NAME); // Update export filename when version changes
   }, [currentVersion?.description, currentVersionName]);
 
   // Handle URL query parameter for version selection
@@ -1185,7 +1197,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [saveAsVersionError, setSaveAsVersionError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
-  const [exportFileName, setExportFileName] = useState(currentVersionName || 'configuration');
+  const [exportFileName, setExportFileName] = useState(currentVersionName || DEFAULT_EXPORT_FILE_NAME);
   const [extractionSchema, setExtractionSchema] = useState<unknown[] | null>(null);
   const [ruleSchema, setRuleSchema] = useState<unknown[] | null>(null);
   const [highlightClassName, setHighlightClassName] = useState<string | null>(() => {
@@ -2656,7 +2668,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             <Input
               value={exportFileName}
               onChange={({ detail }) => setExportFileName(detail.value)}
-              placeholder={currentVersionName || 'configuration'}
+              placeholder={currentVersionName || intl.formatMessage(pageMessages.fileNamePlaceholder)}
             />
           </FormField>
         </SpaceBetween>
@@ -2943,16 +2955,16 @@ const ConfigurationLayout = (): React.JSX.Element => {
               header={intl.formatMessage(blueprintMessages.syncErrorHeader)}
             >
               <SpaceBetween size="s">
-                {/* 'Failed to sync classes:' is the prefix of the server's error text, matched
+                {/* SYNC_CLASSES_ERROR_PREFIX is the prefix of the server's error text, matched
                     and stripped here; only the class list after it is shown, under a message. */}
-                {syncError.includes('Failed to sync classes:') ? (
+                {syncError.includes(SYNC_CLASSES_ERROR_PREFIX.trim()) ? (
                   <div>
                     <div>
                       <FormattedMessage {...pageMessages.syncFailedClasses} />
                     </div>
                     <ul style={{ marginTop: '8px', paddingLeft: '20px' }}>
                       {syncError
-                        .replace('Failed to sync classes: ', '')
+                        .replace(SYNC_CLASSES_ERROR_PREFIX, '')
                         .split(', ')
                         .map((classError) => (
                           <li key={`sync-error-${classError.replace(/[^a-zA-Z0-9]/g, '-')}`} style={{ marginBottom: '4px' }}>

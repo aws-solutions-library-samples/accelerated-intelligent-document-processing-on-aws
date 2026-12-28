@@ -16,6 +16,7 @@ import useElementWidth from '../../hooks/use-element-width';
 import { useDebounce } from '../../hooks/useDebounce';
 import useLocaleCollection from '../../hooks/use-locale-collection';
 import { compareByShownText } from '../../i18n/collate';
+import { differencesToCsv } from './ConfigurationComparison.export';
 
 interface ConfigurationComparisonProps {
   versions: string[];
@@ -442,11 +443,8 @@ const ConfigurationComparison = ({ versions, configs }: ConfigurationComparisonP
 
   // Export functions
   const exportToCSV = () => {
-    // The CSV file stays English by design (column header and 'Not set'), like every export.
-    const headers = ['Field', ...versions];
-    const rows = differences.map((diff) => [diff.field, ...versions.map((version) => diff.values[version] || 'Not set')]);
-
-    const csvContent = [headers, ...rows].map((row) => row.map((cell) => `"${cell}"`).join(',')).join('\n');
+    // The CSV file stays English by design, like every export (ConfigurationComparison.export.ts).
+    const csvContent = differencesToCsv(versions, differences);
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

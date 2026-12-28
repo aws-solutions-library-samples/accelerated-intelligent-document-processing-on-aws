@@ -54,6 +54,20 @@ import {
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
 
+// Line breaks and the fixed pieces of the prompt text assembled below. They are what the model
+// receives (and what the Python assembly writes), so they stay as the backend has them.
+const NEWLINE = '\n';
+const BLANK_LINE = '\n\n';
+const CLASS_LIST_DESCRIPTION_OPEN = '  \t[ ';
+const CLASS_LIST_DESCRIPTION_CLOSE = ' ]';
+const NO_SCHEMA_ATTRIBUTES = '(no schema)';
+const ATTRIBUTES_OVERFLOW_OPEN = ', ...(+';
+const ATTRIBUTES_OVERFLOW_CLOSE = ' more)';
+const CLASS_BLOCK_OPEN = '<class name="';
+const CLASS_BLOCK_DESCRIPTION = '">\n  <description>';
+const CLASS_BLOCK_ATTRIBUTES = '</description>\n  <attributes>';
+const CLASS_BLOCK_CLOSE = '</attributes>\n</class>';
+
 // ─── Messages ────────────────────────────────────────────────────────────────
 
 // Every user-facing string in the preview. `{key}`, `{setting}` and the like are
@@ -162,6 +176,10 @@ const messages = defineMessages<{
     readonly strong: MessageTag;
     readonly code: MessageTag;
   };
+  settingForcedTool: NoMessageValues;
+  settingRestateSchema: NoMessageValues;
+  settingMultiInstance: NoMessageValues;
+  settingMultiInstanceDetection: NoMessageValues;
   noTaskTemplate: NoMessageValues;
   noSystemTemplate: NoMessageValues;
   substitutionHeader: NoMessageValues;
@@ -486,6 +504,30 @@ const messages = defineMessages<{
     defaultMessage: 'The real prompt differs from this preview',
     description: 'Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly.',
   },
+  settingForcedTool: {
+    id: 'configuration.promptPreview.setting.forcedTool',
+    defaultMessage: 'Schema Enforcement: Forced Tool',
+    description:
+      'The name of a setting, shown in bold in the warnings of the Preview prompts dialog: the Forced Tool section of the configuration editor (Schema Enforcement), without its "(experimental)" suffix. Use the same wording as that section heading.',
+  },
+  settingRestateSchema: {
+    id: 'configuration.promptPreview.setting.restateSchema',
+    defaultMessage: "Repeat the document schema in the agent's system prompt",
+    description:
+      "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the Advanced extraction option that repeats the document schema in the agent's system prompt.",
+  },
+  settingMultiInstance: {
+    id: 'configuration.promptPreview.setting.multiInstance',
+    defaultMessage: 'Multi-instance Sections',
+    description:
+      "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the document class option (in the Document Schema editor) that wraps a class in a list of instances. Use the same wording as that option's label.",
+  },
+  settingMultiInstanceDetection: {
+    id: 'configuration.promptPreview.setting.multiInstanceDetection',
+    defaultMessage: 'Multi-instance Section Detection',
+    description:
+      'The name of a setting, shown in bold in a warning of the Preview prompts dialog: the extraction option that asks the model how many instances a section holds. Use the same wording as that section heading in the configuration editor.',
+  },
   divergenceForcedTool: {
     id: 'configuration.promptPreview.divergence.forcedTool',
     defaultMessage:
@@ -777,9 +819,9 @@ function appendBboxBlock(core: string, bboxBlock: string): string {
   const block = bboxBlock.replace(/^\n+|\n+$/g, '');
   for (const marker of BBOX_SPLICE_MARKERS) {
     const idx = core.indexOf(marker);
-    if (idx !== -1) return `${core.slice(0, idx)}${block}\n\n${core.slice(idx)}`;
+    if (idx !== -1) return core.slice(0, idx) + block + BLANK_LINE + core.slice(idx);
   }
-  return `${core.replace(/\s+$/, '')}\n\n${block}\n`;
+  return core.replace(/\s+$/, '') + BLANK_LINE + block + NEWLINE;
 }
 
 // ─── Classification prompt resolution ────────────────────────────────────────
@@ -810,9 +852,9 @@ export function appendClassConfidenceBlock(core: string, block: string, topK: nu
   const trimmed = rendered.replace(/^\n+|\n+$/g, '');
   for (const marker of CLASS_CONFIDENCE_MARKERS) {
     const idx = core.indexOf(marker);
-    if (idx !== -1) return `${core.slice(0, idx)}${trimmed}\n\n${core.slice(idx)}`;
+    if (idx !== -1) return core.slice(0, idx) + trimmed + BLANK_LINE + core.slice(idx);
   }
-  return `${core.replace(/\s+$/, '')}\n\n${trimmed}\n`;
+  return core.replace(/\s+$/, '') + BLANK_LINE + trimmed + NEWLINE;
 }
 
 /** Mirrors `resolve_top_k`: never above the class count, never below 2. */
@@ -911,7 +953,7 @@ export function applyModalityToPrompt(prompt: string, modality: Record<string, u
     const on = raw === true || raw === 'true' || raw === 1 || raw === '1';
     const present = out.includes(placeholder);
     if (on && !present) {
-      out = `${out.replace(/\s+$/, '')}\n\n<${element}>\n${placeholder}\n</${element}>\n`;
+      out = [out.replace(/\s+$/, ''), '', `<${element}>`, placeholder, `</${element}>`, ''].join(NEWLINE);
     } else if (!on && present) {
       // Removes every occurrence, as `strip_placeholder` does: each wrapped one
       // with its element when that element held nothing else (so an empty tag pair
@@ -968,7 +1010,7 @@ const TOOL_PROPERTY_NAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
 const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
 
 /** The forced-tool section's name as the settings form shows it (its `sectionLabel` in patterns/unified/template.yaml, without "(experimental)"). */
-export const FORCED_TOOL_SETTING = 'Schema Enforcement: Forced Tool';
+export const FORCED_TOOL_SETTING = String(messages.settingForcedTool.defaultMessage);
 
 /** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
 const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
@@ -1162,7 +1204,7 @@ function formatClassNamesAndDescriptions(classes: ClassSchema[]): string {
     .map((cls) => {
       const name = getClassId(cls);
       const description = cls.description || '';
-      return `${name}  \t[ ${description} ]`;
+      return name + CLASS_LIST_DESCRIPTION_OPEN + description + CLASS_LIST_DESCRIPTION_CLOSE;
     })
     .join('\n');
 }
@@ -1653,14 +1695,15 @@ function formatClassAndAttributeNamesAndDescriptions(classes: ClassSchema[]): st
       const attrNames = getAttributeNamesForClass(cls);
       let attrsText: string;
       if (attrNames.length === 0) {
-        attrsText = '(no schema)';
+        attrsText = NO_SCHEMA_ATTRIBUTES;
       } else if (attrNames.length > MAX_ATTRIBUTES_PER_CLASS) {
         const overflow = attrNames.length - MAX_ATTRIBUTES_PER_CLASS;
-        attrsText = `${attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ')}, ...(+${overflow} more)`;
+        attrsText =
+          attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + ATTRIBUTES_OVERFLOW_OPEN + overflow + ATTRIBUTES_OVERFLOW_CLOSE;
       } else {
         attrsText = attrNames.join(', ');
       }
-      return `<class name="${className}">\n  <description>${description}</description>\n  <attributes>${attrsText}</attributes>\n</class>`;
+      return CLASS_BLOCK_OPEN + className + CLASS_BLOCK_DESCRIPTION + description + CLASS_BLOCK_ATTRIBUTES + attrsText + CLASS_BLOCK_CLOSE;
     })
     .join('\n');
 }
@@ -1735,7 +1778,7 @@ export function toolSpecWireText(schema: ClassSchema): string {
  * generator; saying what it does is.
  */
 export function expectedSchemaBlockFor(schema: ClassSchema): string {
-  return `${EXPECTED_SCHEMA_LABEL}\n${formatSchemaForPrompt(schema)}`;
+  return EXPECTED_SCHEMA_LABEL + NEWLINE + formatSchemaForPrompt(schema);
 }
 
 /**
@@ -1791,7 +1834,7 @@ function renderPrompt(template: string, configSubstitutions: Record<string, stri
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
-const promptPreviewStyles = `
+const PROMPT_PREVIEW_STYLES = `
   .prompt-preview-content {
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', monospace;
     font-size: 13px;
@@ -2263,7 +2306,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
     let renderedSystem = builtInSystem ? '' : renderPrompt(sysTemplate, subs, placeholderLabels);
     if (schemaDivergence.restatesSchema && selectedClass) {
       const block = `${CONFIG_START}${expectedSchemaBlockFor(selectedClass)}${CONFIG_END}`;
-      renderedSystem = renderedSystem ? `${renderedSystem}\n\n${block}` : block;
+      renderedSystem = renderedSystem ? renderedSystem + BLANK_LINE + block : block;
     }
 
     return {
@@ -2300,7 +2343,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
 
   return (
     <SpaceBetween size="m">
-      <style>{promptPreviewStyles}</style>
+      <style>{PROMPT_PREVIEW_STYLES}</style>
 
       {/* Controls row */}
       <Container>
@@ -2458,7 +2501,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <FormattedMessage
                   {...messages.divergenceForcedTool}
                   values={{
-                    setting: FORCED_TOOL_SETTING,
+                    setting: intl.formatMessage(messages.settingForcedTool),
                     pattern: TOOL_PROPERTY_NAME_PATTERN_TEXT,
                     count: renamedToolProperties.length,
                     strong,
@@ -2472,7 +2515,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <FormattedMessage
                   {...messages.divergenceRestatesSchema}
                   values={{
-                    setting: "Repeat the document schema in the agent's system prompt",
+                    setting: intl.formatMessage(messages.settingRestateSchema),
                     label: EXPECTED_SCHEMA_LABEL,
                     nullType: '{"type": "null"}',
                     strong,
@@ -2483,14 +2526,22 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             )}
             {schemaDivergence.wrapped && (
               <span>
-                <FormattedMessage {...messages.divergenceWrapped} values={{ setting: 'Multi-instance Sections', strong, code }} />
+                <FormattedMessage
+                  {...messages.divergenceWrapped}
+                  values={{ setting: intl.formatMessage(messages.settingMultiInstance), strong, code }}
+                />
               </span>
             )}
             {schemaDivergence.probe && (
               <span>
                 <FormattedMessage
                   {...messages.divergenceProbe}
-                  values={{ setting: 'Multi-instance Section Detection', property: 'IDPDocumentInstanceCount', strong, code }}
+                  values={{
+                    setting: intl.formatMessage(messages.settingMultiInstanceDetection),
+                    property: 'IDPDocumentInstanceCount',
+                    strong,
+                    code,
+                  }}
                 />
               </span>
             )}
