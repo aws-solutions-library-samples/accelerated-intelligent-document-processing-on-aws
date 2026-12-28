@@ -385,6 +385,16 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-2')).toBeInTheDocument();
   });
 
+  it("words the server's generic error from the catalog when the profile list cannot be read", async () => {
+    const sent = 'An unexpected server error occurred. Request ID: r-3';
+    respond(JOB, (query) =>
+      query.includes('GetConfigVersions') ? { data: { getConfigVersions: { success: false, error: { message: sent } } } } : undefined,
+    );
+    await open();
+    // Shown as sent before, the server's generic error read in English inside the French dialog.
+    expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-3')).toBeInTheDocument();
+  });
+
   it('falls back to a catalog sentence when the server gives no reason', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     respond(JOB, (query) => (query.includes('UpdateConfiguration') ? { data: { updateConfiguration: { success: false } } } : undefined));

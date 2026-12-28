@@ -239,6 +239,10 @@ class ShownError extends Error {
   }
 }
 
+// A server's text worded when shown, for a callback that has no `intl` of its own: the codes PR 1's
+// describeServerText knows read in the UI's language, any other text as the server sent it.
+const ServerText = ({ text }: { text: string }): React.JSX.Element => <>{describeServerText(text, useIntl())}</>;
+
 interface SelectOption {
   label: string;
   value: string;
@@ -309,7 +313,7 @@ const CreateConfigVersionModal = ({
       if (data?.success && data.versions) {
         setConfigVersions(data.versions);
       } else {
-        setError(data?.error?.message || <FormattedMessage {...messages.fetchProfilesFailed} />);
+        setError(data?.error?.message ? <ServerText text={data.error.message} /> : <FormattedMessage {...messages.fetchProfilesFailed} />);
       }
     } catch (err) {
       console.error('Error fetching configuration profiles:', err);
