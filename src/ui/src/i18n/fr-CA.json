@@ -4000,7 +4000,7 @@
     "sourceHash": "e2d0a54968ead24e"
   },
   "configPrefixMappings.tenants.delete.body": {
-    "message": "Le locataire <strong>{tenantId}</strong> ne contraindra plus les mappages ni les portées d’utilisateur pour ses dossiers et ses profils.",
+    "message": "Le locataire <strong>{tenantId}</strong> ne contraindra plus les mappages ni les périmètres d’utilisateur pour ses dossiers et ses profils.",
     "sourceHash": "d5eba6a2f800602c"
   },
   "configPrefixMappings.tenants.delete.noteLast": {
@@ -4020,7 +4020,7 @@
     "sourceHash": "fb933c0fe330f7f6"
   },
   "configPrefixMappings.tenants.description": {
-    "message": "Un locataire possède un ensemble de dossiers du compartiment d’entrée et les profils de configuration dont le nom correspond à son motif. Les mappages, les locataires et les portées d’utilisateur qui franchiraient une limite de locataire sont refusés à l’enregistrement.",
+    "message": "Un locataire possède un ensemble de dossiers du compartiment d’entrée et les profils de configuration dont le nom correspond à son motif. Les mappages, les locataires et les périmètres d’utilisateur qui franchiraient une limite de locataire sont refusés à l’enregistrement.",
     "sourceHash": "4ecdcc62edd233e0"
   },
   "configPrefixMappings.tenants.edit": {
@@ -4036,11 +4036,11 @@
     "sourceHash": "951547ecb865c5b3"
   },
   "configPrefixMappings.tenants.empty.off": {
-    "message": "Sans locataires, les mappages des préfixes et les portées d’utilisateur ne sont vérifiés par rapport à aucune limite.",
+    "message": "Sans locataires, les mappages des préfixes et les périmètres d’utilisateur ne sont vérifiés par rapport à aucune limite.",
     "sourceHash": "670b7745a5981482"
   },
   "configPrefixMappings.tenants.empty.strict": {
-    "message": "Aucune limite de locataire n’est encore vérifiée : les téléversements sont donc traités comme avant, tandis que les utilisateurs sans portée de configuration ne voient aucun document. Dès que le premier locataire est déclaré, tout téléversement hors des préfixes de tous les locataires est refusé à l’ingestion; déclarez-les donc tous avant de vous y fier.",
+    "message": "Aucune limite de locataire n’est encore vérifiée : les téléversements sont donc traités comme avant, tandis que les utilisateurs sans périmètre de configuration ne voient aucun document. Dès que le premier locataire est déclaré, tout téléversement hors des préfixes de tous les locataires est refusé à l’ingestion; déclarez-les donc tous avant de vous y fier.",
     "sourceHash": "59fdb14fcafb030c"
   },
   "configPrefixMappings.tenants.empty.title": {
@@ -4064,7 +4064,7 @@
     "sourceHash": "e4bcd67e445cba15"
   },
   "configPrefixMappings.tenants.form.patternDescription": {
-    "message": "Les profils de configuration dont le nom correspond à ce motif appartiennent au locataire. Les mappages des préfixes situés dans les dossiers du locataire doivent nommer l’un d’eux, et un utilisateur dont la portée se limite à ces profils est confiné à ce locataire.",
+    "message": "Les profils de configuration dont le nom correspond à ce motif appartiennent au locataire. Les mappages des préfixes situés dans les dossiers du locataire doivent nommer l’un d’eux, et un utilisateur dont le périmètre se limite à ces profils est confiné à ce locataire.",
     "sourceHash": "bf044927bce0ea7a"
   },
   "configPrefixMappings.tenants.form.prefix": {
@@ -4096,7 +4096,7 @@
     "sourceHash": "822b33ad87c148a0"
   },
   "configPrefixMappings.tenants.grantedByApi.body": {
-    "message": "Un locataire est accordé aux utilisateurs par un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "message": "Un locataire est accordé aux utilisateurs par un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les périmètres dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
     "sourceHash": "7185d7e279af5c1e"
   },
   "configPrefixMappings.tenants.grantedByApi.header": {
@@ -4104,7 +4104,7 @@
     "sourceHash": "11492f88452ba92b"
   },
   "configPrefixMappings.tenants.grantedByIdp.body": {
-    "message": "Un locataire est accordé aux utilisateurs à chaque connexion à partir de la revendication de groupe ou de rôle du fournisseur d’identité, comparée aux valeurs « Accordé par » de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "message": "Un locataire est accordé aux utilisateurs à chaque connexion à partir de la revendication de groupe ou de rôle du fournisseur d’identité, comparée aux valeurs « Accordé par » de chaque locataire. Un utilisateur à qui plus d’un locataire est accordé n’en obtient aucun. Les administrateurs ne peuvent pas modifier les périmètres dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
     "sourceHash": "f47a4bd2b903de6d"
   },
   "configPrefixMappings.tenants.grantedByIdp.header": {
@@ -4128,7 +4128,7 @@
     "sourceHash": "6fdb41249bacbb36"
   },
   "configPrefixMappings.tenants.off.body": {
-    "message": "Les limites de locataire sont vérifiées lors de l’enregistrement des mappages, des locataires et des portées d’utilisateur, mais les téléversements ne sont pas vérifiés à l’ingestion et les utilisateurs sans portée de configuration voient toujours tous les documents. Mettez à jour la pile avec TenantIsolationMode réglé à Strict pour appliquer les deux.",
+    "message": "Les limites de locataire sont vérifiées lors de l’enregistrement des mappages, des locataires et des périmètres d’utilisateur, mais les téléversements ne sont pas vérifiés à l’ingestion et les utilisateurs sans périmètre de configuration voient toujours tous les documents. Mettez à jour la pile avec TenantIsolationMode réglé à Strict pour appliquer les deux.",
     "sourceHash": "68ec209ce6934b06"
   },
   "configPrefixMappings.tenants.off.header": {
@@ -4160,7 +4160,7 @@
     "sourceHash": "8506b28648303860"
   },
   "configPrefixMappings.tenants.strict.body": {
-    "message": "Les utilisateurs non administrateurs sans portée de configuration ne voient aucun document, et un document n’est traité que si son dossier et son profil de configuration appartiennent au même locataire. Ce comportement est défini par le paramètre TenantIsolationMode de la pile.",
+    "message": "Les utilisateurs non administrateurs sans périmètre de configuration ne voient aucun document, et un document n’est traité que si son dossier et son profil de configuration appartiennent au même locataire. Ce comportement est défini par le paramètre TenantIsolationMode de la pile.",
     "sourceHash": "15fed84e0ec57c3b"
   },
   "configPrefixMappings.tenants.strict.header": {
@@ -4172,7 +4172,7 @@
     "sourceHash": "4110fc6442e2611f"
   },
   "configPrefixMappings.toolsPanel.checkBody": {
-    "message": "<code>idp-cli tenancy audit</code> signale les mappages qui franchissent une limite de locataire, les utilisateurs sans portée ou associés à plusieurs locataires, et les documents incohérents. <code>idp-cli tenancy verify</code> exécute un test réel entre locataires, puis nettoie ce qu’il a créé.",
+    "message": "<code>idp-cli tenancy audit</code> signale les mappages qui franchissent une limite de locataire, les utilisateurs sans périmètre ou associés à plusieurs locataires, et les documents incohérents. <code>idp-cli tenancy verify</code> exécute un test réel entre locataires, puis nettoie ce qu’il a créé.",
     "sourceHash": "51c30197f442eb88"
   },
   "configPrefixMappings.toolsPanel.checkHeading": {
@@ -4180,7 +4180,7 @@
     "sourceHash": "6c38d2a562cf7dc5"
   },
   "configPrefixMappings.toolsPanel.isolationBody": {
-    "message": "Lorsque <code>TenantIsolationMode</code> est à <strong>Off</strong>, les déclarations évitent les erreurs de configuration, mais un utilisateur non administrateur sans portée voit quand même tous les documents. Avec <strong>Strict</strong>, l’isolation refuse l’accès par défaut : un utilisateur sans portée ne voit rien, l’ingestion refuse un document dont la clé et le profil appartiennent à des locataires différents, et les fonctionnalités qui lisent les données de plusieurs locataires sont réservées aux administrateurs.",
+    "message": "Lorsque <code>TenantIsolationMode</code> est à <strong>Off</strong>, les déclarations évitent les erreurs de configuration, mais un utilisateur non administrateur sans périmètre voit quand même tous les documents. Avec <strong>Strict</strong>, l’isolation refuse l’accès par défaut : un utilisateur sans périmètre ne voit rien, l’ingestion refuse un document dont la clé et le profil appartiennent à des locataires différents, et les fonctionnalités qui lisent les données de plusieurs locataires sont réservées aux administrateurs.",
     "sourceHash": "255f44b2b66bfa6b"
   },
   "configPrefixMappings.toolsPanel.isolationHeading": {
@@ -4212,7 +4212,7 @@
     "sourceHash": "eff15f4b4e377041"
   },
   "configPrefixMappings.toolsPanel.mappingsAdminOnly": {
-    "message": "Cette page est réservée aux administrateurs, car le profil d’un document détermine quels utilisateurs avec portée peuvent le voir : quiconque écrit un mappage décide qui voit les documents sous ce préfixe.",
+    "message": "Cette page est réservée aux administrateurs, car le profil d’un document détermine quels utilisateurs avec périmètre peuvent le voir : quiconque écrit un mappage décide qui voit les documents sous ce préfixe.",
     "sourceHash": "638c02c98ebb0a81"
   },
   "configPrefixMappings.toolsPanel.mappingsCaseSensitive": {
@@ -4236,7 +4236,7 @@
     "sourceHash": "8c58faa9fd5aa97a"
   },
   "configPrefixMappings.toolsPanel.tenantsGrantedBy": {
-    "message": "<strong>Accordé par</strong> liste les valeurs de revendication ou de droits (par exemple un rôle d’application Entra) qui accordent le locataire lorsque le paramètre <code>TenantGrantSource</code> de la pile vaut <code>IdpClaim</code> ou <code>Api</code>. Avec <code>Manual</code>, c’est plutôt un administrateur qui définit la portée de chaque utilisateur dans Gestion des utilisateurs.",
+    "message": "<strong>Accordé par</strong> liste les valeurs de revendication ou de droits (par exemple un rôle d’application Entra) qui accordent le locataire lorsque le paramètre <code>TenantGrantSource</code> de la pile vaut <code>IdpClaim</code> ou <code>Api</code>. Avec <code>Manual</code>, c’est plutôt un administrateur qui définit le périmètre de chaque utilisateur dans Gestion des utilisateurs.",
     "sourceHash": "9173625d8f226568"
   },
   "configPrefixMappings.toolsPanel.tenantsHeading": {
@@ -4244,7 +4244,7 @@
     "sourceHash": "4110fc6442e2611f"
   },
   "configPrefixMappings.toolsPanel.tenantsIntro": {
-    "message": "Une déclaration de locataire nomme les préfixes qui appartiennent à un locataire et un motif de nom de profil, par exemple <code>clients/acme/</code> et <code>acme-*</code>. Les déclarations ne peuvent pas se chevaucher. Une fois les locataires déclarés, un mappage qui envoie le préfixe d’un locataire vers le profil d’un autre locataire est refusé, tout comme une portée d’utilisateur qui couvre deux locataires.",
+    "message": "Une déclaration de locataire nomme les préfixes qui appartiennent à un locataire et un motif de nom de profil, par exemple <code>clients/acme/</code> et <code>acme-*</code>. Les déclarations ne peuvent pas se chevaucher. Une fois les locataires déclarés, un mappage qui envoie le préfixe d’un locataire vers le profil d’un autre locataire est refusé, tout comme un périmètre d’utilisateur qui couvre deux locataires.",
     "sourceHash": "a13765dca096715e"
   },
   "configPrefixMappings.toolsPanel.title": {
@@ -27132,7 +27132,7 @@
     "sourceHash": "3eed27633ac752d1"
   },
   "userManagement.create.scopeLabel": {
-    "message": "Portée des profils de configuration <em>- facultatif</em>",
+    "message": "Périmètre des profils de configuration <em>- facultatif</em>",
     "sourceHash": "7f68313d59399671"
   },
   "userManagement.create.submit": {
@@ -27176,7 +27176,7 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "userManagement.edit.save": {
-    "message": "Enregistrer la portée",
+    "message": "Enregistrer le périmètre",
     "sourceHash": "c9a0706a1b2c6393"
   },
   "userManagement.edit.scopeDescription": {
@@ -27184,11 +27184,11 @@
     "sourceHash": "fa49c5964ba26ba7"
   },
   "userManagement.edit.scopeLabel": {
-    "message": "Portée des profils de configuration",
+    "message": "Périmètre des profils de configuration",
     "sourceHash": "0af2741cda5d3b33"
   },
   "userManagement.edit.title": {
-    "message": "Modifier la portée d’accès — {email}",
+    "message": "Modifier le périmètre d’accès — {email}",
     "sourceHash": "c6a12e97967167f8"
   },
   "userManagement.email.domainNotAllowed": {
@@ -27204,11 +27204,11 @@
     "sourceHash": "deafa7ef1baae145"
   },
   "userManagement.emptyScope.strict": {
-    "message": "L’isolation stricte des locataires est activée : un utilisateur non administrateur sans portée ne voit donc aucun document.",
+    "message": "L’isolation stricte des locataires est activée : un utilisateur non administrateur sans périmètre ne voit donc aucun document.",
     "sourceHash": "d8f3672975eef454"
   },
   "userManagement.emptyScope.unknown": {
-    "message": "Impossible de lire le mode d’isolation des locataires : une portée vide ne donne aucun document à un utilisateur non administrateur en isolation stricte, et tous les documents sinon.",
+    "message": "Impossible de lire le mode d’isolation des locataires : un périmètre vide ne donne aucun document à un utilisateur non administrateur en isolation stricte, et tous les documents sinon.",
     "sourceHash": "ba3fff6b4769b74f"
   },
   "userManagement.error.configNotReady": {
@@ -27232,7 +27232,7 @@
     "sourceHash": "f3e43a0f43e6fbfd"
   },
   "userManagement.error.updateScope": {
-    "message": "Échec de la mise à jour de la portée : {error}",
+    "message": "Échec de la mise à jour du périmètre : {error}",
     "sourceHash": "8ba66774086b8cd1"
   },
   "userManagement.grantedBy.api": {
@@ -27248,7 +27248,7 @@
     "sourceHash": "1e0c1f8d15a2ad39"
   },
   "userManagement.grantedBy.unreadable": {
-    "message": "Impossible de déterminer qui accorde les locataires sur cette pile; la portée n’est donc pas modifiable ici. Rechargez la page pour réessayer.",
+    "message": "Impossible de déterminer qui accorde les locataires sur cette pile; le périmètre n’est donc pas modifiable ici. Rechargez la page pour réessayer.",
     "sourceHash": "45e8f0e558d1582f"
   },
   "userManagement.helpPanel.docsMultiTenancy": {
@@ -27276,7 +27276,7 @@
     "sourceHash": "f5738d89ca730e01"
   },
   "userManagement.helpPanel.featureScope": {
-    "message": "Définir la portée des profils de configuration de chaque utilisateur, qui le limite aux documents d’un seul locataire une fois les locataires déclarés",
+    "message": "Définir le périmètre des profils de configuration de chaque utilisateur, qui le limite aux documents d’un seul locataire une fois les locataires déclarés",
     "sourceHash": "57141b71dd11e00c"
   },
   "userManagement.helpPanel.features": {
@@ -27380,7 +27380,7 @@
     "sourceHash": "7d81e6fe5aa9d77c"
   },
   "userManagement.success.scopeUpdated": {
-    "message": "Portée mise à jour pour {email}",
+    "message": "Périmètre mis à jour pour {email}",
     "sourceHash": "27a8617cd32ddbe5"
   },
   "userManagement.table.actionsColumn": {
@@ -27392,7 +27392,7 @@
     "sourceHash": "6473ccf96fd69ec9"
   },
   "userManagement.table.configScopeColumn": {
-    "message": "Portée des profils de configuration",
+    "message": "Périmètre des profils de configuration",
     "sourceHash": "99ac091a1b452e0c"
   },
   "userManagement.table.createdColumn": {
@@ -27404,7 +27404,7 @@
     "sourceHash": "3ffceffea87f85f4"
   },
   "userManagement.table.editScope": {
-    "message": "Modifier la portée",
+    "message": "Modifier le périmètre",
     "sourceHash": "8dc9ea93c1124281"
   },
   "userManagement.table.emailColumn": {
@@ -27452,7 +27452,7 @@
     "sourceHash": "e896dc96a6847d7a"
   },
   "userManagement.table.testSetScopeColumn": {
-    "message": "Portée des jeux de tests",
+    "message": "Périmètre des jeux de tests",
     "sourceHash": "02c6f183bca8b32d"
   },
   "userManagement.table.title": {
