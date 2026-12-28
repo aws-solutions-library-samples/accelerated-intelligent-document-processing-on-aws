@@ -600,6 +600,45 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 
 </details>
 
+### Agentic extraction on hard documents
+
+![Single-pass scored higher on hard documents, unless output runs out: weighted accuracy against cost per 1,000 documents, one point per extraction mode and the correction pass](../../images/benchmark-guidance/EX-17-fields.svg)
+
+*Bands show ±2 standard errors.*
+
+**Finding** (0.7.1-94f32a9, December 2026; data `sha256:0cc6a10ab1c7`): Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 17 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more cost; two runs do not establish that gain.
+
+<details>
+<summary>Details</summary>
+
+*Measured on each dataset's preset, not the baseline setup.*
+
+*Measured on release 0.7.1-94f32a9, December 2026, us-west-2. Source: 6 Test Studio runs, listed in `benchmarks/results/guidance/EX-17.json`.*
+
+Scored with the ExtractBench evaluator, single-pass scored a mean value F1 of 55.2 and 51.5 in its two runs against agentic's 36.5 and 36.4, and cell accuracy (matched values over compared values, from the stack's evaluator) of 46.3 and 42.1 against 19.8 and 19.3; no document failed in any run. Single-pass returned almost nothing on three documents, the two largest among them, and flagged each `extraction_incomplete` in both runs, where agentic scored 24 to 65; it scored 99 to 100 on the next four largest. The correction pass changed 9 to 12 of the 20 sharded sections a run and moved value F1 by 3.0 points on average, within two standard errors (3.1), for 28% more cost. The two single-page charts many feet long scored 0 in every run of every value: the default 2,600 by 3,600 pixel page ceiling leaves about 16 to 20 pixels per inch, OCR finds no text and the model returns every value empty.
+
+| | |
+|---|---|
+| **Changes** | Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`) |
+| **Everything else** | The stack-managed `extractbenchpro` profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file name, separate confidence scoring with Amazon Nova Lite and escalation, which are the shipped defaults. Agentic values use the shipped agentic defaults: a section of up to 12,000 OCR tokens and 30 pages goes to one agent, a longer one to shards of five pages; the rest as each dataset's [preset](index.md#baseline-setup) sets it |
+| **Datasets** | [ExtractBench Pro, stratified sample (26 documents, 1 to 56 pages)](datasets.md#extractbench-pro-stratified-sample-26-documents-1-to-56-pages) |
+| **Models** | OCR: Amazon Textract (Tables, Layout, Signatures) · Extraction: varies (the setting under test) · Scoring: Amazon Nova Lite, escalating to Claude Sonnet 5. |
+| **Runs** | 2 per document, per value; N = 26 documents × 2 runs |
+
+| Dataset | Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`) | Weighted accuracy | Documents with every field right | Extraction tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | Median seconds per document | [Cost per error prevented](marginal-cost-of-error.md) vs Agentic (Advanced) |
+|---|---|---|---|---|---|---|---|---|
+| ExtractBench Pro | Single-pass (Simple, preset default) | 0.53 ± 0.15 | **0.21 ± 0.04** | **6,584 ± 15** | 43,923 ± 6,465 | $1,095 | 306 ± 5.23 | no measurable gain |
+| ExtractBench Pro | Agentic (Advanced) | 0.34 ± 0.13 | 0 ± 0 | 23,456 ± 178 | **31,621 ± 786** | **$1,033** | **254 ± 32** | — |
+| ExtractBench Pro | Agentic, correction pass on | 0.4 ± 0.14 | 0.02 ± 0.04 | 24,269 ± 891 | 42,132 ± 569 | $1,260 | 292 ± 16 | no measurable gain |
+
+*A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error.*
+
+*Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+
+*Costs come from each value's first, cold-cache run: repeat runs reuse the prompt cache the first run wrote, which a document processed once would not.*
+
+</details>
+
 ### Planned
 
 We haven't run these yet.

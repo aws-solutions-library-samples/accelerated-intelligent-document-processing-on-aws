@@ -1,0 +1,101 @@
+{
+ "advanced": {
+  "bedrock_runs": [
+   16.53,
+   13.27
+  ],
+  "cell_accuracy_runs": [
+   19.8,
+   19.3
+  ],
+  "cost_runs": [
+   27.11,
+   23.83
+  ],
+  "docs_moving_10pts": 2,
+  "value_f1_runs": [
+   36.5,
+   36.4
+  ]
+ },
+ "advcorr": {
+  "bedrock_runs": [
+   21.27,
+   22.43
+  ],
+  "cell_accuracy_runs": [
+   23.1,
+   22.6
+  ],
+  "cost_runs": [
+   31.94,
+   33.14
+  ],
+  "docs_moving_10pts": 6,
+  "value_f1_runs": [
+   39.6,
+   39.3
+  ]
+ },
+ "cell_accuracy:advcorr-advanced": {
+  "lost": 4,
+  "mean": 3.3,
+  "tied": 14,
+  "two_se": 3.6,
+  "won": 8
+ },
+ "cell_accuracy:simple-advanced": {
+  "lost": 4,
+  "mean": 24.7,
+  "tied": 7,
+  "two_se": 13.6,
+  "won": 15
+ },
+ "cell_accuracy:simple-advcorr": {
+  "lost": 5,
+  "mean": 21.4,
+  "tied": 6,
+  "two_se": 13.4,
+  "won": 15
+ },
+ "simple": {
+  "bedrock_runs": [
+   18.14,
+   16.68
+  ],
+  "cell_accuracy_runs": [
+   46.3,
+   42.1
+  ],
+  "cost_runs": [
+   29.05,
+   27.56
+  ],
+  "docs_moving_10pts": 7,
+  "value_f1_runs": [
+   55.2,
+   51.5
+  ]
+ },
+ "value_f1:advcorr-advanced": {
+  "lost": 6,
+  "mean": 3.0,
+  "tied": 9,
+  "two_se": 3.1,
+  "won": 11
+ },
+ "value_f1:simple-advanced": {
+  "lost": 6,
+  "mean": 16.9,
+  "tied": 3,
+  "two_se": 14.3,
+  "won": 17
+ },
+ "value_f1:simple-advcorr": {
+  "lost": 6,
+  "mean": 13.9,
+  "tied": 2,
+  "two_se": 13.8,
+  "won": 18
+ }
+}
