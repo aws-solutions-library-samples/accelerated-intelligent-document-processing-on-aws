@@ -118,9 +118,28 @@ const renderPage = (readOnly = false, initial = ROUTING) => {
   return onRoutingChange;
 };
 const wrapper = () => createWrapper(document.body);
-const expandList = (index = 0): void => {
-  fireEvent.click(screen.getAllByRole('button', { name: 'Expand list' })[index]);
+/**
+ * The button or link with an accessible name, found by its `aria-label`. A role query works out the
+ * role and the visibility of each element on the page, and the Routing Rules tab stays
+ * mounted once shown: in CI one such query took over a second, and a test needs several.
+ */
+const labelled = (name: string, index = 0): HTMLElement => {
+  const found = document.querySelectorAll<HTMLElement>(`[aria-label="${name}"]`)[index];
+  if (!found) throw new Error(`No button or link is named "${name}"`);
+  return found;
 };
+const expandList = (index = 0): void => {
+  fireEvent.click(labelled('Expand list', index));
+};
+const tabTo = (id: string): void => {
+  act(() => wrapper().findTabs()!.findTabLinkById(id)!.click());
+};
+const openRoutingTab = async (): Promise<void> => {
+  tabTo('routing');
+  await act(async () => {});
+};
+/** The routing section with these tables only: each table on the tab costs a render of its widget. */
+const only = (...ids: string[]): RoutingConfig => ({ ...ROUTING, tables: ROUTING.tables.filter((entry) => ids.includes(entry.id)) });
 const ocrSection = () => wrapper().findAllContainers()[0].getElement();
 /** What the OCR hook list shows, in order: a Lambda hook by its ARN field, a table by its label. */
 const listed = (): string[] => {
@@ -205,10 +224,10 @@ describe("a step's hook list", () => {
   });
 
   it('opens a table in the Routing Rules tab', async () => {
-    renderPage();
+    renderPage(false, only('ocr-quality'));
     expandList();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open OCR quality in Routing Rules' }));
+    fireEvent.click(labelled('Open OCR quality in Routing Rules'));
 
     await waitFor(() => expect(wrapper().findTabs()!.findActiveTab()!.getElement().textContent).toBe('Routing Rules'));
     const titles = screen
@@ -221,7 +240,7 @@ describe("a step's hook list", () => {
     const onRoutingChange = renderPage();
     expandList();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove OCR quality from this step' }));
+    fireEvent.click(labelled('Remove OCR quality from this step'));
 
     expect(tableIn(last(onRoutingChange), 'ocr-quality')).toMatchObject({ stage: 'post_ocr', order: 50, enabled: false });
     expect(listed()).toEqual(['lambda:scorer', 'lambda:audit']);
@@ -304,39 +323,44 @@ describe('Add hook on a hook list that cannot be changed', () => {
 });
 
 describe('the hook list and the Routing Rules tab', () => {
-  it('edit the same stage and order of a table', async () => {
-    const onRoutingChange = renderPage();
+  const titles = (): (string | null)[] =>
+    screen
+      .getAllByTestId('routing-table')
+      .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
+
+  it('edit the same stage and order of a table: a table moved on the tab shows in the hook list', async () => {
+    const onRoutingChange = renderPage(false, only('ocr-quality', 'escalate'));
 
     // On the tab: move escalate to OCR, at order 30.
-    act(() => wrapper().findTabs()!.findTabLinkById('routing')!.click());
-    await act(async () => {});
-    const escalate = screen
-      .getAllByTestId('routing-table')
-      .map((element) => createWrapper(element).findContainer()!)
-      .find((container) => container.findHeader()!.findHeader()!.findHeadingText().getElement().textContent === 'escalate')!;
+    await openRoutingTab();
+    const escalate = createWrapper(screen.getAllByTestId('routing-table')[titles().indexOf('escalate')]).findContainer()!;
     const runsAfter = escalate.findHeader()!.findSelect()!;
     act(() => runsAfter.openDropdown());
     act(() => runsAfter.selectOptionByValue('post_ocr', { expandToViewport: true }));
     act(() => escalate.findHeader()!.findInput()!.setInputValue('30'));
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30 });
-    const titles = (): (string | null)[] =>
-      screen
-        .getAllByTestId('routing-table')
-        .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
-    const onTheTab = titles();
 
     // In Processing Settings, the OCR hook list shows it at that place.
-    act(() => wrapper().findTabs()!.findTabLinkById('configuration')!.click());
+    tabTo('configuration');
     expandList();
     expect(listed()).toEqual(['lambda:scorer', 'table:escalate', 'table:OCR quality', 'lambda:audit']);
+  });
 
-    // Removed there, it shows as off on the tab, still after OCR and in the same place.
-    // Found by its name in the markup: the Routing Rules tab stays mounted once shown, and
-    // a role query across both tabs is slow on a loaded machine.
-    fireEvent.click(document.querySelector('[aria-label="Remove escalate from this step"]')!);
-    act(() => wrapper().findTabs()!.findTabLinkById('routing')!.click());
-    await act(async () => {});
-    expect(titles()).toEqual(onTheTab);
+  it('edit the same switch of a table: one removed from the hook list is off on the tab, in the same place', async () => {
+    const both = only('ocr-quality', 'escalate');
+    const onRoutingChange = renderPage(false, {
+      ...both,
+      tables: both.tables.map((entry) => (entry.id === 'escalate' ? { ...entry, stage: 'post_ocr', order: 30 } : entry)),
+    });
+    await openRoutingTab();
+    expect(titles()).toEqual(['escalate', 'OCR quality']);
+
+    tabTo('configuration');
+    expandList();
+    fireEvent.click(labelled('Remove escalate from this step'));
+
+    await openRoutingTab();
+    expect(titles()).toEqual(['escalate', 'OCR quality']);
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30, enabled: false });
   });
 });
@@ -368,7 +392,7 @@ describe('the dialog that adds a routing table to a step', () => {
   it("starts the order at the chosen table's own, so a table taken out and added back runs where it ran", () => {
     const onRoutingChange = renderPage();
     expandList();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove OCR quality from this step' }));
+    fireEvent.click(labelled('Remove OCR quality from this step'));
 
     const modal = openAddTable();
     choose(modal, 1);
@@ -412,18 +436,14 @@ describe('the dialog that adds a routing table to a step', () => {
 });
 
 describe('a change of tab while the Routing Rules tab holds edits not yet in the form', () => {
-  const tabTo = (id: string): void => {
-    act(() => wrapper().findTabs()!.findTabLinkById(id)!.click());
-  };
   const visibleModal = () =>
     wrapper()
       .findAllModals()
       .find((candidate) => candidate.isVisible());
   const openRuleDialog = async (): Promise<void> => {
-    renderPage();
-    tabTo('routing');
-    await act(async () => {});
-    fireEvent.click(document.querySelector('[aria-label="Add routing rule to escalate"]')!);
+    renderPage(false, only('escalate'));
+    await openRoutingTab();
+    fireEvent.click(labelled('Add routing rule to escalate'));
     expect(visibleModal()).toBeTruthy();
   };
 
@@ -453,9 +473,9 @@ describe('a change of tab while the Routing Rules tab holds edits not yet in the
   });
 
   it('cancels a confirmation open on the tab', async () => {
-    renderPage();
-    tabTo('routing');
-    await act(async () => {});
+    // Two tables: a profile's only table cannot be deleted.
+    renderPage(false, only('ocr-quality', 'escalate'));
+    await openRoutingTab();
     const menu = wrapper()
       .findAllButtonDropdowns()
       .find((candidate) => candidate.findNativeButton().getElement().getAttribute('aria-label') === 'More actions for escalate')!;
@@ -471,11 +491,10 @@ describe('a change of tab while the Routing Rules tab holds edits not yet in the
   });
 
   it('keeps a table label being edited', async () => {
-    renderPage();
-    tabTo('routing');
-    await act(async () => {});
+    renderPage(false, only('escalate'));
+    await openRoutingTab();
     const labelField = (): HTMLInputElement => document.querySelector('input[aria-label="Table label"]')!;
-    fireEvent.click(document.querySelector('[aria-label="Edit the label of escalate"]')!);
+    fireEvent.click(labelled('Edit the label of escalate'));
     act(() => {
       fireEvent.change(labelField(), { target: { value: 'Escalate on low confidence' } });
     });
