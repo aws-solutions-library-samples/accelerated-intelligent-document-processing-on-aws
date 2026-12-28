@@ -320,6 +320,8 @@ def queue_routing_rerun(
         RerunAborted,
         RerunRefused,
         RerunSuperseded,
+        drop_record,
+        rerun_token,
     )
 
     try:
@@ -336,7 +338,7 @@ def queue_routing_rerun(
             f"{request.describe()} ({refusal.code}); failing the document"
         )
         _emit_event_metric("RoutingRerunRefused")
-        return fail_routing_rerun(
+        final_status = fail_routing_rerun(
             object_key,
             code="routing_rerun_refused",
             message=(
@@ -346,6 +348,10 @@ def queue_routing_rerun(
             ),
             reason=refusal.code,
         )
+        # Only now: until the document is failed, a redelivered event must find
+        # the record, or it is taken for a stale one and the document stays queued.
+        drop_record(document_service, object_key, rerun_token(execution_arn or ""))
+        return final_status
     except RerunAborted:
         logger.info(
             "event=routing_rerun_aborted; the document was aborted, so the run a "
@@ -369,8 +375,8 @@ def fail_routing_rerun(
     The row is read consistently, with its sections, so the processing issue is
     written with them, and written FAILED unless it reads ABORTED: an abort that
     landed first stands. A /Jobs API file is finished with the status the
-    document ends in, which is returned (None when there is no row). The routing
-    record was moved into the history by the caller.
+    document ends in, which is returned (None when there is no row). The caller
+    puts the routing record into the history.
     """
     from idp_common.dynamodb.client import (  # type: ignore[import-untyped]
         CONDITIONAL_CHECK_FAILED,
@@ -387,7 +393,8 @@ def fail_routing_rerun(
     else:
         failed.status = Status.FAILED
         failed.processing_issues = [
-            *(failed.processing_issues or []),
+            # Not twice, when an earlier delivery's write landed and then raised.
+            *(i for i in failed.processing_issues or [] if i.code != code),
             ProcessingIssue(
                 stage="routing",
                 severity="error",

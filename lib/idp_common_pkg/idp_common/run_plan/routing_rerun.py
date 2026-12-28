@@ -487,6 +487,7 @@ def abandon(
     from_profile: Optional[str] = None,
     run_id: Optional[str] = None,
     at_ms: Optional[int] = None,
+    keep_record: bool = False,
 ) -> bool:
     """Drop the routing record of a request whose run will not be queued.
 
@@ -496,6 +497,11 @@ def abandon(
     ``message``, and removed from the row. Keyed on the request, like
     ``rerun_by_routing``, so a repeat writes the same entry. Nothing is recorded
     when there is neither a record nor a ``request``.
+
+    With ``keep_record`` the history entry is written and the record stays on the
+    row: the caller still has a write to make that can fail, and a redelivered
+    event is taken for a stale one once the record is gone
+    (:func:`already_handed_off`). The caller then calls :func:`drop_record`.
 
     Returns whether there was a record or a request. Never raises.
     """
@@ -544,7 +550,8 @@ def abandon(
             )
         except Exception:  # noqa: BLE001 — the record is dropped either way
             logger.warning("event=routing_rerun_history_failed", exc_info=True)
-    drop_record(document_service, object_key, token)
+    if not keep_record:
+        drop_record(document_service, object_key, token)
     return True
 
 
@@ -622,8 +629,11 @@ class RoutingRerunSender:
 
         Raises:
             RerunRefused: the document cannot run again there now, or the plan
-                cannot carry what the request asks for. Nothing was changed;
-                the routing record was moved into the history.
+                cannot carry what the request asks for. Nothing was changed. The
+                routing record was copied into the history and stays on the row
+                until the caller has failed the document and calls
+                :func:`drop_record`, so a repeat after a failed write is not
+                taken for a stale event.
             RerunAborted: the document was aborted. Nothing was queued; the
                 routing record was moved into the history.
             RerunSuperseded: another run started on the row meanwhile. Nothing
@@ -660,6 +670,9 @@ class RoutingRerunSender:
                 from_profile=from_profile,
                 run_id=run_id,
                 at_ms=at_ms,
+                # A refusal is finished by the caller, which fails the document
+                # and then drops the record. An abort needs no more writes.
+                keep_record=reason != NOT_RUN_ABORTED,
             )
 
         if document.status == Status.ABORTED:
