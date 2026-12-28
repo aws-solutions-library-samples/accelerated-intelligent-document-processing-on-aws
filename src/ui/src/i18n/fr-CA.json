@@ -1031,8 +1031,264 @@
     "message": "<strong>⚠️ Le mode Plans n’est pas pris en charge.</strong> Ce profil de configuration traite les documents avec {service} (<code>use_aws_blueprints: true</code>). La planification de la capacité dimensionne uniquement les étapes du mode Pipeline (OCR, classification, extraction, évaluation de la confiance, synthèse); ses exigences de quotas ne s’appliquent donc pas à ce profil, et Calculer les exigences de capacité est désactivé.",
     "sourceHash": "76c487c6e6d2d0a5"
   },
+  "capacityPlanning.documentPicker.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "capacityPlanning.documentPicker.clearFilter": {
+    "message": "Effacer le filtre",
+    "sourceHash": "ba59e2d4a5e39a42"
+  },
+  "capacityPlanning.documentPicker.column.documentClass": {
+    "message": "Classe de document",
+    "sourceHash": "a45108f6c0c90b45"
+  },
+  "capacityPlanning.documentPicker.column.documentId": {
+    "message": "Identifiant de document",
+    "sourceHash": "2f2a95ec93b25e34"
+  },
+  "capacityPlanning.documentPicker.column.pages": {
+    "message": "Pages",
+    "sourceHash": "9046da16aea909ba"
+  },
+  "capacityPlanning.documentPicker.column.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "capacityPlanning.documentPicker.column.submitted": {
+    "message": "Date et heure de soumission",
+    "sourceHash": "edcc841e011350ba"
+  },
+  "capacityPlanning.documentPicker.column.tokenUsage": {
+    "message": "Utilisation des jetons",
+    "sourceHash": "00f594192a950f68"
+  },
+  "capacityPlanning.documentPicker.emptyBody": {
+    "message": "Aucun document traité avec des données de consommation n’est disponible.",
+    "sourceHash": "edd4d5713b595b4f"
+  },
+  "capacityPlanning.documentPicker.emptyTitle": {
+    "message": "Aucun document trouvé",
+    "sourceHash": "1588b1660434b7d1"
+  },
+  "capacityPlanning.documentPicker.filterAria": {
+    "message": "Filtrer les documents",
+    "sourceHash": "ccb85f26933f237d"
+  },
+  "capacityPlanning.documentPicker.filterPlaceholder": {
+    "message": "Rechercher des documents",
+    "sourceHash": "a9cd675d1df1bb60"
+  },
+  "capacityPlanning.documentPicker.intro": {
+    "message": "Sélectionnez des documents pour remplir automatiquement les valeurs d’utilisation des jetons à partir de leurs données de consommation. Vous pouvez sélectionner plusieurs documents. Si plusieurs documents ont la même classe de document, le dernier sélectionné sera utilisé.",
+    "sourceHash": "5cbcc92e047ffdbb"
+  },
+  "capacityPlanning.documentPicker.loadPeriod": {
+    "message": "Charger : {period}",
+    "sourceHash": "039e864fcc773e7c"
+  },
+  "capacityPlanning.documentPicker.loading": {
+    "message": "Chargement des documents",
+    "sourceHash": "77266c8334559a3f"
+  },
+  "capacityPlanning.documentPicker.matchCount": {
+    "message": "{count, plural, one {# résultat} other {# résultats}}",
+    "sourceHash": "132450e51e34273d"
+  },
+  "capacityPlanning.documentPicker.multiSectionBadge": {
+    "message": "Multisection",
+    "sourceHash": "3dbe9882ebca4168"
+  },
+  "capacityPlanning.documentPicker.multiSectionNote": {
+    "message": "<strong>Documents multisections :</strong> Les documents portant le badge « Multisection » contiennent plusieurs types de document (p. ex., un dossier comprenant un W2, un talon de paie et un relevé bancaire). Lorsqu’ils sont sélectionnés, ils créent une ligne par type de document, avec des valeurs de jetons réparties également à titre d’estimation.",
+    "sourceHash": "452ea73c0f11bcd1"
+  },
+  "capacityPlanning.documentPicker.nextPage": {
+    "message": "Page suivante",
+    "sourceHash": "c08ac736a5e29c29"
+  },
+  "capacityPlanning.documentPicker.noMatchBody": {
+    "message": "Aucun document ne correspond aux critères du filtre.",
+    "sourceHash": "7717d1dcc0ab4391"
+  },
+  "capacityPlanning.documentPicker.noMatchTitle": {
+    "message": "Aucun résultat",
+    "sourceHash": "2df01a03ff43400b"
+  },
+  "capacityPlanning.documentPicker.pageNumber": {
+    "message": "Page {pageNumber}",
+    "sourceHash": "3d7abf45d8fb3c1c"
+  },
+  "capacityPlanning.documentPicker.period.custom": {
+    "message": "Plage personnalisée…",
+    "sourceHash": "3d37b501daf3f856"
+  },
+  "capacityPlanning.documentPicker.period.day1": {
+    "message": "1 jour",
+    "sourceHash": "fa665d95d29e83bc"
+  },
+  "capacityPlanning.documentPicker.period.days2": {
+    "message": "2 jours",
+    "sourceHash": "ec13178b98722aec"
+  },
+  "capacityPlanning.documentPicker.period.days30": {
+    "message": "30 jours",
+    "sourceHash": "ffd7280513ce285e"
+  },
+  "capacityPlanning.documentPicker.period.hrs2": {
+    "message": "2 h",
+    "sourceHash": "292ae3572e342371"
+  },
+  "capacityPlanning.documentPicker.period.hrs4": {
+    "message": "4 h",
+    "sourceHash": "98f360a6e7922cbe"
+  },
+  "capacityPlanning.documentPicker.period.hrs8": {
+    "message": "8 h",
+    "sourceHash": "f9f8e7e90d5af420"
+  },
+  "capacityPlanning.documentPicker.period.week1": {
+    "message": "1 semaine",
+    "sourceHash": "c8cc522340b984b5"
+  },
+  "capacityPlanning.documentPicker.period.weeks2": {
+    "message": "2 semaines",
+    "sourceHash": "fc52302764758e98"
+  },
+  "capacityPlanning.documentPicker.previousPage": {
+    "message": "Page précédente",
+    "sourceHash": "1208ec01f223c616"
+  },
+  "capacityPlanning.documentPicker.refresh": {
+    "message": "Actualiser les documents",
+    "sourceHash": "4fccec1a1cb8bbe2"
+  },
+  "capacityPlanning.documentPicker.selectAll": {
+    "message": "tout sélectionner",
+    "sourceHash": "a36fc761262ffa20"
+  },
+  "capacityPlanning.documentPicker.selectRow": {
+    "message": "sélectionner {documentId}",
+    "sourceHash": "d863f77209b407ea"
+  },
+  "capacityPlanning.documentPicker.selectedCounter": {
+    "message": "({count, plural, one {# sélectionné} other {# sélectionnés}})",
+    "sourceHash": "8e8699fdde85b4d5"
+  },
+  "capacityPlanning.documentPicker.selectionGroup": {
+    "message": "Sélection de documents",
+    "sourceHash": "f77059e0c92070c0"
+  },
+  "capacityPlanning.documentPicker.title": {
+    "message": "Sélectionner des documents pour remplir les jetons",
+    "sourceHash": "6d3bf2dc4d625964"
+  },
+  "capacityPlanning.documentPicker.tokens.assessment": {
+    "message": "<strong>Évaluation de la confiance :</strong> {tokens}",
+    "sourceHash": "7d36a6a860f3959c"
+  },
+  "capacityPlanning.documentPicker.tokens.classification": {
+    "message": "<strong>Classification :</strong> {tokens}",
+    "sourceHash": "9f806b6697ee1c32"
+  },
+  "capacityPlanning.documentPicker.tokens.extraction": {
+    "message": "<strong>Extraction :</strong> {tokens}",
+    "sourceHash": "b1a3d95ae7f3daf2"
+  },
+  "capacityPlanning.documentPicker.tokens.ocr": {
+    "message": "<strong>OCR :</strong> {tokens}",
+    "sourceHash": "f55177e66b0b3a38"
+  },
+  "capacityPlanning.documentPicker.tokens.summarization": {
+    "message": "<strong>Synthèse :</strong> {tokens}",
+    "sourceHash": "589d4698f4f739ea"
+  },
+  "capacityPlanning.documentPicker.totalCounter": {
+    "message": "({count})",
+    "sourceHash": "ae7cbb64a0123148"
+  },
+  "capacityPlanning.documentPicker.useSelectedFooter": {
+    "message": "Utiliser les documents sélectionnés ({count})",
+    "sourceHash": "7382602f30a03113"
+  },
+  "capacityPlanning.documentPicker.useSelectedHeader": {
+    "message": "Utiliser la sélection ({count})",
+    "sourceHash": "4e0892a307b84f0d"
+  },
+  "capacityPlanning.documentTypes.addType": {
+    "message": "+ Ajouter un type de document",
+    "sourceHash": "02d9e0a79351c8ee"
+  },
+  "capacityPlanning.documentTypes.assessmentPlaceholder": {
+    "message": "Jetons d’évaluation de la confiance",
+    "sourceHash": "6e1399d7b61a2d1c"
+  },
+  "capacityPlanning.documentTypes.classificationPlaceholder": {
+    "message": "Jetons de classification",
+    "sourceHash": "7074e5e29e014657"
+  },
+  "capacityPlanning.documentTypes.colAvgPages": {
+    "message": "<line>Pages moy./</line><line>doc.</line>",
+    "sourceHash": "eb777a090c6b2cf9"
+  },
+  "capacityPlanning.documentTypes.colDocumentType": {
+    "message": "<line>Type de</line><line>document</line>",
+    "sourceHash": "66c8045c22177167"
+  },
+  "capacityPlanning.documentTypes.empty": {
+    "message": "Aucune configuration de document",
+    "sourceHash": "ec04b04f22d661cc"
+  },
+  "capacityPlanning.documentTypes.exportCsv": {
+    "message": "Exporter en CSV",
+    "sourceHash": "91f71c14c8d6cc64"
+  },
+  "capacityPlanning.documentTypes.extractionPlaceholder": {
+    "message": "Jetons d’extraction",
+    "sourceHash": "15ba87569a8c00f9"
+  },
+  "capacityPlanning.documentTypes.heading": {
+    "message": "Utilisation prévue des jetons par type de document",
+    "sourceHash": "3d1d95c9dc5b4dd6"
+  },
+  "capacityPlanning.documentTypes.importCsv": {
+    "message": "Importer un CSV",
+    "sourceHash": "9982ac26053cd1b7"
+  },
+  "capacityPlanning.documentTypes.info": {
+    "message": "<strong>Configuration de l’utilisation des jetons :</strong> Entrez le nombre prévu de jetons par type de document pour chaque étape de traitement. Ces valeurs représentent les jetons utilisés pour l’OCR (avec Bedrock), la classification, l’extraction, l’évaluation de la confiance et la synthèse. Vous pouvez entrer les valeurs prévues manuellement, ou utiliser le bouton « Remplir les jetons à partir des documents » ci-dessous pour les remplir automatiquement à partir de documents réellement traités.",
+    "sourceHash": "a4eb65a0de1b8fda"
+  },
+  "capacityPlanning.documentTypes.modelLine": {
+    "message": "Modèle : {model}",
+    "sourceHash": "b0ab6c0e435dc2ef"
+  },
+  "capacityPlanning.documentTypes.ocrPlaceholder": {
+    "message": "Jetons OCR",
+    "sourceHash": "b0b52d6bb3541feb"
+  },
+  "capacityPlanning.documentTypes.pagesPlaceholder": {
+    "message": "Pages",
+    "sourceHash": "9046da16aea909ba"
+  },
+  "capacityPlanning.documentTypes.populate": {
+    "message": "Remplir les jetons à partir des documents",
+    "sourceHash": "4b80792723d77950"
+  },
+  "capacityPlanning.documentTypes.removeRow": {
+    "message": "Supprimer la configuration du document",
+    "sourceHash": "53804be3e8fe7f07"
+  },
+  "capacityPlanning.documentTypes.selectType": {
+    "message": "Sélectionnez un type de document",
+    "sourceHash": "48bae603614ebe2c"
+  },
+  "capacityPlanning.documentTypes.summarizationPlaceholder": {
+    "message": "Jetons de synthèse",
+    "sourceHash": "a52f9deacb4b3bcc"
+  },
   "capacityPlanning.escalationRate.description": {
-    "message": "Proportion des documents présumés échouer à la validation et être réextraits avec le modèle d’escalade. Utilisée uniquement jusqu’à ce qu’il y ait suffisamment de documents traités pour mesurer le taux à partir du mesurage. Les résultats indiquent quel taux a été utilisé.",
+    "message": "Proportion des documents présumés échouer à la validation et être réextraits avec le modèle d’escalade. Utilisée uniquement jusqu’à ce qu’il y ait suffisamment de documents traités pour mesurer le taux à partir des données de consommation. Les résultats indiquent quel taux a été utilisé.",
     "sourceHash": "37cc196437839e08"
   },
   "capacityPlanning.escalationRate.label": {
@@ -1043,6 +1299,634 @@
     "message": "Par défaut : 15",
     "sourceHash": "358fcf28439a65a1"
   },
+  "capacityPlanning.exportImport.filenamePrompt": {
+    "message": "Entrez le nom du fichier à exporter :",
+    "sourceHash": "aff3fff98b09c904"
+  },
+  "capacityPlanning.exportImport.importedConfigs": {
+    "message": "{count, plural, one {# configuration de document importée} other {# configurations de document importées}}",
+    "sourceHash": "523b42f7543382a7"
+  },
+  "capacityPlanning.exportImport.importedSlots": {
+    "message": "{count, plural, one {# entrée d’horaire importée} other {# entrées d’horaire importées}}",
+    "sourceHash": "0cfe9d8361196c55"
+  },
+  "capacityPlanning.exportImport.ocrColumnMissing": {
+    "message": "Erreur : la colonne des jetons OCR est absente du fichier CSV.{br}{br}Lorsque Bedrock OCR est configuré, votre fichier CSV doit comprendre une colonne « OCR ».{br}Colonnes attendues : Document Type, Average Pages, OCR Tokens, Classification Tokens, ...{br}{br}Veuillez ajouter la colonne des jetons OCR à votre fichier CSV.",
+    "sourceHash": "658f5159a57c48f4"
+  },
+  "capacityPlanning.exportImport.ocrTokensRequired": {
+    "message": "Erreur : les jetons OCR sont obligatoires dans le fichier CSV lorsque Bedrock OCR est configuré.{br}{br}Veuillez vous assurer que toutes les lignes comportent des valeurs numériques valides de jetons OCR dans la troisième colonne de votre fichier CSV.{br}{br}Exemple de format CSV :{br}Document Type,Avg Pages,OCR Tokens,Classification Tokens,...{br}Invoice,2,1500,800,...",
+    "sourceHash": "b850d653e47cc49a"
+  },
+  "capacityPlanning.exportImport.parseError": {
+    "message": "Erreur lors de l’analyse du fichier CSV. Veuillez vérifier le format.",
+    "sourceHash": "0c6fe43a25163919"
+  },
+  "capacityPlanning.exportImport.quotasSufficient": {
+    "message": "Tous les quotas sont actuellement suffisants pour vos besoins en capacité.",
+    "sourceHash": "968d064d5e061774"
+  },
+  "capacityPlanning.exportImport.scheduleParseError": {
+    "message": "Erreur lors de l’analyse du fichier CSV. Veuillez vérifier le format. Format attendu : Hour,Document Type,Docs Per Hour",
+    "sourceHash": "6a9be1750f516737"
+  },
+  "capacityPlanning.exportImport.tooFewRows": {
+    "message": "Erreur : le fichier CSV doit contenir au moins une ligne d’en-tête et une ligne de données.",
+    "sourceHash": "f5d78b78cdc2814e"
+  },
+  "capacityPlanning.latency.allSufficient": {
+    "message": "Quotas suffisants pour tous les modèles",
+    "sourceHash": "824f1d365a894122"
+  },
+  "capacityPlanning.latency.barTotal": {
+    "message": "{seconds} s {mark}",
+    "sourceHash": "a156bf88cbacf004"
+  },
+  "capacityPlanning.latency.baseTime": {
+    "message": "Temps de traitement de base",
+    "sourceHash": "a24386e7e86b2cb3"
+  },
+  "capacityPlanning.latency.d50": {
+    "message": "50 % des documents sont terminés en",
+    "sourceHash": "927aabb6e3c0537e"
+  },
+  "capacityPlanning.latency.d75": {
+    "message": "75 % des documents sont terminés en",
+    "sourceHash": "44deb932bf0c2c70"
+  },
+  "capacityPlanning.latency.d90": {
+    "message": "90 % des documents sont terminés en",
+    "sourceHash": "1c6fbf2532315cea"
+  },
+  "capacityPlanning.latency.d95": {
+    "message": "95 % des documents sont terminés en",
+    "sourceHash": "156eb9dc49ac6f45"
+  },
+  "capacityPlanning.latency.d99": {
+    "message": "99 % des documents sont terminés en",
+    "sourceHash": "052846fba7b4f562"
+  },
+  "capacityPlanning.latency.expected": {
+    "message": "<strong>Temps de traitement prévus :</strong> selon les mesures de traitement réelles de vos documents traités",
+    "sourceHash": "90f3e18a04d14ebe"
+  },
+  "capacityPlanning.latency.heading": {
+    "message": "Distribution de la latence de traitement",
+    "sourceHash": "1c54b2759837dfed"
+  },
+  "capacityPlanning.latency.legendProcessing": {
+    "message": "Traitement",
+    "sourceHash": "c8e3e92a62ecf181"
+  },
+  "capacityPlanning.latency.legendQueue": {
+    "message": "Délai en file d’attente",
+    "sourceHash": "b45eb9851c7ac364"
+  },
+  "capacityPlanning.latency.legendSla": {
+    "message": "Cible de SLA ({value})",
+    "sourceHash": "cde3747cf65f857c"
+  },
+  "capacityPlanning.latency.measuredFrom": {
+    "message": "Mesuré à partir {source, select, documentTimestamps {des horodatages des documents} other {des durées Lambda}}",
+    "sourceHash": "dcf4cb5cbe25f219"
+  },
+  "capacityPlanning.latency.overload": {
+    "message": "<strong>🚨 Surcharge de quota détectée :</strong> La demande planifiée dépasse la capacité de quota disponible. Si elle se maintient, la file d’attente croîtra indéfiniment.",
+    "sourceHash": "4ad383665fe59d4b"
+  },
+  "capacityPlanning.latency.overloadAction": {
+    "message": "<strong>Action requise :</strong> Consultez le tableau « Quotas totaux requis par modèle » ci-dessous et demandez des augmentations de quota pour les modèles dont le statut est « ✗ Insuffisant ».",
+    "sourceHash": "da418888401849ca"
+  },
+  "capacityPlanning.latency.overloadNote": {
+    "message": "<strong>Remarque sur le délai en file d’attente :</strong> Les délais en file d’attente indiqués ci-dessus sont historiques (issus de documents réellement traités). Si la surcharge persiste, les délais futurs en file d’attente augmenteront continuellement jusqu’à ce que les quotas soient augmentés ou que la demande soit réduite.",
+    "sourceHash": "e9477ce5536e34ad"
+  },
+  "capacityPlanning.latency.p50": {
+    "message": "P50 (médiane)",
+    "sourceHash": "76661f0c8ac6ce54"
+  },
+  "capacityPlanning.latency.p75": {
+    "message": "P75",
+    "sourceHash": "7f1cb73db8dee3bb"
+  },
+  "capacityPlanning.latency.p90": {
+    "message": "P90",
+    "sourceHash": "90cf93b5dd6185d8"
+  },
+  "capacityPlanning.latency.p95": {
+    "message": "P95",
+    "sourceHash": "aebf8ec133e867b7"
+  },
+  "capacityPlanning.latency.p99": {
+    "message": "P99 (pire scénario)",
+    "sourceHash": "107f97df5d44201d"
+  },
+  "capacityPlanning.latency.perfWarning": {
+    "message": "<strong>⚠️ Avertissement de performance :</strong> Votre latence P99 dépasse la cible de SLA configurée. Envisagez d’augmenter les quotas Bedrock ou de réduire le volume de documents aux heures de pointe.",
+    "sourceHash": "8a8a85e6825e59f7"
+  },
+  "capacityPlanning.latency.processingTip": {
+    "message": "Traitement : {seconds} s",
+    "sourceHash": "357a067813ec81de"
+  },
+  "capacityPlanning.latency.queueDelay": {
+    "message": "Délai en file d’attente",
+    "sourceHash": "b45eb9851c7ac364"
+  },
+  "capacityPlanning.latency.queueNone": {
+    "message": "Aucun délai en file d’attente mesuré (horodatages QueuedTime/WorkflowStartTime requis)",
+    "sourceHash": "d4ef24c67de95fde"
+  },
+  "capacityPlanning.latency.queueTip": {
+    "message": "File d’attente : {seconds} s",
+    "sourceHash": "d4326154b7f3997d"
+  },
+  "capacityPlanning.latency.queueWaiting": {
+    "message": "Temps d’attente en file d’attente avant le traitement",
+    "sourceHash": "653fc6275917c0bc"
+  },
+  "capacityPlanning.latency.quotaExceeded": {
+    "message": "⚠️ Quota dépassé",
+    "sourceHash": "c8637394c0941080"
+  },
+  "capacityPlanning.latency.quotaStatus": {
+    "message": "Statut du quota",
+    "sourceHash": "40b926e549ccd9b9"
+  },
+  "capacityPlanning.latency.range12h": {
+    "message": "12 dernières heures",
+    "sourceHash": "b10e561bb6682b2a"
+  },
+  "capacityPlanning.latency.range24h": {
+    "message": "24 dernières heures",
+    "sourceHash": "5c37cf8f018b4ac5"
+  },
+  "capacityPlanning.latency.range2d": {
+    "message": "2 derniers jours",
+    "sourceHash": "d4d00b84864db1c4"
+  },
+  "capacityPlanning.latency.range30d": {
+    "message": "30 derniers jours",
+    "sourceHash": "f8f03fb441b8b4ae"
+  },
+  "capacityPlanning.latency.range4h": {
+    "message": "4 dernières heures",
+    "sourceHash": "33ec83f98fa9c230"
+  },
+  "capacityPlanning.latency.range7d": {
+    "message": "7 derniers jours",
+    "sourceHash": "0603deca4fcb660f"
+  },
+  "capacityPlanning.latency.rangeAll": {
+    "message": "Toute la période",
+    "sourceHash": "9755c8d7d44a6258"
+  },
+  "capacityPlanning.latency.requestAbove": {
+    "message": "Demander une augmentation des quotas au-delà de",
+    "sourceHash": "387e0ef7bd93f93a"
+  },
+  "capacityPlanning.latency.seconds": {
+    "message": "{seconds} s",
+    "sourceHash": "5307d20dc7c46cc7"
+  },
+  "capacityPlanning.latency.slaHint": {
+    "message": "Temps de traitement maximal acceptable",
+    "sourceHash": "18a8c4d9d3a5833b"
+  },
+  "capacityPlanning.latency.slaTarget": {
+    "message": "Cible de SLA",
+    "sourceHash": "047c99c0d0e95fcf"
+  },
+  "capacityPlanning.latency.slaTip": {
+    "message": "Cible de SLA : {seconds} s",
+    "sourceHash": "21a24cc57c123276"
+  },
+  "capacityPlanning.latency.withinQuota": {
+    "message": "✅ Dans les limites du quota",
+    "sourceHash": "a1769e22a979fcde"
+  },
+  "capacityPlanning.layout.active": {
+    "message": "Actif",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "capacityPlanning.layout.beta": {
+    "message": "Bêta",
+    "sourceHash": "703390318bd55aef"
+  },
+  "capacityPlanning.layout.betaFeature": {
+    "message": "<strong>🚀 Fonctionnalité bêta :</strong> La planification de la capacité est actuellement en version bêta. Nous améliorons activement cette fonctionnalité en fonction des commentaires des utilisateurs.",
+    "sourceHash": "ac28cdfb3fdf4934"
+  },
+  "capacityPlanning.layout.betaHelp": {
+    "message": "<strong>Aidez-nous à nous améliorer :</strong> Faites-nous part de vos commentaires, signalez des problèmes ou demandez des améliorations sur <link>GitHub Issues</link>. Nous vous remercions de votre contribution!",
+    "sourceHash": "dbf9a8f6c56b3ff4"
+  },
+  "capacityPlanning.layout.exportPlan": {
+    "message": "Exporter le plan de capacité",
+    "sourceHash": "ed309dcaf2fe171e"
+  },
+  "capacityPlanning.layout.noClassificationModel": {
+    "message": "<strong>⚠️ Aucun modèle de classification configuré.</strong> Configurez les modèles dans <strong>Afficher/modifier la configuration</strong> pour obtenir des calculs exacts.",
+    "sourceHash": "5a73c11ce338df4b"
+  },
+  "capacityPlanning.layout.notLoaded": {
+    "message": "<strong>⚠️ Configuration non chargée.</strong> Veuillez d’abord visiter l’onglet <strong>Afficher/modifier la configuration</strong> pour charger votre profil de configuration, puis revenez à la planification de la capacité.",
+    "sourceHash": "2009f91e42c6a5e0"
+  },
+  "capacityPlanning.layout.profileLabel": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "capacityPlanning.layout.profileNote": {
+    "message": "Les calculs de jetons et les temps de traitement sont chargés à partir du profil de configuration sélectionné. Mettez à jour les modèles dans <strong>Afficher/modifier la configuration</strong> pour voir les changements immédiatement, ou sélectionnez un autre profil de configuration ci-dessus.",
+    "sourceHash": "88121c76b6451d74"
+  },
+  "capacityPlanning.layout.profilesLoading": {
+    "message": "Chargement des profils…",
+    "sourceHash": "12a7541833720199"
+  },
+  "capacityPlanning.layout.selectProfile": {
+    "message": "Sélectionnez un profil de configuration",
+    "sourceHash": "b4a0fa0d3b8073ee"
+  },
+  "capacityPlanning.layout.title": {
+    "message": "Planification de la capacité",
+    "sourceHash": "64d9d622a7b93c64"
+  },
+  "capacityPlanning.layout.usingProfile": {
+    "message": "<strong>✓</strong> Profil de configuration utilisé : <badge>{profile}</badge>",
+    "sourceHash": "a28f8d41a4d51964"
+  },
+  "capacityPlanning.populate.addTypesInConfig": {
+    "message": "Ajoutez d’abord des types de document dans Afficher/modifier la configuration",
+    "sourceHash": "7f06f81254b912df"
+  },
+  "capacityPlanning.populate.addTypesInTokens": {
+    "message": "Ajoutez d’abord des types de document dans la section Utilisation prévue des jetons",
+    "sourceHash": "d58170c25175d10c"
+  },
+  "capacityPlanning.populate.configureSchedule": {
+    "message": "Configurer l’horaire de traitement pour {documentType}",
+    "sourceHash": "9280ff368685ff61"
+  },
+  "capacityPlanning.populate.configureTypesFirst": {
+    "message": "Veuillez d’abord configurer des types de document dans la section Utilisation prévue des jetons.",
+    "sourceHash": "9176507834e3b829"
+  },
+  "capacityPlanning.populate.manyHeader": {
+    "message": "Documents mis à jour",
+    "sourceHash": "3e3617f9baec1d1f"
+  },
+  "capacityPlanning.populate.manyMulti": {
+    "message": "{count, plural, one {# document à plusieurs sections a été inclus} other {# documents à plusieurs sections ont été inclus}}. Les valeurs de jetons des documents à plusieurs sections sont réparties également entre leurs classes de document.",
+    "sourceHash": "29f588336a55f758"
+  },
+  "capacityPlanning.populate.manyPopulated": {
+    "message": "Utilisation des jetons remplie pour {count, plural, one {<strong># document</strong>} other {<strong># documents</strong>}}",
+    "sourceHash": "2d8fa6ac793d6856"
+  },
+  "capacityPlanning.populate.manySuccess": {
+    "message": "Utilisation des jetons remplie à partir de {count, plural, one {# document} other {# documents}}",
+    "sourceHash": "5410131285894c07"
+  },
+  "capacityPlanning.populate.manyWarning": {
+    "message": "⚠️ Remarque : les estimations de jetons pour plusieurs sections peuvent différer de l’utilisation réelle par classe.",
+    "sourceHash": "3968352692429d2c"
+  },
+  "capacityPlanning.populate.missingMetering": {
+    "message": "Il se peut que des documents n’aient pas de données de consommation.",
+    "sourceHash": "493ce9ced385ffda"
+  },
+  "capacityPlanning.populate.moreErrors": {
+    "message": "… et {count, plural, one {# autre erreur} other {# autres erreurs}}",
+    "sourceHash": "7b1c2d7eddecf59d"
+  },
+  "capacityPlanning.populate.multiHeader": {
+    "message": "Document à plusieurs sections",
+    "sourceHash": "6ecc341da42699ea"
+  },
+  "capacityPlanning.populate.multiPopulated": {
+    "message": "Document à plusieurs sections rempli : <strong>{documentKey}</strong>",
+    "sourceHash": "29bf06940f13b28e"
+  },
+  "capacityPlanning.populate.multiRows": {
+    "message": "{count, plural, one {# ligne créée} other {# lignes créées}} (une par classe de document : {classes}). Les valeurs de jetons sont réparties également à titre d’estimation.",
+    "sourceHash": "1801670f44e6c94f"
+  },
+  "capacityPlanning.populate.multiWarning": {
+    "message": "⚠️ Remarque : l’utilisation réelle des jetons par classe peut varier. Il s’agit d’estimations moyennes calculées à partir du total des jetons du document.",
+    "sourceHash": "022e428dabd9fb2a"
+  },
+  "capacityPlanning.populate.noClassification": {
+    "message": "Le document « {documentKey} » n’a aucune classification. Assurez-vous que les documents sont classifiés avant de les utiliser pour la planification de la capacité.",
+    "sourceHash": "029343b0d39b03b7"
+  },
+  "capacityPlanning.populate.noDocumentsHeader": {
+    "message": "Aucun document disponible",
+    "sourceHash": "9d7f9a5e48b7f23f"
+  },
+  "capacityPlanning.populate.noMeteringHeader": {
+    "message": "Aucune donnée de consommation trouvée",
+    "sourceHash": "4d01388779dadbe7"
+  },
+  "capacityPlanning.populate.noMeteringTitle": {
+    "message": "Aucun document comportant des données de consommation n’a été trouvé.",
+    "sourceHash": "7f4f73349adfd585"
+  },
+  "capacityPlanning.populate.noTypesConfigured": {
+    "message": "Aucun type de document configuré",
+    "sourceHash": "8970cea4c85729cb"
+  },
+  "capacityPlanning.populate.noTypesHeader": {
+    "message": "Aucun type de document",
+    "sourceHash": "c51d9ba2c59d6345"
+  },
+  "capacityPlanning.populate.noneInPeriod": {
+    "message": "Aucun document traité n’a été trouvé dans la période de la liste de documents. Choisissez-y une période plus longue, puis réessayez.",
+    "sourceHash": "183e4185fde193dc"
+  },
+  "capacityPlanning.populate.notConfigured": {
+    "message": "Non configuré",
+    "sourceHash": "dd1841d295024256"
+  },
+  "capacityPlanning.populate.processingErrorHeader": {
+    "message": "Erreur de traitement",
+    "sourceHash": "c89ba28b42fa315d"
+  },
+  "capacityPlanning.populate.processingFailed": {
+    "message": "Échec du traitement des données des documents. Veuillez réessayer.",
+    "sourceHash": "5506b5aa321995a6"
+  },
+  "capacityPlanning.populate.samplingNote": {
+    "message": "{readCount, plural, one {# document terminé lu} other {# documents terminés lus}}; {olderCount, plural, one {# document plus ancien n’a pas encore été lu} other {# documents plus anciens n’ont pas encore été lus}}. Choisissez de nouveau Remplir pour les lire.",
+    "sourceHash": "2562691bdec1bd62"
+  },
+  "capacityPlanning.populate.selectDocumentType": {
+    "message": "-- Sélectionnez un type de document --",
+    "sourceHash": "6a32237a2a3a37b0"
+  },
+  "capacityPlanning.populate.singleClassNote": {
+    "message": "Remarque : la planification de la capacité ne prend en charge que les documents à classe unique dont le type est défini dans votre configuration.",
+    "sourceHash": "f8575788c6ef800f"
+  },
+  "capacityPlanning.populate.singleHeader": {
+    "message": "{documentType} mis à jour",
+    "sourceHash": "35aca4a68588f7aa"
+  },
+  "capacityPlanning.populate.singlePopulated": {
+    "message": "Utilisation des jetons remplie à partir du document : {documentKey}",
+    "sourceHash": "ece95e0197a93623"
+  },
+  "capacityPlanning.populate.skippedCount": {
+    "message": "{count, plural, one {# document a été ignoré} other {# documents ont été ignorés}} en raison d’erreurs de validation :",
+    "sourceHash": "074e96bf40e5a212"
+  },
+  "capacityPlanning.populate.skippedHeader": {
+    "message": "Certains documents ont été ignorés",
+    "sourceHash": "48e7ebca07034454"
+  },
+  "capacityPlanning.populate.skippedUnreadable": {
+    "message": "{unreadable, plural, one {# document récent sur {total} n’a pas pu être lu et a été exclu. Réessayez pour l’inclure.} other {# documents récents sur {total} n’ont pas pu être lus et ont été exclus. Réessayez pour les inclure.}}",
+    "sourceHash": "d8c367ce49f95888"
+  },
+  "capacityPlanning.populate.statusBreakdown": {
+    "message": "Répartition par statut des documents :",
+    "sourceHash": "370c0ce51dcf982b"
+  },
+  "capacityPlanning.populate.statusCount": {
+    "message": "{status} : {count}",
+    "sourceHash": "6cdc018409d674c5"
+  },
+  "capacityPlanning.populate.stillLoading": {
+    "message": "Les documents sont encore en cours de chargement. Réessayez dans un instant.",
+    "sourceHash": "5716486afd76bd1a"
+  },
+  "capacityPlanning.populate.typeProcessing": {
+    "message": "Traitement de documents {documentType}",
+    "sourceHash": "f0902b97e8d26e92"
+  },
+  "capacityPlanning.populate.unknownValidation": {
+    "message": "Erreur de validation inconnue",
+    "sourceHash": "ec4ed30cb03161b4"
+  },
+  "capacityPlanning.populate.validationHeader": {
+    "message": "Validation de la planification de la capacité",
+    "sourceHash": "b6a15f2acd097071"
+  },
+  "capacityPlanning.processing.apiUnavailable": {
+    "message": "<strong>⚠️ API non disponible – Utilisation de calculs locaux :</strong> {error}",
+    "sourceHash": "293ecfe0fbda2d4a"
+  },
+  "capacityPlanning.processing.apiUnavailableHelp": {
+    "message": "Le service de calcul de la capacité est temporairement non disponible. Les valeurs affichées sont estimées à partir de votre configuration. Veuillez réessayer plus tard pour obtenir des calculs précis.",
+    "sourceHash": "de59debb2854f9ed"
+  },
+  "capacityPlanning.processing.calculate": {
+    "message": "Calculer les besoins en capacité",
+    "sourceHash": "97d2d40943a21a22"
+  },
+  "capacityPlanning.processing.equalsMinutes": {
+    "message": "= {minutes} minutes",
+    "sourceHash": "6080b96fa266cacc"
+  },
+  "capacityPlanning.processing.equalsMinutesEmpty": {
+    "message": "= -- minutes",
+    "sourceHash": "05a807a0f5e3102d"
+  },
+  "capacityPlanning.processing.heading": {
+    "message": "Configuration du traitement",
+    "sourceHash": "c939520c590297be"
+  },
+  "capacityPlanning.processing.loadingProfile": {
+    "message": "Chargement du profil de configuration…",
+    "sourceHash": "56e2e1bbde6ce1e4"
+  },
+  "capacityPlanning.processing.maxLatencyConstraint": {
+    "message": "Entrez une valeur entre 1 et 3 600 secondes (1 heure). Par exemple : 60 = 1 minute, 300 = 5 minutes.",
+    "sourceHash": "8ebc337507912e11"
+  },
+  "capacityPlanning.processing.maxLatencyDescription": {
+    "message": "Temps de traitement maximal acceptable par document, en secondes. Il s’agit du seuil de SLA : les documents devraient être terminés dans ce délai. Consultez le graphique « Distribution de la latence de traitement » ci-dessous pour voir le pourcentage de documents qui respectent votre SLA.",
+    "sourceHash": "53d5cec871ce37bf"
+  },
+  "capacityPlanning.processing.maxLatencyLabel": {
+    "message": "Latence maximale par document (secondes)",
+    "sourceHash": "36b32fa68a744d5e"
+  },
+  "capacityPlanning.processing.maxLatencyPlaceholder": {
+    "message": "Entrez un nombre de secondes (p. ex., 60 pour 1 minute)",
+    "sourceHash": "1fbd7811c2107894"
+  },
+  "capacityPlanning.processing.quickReference": {
+    "message": "<strong>Aide-mémoire :</strong> 60 s = 1 min | 120 s = 2 min | 300 s = 5 min | 600 s = 10 min | 900 s = 15 min | 3600 s = 1 h",
+    "sourceHash": "8d4711b81c445b96"
+  },
+  "capacityPlanning.processing.understanding": {
+    "message": "<strong>Comprendre la latence maximale :</strong> il s’agit du temps maximal (en secondes) que le traitement complet d’un seul document devrait prendre. Après le calcul de la capacité, consultez la section <strong>Distribution de la latence de traitement</strong> pour voir le pourcentage de vos documents qui seront terminés dans les limites de cette cible de SLA (centiles P50, P75, P90, P95, P99).",
+    "sourceHash": "8e26b9627e115c13"
+  },
+  "capacityPlanning.quota.apiRequired": {
+    "message": "API requise",
+    "sourceHash": "5ee10dcb98e33308"
+  },
+  "capacityPlanning.quota.byModelHeading": {
+    "message": "Quotas totaux requis par modèle",
+    "sourceHash": "bf19976afe98d438"
+  },
+  "capacityPlanning.quota.byModelInfo": {
+    "message": "Voici les valeurs de quota agrégées à demander dans AWS Service Quotas. Le total de chaque modèle comprend toutes les étapes de traitement (OCR, classification, extraction, évaluation de la confiance, synthèse). Il pourrait être nécessaire d’augmenter les quotas TPM (jetons par minute) et RPM (requêtes par minute).",
+    "sourceHash": "ca71556eb6d85f06"
+  },
+  "capacityPlanning.quota.byModelNote": {
+    "message": "<strong>Remarque :</strong> tous les quotas calculés comprennent une marge de sécurité de 10 % pour tenir compte des pointes de trafic, des variations de jetons et de requêtes et de la surcharge du système.",
+    "sourceHash": "451f188ca9318582"
+  },
+  "capacityPlanning.quota.causeEmpty": {
+    "message": "Le calcul du système dorsal n’a renvoyé aucun quota requis",
+    "sourceHash": "c636d96e58ee5ec4"
+  },
+  "capacityPlanning.quota.causeNoTokens": {
+    "message": "Aucune utilisation de jetons configurée (vérifiez la section « Utilisation prévue des jetons »)",
+    "sourceHash": "5f2f5042dd1772f7"
+  },
+  "capacityPlanning.quota.causeOcrZero": {
+    "message": "Toutes les valeurs de jetons OCR sont nulles",
+    "sourceHash": "98375aff7b155ab0"
+  },
+  "capacityPlanning.quota.colCurrentRpm": {
+    "message": "RPM actuel",
+    "sourceHash": "918e0ce2fe23447f"
+  },
+  "capacityPlanning.quota.colCurrentTpm": {
+    "message": "TPM actuel",
+    "sourceHash": "56b1c096862efb17"
+  },
+  "capacityPlanning.quota.colModel": {
+    "message": "Modèle",
+    "sourceHash": "5e2c614c23f02239"
+  },
+  "capacityPlanning.quota.colRequiredRpm": {
+    "message": "RPM requis",
+    "sourceHash": "26307a19cbe69aad"
+  },
+  "capacityPlanning.quota.colRequiredTpm": {
+    "message": "TPM requis",
+    "sourceHash": "57b57adec42b101b"
+  },
+  "capacityPlanning.quota.colStatusRpm": {
+    "message": "Statut RPM",
+    "sourceHash": "152c4784b88c6d0d"
+  },
+  "capacityPlanning.quota.colStatusTpm": {
+    "message": "Statut TPM",
+    "sourceHash": "2487f939f9efa66c"
+  },
+  "capacityPlanning.quota.colStep": {
+    "message": "Étape de traitement",
+    "sourceHash": "dcde666de7c9d8d3"
+  },
+  "capacityPlanning.quota.debugCalculated": {
+    "message": "Calcul effectué : {value}",
+    "sourceHash": "d4b28044887f5d01"
+  },
+  "capacityPlanning.quota.debugInfo": {
+    "message": "<strong>Informations de débogage :</strong>",
+    "sourceHash": "01a4ac8a52c4a8ac"
+  },
+  "capacityPlanning.quota.debugLength": {
+    "message": "Longueur des exigences de quota : {count}",
+    "sourceHash": "4b926f07aad2461f"
+  },
+  "capacityPlanning.quota.debugOcr": {
+    "message": "Configurations de document avec jetons OCR : {count}",
+    "sourceHash": "95a1581325882d9b"
+  },
+  "capacityPlanning.quota.debugSuccess": {
+    "message": "Succès des résultats : {value}",
+    "sourceHash": "6f87f2c504efafcc"
+  },
+  "capacityPlanning.quota.detailedHeading": {
+    "message": "Exigences détaillées par étape de traitement",
+    "sourceHash": "a210e2dfc545ef69"
+  },
+  "capacityPlanning.quota.exportQuota": {
+    "message": "Exporter les exigences de quota",
+    "sourceHash": "a862d15664f604af"
+  },
+  "capacityPlanning.quota.fullResponse": {
+    "message": "Réponse complète de l’API",
+    "sourceHash": "6c9268228d3d8ddb"
+  },
+  "capacityPlanning.quota.heading": {
+    "message": "Analyse des quotas de service AWS",
+    "sourceHash": "0de2a8890be56fbe"
+  },
+  "capacityPlanning.quota.insufficient": {
+    "message": "✗ Insuffisant",
+    "sourceHash": "c7f9df57cde8f321"
+  },
+  "capacityPlanning.quota.maxAllowed": {
+    "message": "<strong>Latence maximale autorisée (secondes) :</strong> {seconds}",
+    "sourceHash": "470941d49cd61877"
+  },
+  "capacityPlanning.quota.modelHeading": {
+    "message": "Modèle : {model}",
+    "sourceHash": "b0ab6c0e435dc2ef"
+  },
+  "capacityPlanning.quota.noData": {
+    "message": "Aucune donnée de quota disponible",
+    "sourceHash": "d2f161f5c17ba600"
+  },
+  "capacityPlanning.quota.noneHeader": {
+    "message": "Aucune exigence de quota trouvée",
+    "sourceHash": "4d736ad19fdf388f"
+  },
+  "capacityPlanning.quota.noneReturned": {
+    "message": "Le calcul de la capacité n’a renvoyé aucune exigence de quota.",
+    "sourceHash": "7f0f3b8ea2854c47"
+  },
+  "capacityPlanning.quota.noneToDisplay": {
+    "message": "Aucune exigence de quota à afficher",
+    "sourceHash": "169ad8d891d26cfe"
+  },
+  "capacityPlanning.quota.notApplicable": {
+    "message": "S. O.",
+    "sourceHash": "e2f79e5b60330bba"
+  },
+  "capacityPlanning.quota.ofCurrent": {
+    "message": "{percent} du quota actuel",
+    "sourceHash": "d3f612918b7b54a6"
+  },
+  "capacityPlanning.quota.possibleCauses": {
+    "message": "<strong>Causes possibles :</strong>",
+    "sourceHash": "5aa96f0896cf33b0"
+  },
+  "capacityPlanning.quota.requestIncreases": {
+    "message": "Demander des augmentations de quota",
+    "sourceHash": "bcc519d7463144c7"
+  },
+  "capacityPlanning.quota.review": {
+    "message": "Comparez le quota actuel aux besoins prévus",
+    "sourceHash": "2f9153b416676a44"
+  },
+  "capacityPlanning.quota.seeDebug": {
+    "message": "Consultez les informations de débogage ci-dessus pour en savoir plus",
+    "sourceHash": "c0e4e7350ea5d530"
+  },
+  "capacityPlanning.quota.sufficient": {
+    "message": "✓ Suffisant",
+    "sourceHash": "445179b7a0d2d16c"
+  },
+  "capacityPlanning.quota.usedFor": {
+    "message": "Utilisé pour : {steps}",
+    "sourceHash": "b9e1d82414b58f99"
+  },
+  "capacityPlanning.quota.utilization": {
+    "message": "{percent} d’utilisation",
+    "sourceHash": "85baa523c8592efe"
+  },
   "capacityPlanning.quotaNotRead.body": {
     "message": "L’analyse des quotas ci-dessous exclut les étapes qui utilisent ces modèles.",
     "sourceHash": "74a09a779b2e3ead"
@@ -1050,6 +1934,354 @@
   "capacityPlanning.quotaNotRead.header": {
     "message": "Certains quotas de Bedrock n’ont pas pu être lus",
     "sourceHash": "3ea413fe2a2b0362"
+  },
+  "capacityPlanning.results.calculationFailedError": {
+    "message": "Échec du calcul par l’API",
+    "sourceHash": "2655284fe7dafba4"
+  },
+  "capacityPlanning.results.calculationFailedValue": {
+    "message": "Échec du calcul",
+    "sourceHash": "69cb64151ebf966a"
+  },
+  "capacityPlanning.results.deploymentNotDetected": {
+    "message": "Paramètres de déploiement non détectés. Veuillez vous assurer que le déploiement est terminé.",
+    "sourceHash": "cf2eef817b308a7e"
+  },
+  "capacityPlanning.results.detailsLabel": {
+    "message": "Détails",
+    "sourceHash": "45989de49fb7f66d"
+  },
+  "capacityPlanning.results.errorLabel": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "capacityPlanning.results.heading": {
+    "message": "Résultats de capacité",
+    "sourceHash": "31fa418bf3571591"
+  },
+  "capacityPlanning.results.incompleteBanner": {
+    "message": "<strong>Calcul incomplet :</strong> Le calcul de la capacité s’est terminé, mais a renvoyé des données incomplètes. Cela peut être dû à des quotas de service AWS manquants. Veuillez vérifier vos autorisations IAM et réessayer.",
+    "sourceHash": "7fc70103be58a52c"
+  },
+  "capacityPlanning.results.lambdaNull": {
+    "message": "La fonction Lambda a renvoyé null",
+    "sourceHash": "557190087060b66c"
+  },
+  "capacityPlanning.results.missingConfigurationError": {
+    "message": "Aucune configuration de document valide trouvée. Veuillez vous assurer que : {br}1. Les types de document sont configurés dans la section « Utilisation prévue des jetons par type de document »{br}2. Chaque type de document a une valeur « Pages moy./doc » (utilisez le bouton « Remplir les jetons à partir des documents »){br}3. L’horaire de traitement comporte des plages horaires avec des types de document valides sélectionnés",
+    "sourceHash": "043c59ccf2e5f4e3"
+  },
+  "capacityPlanning.results.missingConfigurationValue": {
+    "message": "Configuration manquante",
+    "sourceHash": "19193d4f3d41c0b5"
+  },
+  "capacityPlanning.results.missingOcrTokensError": {
+    "message": "Les jetons OCR sont obligatoires pour tous les types de document lorsque l’OCR Bedrock est configuré. Veuillez indiquer les valeurs de jetons OCR dans la section « Utilisation prévue des jetons » (0 est une valeur valide).",
+    "sourceHash": "426364e9efc4173e"
+  },
+  "capacityPlanning.results.missingOcrTokensValue": {
+    "message": "Jetons OCR manquants",
+    "sourceHash": "7256df8276b9dd0e"
+  },
+  "capacityPlanning.results.noDocumentConfigurations": {
+    "message": "Aucune configuration de document fournie. Veuillez ajouter au moins un type de document.",
+    "sourceHash": "3c29607ca2f99329"
+  },
+  "capacityPlanning.results.reasonLabel": {
+    "message": "Motif",
+    "sourceHash": "f81ab834de5f8491"
+  },
+  "capacityPlanning.results.serviceErrorDetails": {
+    "message": "Le service de calcul a rencontré une erreur",
+    "sourceHash": "3944ecfa7d1a433d"
+  },
+  "capacityPlanning.results.serviceErrorError": {
+    "message": "Le service de calcul de la capacité est temporairement indisponible. Veuillez réessayer plus tard.",
+    "sourceHash": "0efbf743cfa3decb"
+  },
+  "capacityPlanning.results.serviceErrorValue": {
+    "message": "Erreur de service",
+    "sourceHash": "ce3eeba80ed61ee9"
+  },
+  "capacityPlanning.results.serviceUnavailableError": {
+    "message": "Le service de calcul de la capacité est indisponible. La fonction Lambda a peut-être rencontré une erreur.",
+    "sourceHash": "995e74b19fa8cfa3"
+  },
+  "capacityPlanning.results.serviceUnavailableValue": {
+    "message": "Service indisponible",
+    "sourceHash": "f6fc3c777e463ecb"
+  },
+  "capacityPlanning.results.statusLabel": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "capacityPlanning.results.tokensMillions": {
+    "message": "{value} M",
+    "sourceHash": "91d59a5621d4b2cb"
+  },
+  "capacityPlanning.results.totalDocs": {
+    "message": "Total des documents",
+    "sourceHash": "da13d9a4685e36af"
+  },
+  "capacityPlanning.results.totalPages": {
+    "message": "Total des pages",
+    "sourceHash": "35f1a0a363d89e55"
+  },
+  "capacityPlanning.results.totalTokens": {
+    "message": "Total des jetons",
+    "sourceHash": "cd41bf0d3e9a5e0f"
+  },
+  "capacityPlanning.results.unknownError": {
+    "message": "Erreur inconnue",
+    "sourceHash": "27c2ccd962c2b8dc"
+  },
+  "capacityPlanning.results.validationError": {
+    "message": "Erreur de validation",
+    "sourceHash": "142762b3bdf82534"
+  },
+  "capacityPlanning.results.zeroDocsPerHour": {
+    "message": "Le total de documents par heure est de 0. Veuillez indiquer le volume de traitement dans l’horaire.",
+    "sourceHash": "f4a74dd40e18108b"
+  },
+  "capacityPlanning.schedule.addAll9": {
+    "message": "Ajouter tous les types de document à 9 h",
+    "sourceHash": "d78a701878534d28"
+  },
+  "capacityPlanning.schedule.addAll9Hint": {
+    "message": "Créer une ligne par type de document à 9 h 00",
+    "sourceHash": "5068591f8db856b9"
+  },
+  "capacityPlanning.schedule.addSingle": {
+    "message": "+ Ajouter une plage horaire",
+    "sourceHash": "622269e9aeb6e56d"
+  },
+  "capacityPlanning.schedule.addSingleHint": {
+    "message": "Ajouter une ligne de plage horaire vide",
+    "sourceHash": "63596f224af3219c"
+  },
+  "capacityPlanning.schedule.addSlots": {
+    "message": "Ajouter des plages horaires",
+    "sourceHash": "0f1b87b0053001f8"
+  },
+  "capacityPlanning.schedule.addedAt9": {
+    "message": "{count, plural, one {# plage horaire ajoutée} other {# plages horaires ajoutées}} à 9 h 00",
+    "sourceHash": "f3c0273986c635af"
+  },
+  "capacityPlanning.schedule.addedBusinessHours": {
+    "message": "{count, plural, one {# plage horaire ajoutée} other {# plages horaires ajoutées}} pour les heures ouvrables (8 h à 18 h). Modifiez les valeurs de documents par heure au besoin.",
+    "sourceHash": "b18bc45648863462"
+  },
+  "capacityPlanning.schedule.addedFullDay": {
+    "message": "{count, plural, one {# plage horaire ajoutée} other {# plages horaires ajoutées}} pour la journée complète (24 h). Modifiez les valeurs de documents par heure au besoin.",
+    "sourceHash": "d0602e510869a6f1"
+  },
+  "capacityPlanning.schedule.autoFilledHeader": {
+    "message": "Horaire rempli automatiquement",
+    "sourceHash": "224310f1e4c7cc60"
+  },
+  "capacityPlanning.schedule.business": {
+    "message": "Remplir automatiquement les heures ouvrables (8 h à 18 h)",
+    "sourceHash": "710feacb32d65d4c"
+  },
+  "capacityPlanning.schedule.businessHint": {
+    "message": "Créer des lignes pour chaque type de document pour chaque heure ouvrable",
+    "sourceHash": "30073fa126829037"
+  },
+  "capacityPlanning.schedule.clearAll": {
+    "message": "Tout effacer",
+    "sourceHash": "ddceb7adfdb8816e"
+  },
+  "capacityPlanning.schedule.cleared": {
+    "message": "Toutes les plages horaires ont été effacées",
+    "sourceHash": "d83102454158a146"
+  },
+  "capacityPlanning.schedule.colActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "capacityPlanning.schedule.colDocsPerHour": {
+    "message": "Docs/heure",
+    "sourceHash": "9621c1ffe2bdaa05"
+  },
+  "capacityPlanning.schedule.colDocumentType": {
+    "message": "Type de document",
+    "sourceHash": "b0668a86ebf1f2fd"
+  },
+  "capacityPlanning.schedule.colHours": {
+    "message": "Heures de traitement",
+    "sourceHash": "160831745bb9db8d"
+  },
+  "capacityPlanning.schedule.docsPlaceholder": {
+    "message": "Entrez le nombre de documents par heure",
+    "sourceHash": "22f45ab478197b76"
+  },
+  "capacityPlanning.schedule.empty": {
+    "message": "Aucune heure de traitement active n’est configurée. Ajoutez des plages horaires dont la valeur « Docs/heure » est supérieure à 0 pour les voir ici.",
+    "sourceHash": "623c9edbd1312c14"
+  },
+  "capacityPlanning.schedule.exportCsv": {
+    "message": "Exporter l’horaire en CSV",
+    "sourceHash": "77bf5267e59a1e07"
+  },
+  "capacityPlanning.schedule.fullDay": {
+    "message": "Remplir automatiquement la journée complète (24 h)",
+    "sourceHash": "52f8800ac6036a8e"
+  },
+  "capacityPlanning.schedule.fullDayHint": {
+    "message": "Créer des lignes pour chaque type de document pour les 24 heures",
+    "sourceHash": "56c521ab29fbb771"
+  },
+  "capacityPlanning.schedule.heading": {
+    "message": "Horaire de traitement",
+    "sourceHash": "542475d62ad83b35"
+  },
+  "capacityPlanning.schedule.importCsv": {
+    "message": "Importer l’horaire en CSV",
+    "sourceHash": "1c8028610350dc2a"
+  },
+  "capacityPlanning.schedule.info": {
+    "message": "<strong>Configuration de l’horaire de traitement :</strong> Définissez la charge de traitement de documents prévue par heure. Entrez le nombre de documents que vous prévoyez traiter par heure pour chaque plage horaire et chaque type de document. Laissez vide si aucun traitement n’est prévu pendant cette période.",
+    "sourceHash": "73e87d0521cc8742"
+  },
+  "capacityPlanning.schedule.removeSlot": {
+    "message": "Supprimer la plage horaire",
+    "sourceHash": "ea5c6e1303b75607"
+  },
+  "capacityPlanning.schedule.resetHeader": {
+    "message": "Horaire réinitialisé",
+    "sourceHash": "0edd124e7e525634"
+  },
+  "capacityPlanning.schedule.selectHour": {
+    "message": "Sélectionnez l’heure de traitement",
+    "sourceHash": "310a7496f9e537e8"
+  },
+  "capacityPlanning.schedule.updatedHeader": {
+    "message": "Horaire mis à jour",
+    "sourceHash": "19901fd629816cab"
+  },
+  "capacityPlanning.steps.assessment": {
+    "message": "Évaluation de la confiance",
+    "sourceHash": "7808eeeb45dfa074"
+  },
+  "capacityPlanning.steps.classification": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "capacityPlanning.steps.escalation": {
+    "message": "Escalade",
+    "sourceHash": "35615b824542ec09"
+  },
+  "capacityPlanning.steps.evaluation": {
+    "message": "Évaluation",
+    "sourceHash": "163e44b102626149"
+  },
+  "capacityPlanning.steps.extraction": {
+    "message": "Extraction",
+    "sourceHash": "3ded2af71d1e6250"
+  },
+  "capacityPlanning.steps.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "capacityPlanning.steps.summarization": {
+    "message": "Synthèse",
+    "sourceHash": "30f5b09d7e66bc25"
+  },
+  "capacityPlanning.tokens.average": {
+    "message": "📊 <strong>Charge moyenne :</strong> {tokens} jetons/heure sur {count, plural, one {# heure active} other {# heures actives}}",
+    "sourceHash": "1b95321f5054b85b"
+  },
+  "capacityPlanning.tokens.axisHalf": {
+    "message": "50 %",
+    "sourceHash": "28fdae8deae31d6e"
+  },
+  "capacityPlanning.tokens.axisMax": {
+    "message": "Max.",
+    "sourceHash": "a1a5936d3b0f8a69"
+  },
+  "capacityPlanning.tokens.barTooltip": {
+    "message": "Heure {hour} : {step} {tokens} jetons",
+    "sourceHash": "ef5dc2fe931dad13"
+  },
+  "capacityPlanning.tokens.distribution": {
+    "message": "📊 Répartition horaire des jetons",
+    "sourceHash": "0103174b54f7be8a"
+  },
+  "capacityPlanning.tokens.heading": {
+    "message": "Analyse des jetons par heure",
+    "sourceHash": "21225ded375b349f"
+  },
+  "capacityPlanning.tokens.noHours": {
+    "message": "Aucune heure de traitement configurée",
+    "sourceHash": "6f741dc7f102cba6"
+  },
+  "capacityPlanning.tokens.peakHeading": {
+    "message": "📈 Analyse de l’heure de pointe",
+    "sourceHash": "a1fd9ddab33cd8e2"
+  },
+  "capacityPlanning.tokens.peakRange": {
+    "message": "Pointe : {start}-{end} ({tokens} jetons)",
+    "sourceHash": "824f2558182ab4ef"
+  },
+  "capacityPlanning.tokens.peakStep": {
+    "message": "⚡ <strong>Pointe :</strong> {step} ({tokens} jetons)",
+    "sourceHash": "5ad66b3c96cf4c46"
+  },
+  "capacityPlanning.tokens.peakVsAverage": {
+    "message": "📈 <strong>Pointe par rapport à la moyenne :</strong> {percent} au-dessus de la moyenne",
+    "sourceHash": "4f04c38986bfd12a"
+  },
+  "capacityPlanning.tokens.thousands": {
+    "message": "{value} k",
+    "sourceHash": "fd01d5d378bee8fe"
+  },
+  "capacityPlanning.toolsPanel.featureAlerts": {
+    "message": "Définir des alertes sur les seuils de capacité pour gérer la mise à l’échelle de façon proactive",
+    "sourceHash": "96833e8b69202583"
+  },
+  "capacityPlanning.toolsPanel.featurePlan": {
+    "message": "Planifier la capacité en prévision des hausses de charge de travail",
+    "sourceHash": "e70c0fa5390fb0ab"
+  },
+  "capacityPlanning.toolsPanel.featureQuotas": {
+    "message": "Surveiller les quotas de service AWS et l’utilisation par rapport aux limites",
+    "sourceHash": "1cc1303b05f3fbc1"
+  },
+  "capacityPlanning.toolsPanel.featureThroughput": {
+    "message": "Afficher le débit de traitement actuel et les mesures d’utilisation",
+    "sourceHash": "6593a1ac4ab8084e"
+  },
+  "capacityPlanning.toolsPanel.featureTiers": {
+    "message": "Examiner les configurations des niveaux de service et leur incidence sur le débit",
+    "sourceHash": "f45b31b34652c21c"
+  },
+  "capacityPlanning.toolsPanel.featuresHeading": {
+    "message": "Fonctionnalités",
+    "sourceHash": "5697d03daef4de9c"
+  },
+  "capacityPlanning.toolsPanel.header": {
+    "message": "Planification de la capacité",
+    "sourceHash": "64d9d622a7b93c64"
+  },
+  "capacityPlanning.toolsPanel.intro": {
+    "message": "Surveillez et planifiez la capacité de traitement de documents pour vous assurer que votre système peut absorber les charges de travail actuelles et prévues.",
+    "sourceHash": "27146c96cbc990e5"
+  },
+  "capacityPlanning.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "capacityPlanning.toolsPanel.linkCapacityPlanning": {
+    "message": "Planification de la capacité",
+    "sourceHash": "64d9d622a7b93c64"
+  },
+  "capacityPlanning.toolsPanel.linkMonitoring": {
+    "message": "Surveillance",
+    "sourceHash": "1dc83f605edf0ae2"
+  },
+  "capacityPlanning.toolsPanel.linkServiceTiers": {
+    "message": "Niveaux de service",
+    "sourceHash": "9b765e79b36efccd"
   },
   "common.apiError.failed": {
     "message": "Impossible de {action} : {error}",

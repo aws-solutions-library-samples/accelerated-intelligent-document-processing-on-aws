@@ -74,6 +74,7 @@ document list,liste de documents,Noun phrase.
 document page,page de document,Noun phrase.
 document processing,traitement de documents,Noun phrase.
 document source,source du document,Noun phrase.
+document type,type de document,"Noun phrase; a class of documents a configuration profile knows, as Capacity Planning plans per document type."
 document viewer,visionneuse de documents,"Noun phrase (the viewer component, not the Viewer role)."
 downstream processing,traitement en aval,Noun phrase.
 e-mail,courriel,Noun; OQLF. Alternative: adresse courriel for e-mail address.
@@ -116,6 +117,7 @@ job ID,identifiant du travail,Noun phrase.
 jobs,travaux,"Noun, plural."
 JSON viewer,visionneuse JSON,Noun phrase (component); every viewer component is une visionneuse. Never visualiseur.
 knowledge base,base de connaissances,Noun phrase; feature name translated per decision.
+latency,latence,"Noun; feminine. The time a document takes from upload to completion, as the Capacity Planning latency chart shows it."
 learn more,en savoir plus,Fixed UI phrase.
 loading profiles,chargement des profils,Noun phrase (gerund as noun).
 malware,maliciel,Noun; OQLF.
@@ -125,6 +127,7 @@ MCP agent,agent MCP,Noun phrase.
 MCP client,client MCP,Noun phrase.
 MCP connector,connecteur MCP,Noun phrase.
 MCP server,serveur MCP,Noun phrase.
+metering data,données de consommation,"Noun phrase, plural; feminine. The tokens, pages and calls a document used, recorded when it was processed (its Metering field), from which costs and capacity are estimated."
 model limits,limites du modèle,"Noun phrase, plural; the per-model token limits page (Model Limits), as the side navigation reads."
 multi-tenancy,multilocation,Noun; feminine. A stack that keeps tenants apart.
 N/A,S. O.,Abbreviation; alternative: sans objet (spelled out). Non-breaking space between S. and O. recommended.
@@ -142,6 +145,7 @@ page size,taille de page,Noun phrase; alternative: nombre d’éléments par pag
 pan,déplacer la vue,"Verb; moving the view over a zoomed page image (Pan Up: Déplacer la vue vers le haut; Pan: Déplacer la vue). Never déplacer alone, which is Move for a page, a section or an item."
 pattern,patron,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info. Never modèle, which names an AI model. A file-name, scope or format pattern (a glob such as *.pdf, a regular expression) is un motif; a CloudWatch Logs filter pattern is un modèle de filtre."
 PDF viewer,visionneuse PDF,Noun phrase (component).
+peak hour,heure de pointe,Noun phrase; feminine. The busiest hour of the processing schedule (Quebec usage).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
 PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
 placeholder,espace réservé,"Noun; a {NAME} token in a prompt template, filled in at run time."
@@ -151,6 +155,7 @@ post-processing hook,point d’ancrage de post-traitement,Noun phrase; alternati
 prefix mapping,mappage des préfixes,Noun phrase; alternative: correspondance des préfixes.
 previous page,page précédente,Noun phrase.
 pricing,tarification,"Noun; feminine. The Pricing page and the price list it edits, as the breadcrumb reads."
+processing schedule,horaire de traitement,"Noun phrase; masculine. The hours and document volumes Capacity Planning plans for (Quebec usage: horaire, never planning)."
 processing settings,paramètres de traitement,Noun phrase.
 production queue,file d’attente de production,Noun phrase.
 profile,profil,Noun (configuration profile); never a verb in this UI.
@@ -186,6 +191,7 @@ revision history,historique des versions,"Noun phrase; a configuration profile's
 revisions,versions,"Noun, plural; see revision."
 role,rôle,Noun.
 row key,clé de ligne,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
+RPM,RPM,"Abbreviation of requests per minute (requêtes par minute), as AWS Service Quotas names the quota; keep it."
 rule validation,validation des règles,Noun phrase.
 RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
@@ -196,6 +202,8 @@ sections,sections,"Noun, plural."
 security group,groupe de sécurité,Noun phrase; AWS term.
 selected document,document sélectionné,Noun phrase.
 selected documents,documents sélectionnés,Noun phrase.
+service quota,quota de service,"Noun phrase; an AWS Service Quotas limit, such as a Bedrock model’s TPM or RPM. AWS Service Quotas, the service, stays as it is."
+service quotas,quotas de service,"Noun phrase, plural."
 service role,rôle de service,Noun phrase; AWS term.
 session,session,Noun.
 settings,paramètres,Noun (settings page and panels).
@@ -203,6 +211,7 @@ Show when,Afficher si,"Name of a question's display condition in a questionnaire
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
 single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
+SLA,SLA,Abbreviation of service level agreement; keep it. Its target is la cible de SLA.
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.
@@ -228,11 +237,14 @@ test set,jeu de tests,Noun phrase; alternative: ensemble de tests.
 test sets,jeux de tests,"Noun phrase, plural."
 Test Studio,Studio de test,Feature name. Team decides between translation and keeping English name Test Studio. Alternative: Studio d’essais.
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
+throughput,débit,Noun; masculine.
+time slot,plage horaire,Noun phrase; feminine. One hour of the processing schedule with its document volume.
 timeline,chronologie,Noun; the History report's tab of all events.
 token,jeton,Noun (a model token or an access token).
 Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it."
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
+TPM,TPM,"Abbreviation of tokens per minute (jetons par minute), as AWS Service Quotas names the quota; keep it."
 training data,données d’entraînement,"Noun phrase, plural; feminine. The test set a fine-tuning job learns from."
 unit price,prix unitaire,Noun phrase; the price of one pricing unit.
 unknown error,erreur inconnue,Noun phrase.
