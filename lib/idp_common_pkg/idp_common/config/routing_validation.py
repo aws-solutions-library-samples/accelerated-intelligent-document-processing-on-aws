@@ -46,6 +46,7 @@ from idp_common.config.routing_models import (
     RoutingRule,
     RoutingTable,
     review_queue_of,
+    tables_at,
 )
 from idp_common.config.routing_reason import (
     KIND_CONDITION_VALUE,
@@ -1249,7 +1250,8 @@ def validate_routing(
     ``_check_override`` says. A table at a hook stage holds no ``review_queue``
     action, and a table at the Review Routing step no ``override`` action. A
     disabled table is checked like any other, so turning it on later needs no
-    other change.
+    other change, except for its order against the PII tokenizer's
+    (``refuse_table_before_tokenizer``).
 
     Args:
         config: The full ``IDPConfig`` about to be saved.
@@ -1366,6 +1368,7 @@ def validate_routing(
                     rule_id=rule.id,
                     stage=table.stage,
                 )
+    refuse_table_before_tokenizer(config)
 
 
 def _check_table_limits(table: RoutingTable) -> None:
@@ -1522,6 +1525,69 @@ def hooks_before(config: Any, table: RoutingTable) -> List[str]:
             if feature_id and feature_id not in found:
                 found.append(feature_id)
     return found
+
+
+#: The ``featureId`` of the PII tokenizer's hook entries.
+PII_FEATURE_ID = "pii-anonymizer"
+
+
+def _function_of(arn: Any) -> str:
+    """A Lambda ARN without its version or alias."""
+    return ":".join(str(arn or "").split(":")[:7])
+
+
+def _tokenizer_order(config: Any) -> Optional[int]:
+    """The ``order`` of the first enabled PII tokenizer hook after OCR, or ``None``.
+
+    An entry is the tokenizer's by its ``featureId``, or because it names the function
+    ``value_protection`` names.
+    """
+    named = _function_of(getattr(getattr(config, "value_protection", None), "arn", ""))
+    orders = [
+        hook.order
+        for hook in getattr(getattr(config, "ocr", None), "postHook", None) or []
+        if hook.enabled
+        and hook.arn
+        and (
+            hook.featureId == PII_FEATURE_ID
+            or (bool(named) and _function_of(hook.arn) == named)
+        )
+    ]
+    return min(orders, default=None)
+
+
+def refuse_table_before_tokenizer(config: Any) -> None:
+    """Refuse a table after OCR that can take a document past the PII tokenizer.
+
+    A table at ``post_ocr`` that runs the document again ends the run there, so a
+    tokenizer hook after it never runs, and the run that follows starts at
+    classification with the untokenized text. On a tie the hook runs first, as the
+    dispatcher runs them. Only what would run counts: an enabled table, and an enabled
+    rule or the default outcome with a ``run_from`` action.
+
+    Raises:
+        ConfigurationValidationError: naming the table and the order to use.
+    """
+    tokenizer = _tokenizer_order(config)
+    if tokenizer is None:
+        return
+    for table in tables_at(getattr(config, "routing", None), STAGE_POST_OCR):
+        outcomes = [
+            table.default_outcome,
+            *(rule for rule in table.rules if rule.enabled),
+        ]
+        if table.order < tokenizer and any(
+            action.type == ACTION_RUN_FROM
+            for outcome in outcomes
+            for action in outcome.actions
+        ):
+            _refuse(
+                table.id,
+                f"it can run a document again before the PII tokenizer has replaced "
+                f"its personal data: the table's order is {table.order} and the "
+                f"tokenizer's {tokenizer}. Give the table order {tokenizer} or "
+                f"higher; on the same order the tokenizer runs first",
+            )
 
 
 def _hook_result_warnings(config: Any) -> List[str]:

@@ -148,10 +148,28 @@ def test_a_suppressed_member_is_a_java_function_with_snapstart(member) -> None:
         f"{member}'s image recipe is {recipe!r}. GovCloud has SnapStart for Java only, "
         f"not for Python or .NET, so {RULE} is a real finding for it there."
     )
-    assert (properties.get("SnapStart") or {}).get("ApplyOn") == "PublishedVersions", (
+    condition, on, _ = (properties.get("SnapStart") or {}).get(
+        "Fn::If", [None, properties.get("SnapStart"), None]
+    )
+    assert (on or {}).get("ApplyOn") == "PublishedVersions", (
         f"{member} no longer turns SnapStart on, so the suppression has nothing to "
         "hide. Remove it."
     )
+    # The suppression covers every Region, so the Regions that really have no
+    # SnapStart are the template's to leave out: Asia Pacific (New Zealand) and Asia
+    # Pacific (Taipei), as the Lambda Developer Guide lists them
+    # (https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html#snapstart-supported-regions).
+    excluded = gate_premises.load_template(rel)["Conditions"][condition]
+    assert excluded == {
+        "Fn::Not": [
+            {
+                "Fn::Or": [
+                    {"Fn::Equals": [{"Fn::Ref": "AWS::Region"}, region]}
+                    for region in ("ap-southeast-6", "ap-east-2")
+                ]
+            }
+        ]
+    }, f"{member} asks for SnapStart in a Region that has none, and fails to deploy"
 
 
 def _cfnlint():

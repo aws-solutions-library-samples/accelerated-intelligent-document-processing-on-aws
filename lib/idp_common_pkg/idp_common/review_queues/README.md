@@ -374,8 +374,9 @@ then places an unreviewed document in the Default queue (`evaluation_error`), lo
 message itself can quote a value the table read, so it is not logged), and counts it
 in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
 which the routing handler reads from the state's `$$.State.RetryCount` and its
-`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
-or an engine environment that failed) raises `TransientError` instead, with a message
+`transient_retry_limit` parameter: 5 retries, about 11 minutes), an `EngineError` with
+`retry_later` (a call that failed for a cause that passes, or an engine environment
+that failed) raises `TransientError` instead, with a message
 naming the engine and the code only, so the state retries before the fallback. The
 table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
@@ -422,6 +423,9 @@ the inputs the table's enabled routing rules use, and only those. The catalogue 
   section result that cannot be read, a verdict asked of a document with no
   summary) reads as `None`, an empty list or 0. It is logged once per evaluation
   as `event=routing_stale_reference` and counted in `RoutingStaleReference`.
+- `strict=True`, which `decide_at_hook` passes, raises `UnreadableInput` instead when
+  a section result or the summary a condition needs could not be read. A
+  `field_value` with a class needs the sections of that class only.
 
 ### The decision
 
@@ -550,9 +554,10 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
    entries. The handler saves the document and answers it with `override_keys`, so
    the dispatcher and the state after the section map carry it to the next steps.
 
-It fails closed: an evaluation error, a stored `review_queue` outcome, a
-`rerun_check` refusal and an `override` that does not apply raise
-`RoutingTableError`, whose message names the table, the
+It fails closed: an evaluation error, a result that cannot be read (`UnreadableInput`;
+`TransientError` when the cause passes, for the caller to try again), a stored
+`review_queue` outcome, a `rerun_check` refusal and an `override` that does not apply
+raise `RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
 history). The last three raise its subclass `RoutingOutcomeRefused`, by whose name
 the pipeline hooks dispatcher reports a table that was evaluated and whose outcome
