@@ -173,6 +173,13 @@ describe('Reports › Processing Flow under fr-CA', () => {
     expect(state.writeText).toHaveBeenCalledWith(french);
   });
 
+  it('words a coded server refusal in French', async () => {
+    state.graphql.mockReset();
+    state.graphql.mockRejectedValue({ errors: [{ message: 'BAD_ARGUMENT: executionArn is not valid' }] });
+    renderWithIntl(viewer, { ...FR_CA, messages: { ...FR, 'common.apiError.code.badArgument': 'Argument non valide : {detail}' } });
+    expect(await screen.findByText('Argument non valide : executionArn is not valid')).toBeInTheDocument();
+  });
+
   // The catalog arrives after the first render, as a new `intl`; neither that nor a language
   // switch may request the execution again.
   it('requests the execution once, and a language switch rewords it without a new request or a lost choice', async () => {

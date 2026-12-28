@@ -130,7 +130,7 @@ const usePageClassBoard = (
       setIsOpen(false);
       if (message) setSuccessMessage(message);
     } catch (err) {
-      setError(getErrorMessage(err));
+      setError(getErrorMessage(err, intl));
     } finally {
       setIsSaving(false);
     }
@@ -143,7 +143,7 @@ const usePageClassBoard = (
       setPartial(null);
       setSuccessMessage(message);
     } catch (err) {
-      setPartial({ changed, message: getErrorMessage(err) });
+      setPartial({ changed, message: getErrorMessage(err, intl) });
     }
   };
 
@@ -156,7 +156,7 @@ const usePageClassBoard = (
       await board.save(next);
     } catch (err) {
       // The grouping was not saved: the board stays open with the reason.
-      setError(getErrorMessage(err));
+      setError(getErrorMessage(err, intl));
       setConfirm(null);
       setIsSaving(false);
       return;
