@@ -623,6 +623,17 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
  * a document's profile to its Configuration page, for a caller who opens that page. Without `intl` the
  * headers and cell labels are the English source text.
  */
+/*
+ * Column widths and their headers. A header is Noto Sans Bold at the default 14 px font, and a sortable
+ * header cell takes 56 px beside its text: 20 px before it (the cell's and its content's padding) and 36 px
+ * after it (the sort icon's 28 px and the cell's 8 px). Measured on the screen review's fr-CA screenshot of
+ * this table, where a 150 px column showed « Alertes de c… » (93.5 px) and cut « Alertes de co… » (102.1 px).
+ * So a column must be at least its header's width + 56 px; the widths below give the longer header, French
+ * (Canada) or English, 4 px more. Each French width, in px: « Profil de config. » 109.5, « Alertes de
+ * confiance » 142.2, « Champs obligatoires manquants » 227.3, « Problèmes de traitement » 174.9, « Statut de
+ * la révision » 139.8, « Responsable de la révision » 184.2, « Révision terminée par » 154.0. The other
+ * headers fit at their width in both languages.
+ */
 export const COLUMN_DEFINITIONS_MAIN = (
   versions: ConfigVersion[] = [],
   documentView: DocumentView = 'PRODUCTION',
@@ -668,7 +679,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
         linkConfiguration,
       ),
     sortingField: 'configVersion',
-    width: 150,
+    // 170 rather than 150: 110 + 56 + 4 (see the widths above); 150 showed « Profil de co… ».
+    width: 170,
   },
   {
     id: 'initialEventTime',
@@ -709,7 +721,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.confidenceAlertCount, intl),
     cell: (item) => item.confidenceAlertCount || 0,
     sortingField: 'confidenceAlertCount',
-    width: 150,
+    // 203 rather than 150: 143 + 56 + 4; 150 showed « Alertes de c… ».
+    width: 203,
   },
   {
     id: 'missingRequiredFieldCount',
@@ -719,7 +732,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
     // dash, not a 0 the row cannot substantiate.
     cell: (item) => (item.missingRequiredFieldCount == null ? '-' : item.missingRequiredFieldCount),
     sortingField: 'missingRequiredFieldCount',
-    width: 180,
+    // 288 rather than 180: 228 + 56 + 4.
+    width: 288,
   },
   {
     id: 'processingIssueCount',
@@ -732,7 +746,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
       return count === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <StatusIndicator type="warning">{count}</StatusIndicator>;
     },
     sortingField: 'processingIssueCount',
-    width: 150,
+    // 235 rather than 150: 175 + 56 + 4.
+    width: 235,
   },
   {
     id: 'hitlStatus',
@@ -744,21 +759,24 @@ export const COLUMN_DEFINITIONS_MAIN = (
       intl?.locale ?? 'en',
       (item) => item.hitlStatus ?? '',
     ),
-    width: 150,
+    // 200 rather than 150: 140 + 56 + 4.
+    width: 200,
   },
   {
     id: 'hitlReviewOwner',
     header: labelOf(columnMessages.hitlReviewOwner, intl),
     cell: (item) => item.hitlReviewOwnerEmail || item.hitlReviewOwner || '-',
     sortingField: 'hitlReviewOwner',
-    width: 180,
+    // 245 rather than 180: 185 + 56 + 4.
+    width: 245,
   },
   {
     id: 'hitlReviewedBy',
     header: labelOf(columnMessages.hitlReviewedBy, intl),
     cell: (item) => item.hitlReviewedByEmail || item.hitlReviewedBy || '-',
     sortingField: 'hitlReviewedBy',
-    width: 180,
+    // 215 rather than 180: 155 + 56 + 4.
+    width: 215,
   },
 ];
 
