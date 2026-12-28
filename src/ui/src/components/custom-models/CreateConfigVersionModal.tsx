@@ -260,7 +260,9 @@ const CreateConfigVersionModal = ({
   const { formatMessage } = intl;
   const [configVersions, setConfigVersions] = useState<ConfigVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
-  const [selectedSourceVersion, setSelectedSourceVersion] = useState<SelectOption | null>(null);
+  // The chosen profile's name only: its option is built from the current list at render, so the
+  // label (« {name} (actif) » for the active one) follows a language switch.
+  const [sourceVersionName, setSourceVersionName] = useState<string | null>(null);
   const [newVersionName, setNewVersionName] = useState('');
   const [useForExtraction, setUseForExtraction] = useState(true);
   const [useForClassification, setUseForClassification] = useState(false);
@@ -311,7 +313,7 @@ const CreateConfigVersionModal = ({
     if (visible) {
       fetchConfigVersions();
       // Reset form state
-      setSelectedSourceVersion(null);
+      setSourceVersionName(null);
       setNewVersionName('');
       setUseForExtraction(true);
       setUseForClassification(false);
@@ -334,8 +336,17 @@ const CreateConfigVersionModal = ({
     }
   }, [visible, jobName]);
 
+  const versionOptions: SelectOption[] = [...configVersions]
+    .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
+    .map((v) => ({
+      label: v.isActive ? activeProfileLabel(intl, v.versionName) : v.versionName,
+      value: v.versionName,
+      description: v.description || undefined,
+    }));
+  const selectedSourceOption = versionOptions.find((option) => option.value === sourceVersionName) ?? null;
+
   const validateForm = (): React.ReactNode => {
-    if (!selectedSourceVersion) {
+    if (!selectedSourceOption) {
       return <FormattedMessage {...messages.selectSource} />;
     }
     if (!newVersionName.trim()) {
@@ -389,7 +400,7 @@ const CreateConfigVersionModal = ({
             }
           }
         `,
-        variables: { versionName: selectedSourceVersion!.value },
+        variables: { versionName: selectedSourceOption!.value },
       })) as {
         data: {
           getConfigVersion?: {
@@ -457,7 +468,7 @@ const CreateConfigVersionModal = ({
         variables: {
           versionName: newVersionName,
           customConfig: JSON.stringify(configWithFlag),
-          description: description || `Created from ${selectedSourceVersion!.value} with custom model deployment from job "${jobName}"`,
+          description: description || `Created from ${selectedSourceOption!.value} with custom model deployment from job "${jobName}"`,
         },
       })) as {
         data: {
@@ -490,14 +501,6 @@ const CreateConfigVersionModal = ({
     }
   };
 
-  const versionOptions: SelectOption[] = [...configVersions]
-    .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
-    .map((v) => ({
-      label: v.isActive ? activeProfileLabel(intl, v.versionName) : v.versionName,
-      value: v.versionName,
-      description: v.description || undefined,
-    }));
-
   const atLeastOneChecked = useForExtraction || useForClassification;
 
   return (
@@ -515,7 +518,7 @@ const CreateConfigVersionModal = ({
               variant="primary"
               onClick={handleCreate}
               loading={creating}
-              disabled={!selectedSourceVersion || !newVersionName.trim() || !atLeastOneChecked}
+              disabled={!selectedSourceOption || !newVersionName.trim() || !atLeastOneChecked}
             >
               {formatMessage(messages.create)}
             </Button>
@@ -534,8 +537,8 @@ const CreateConfigVersionModal = ({
 
         <FormField label={formatMessage(messages.sourceLabel)} description={formatMessage(messages.sourceDescription)}>
           <Select
-            selectedOption={selectedSourceVersion}
-            onChange={({ detail }) => setSelectedSourceVersion(detail.selectedOption as SelectOption)}
+            selectedOption={selectedSourceOption}
+            onChange={({ detail }) => setSourceVersionName(detail.selectedOption.value ?? null)}
             options={versionOptions}
             placeholder={formatMessage(messages.sourcePlaceholder)}
             loadingText={formatMessage(messages.sourceLoading)}
