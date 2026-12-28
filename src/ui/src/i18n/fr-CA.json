@@ -1836,7 +1836,7 @@
     "sourceHash": "01a4ac8a52c4a8ac"
   },
   "capacityPlanning.quota.debugLength": {
-    "message": "Longueur des exigences de quota : {count}",
+    "message": "Longueur des besoins en quotas : {count}",
     "sourceHash": "4b926f07aad2461f"
   },
   "capacityPlanning.quota.debugOcr": {
@@ -1848,11 +1848,11 @@
     "sourceHash": "6f87f2c504efafcc"
   },
   "capacityPlanning.quota.detailedHeading": {
-    "message": "Exigences détaillées par étape de traitement",
+    "message": "Besoins détaillés par étape de traitement",
     "sourceHash": "a210e2dfc545ef69"
   },
   "capacityPlanning.quota.exportQuota": {
-    "message": "Exporter les exigences de quota",
+    "message": "Exporter les besoins en quotas",
     "sourceHash": "a862d15664f604af"
   },
   "capacityPlanning.quota.fullResponse": {
@@ -1880,15 +1880,15 @@
     "sourceHash": "d2f161f5c17ba600"
   },
   "capacityPlanning.quota.noneHeader": {
-    "message": "Aucune exigence de quota trouvée",
+    "message": "Aucun besoin en quotas trouvé",
     "sourceHash": "4d736ad19fdf388f"
   },
   "capacityPlanning.quota.noneReturned": {
-    "message": "Le calcul de la capacité n’a renvoyé aucune exigence de quota.",
+    "message": "Le calcul de la capacité n’a renvoyé aucun besoin en quotas.",
     "sourceHash": "7f0f3b8ea2854c47"
   },
   "capacityPlanning.quota.noneToDisplay": {
-    "message": "Aucune exigence de quota à afficher",
+    "message": "Aucun besoin en quotas à afficher",
     "sourceHash": "169ad8d891d26cfe"
   },
   "capacityPlanning.quota.notApplicable": {
@@ -10676,7 +10676,7 @@
     "sourceHash": "d1641a4df419e4ac"
   },
   "customModels.layout.infoAlert": {
-    "message": "<strong>Réglage précis de modèles personnalisés :</strong> Créez des versions des modèles Amazon Nova ayant fait l’objet d’un réglage précis à partir de vos données d’extraction de documents validées dans le Studio de test. Ces modèles peuvent améliorer l’exactitude de l’extraction pour vos types de documents. Une fois l’entraînement terminé, le modèle personnalisé est automatiquement déployé et disponible pour l’inférence à la demande (paiement par jeton).",
+    "message": "<strong>Réglage précis des modèles personnalisés :</strong> Créez des versions des modèles Amazon Nova ayant fait l’objet d’un réglage précis à partir de vos données d’extraction de documents validées dans le Studio de test. Ces modèles peuvent améliorer l’exactitude de l’extraction pour vos types de documents. Une fois l’entraînement terminé, le modèle personnalisé est automatiquement déployé et disponible pour l’inférence à la demande (paiement par jeton).",
     "sourceHash": "31361b9b3911492a"
   },
   "customModels.layout.jobCreatedContent": {
@@ -20124,7 +20124,7 @@
     "sourceHash": "0a902e869b497017"
   },
   "pricing.hook.parseFailed": {
-    "message": "Échec de l’analyse des données de tarification de la réponse du serveur",
+    "message": "Échec de l’analyse des données de tarification dans la réponse du serveur",
     "sourceHash": "d594aa41c29500e6"
   },
   "pricing.hook.restoreFailed": {
