@@ -42,7 +42,11 @@ vi.mock('../../../hooks/use-synthetic-data-generator', () => ({
 vi.mock('../GenerateSyntheticDataModal', () => ({ default: () => null }));
 vi.mock('../CreateTestSetWizard', () => ({ default: () => null }));
 vi.mock('../AddDocumentsModals', () => ({ default: () => null }));
-vi.mock('../TestSetDetail', () => ({ LabelAccuracyLegend: () => null, renderLabelAccuracy: () => null }));
+vi.mock('../TestSetDetail', () => ({
+  labelAccuracyLegendTrigger: { id: 'testStudio.testSetDetail.legendTrigger', defaultMessage: 'Est. label accuracy' },
+  LabelAccuracyLegend: () => null,
+  renderLabelAccuracy: () => null,
+}));
 vi.mock('../ReviewEffortModal', () => ({ default: () => null }));
 
 // Imported after the mocks, which vitest hoists.

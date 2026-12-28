@@ -45,7 +45,11 @@ vi.mock('../CreateTestSetWizard', () => ({
   ),
 }));
 vi.mock('../AddDocumentsModals', () => ({ default: () => null }));
-vi.mock('../TestSetDetail', () => ({ LabelAccuracyLegend: () => null, renderLabelAccuracy: () => null }));
+vi.mock('../TestSetDetail', () => ({
+  labelAccuracyLegendTrigger: { id: 'testStudio.testSetDetail.legendTrigger', defaultMessage: 'Est. label accuracy' },
+  LabelAccuracyLegend: () => null,
+  renderLabelAccuracy: () => null,
+}));
 vi.mock('../ReviewEffortModal', () => ({ default: () => null }));
 
 import TestSets from '../TestSets';

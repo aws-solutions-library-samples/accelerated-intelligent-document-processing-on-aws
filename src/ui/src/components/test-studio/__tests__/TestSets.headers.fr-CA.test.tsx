@@ -38,6 +38,7 @@ vi.mock('../TestSetDetail', async () => {
   const fr = (await import('../../../i18n/fr-CA.json')).default as Record<string, { message: string }>;
   return {
     LabelAccuracyLegend: () => <span>{fr['testStudio.testSetDetail.legendTrigger'].message}</span>,
+    labelAccuracyLegendTrigger: { id: 'testStudio.testSetDetail.legendTrigger', defaultMessage: 'Est. label accuracy' },
     renderLabelAccuracy: () => null,
   };
 });
