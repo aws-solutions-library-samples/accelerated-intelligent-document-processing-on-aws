@@ -132,7 +132,7 @@ describe('Custom Models page under fr-CA', () => {
     expect(textOutsideCatalog(testSet.findDropdown().getElement()!, { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it('shows only catalog text in the delete dialog, for one job and for two', async () => {
+  it('shows only catalog text in the delete dialog, for two jobs', async () => {
     renderWithIntl(<CustomModelsLayout />, FR_CA);
     await screen.findByText('receipts-v2');
     act(() => table().findRowSelectionArea(1)!.click());
@@ -145,6 +145,37 @@ describe('Custom Models page under fr-CA', () => {
     );
     const dialog = await modalWith(/Delete Fine-tuning Job/);
     expect(dialog.getElement().textContent).toContain('⟦Are you sure you want to delete ');
+    expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
+  });
+
+  it('shows only catalog text in the delete dialog opened for one selected job', async () => {
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('receipts-v2');
+    act(() => table().findRowSelectionArea(1)!.click());
+    act(() =>
+      createWrapper(document.body)
+        .findAllButtons()
+        .find((b) => /Delete Selected/.test(b.getElement().textContent ?? ''))!
+        .click(),
+    );
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    expect(dialog.findHeader().getElement().textContent).toBe('⟦Delete Fine-tuning Job⟧');
+    expect(dialog.getElement().textContent).toContain(
+      '⟦Are you sure you want to delete ⟧⟦the fine-tuning job "⟧invoice-extraction-v1⟦"⟧⟦?⟧',
+    );
+    expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
+  });
+
+  it('shows only catalog text in the delete dialog opened from the row remove icon', async () => {
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('receipts-v2');
+    // Columns: selection, Job Name, Status, ..., Actions: the last cell of the first row holds the icon.
+    act(() => table().findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    expect(dialog.findHeader().getElement().textContent).toBe('⟦Delete Fine-tuning Job⟧');
+    expect(dialog.getElement().textContent).toContain(
+      '⟦Are you sure you want to delete ⟧⟦the fine-tuning job "⟧invoice-extraction-v1⟦"⟧⟦?⟧',
+    );
     expect(textOutsideCatalog(dialog.getElement(), { allowed: FIXTURE_DATA })).toEqual([]);
   });
 

@@ -227,6 +227,20 @@ describe('the Prefix Mappings page under fr-CA', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ['starts with /', '/acme', /⟦A mapping prefix must not start with '\/'/],
+    ['holds //', 'acme//x', /⟦A mapping prefix must not contain '\/\/'/],
+    ['has a . segment', 'acme/../x', /⟦A mapping prefix must not contain '\.' or '\.\.' path segments\.⟧/],
+  ])('shows the refusal for a prefix that %s as catalog text', async (_what, prefix, refusal) => {
+    renderPage();
+    await screen.findByText('Invoice intake');
+    fireEvent.click(screen.getAllByRole('button', { name: /⟦Create mapping⟧/ })[0]);
+    const dialog = await dialogWith(/⟦Create prefix mapping⟧/);
+    fireEvent.change(within(dialog).getByPlaceholderText('acme/invoices'), { target: { value: prefix } });
+    await within(dialog).findByText(refusal);
+    expect(textOutsideCatalog(dialog, { allowed: [...ALLOWED, prefix], attributes: ['aria-label'] })).toEqual([]);
+  });
+
   it('takes the edit and delete mapping dialogs from the catalog', async () => {
     renderPage();
     await screen.findByText('Invoice intake');
@@ -264,6 +278,25 @@ describe('the Prefix Mappings page under fr-CA', () => {
     const remove = await dialogWith(/⟦Delete tenant⟧$/);
     await within(remove).findByText(/This is the last tenant/);
     expect(textOutsideCatalog(remove, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('takes the delete tenant dialog from the catalog when other tenants remain', async () => {
+    tenancy.tenants = [
+      ...TENANTS,
+      { tenantId: 'initech', prefixes: ['clients/initech/'], profilePattern: 'initech-*', grantedBy: [], description: 'Initech' },
+    ];
+    renderPage();
+    await screen.findByText('Initech');
+    fireEvent.click(screen.getAllByRole('button', { name: /⟦Delete tenant ⟧/ })[0]);
+    const remove = await dialogWith(/⟦Delete tenant⟧$/);
+    await within(remove).findByText(/⟦Documents, prefix mappings and profiles are not changed\. In strict isolation mode/);
+    expect(within(remove).queryByText(/This is the last tenant/)).toBeNull();
+    expect(
+      textOutsideCatalog(remove, {
+        allowed: [...ALLOWED, 'initech', 'clients/initech/', 'initech-*', 'Initech'],
+        attributes: ['aria-label'],
+      }),
+    ).toEqual([]);
   });
 
   it('takes the access gates from the catalog', async () => {

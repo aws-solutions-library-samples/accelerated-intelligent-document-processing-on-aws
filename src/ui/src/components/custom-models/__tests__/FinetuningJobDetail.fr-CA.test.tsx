@@ -256,7 +256,6 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
   });
 
   it.each([
-    ['no source profile', null, 'bad', /⟦Please select a source configuration profile.⟧/],
     ['a name with a space', 2, 'bad name', /⟦Profile name can only contain letters, numbers, periods, hyphens, and underscores.⟧/],
     ['a long name', 2, 'a'.repeat(51), /⟦Profile name cannot exceed 50 characters.⟧/],
     ['the reserved name', 2, 'default', /⟦Cannot use "default" as a profile name — it is reserved.⟧/],
@@ -264,18 +263,21 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
   ])('says in the catalog that %s is refused', async (_label, source, name, message) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { dialog } = await open();
-    if (source !== null) await pickSource(dialog, source);
+    await pickSource(dialog, source);
     setName(dialog, name);
-    // With no source the button is disabled; a source is chosen first for every other case.
-    if (source === null) {
-      expect(dialog.findFooter()!.findAllButtons()[1].getElement()).toBeDisabled();
-      return;
-    }
     submit(dialog);
     await waitFor(() => expect(dialog.getElement().textContent).toMatch(message));
   });
 
-  it('says in the catalog that the name is empty', async () => {
+  // The "select a source" and "enter a name" sentences of validateForm cannot show: the Create button
+  // stays disabled until a source is picked and the name is not blank, so the form is never submitted.
+  it('keeps Create disabled when no source profile is chosen', async () => {
+    const { dialog } = await open();
+    setName(dialog, 'my-config');
+    expect(dialog.findFooter()!.findAllButtons()[1].getElement()).toBeDisabled();
+  });
+
+  it('keeps Create disabled when the name is blank', async () => {
     const { dialog } = await open();
     await pickSource(dialog);
     setName(dialog, ' ');
@@ -341,7 +343,7 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     expect(await screen.findByText('⟦Failed to create configuration profile.⟧')).toBeInTheDocument();
   });
 
-  it('falls back to a catalog sentence when the source cannot be read, and for an unexpected failure', async () => {
+  it('falls back to a catalog sentence when the source cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     respond(JOB, (query) => (query.includes('GetConfigVersion(') ? { data: { getConfigVersion: { success: false } } } : undefined));
     const { dialog } = await open();
@@ -349,6 +351,17 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     setName(dialog, 'my-config');
     submit(dialog);
     expect(await screen.findByText('⟦Failed to fetch source configuration.⟧')).toBeInTheDocument();
+  });
+
+  it('falls back to a catalog sentence for an unexpected failure that is not an Error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    respond(JOB, (query) => (query.includes('GetConfigVersion(') ? Promise.reject('boom') : undefined));
+    const { dialog } = await open();
+    await pickSource(dialog);
+    setName(dialog, 'my-config');
+    submit(dialog);
+    expect(await screen.findByText('⟦An unexpected error occurred.⟧')).toBeInTheDocument();
+    expect(textOutsideCatalog(dialog.getElement(), { allowed: [...FIXTURE_DATA, 'default'] })).toEqual([]);
   });
 
   it('shows a catalog sentence when the profile list cannot be read, and follows a language switch', async () => {
