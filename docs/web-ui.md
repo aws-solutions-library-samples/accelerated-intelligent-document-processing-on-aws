@@ -1257,6 +1257,11 @@ instead.
 > first. **Please review every field and redact any sensitive document data**
 > (names, account numbers, PII) before submitting.
 
+The issue forms are in English, so the pre-filled text is English in every interface
+language. In French (Canada), the reminder to redact and the note that a long text was cut
+(which names the **Copy full details** button) are each followed by their French on the next
+line.
+
 The in-app links select an issue form with `?template=` and fill its individual
 fields by name. A pre-filled `body` cannot be combined with that — GitHub ignores
 `body` once a form template is selected — so the fields are the mechanism, and the
@@ -1321,6 +1326,10 @@ once more.
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
+- the text the **Report an issue** links pre-fill into the repository's GitHub issue forms,
+  which are in English for the maintainers who triage them. In French (Canada), the two notes
+  written to you, that issues are public and that a long text was cut, are followed by their
+  French on the next line (see [Feedback & Issue Reporting](#feedback--issue-reporting));
 - the prompt a suggested chat prompt sends (its label is translated);
 - in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
   external MCP agents, which send their queries to services outside the deployment; the reply
