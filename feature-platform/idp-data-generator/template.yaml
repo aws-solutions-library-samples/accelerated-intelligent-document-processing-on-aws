@@ -911,6 +911,15 @@ Resources:
           HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           CONFIGURATION_TABLE_NAME: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
           SUGGEST_MODEL_ID: !Ref GeneratorModelId
+          # The host's profile-write rule needs the caller's configuration scope
+          # (allowedConfigVersions), read from the host UsersTable.
+          USERS_TABLE_NAME: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UsersTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UsersTableName' }]
+          # The host's TenantIsolationMode, read at run time from the SSM parameter
+          # the host publishes (not an export: an imported export could never
+          # change value, so the mode could never be switched).
+          TENANT_ISOLATION_MODE_PARAMETER: !Sub '/${MainStackName}/tenant-isolation-mode'
+          # The host's TenantGrantSource, published the same way.
+          TENANT_GRANT_SOURCE_PARAMETER: !Sub '/${MainStackName}/tenant-grant-source'
       Policies:
         - SQSSendMessagePolicy:
             QueueName: !GetAtt BootstrapQueue.QueueName
@@ -943,6 +952,26 @@ Resources:
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
               Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+            # The two parameters holding the host's TenantIsolationMode and
+            # TenantGrantSource.
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${MainStackName}/tenant-isolation-mode'
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${MainStackName}/tenant-grant-source'
+            # The caller's allowedConfigVersions. Both key spaces on the host
+            # UsersTable are read: GetItem for the SUB#<sub> pointer and Query on
+            # EmailIndex. A failed read refuses the request, so a missing grant
+            # here blocks generation by a non-Admin rather than widening it.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UsersTableArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UsersTableArn' }]
+                - !Sub
+                  - '${Arn}/index/*'
+                  - Arn: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UsersTableArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UsersTableArn' }]
             # Bedrock for the /suggest-scenario scenario-theme suggestions.
             - Effect: Allow
               Action:
@@ -1134,7 +1163,7 @@ Resources:
       # The host values this template reads, recorded in the extension's
       # registration so the host can tell which installed extensions use a
       # value. idp-feature-cli validate checks it against the template.
-      HostValues: [ConfigurationBucketName, ConfigurationTableName, CustomerManagedEncryptionKeyArn, TestSetBucketName, TrackingTableName, UserPoolClientId, UserPoolId, WebUIBucketName, WorkingBucketName]
+      HostValues: [ConfigurationBucketName, ConfigurationTableName, CustomerManagedEncryptionKeyArn, TestSetBucketName, TrackingTableName, UserPoolClientId, UserPoolId, UsersTableArn, UsersTableName, WebUIBucketName, WorkingBucketName]
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
       FeatureDisplayName: !Ref FeatureDisplayName
 

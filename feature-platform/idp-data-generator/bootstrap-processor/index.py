@@ -291,7 +291,20 @@ def _process_job(job_id, body):
     # installs via idp_common[synthesis] (see agent-source/requirements.txt) — so
     # the extension shares the host's exact read/write format rather than
     # vendoring or round-tripping through a host mutation.
+    from idp_common.config import profile_writer
     from idp_common.config.configuration_manager import ConfigurationManager
+
+    # Who asked for the job, as the feature API or Quick Start resolved it: an
+    # Admin or not, and the configuration scope. The profile-write rule is applied
+    # with it to the profile actually written, which for a prompt-only job is named
+    # only once the schema is authored. A job without it was queued by a host or a
+    # feature API from before it existed, and gets only the 'default' and
+    # stack-managed refusal, as before.
+    try:
+        writer = profile_writer.parse_writer(body.get("writer"))
+    except profile_writer.ProfileWriteRefused as e:
+        _status(job_id, "FAILED", error=str(e))
+        return False
 
     _status(job_id, "IN_PROGRESS", message="Authoring schema")
 
@@ -316,6 +329,10 @@ def _process_job(job_id, body):
     if preauthored:
         schema, tier = preauthored, "preauthored"
     elif from_existing and request.config_version and request.class_name:
+        refusal = profile_writer.read_refusal(request.config_version, writer)
+        if refusal:
+            _status(job_id, "FAILED", error=refusal)
+            return False
         raw = config_manager.get_raw_configuration("Config", request.config_version)
         classes = (raw or {}).get("classes", [])
         target = next((c for c in classes if _class_id(c) == request.class_name), None)
@@ -332,6 +349,10 @@ def _process_job(job_id, body):
     else:
         config_classes = []
         if request.config_version:
+            refusal = profile_writer.read_refusal(request.config_version, writer)
+            if refusal:
+                _status(job_id, "FAILED", error=refusal)
+                return False
             raw = config_manager.get_raw_configuration("Config", request.config_version)
             if raw:
                 config_classes = list(raw.get("classes", []))
@@ -361,16 +382,23 @@ def _process_job(job_id, body):
         message = f"Using class '{request.class_name}' from '{request.config_version}'"
     else:
         try:
+            refusal = profile_writer.write_refusal(
+                target_version, writer, config_manager=config_manager
+            )
+            if refusal:
+                raise profile_writer.ProfileWriteRefused(refusal)
             bootstrap_mod.merge_class_into_version(
                 schema, target_version, config_manager=config_manager
             )
         except (
+            profile_writer.ProfileWriteRefused,
             bootstrap_mod.ProtectedProfileError,
             ConfigurationValidationError,
         ) as e:
-            # A refusal (a stack-managed profile, or a hook-only profile the class
-            # would break, #2611) cannot succeed on redelivery: fail the job with
-            # its message, do not retry, and release the claim.
+            # A refusal (a profile the job's writer may not write, a stack-managed
+            # profile, or a hook-only profile the class would break, #2611) cannot
+            # succeed on redelivery: fail the job with its message, do not retry,
+            # and release the claim.
             _status(job_id, "FAILED", error=str(e))
             return False
         message = f"Config version '{target_version}' created (tier={tier})"
