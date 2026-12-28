@@ -10720,7 +10720,7 @@
     "sourceHash": "a02a189a762c4a5f"
   },
   "customModels.layout.partialListContent": {
-    "message": "{count, plural, one {Affichage du premier travail de réglage précis. Il y en a plus que cette page ne peut en charger.} other {Affichage des # premiers travaux de réglage précis. Il y en a plus que cette page ne peut en charger.}}",
+    "message": "{count, plural, one {Affichage de # travail de réglage précis. Il y en a plus que cette page ne peut en charger.} other {Affichage des # premiers travaux de réglage précis. Il y en a plus que cette page ne peut en charger.}}",
     "sourceHash": "e54495165a297c53"
   },
   "customModels.layout.partialListHeader": {
