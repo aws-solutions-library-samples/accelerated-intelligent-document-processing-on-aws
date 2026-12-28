@@ -3,9 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import { Box, StatusIndicator, Table } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import usePricing from '../../hooks/use-pricing';
+import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { describePromptCache, summarizeCacheUsage } from '../common/promptCacheModel';
 import type { PromptCacheDescription } from '../common/promptCacheModel';
 import { priceMetering } from './metering-cost';
@@ -135,134 +137,28 @@ const messages = defineMessages<{
   },
 });
 
-const phaseMessages = defineMessages<Record<string, NoMessageValues>>({
-  BDAProject: {
-    id: 'documents.estimatedCost.phase.bdaProject',
-    defaultMessage: 'BDAProject',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the Bedrock Data Automation project that processed the document. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  TextractInsights: {
-    id: 'documents.estimatedCost.phase.textractInsights',
-    defaultMessage: 'TextractInsights',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for Textract Insights, the Textract-based processing of the document. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  OCR: {
-    id: 'documents.estimatedCost.phase.ocr',
-    defaultMessage: 'OCR',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for text recognition (OCR) of the pages. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  Classification: {
-    id: 'documents.estimatedCost.phase.classification',
-    defaultMessage: 'Classification',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document, or its pages, in one step. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  Splitting: {
-    id: 'documents.estimatedCost.phase.splitting',
-    defaultMessage: 'Splitting',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for finding where the document splits into sections, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  SectionClassification: {
-    id: 'documents.estimatedCost.phase.sectionClassification',
-    defaultMessage: 'SectionClassification',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying each section, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  Extraction: {
-    id: 'documents.estimatedCost.phase.extraction',
-    defaultMessage: 'Extraction',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting the data fields from each section. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  Summarization: {
-    id: 'documents.estimatedCost.phase.summarization',
-    defaultMessage: 'Summarization',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for summarizing the document. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  Assessment: {
-    id: 'documents.estimatedCost.phase.assessment',
-    defaultMessage: 'Assessment',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for assessing the confidence of the extracted data. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  ChatWithDocument: {
-    id: 'documents.estimatedCost.phase.chatWithDocument',
-    defaultMessage: 'ChatWithDocument',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the chat about this document. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  RuleValidation: {
-    id: 'documents.estimatedCost.phase.ruleValidation',
-    defaultMessage: 'RuleValidation',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for validating the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  RulesDiscovery: {
-    id: 'documents.estimatedCost.phase.rulesDiscovery',
-    defaultMessage: 'RulesDiscovery',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering rules from policy documents. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  ExtractionCorrection: {
-    id: 'documents.estimatedCost.phase.extractionCorrection',
-    defaultMessage: 'ExtractionCorrection',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for correcting an extraction. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  SchemaAuthor: {
-    id: 'documents.estimatedCost.phase.schemaAuthor',
-    defaultMessage: 'SchemaAuthor',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the assistant that writes the document schema. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  ClassesDiscovery: {
-    id: 'documents.estimatedCost.phase.classesDiscovery',
-    defaultMessage: 'ClassesDiscovery',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  ClassesDiscoveryWithGroundTruth: {
-    id: 'documents.estimatedCost.phase.classesDiscoveryWithGroundTruth',
-    defaultMessage: 'ClassesDiscoveryWithGroundTruth',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes from ground-truth examples. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  CatalogMatch: {
-    id: 'documents.estimatedCost.phase.catalogMatch',
-    defaultMessage: 'CatalogMatch',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for matching extracted values to a catalog. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-  AutoDetectSections: {
-    id: 'documents.estimatedCost.phase.autoDetectSections',
-    defaultMessage: 'AutoDetectSections',
-    description:
-      'A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for detecting the sections of a document automatically. English shows the phase as metered; a translation spells it out as a short readable label.',
-  },
-});
-
-/** A phase as its label: its message for a context the map holds, the context as metered for any other. */
-const phaseLabel = (context: string, intl: Pick<IntlShape, 'formatMessage'>): string =>
-  Object.hasOwn(phaseMessages, context) ? intl.formatMessage(phaseMessages[context]) : context;
+// A cell's text wraps between words, never inside one, and a long label (« Sous-total Détection
+// automatique des sections : ») takes more lines instead of running past the cell's edge.
+// shortcut: a single word wider than the cell still overflows; widen the column then.
+const WRAP_AT_WORDS: React.CSSProperties = { whiteSpace: 'normal', overflowWrap: 'normal', wordBreak: 'normal', minWidth: 0 };
 
 // Helper function to format cost cells
 const formatCostCell = (rowItem: MeteringRowItem): React.JSX.Element | string => {
   if (rowItem.isTotal) {
     return (
       <Box fontWeight="bold">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
   if (rowItem.isSubtotal) {
     return (
       <Box fontWeight="bold" color="text-body-secondary">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
@@ -291,7 +187,7 @@ const METERING_COLUMN_MIN_WIDTH = { context: 130, unit: 150, value: 100, unitCos
 const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps): React.JSX.Element | null => {
   // Use usePricing hook to get pricing data from the new separate pricing config
   const { pricing, nonChargeableUnits, loading } = usePricing();
-  const { locale, formatUsDollars } = useFormatters();
+  const { locale, formatUsDollars, formatNumber } = useFormatters();
   const intl = useIntl();
   const [pricingData, setPricingData] = useState<PricingLookup>({});
   // We no longer use a default unit cost, showing "None" instead
@@ -324,7 +220,9 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
     context,
     serviceApi,
     unit,
-    value: String(value),
+    // Display only: the cost is priced from the number above, and nothing exports this cell.
+    // Up to six fraction digits, so a small gb_seconds count does not read 0.
+    value: formatNumber(value, { maximumFractionDigits: 6 }),
     // The same adaptive rule as Test Studio's cost table, so one price renders one way on both screens.
     unitCost: unitPrice !== null ? formatUnitCostUsd(unitPrice, locale) : intl.formatMessage(messages.unpricedUnitCost),
     cost: unitPrice !== null ? formatUsDollars(cost, { fractionDigits: 4 }) : intl.formatMessage(messages.unpricedCost),
@@ -428,9 +326,12 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           cell: (rowItem: MeteringRowItem) =>
             rowItem.cacheNote ? (
               <Box fontSize="body-s">
-                <StatusIndicator type={rowItem.cacheNote.indicator}>{rowItem.cacheNote.headline}</StatusIndicator>
+                <StatusIndicator type={rowItem.cacheNote.indicator}>
+                  {/* The status indicator breaks anywhere (word-break: break-word); the span puts it back to between words. */}
+                  <span style={WRAP_AT_WORDS}>{rowItem.cacheNote.headline}</span>
+                </StatusIndicator>
                 <Box fontSize="body-s" color="text-body-secondary">
-                  {rowItem.cacheNote.detail}
+                  <div style={WRAP_AT_WORDS}>{rowItem.cacheNote.detail}</div>
                 </Box>
               </Box>
             ) : (
@@ -441,7 +342,7 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           id: 'unit',
           header: intl.formatMessage(messages.columnUnit),
           minWidth: METERING_COLUMN_MIN_WIDTH.unit,
-          cell: (rowItem: MeteringRowItem) => rowItem.unit,
+          cell: (rowItem: MeteringRowItem) => pricingUnitLabel(rowItem.unit, intl),
         },
         {
           id: 'value',

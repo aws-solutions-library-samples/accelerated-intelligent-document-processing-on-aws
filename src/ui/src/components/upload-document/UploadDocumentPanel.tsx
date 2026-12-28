@@ -44,6 +44,7 @@ import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
 import { documentDetailHref } from '../../routes/constants';
 import useFileTokenFormatters from '../common/useFileTokenFormatters';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 
@@ -424,7 +425,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [error, setError] = useState<string | null>(null);
   const [prefix, setPrefix] = useState('');
   const [attributesText, setAttributesText] = useState('');
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen profile's name: the option shown is built from the current list on each render, so its
+  // label (« {name} (Active) ») follows a language switch.
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
   // null = the profile's current configuration.
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   // What a config prefix mapping would do to an upload at this prefix. null when
@@ -437,24 +440,29 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [selectedSample, setSelectedSample] = useState<SelectProps.Option | null>(null);
   const [autoImportConfig, setAutoImportConfig] = useState(true);
 
+  const versionOptions = getVersionOptions();
+  const selectedVersion: SelectProps.Option | null = selectedVersionName
+    ? (versionOptions.find((option) => option.value === selectedVersionName) ?? { value: selectedVersionName, label: selectedVersionName })
+    : null;
+
   // Set default to active version (or first scoped version) when versions are loaded
   useEffect(() => {
-    if (versions.length > 0 && !selectedVersion) {
-      const versionOptions = getVersionOptions();
+    if (versions.length > 0 && !selectedVersionName) {
+      const options = getVersionOptions();
       const activeVersion = versions.find((v) => v.isActive);
       if (activeVersion) {
-        const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
-        if (activeVersionOption) {
-          setSelectedVersion(activeVersionOption);
+        const activeVersionOption = options.find((option) => option.value === activeVersion.versionName);
+        if (activeVersionOption?.value) {
+          setSelectedVersionName(activeVersionOption.value);
           return;
         }
       }
       // Fallback: select first available (scoped) version
-      if (versionOptions.length > 0) {
-        setSelectedVersion(versionOptions[0]);
+      if (options.length > 0 && options[0].value) {
+        setSelectedVersionName(options[0].value);
       }
     }
-  }, [versions, selectedVersion, getVersionOptions]);
+  }, [versions, selectedVersionName, getVersionOptions]);
 
   /**
    * The key the preview asks about — built exactly the way `upload_resolver`
@@ -590,7 +598,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       const sample = samples.find((s) => s.id === option.value);
       if (sample?.configId && versions.some((v) => v.versionName === sample.configId)) {
         const opt = getVersionOptions().find((o) => o.value === sample.configId);
-        if (opt) setSelectedVersion(opt);
+        if (opt?.value) setSelectedVersionName(opt.value);
       }
     }
   };
@@ -723,7 +731,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           newUploadStatus.push({
             file: file.name,
             status: 'error',
-            error: err instanceof Error ? err.message : String(err),
+            error: extractGraphQLErrorMessage(err, intl),
           });
         }
 
@@ -732,7 +740,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       }, Promise.resolve() as Promise<void>);
     } catch (err) {
       console.error('Error in overall upload process:', err);
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
       if (uploadedFiles.length > 0) setSelectedFiles((files) => files.filter((f) => !uploadedFiles.includes(f)));
       setIsUploading(false);
@@ -760,9 +768,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         try {
           versionToUse = await importConfigVersion(activeSample.configId);
         } catch (importErr) {
-          setError(
-            intl.formatMessage(messages.importFailed, { error: importErr instanceof Error ? importErr.message : String(importErr) }),
-          );
+          setError(intl.formatMessage(messages.importFailed, { error: extractGraphQLErrorMessage(importErr, intl) }));
           setIsUploading(false);
           return;
         }
@@ -778,7 +784,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         setUploadStatus([{ file: activeSample.name, status: 'error', error: result.error }]);
       }
     } catch (err) {
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
       setIsUploading(false);
     }
@@ -900,8 +906,8 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         <FormField label={intl.formatMessage(messages.profileLabel)} description={intl.formatMessage(messages.profileDescription)}>
           <Select
             selectedOption={selectedVersion}
-            onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-            options={getVersionOptions()}
+            onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
+            options={versionOptions}
             placeholder={intl.formatMessage(versions.length === 0 ? messages.profileLoading : messages.profilePlaceholder)}
             disabled={isUploading || versions.length === 0 || (isSampleMode && showAutoImport && autoImportConfig)}
             loadingText={intl.formatMessage(messages.profileLoading)}

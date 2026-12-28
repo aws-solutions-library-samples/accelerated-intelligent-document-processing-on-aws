@@ -695,6 +695,18 @@
     "defaultMessage": "Response type: <strong>{type}</strong>",
     "description": "Notice above an agent's results. {type} is the result type the agent returned (plotData, table or text), in bold and as is, or the word for an unknown type."
   },
+  "agents.result.responseTypeName.plotData": {
+    "defaultMessage": "plotData",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. plotData: the answer is a chart."
+  },
+  "agents.result.responseTypeName.table": {
+    "defaultMessage": "table",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. table: the answer is a table."
+  },
+  "agents.result.responseTypeName.text": {
+    "defaultMessage": "text",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. text: the answer is text."
+  },
   "agents.result.resultsFor": {
     "defaultMessage": "Results for: <i>{query}</i>",
     "description": "Heading of an agent's results. {query} is the question the agent answered, in italics and as it was sent."
@@ -1091,6 +1103,10 @@
     "defaultMessage": "Close modal",
     "description": "Screen-reader name of the close (X) button of every dialog that sets no label of its own. It replaces Cloudscape's French (which says \"modal\"), so it must read the same as the sign-out dialog's topNavigation.signOutModal.closeAriaLabel."
   },
+  "common.apiError.code.alreadyClaimed": {
+    "defaultMessage": "ALREADY_CLAIMED: {detail}",
+    "description": "Error text the server sent as the code ALREADY_CLAIMED followed by a detail, shown in the message for a failed call. The code means the review item or document is already claimed by, or assigned to, someone else. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.alreadyReviewed": {
     "defaultMessage": "ALREADY_REVIEWED: {detail}",
     "description": "Error text the server sent as the code ALREADY_REVIEWED followed by a detail, shown in the message for a failed call. The code means the document is already reviewed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
@@ -1098,6 +1114,14 @@
   "common.apiError.code.alreadyYours": {
     "defaultMessage": "ALREADY_YOURS: {detail}",
     "description": "Error text the server sent as the code ALREADY_YOURS followed by a detail, shown in the message for a failed call. The code means the review item is already claimed by the same user. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.answersInvalid": {
+    "defaultMessage": "ANSWERS_INVALID: {detail}",
+    "description": "Error text the server sent as the code ANSWERS_INVALID followed by a detail, shown in the message for a failed call. The code means the answers to the questionnaire are not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.answersTooLarge": {
+    "defaultMessage": "ANSWERS_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code ANSWERS_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the answers to the questionnaire are larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.assigneeNotEligible": {
     "defaultMessage": "ASSIGNEE_NOT_ELIGIBLE: {detail}",
@@ -1111,6 +1135,46 @@
     "defaultMessage": "BAD_CONFIGURATION: {detail}",
     "description": "Error text the server sent as the code BAD_CONFIGURATION followed by a detail, shown in the message for a failed call. The code means the deployment is misconfigured. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.badQuestionnaire": {
+    "defaultMessage": "BAD_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code BAD_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the questionnaire of a queue is not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.baselineNotConfigured": {
+    "defaultMessage": "BASELINE_NOT_CONFIGURED: {detail}",
+    "description": "Error text the server sent as the code BASELINE_NOT_CONFIGURED followed by a detail, shown in the message for a failed call. The code means the bucket for the evaluation baseline is not configured, so the baseline cannot be saved. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.bdaMode": {
+    "defaultMessage": "BDA_MODE: {detail}",
+    "description": "Error text the server sent as the code BDA_MODE followed by a detail, shown in the message for a failed call. The code means the document is processed with Bedrock Data Automation, which does not allow section, class, page and text changes. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.capReached": {
+    "defaultMessage": "CAP_REACHED: {detail}",
+    "description": "Error text the server sent as the code CAP_REACHED followed by a detail, shown in the message for a failed call. The code means the reviewer already holds as many claims as the queue allows. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseKey": {
+    "defaultMessage": "CASE_KEY: {detail}",
+    "description": "Error text the server sent as the code CASE_KEY followed by a detail, shown in the message for a failed call. The code means a document whose key has the shape of a case item cannot be reviewed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseTimedOut": {
+    "defaultMessage": "CASE_TIMED_OUT: {detail}",
+    "description": "Error text the server sent as the code CASE_TIMED_OUT followed by a detail, shown in the message for a failed call. The code means the step of the case has timed out. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseUnreadable": {
+    "defaultMessage": "CASE_UNREADABLE: {detail}",
+    "description": "Error text the server sent as the code CASE_UNREADABLE followed by a detail, shown in the message for a failed call. The code means the review item has lost its case. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.configUnavailable": {
+    "defaultMessage": "CONFIG_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code CONFIG_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the queue definitions could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.contentTooLarge": {
+    "defaultMessage": "CONTENT_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code CONTENT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the content is larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.correctionsNotAllowed": {
+    "defaultMessage": "CORRECTIONS_NOT_ALLOWED: {detail}",
+    "description": "Error text the server sent as the code CORRECTIONS_NOT_ALLOWED followed by a detail, shown in the message for a failed call. The code means the data extracted for the queue is view only or hidden, so corrections are refused. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.cycleChanged": {
     "defaultMessage": "CYCLE_CHANGED: {detail}",
     "description": "Error text the server sent as the code CYCLE_CHANGED followed by a detail, shown in the message for a failed call. The code means the document has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
@@ -1119,9 +1183,29 @@
     "defaultMessage": "DOCUMENT_NOT_FOUND: {detail}",
     "description": "Error text the server sent as the code DOCUMENT_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the document no longer exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.documentOnly": {
+    "defaultMessage": "DOCUMENT_ONLY: {detail}",
+    "description": "Error text the server sent as the code DOCUMENT_ONLY followed by a detail, shown in the message for a failed call. The code means the action is available for a document but not for a case item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.draftTooLarge": {
     "defaultMessage": "DRAFT_TOO_LARGE: {detail}",
     "description": "Error text the server sent as the code DRAFT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the draft being saved is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.draftsTooLarge": {
+    "defaultMessage": "DRAFTS_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code DRAFTS_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the drafts are larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.finalizing": {
+    "defaultMessage": "FINALIZING: {detail}",
+    "description": "Error text the server sent as the code FINALIZING followed by a detail, shown in the message for a failed call. The code means the review was submitted and its corrections are being applied. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.heldByOther": {
+    "defaultMessage": "HELD_BY_OTHER: {detail}",
+    "description": "Error text the server sent as the code HELD_BY_OTHER followed by a detail, shown in the message for a failed call. The code means another reviewer holds the review, and only an Admin may skip it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.invalidDmn": {
+    "defaultMessage": "INVALID_DMN: {detail}",
+    "description": "Error text the server sent as the code INVALID_DMN followed by a detail, shown in the message for a failed call. The code means the routing rules file (DMN decision table) could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.invalidRouting": {
     "defaultMessage": "INVALID_ROUTING: {detail}",
@@ -1131,6 +1215,10 @@
     "defaultMessage": "INVALID_STATE: {detail}",
     "description": "Error text the server sent as the code INVALID_STATE followed by a detail, shown in the message for a failed call. The code means the item is not in a state that allows the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.itemNotFound": {
+    "defaultMessage": "ITEM_NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code ITEM_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the review item does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.jobActive": {
     "defaultMessage": "JOB_ACTIVE: {detail}",
     "description": "Error text the server sent as the code JOB_ACTIVE followed by a detail, shown in the message for a failed call. The code means a bulk review job is still running. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
@@ -1139,17 +1227,57 @@
     "defaultMessage": "JOB_FINISHED: {detail}",
     "description": "Error text the server sent as the code JOB_FINISHED followed by a detail, shown in the message for a failed call. The code means the bulk review job has already finished. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.labelsBreakSchema": {
+    "defaultMessage": "LABELS_BREAK_SCHEMA: {detail}",
+    "description": "Error text the server sent as the code LABELS_BREAK_SCHEMA followed by a detail, shown in the message for a failed call. The code means the saved labels do not fit the schema of the document class of the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.leaseExpired": {
     "defaultMessage": "LEASE_EXPIRED: {detail}",
     "description": "Error text the server sent as the code LEASE_EXPIRED followed by a detail, shown in the message for a failed call. The code means the claim of the user on the review item expired. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.liveItem": {
+    "defaultMessage": "LIVE_ITEM: {detail}",
+    "description": "Error text the server sent as the code LIVE_ITEM followed by a detail, shown in the message for a failed call. The code means the step of the case already has an item in review. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.noLabel": {
     "defaultMessage": "NO_LABEL: {detail}",
     "description": "Error text the server sent as the code NO_LABEL followed by a detail, shown in the message for a failed call. The code means the section has no labels in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.noQuestionnaire": {
+    "defaultMessage": "NO_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code NO_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the review item or queue has no questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noReviewItem": {
+    "defaultMessage": "NO_REVIEW_ITEM: {detail}",
+    "description": "Error text the server sent as the code NO_REVIEW_ITEM followed by a detail, shown in the message for a failed call. The code means the document has no review item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noReviewPending": {
+    "defaultMessage": "NO_REVIEW_PENDING: {detail}",
+    "description": "Error text the server sent as the code NO_REVIEW_PENDING followed by a detail, shown in the message for a failed call. The code means the document has no review waiting, so there is nothing to act on. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notACompletedReview": {
+    "defaultMessage": "NOT_A_COMPLETED_REVIEW: {detail}",
+    "description": "Error text the server sent as the code NOT_A_COMPLETED_REVIEW followed by a detail, shown in the message for a failed call. The code means the run does not follow a completed review of the document. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notAMember": {
+    "defaultMessage": "NOT_A_MEMBER: {detail}",
+    "description": "Error text the server sent as the code NOT_A_MEMBER followed by a detail, shown in the message for a failed call. The code means the user is not a member of the queue. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notAssigned": {
+    "defaultMessage": "NOT_ASSIGNED: {detail}",
+    "description": "Error text the server sent as the code NOT_ASSIGNED followed by a detail, shown in the message for a failed call. The code means the review item is not assigned to the user, so the action is refused. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notClaimed": {
+    "defaultMessage": "NOT_CLAIMED: {detail}",
+    "description": "Error text the server sent as the code NOT_CLAIMED followed by a detail, shown in the message for a failed call. The code means nobody has claimed the review, so there is nothing to release. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.notEligible": {
     "defaultMessage": "NOT_ELIGIBLE: {detail}",
     "description": "Error text the server sent as the code NOT_ELIGIBLE followed by a detail, shown in the message for a failed call. The code means the item or document is not eligible for the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notFound": {
+    "defaultMessage": "NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the item the request names does not exist, such as a job, document, section or configuration. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.notInSet": {
     "defaultMessage": "NOT_IN_SET: {detail}",
@@ -1159,29 +1287,89 @@
     "defaultMessage": "NOT_LEASE_HOLDER: {detail}",
     "description": "Error text the server sent as the code NOT_LEASE_HOLDER followed by a detail, shown in the message for a failed call. The code means the user does not hold the claim on the review item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.outOfScope": {
+    "defaultMessage": "OUT_OF_SCOPE: {detail}",
+    "description": "Error text the server sent as the code OUT_OF_SCOPE followed by a detail, shown in the message for a failed call. The code means the profile of the item is outside the scope of the user. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.personRequired": {
+    "defaultMessage": "PERSON_REQUIRED: {detail}",
+    "description": "Error text the server sent as the code PERSON_REQUIRED followed by a detail, shown in the message for a failed call. The code means only a signed-in person, not a service identity, can answer a questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.protectedQueue": {
     "defaultMessage": "PROTECTED_QUEUE: {detail}",
     "description": "Error text the server sent as the code PROTECTED_QUEUE followed by a detail, shown in the message for a failed call. The code means the review queue is protected, such as the Default queue, and cannot be changed this way. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireNotFound": {
+    "defaultMessage": "QUESTIONNAIRE_NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the questionnaire version does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireRequired": {
+    "defaultMessage": "QUESTIONNAIRE_REQUIRED: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_REQUIRED followed by a detail, shown in the message for a failed call. The code means the questionnaire of the item must be answered, and only an Admin can skip it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireUnavailable": {
+    "defaultMessage": "QUESTIONNAIRE_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the questionnaire version the item answers could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueChanged": {
+    "defaultMessage": "QUEUE_CHANGED: {detail}",
+    "description": "Error text the server sent as the code QUEUE_CHANGED followed by a detail, shown in the message for a failed call. The code means someone else changed the queue after the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.queueExists": {
     "defaultMessage": "QUEUE_EXISTS: {detail}",
     "description": "Error text the server sent as the code QUEUE_EXISTS followed by a detail, shown in the message for a failed call. The code means a review queue with this id already exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.queueFinalizing": {
+    "defaultMessage": "QUEUE_FINALIZING: {detail}",
+    "description": "Error text the server sent as the code QUEUE_FINALIZING followed by a detail, shown in the message for a failed call. The code means an item in the queue is being finalized, so the change must wait. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueManaged": {
+    "defaultMessage": "QUEUE_MANAGED: {detail}",
+    "description": "Error text the server sent as the code QUEUE_MANAGED followed by a detail, shown in the message for a failed call. The code means the document is in a review queue and must be worked from Review Queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.reasonRequired": {
     "defaultMessage": "REASON_REQUIRED: {detail}",
     "description": "Error text the server sent as the code REASON_REQUIRED followed by a detail, shown in the message for a failed call. The code means the action needs a reason and none was given. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.resultTooLarge": {
+    "defaultMessage": "RESULT_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code RESULT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the review result is too large to save. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.reviewFinished": {
+    "defaultMessage": "REVIEW_FINISHED: {detail}",
+    "description": "Error text the server sent as the code REVIEW_FINISHED followed by a detail, shown in the message for a failed call. The code means the review is already finished, so there is nothing to act on. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.reviewUnavailable": {
+    "defaultMessage": "REVIEW_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code REVIEW_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the stack has no review queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.role": {
     "defaultMessage": "ROLE: {detail}",
     "description": "Error text the server sent as the code ROLE followed by a detail, shown in the message for a failed call. The code means the role of the user does not allow the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.staleAnswers": {
+    "defaultMessage": "STALE_ANSWERS: {detail}",
+    "description": "Error text the server sent as the code STALE_ANSWERS followed by a detail, shown in the message for a failed call. The code means newer answers to the questionnaire were saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.staleCycle": {
     "defaultMessage": "STALE_CYCLE: {detail}",
     "description": "Error text the server sent as the code STALE_CYCLE followed by a detail, shown in the message for a failed call. The code means the review item has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.staleDraft": {
+    "defaultMessage": "STALE_DRAFT: {detail}",
+    "description": "Error text the server sent as the code STALE_DRAFT followed by a detail, shown in the message for a failed call. The code means a newer draft was saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.staleEdit": {
+    "defaultMessage": "STALE_EDIT: {detail}",
+    "description": "Error text the server sent as the code STALE_EDIT followed by a detail, shown in the message for a failed call. The code means the section was saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.tooLarge": {
     "defaultMessage": "TOO_LARGE: {detail}",
     "description": "Error text the server sent as the code TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the content is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.unknownQuestionnaire": {
+    "defaultMessage": "UNKNOWN_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code UNKNOWN_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the queue has no such questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.unknownQueue": {
     "defaultMessage": "UNKNOWN_QUEUE: {detail}",
@@ -1778,6 +1966,42 @@
   "common.pagination.previous": {
     "defaultMessage": "Previous page",
     "description": "Screen-reader label of the previous-page button of a table's pagination."
+  },
+  "common.pricingUnit.cacheReadInputTokens": {
+    "defaultMessage": "cacheReadInputTokens",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token read from the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.cacheWriteInputTokens": {
+    "defaultMessage": "cacheWriteInputTokens",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token written to the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.documents": {
+    "defaultMessage": "documents",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one document. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.gbSeconds": {
+    "defaultMessage": "gb_seconds",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one GB-second of Lambda compute (one gigabyte of memory for one second). English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.inputTokens": {
+    "defaultMessage": "inputTokens",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token sent to a model. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.outputTokens": {
+    "defaultMessage": "outputTokens",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one output token a model returned. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.pages": {
+    "defaultMessage": "pages",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one page. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.requests": {
+    "defaultMessage": "requests",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one request. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.totalTokens": {
+    "defaultMessage": "totalTokens",
+    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one token, input and output together. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.processChanges.noResponse": {
     "defaultMessage": "Failed to process changes - no response received",
@@ -9739,6 +9963,10 @@
     "defaultMessage": "Loading pricing data...",
     "description": "Shown in Reports › Estimated Cost on the document page while the stack's pricing loads."
   },
+  "documents.estimatedCost.phase.applyReviewChanges": {
+    "defaultMessage": "ApplyReviewChanges",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for applying the changes from a human review to the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
   "documents.estimatedCost.phase.assessment": {
     "defaultMessage": "Assessment",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for assessing the confidence of the extracted data. English shows the phase as metered; a translation spells it out as a short readable label."
@@ -9771,6 +9999,10 @@
     "defaultMessage": "Classification",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document, or its pages, in one step. English shows the phase as metered; a translation spells it out as a short readable label."
   },
+  "documents.estimatedCost.phase.evaluation": {
+    "defaultMessage": "Evaluation",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for comparing the extracted data with the baseline in an evaluation. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
   "documents.estimatedCost.phase.extraction": {
     "defaultMessage": "Extraction",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting the data fields from each section. English shows the phase as metered; a translation spells it out as a short readable label."
@@ -9779,9 +10011,21 @@
     "defaultMessage": "ExtractionCorrection",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for correcting an extraction. English shows the phase as metered; a translation spells it out as a short readable label."
   },
+  "documents.estimatedCost.phase.extractionEscalation": {
+    "defaultMessage": "ExtractionEscalation",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the second extraction attempt that checks a result that failed validation. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
   "documents.estimatedCost.phase.ocr": {
     "defaultMessage": "OCR",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for text recognition (OCR) of the pages. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.policyClassification": {
+    "defaultMessage": "PolicyClassification",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.routing": {
+    "defaultMessage": "Routing",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for routing the document after processing. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.ruleValidation": {
     "defaultMessage": "RuleValidation",
@@ -9799,6 +10043,10 @@
     "defaultMessage": "SectionClassification",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying each section, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
   },
+  "documents.estimatedCost.phase.sectionVectors": {
+    "defaultMessage": "SectionVectors",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the embeddings that store and search the sections of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
   "documents.estimatedCost.phase.splitting": {
     "defaultMessage": "Splitting",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for finding where the document splits into sections, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
@@ -9810,6 +10058,10 @@
   "documents.estimatedCost.phase.textractInsights": {
     "defaultMessage": "TextractInsights",
     "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for Textract Insights, the Textract-based processing of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.workflows": {
+    "defaultMessage": "Workflows",
+    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the steps of a case workflow that ran for the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.subtotal": {
     "defaultMessage": "{context} Subtotal",
@@ -9877,7 +10129,7 @@
   },
   "documents.evaluationReport.documentNotScored.bodyWithReason": {
     "defaultMessage": "No section had an extractable schema ({reason}), so accuracy figures would be meaningless and are omitted.",
-    "description": "Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded, as it writes it."
+    "description": "Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded: its own label for a known reason (such as no extractable schema), else the reason as recorded."
   },
   "documents.evaluationReport.documentNotScored.header": {
     "defaultMessage": "This document was not scored",
@@ -10621,7 +10873,7 @@
   },
   "documents.jsonEditor.cannotFormat": {
     "defaultMessage": "Cannot format: {detail}",
-    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is the JSON parser's own message, shown as is."
+    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is."
   },
   "documents.jsonEditor.copied": {
     "defaultMessage": "✓ Copied",
@@ -10645,7 +10897,7 @@
   },
   "documents.jsonEditor.invalidJson": {
     "defaultMessage": "Invalid JSON: {detail}",
-    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is the JSON parser's own message, shown as is."
+    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is."
   },
   "documents.jsonEditor.lines": {
     "defaultMessage": "{count, plural, one {# line} other {# lines}}",
@@ -12557,7 +12809,7 @@
   },
   "documents.sections.download.baselineFailedWithError": {
     "defaultMessage": "Failed to download baseline data: {error}",
-    "description": "Error notice when a section row's Download Baseline fails. {error} is the failure's message, in English."
+    "description": "Error notice when a section row's Download Baseline fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent."
   },
   "documents.sections.download.baselineNotFound": {
     "defaultMessage": "Baseline data not found. The baseline may not have been set for this document yet.",
@@ -12581,7 +12833,7 @@
   },
   "documents.sections.download.predictionFailedWithError": {
     "defaultMessage": "Failed to download prediction data: {error}",
-    "description": "Error notice when a section row's Download Data fails. {error} is the failure's message, in English."
+    "description": "Error notice when a section row's Download Data fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent."
   },
   "documents.sections.empty.body": {
     "defaultMessage": "This document has no sections.",
@@ -13079,6 +13331,22 @@
     "defaultMessage": "Job processing failed",
     "description": "Error in the Troubleshoot dialog when the troubleshooting job failed and gave no reason."
   },
+  "documents.troubleshoot.jobStatus.completed": {
+    "defaultMessage": "COMPLETED",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. COMPLETED: the agent finished its analysis."
+  },
+  "documents.troubleshoot.jobStatus.failed": {
+    "defaultMessage": "FAILED",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. FAILED: the job failed."
+  },
+  "documents.troubleshoot.jobStatus.pending": {
+    "defaultMessage": "PENDING",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PENDING: the job exists and has not started yet."
+  },
+  "documents.troubleshoot.jobStatus.processing": {
+    "defaultMessage": "PROCESSING",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PROCESSING: the agent is analyzing the document."
+  },
   "documents.troubleshoot.minimize": {
     "defaultMessage": "Minimize",
     "description": "Button of the Troubleshoot dialog that collapses it to a chip while the analysis runs."
@@ -13086,6 +13354,10 @@
   "documents.troubleshoot.noJob": {
     "defaultMessage": "Failed to create troubleshoot job",
     "description": "Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason."
+  },
+  "documents.troubleshoot.queryShown": {
+    "defaultMessage": "Troubleshoot {document} for failures or performance issues.",
+    "description": "Heading of the Troubleshoot results, after \"Results for:\". It is the request sent to the analysis agent, which is always in English, shown here in the UI language. {document} is the document key, shown as is."
   },
   "documents.troubleshoot.ready": {
     "defaultMessage": "Troubleshoot results ready",
@@ -13109,7 +13381,7 @@
   },
   "documents.troubleshoot.status": {
     "defaultMessage": "Status: {status}",
-    "description": "Status of the troubleshooting job. {status} is the job status code (PENDING, PROCESSING, COMPLETED), shown as is."
+    "description": "Status of the troubleshooting job. {status} is the job status, as its own label (PENDING, PROCESSING, COMPLETED, FAILED) or as stored for a status without a label."
   },
   "documents.troubleshoot.submitFailed": {
     "defaultMessage": "Failed to submit troubleshoot query",
@@ -22501,7 +22773,7 @@
   },
   "testStudio.addDocuments.structureOptionalNote": {
     "defaultMessage": "(optional — omit to add unlabeled documents)",
-    "description": "Note written beside the baseline/ folder in the drawing of the required zip layout: the folder can be left out. Keep it short; it sits on one line of a text drawing."
+    "description": "Note written on its own line under the baseline/ folder in the drawing of the required zip layout: the folder can be left out. Keep it short; it is one line of a text drawing."
   },
   "testStudio.addDocuments.unlabeledNote": {
     "defaultMessage": "Files without matching baseline data in the evaluation bucket are added unlabeled. If this set is labeled, one of them makes it read as unlabeled until it is draft-labeled; its existing labels are kept.",

@@ -77,4 +77,25 @@ describe('the Estimated Cost phases', () => {
     expect(text).toContain('Sous-total : Zeta');
     expect(text).not.toContain('OCR Subtotal');
   });
+
+  it('labels every phase the backend meters, including the seven that had no message', async () => {
+    const phases = [
+      'Evaluation',
+      'ExtractionEscalation',
+      'SectionVectors',
+      'Workflows',
+      'Routing',
+      'ApplyReviewChanges',
+      'PolicyClassification',
+    ];
+    const metering = Object.fromEntries(phases.map((p) => [`${p}/bedrock/m`, { outputTokens: 10 }]));
+    const fr = Object.fromEntries(
+      phases.map((p) => [`documents.estimatedCost.phase.${p.charAt(0).toLowerCase()}${p.slice(1)}`, `FR ${p}`]),
+    );
+    const { unmount } = render(<MeteringTable meteringData={metering} />, { wrapper: English });
+    expect(phaseColumn()).toEqual([...phases].sort());
+    unmount();
+    renderWithIntl(<MeteringTable meteringData={metering} />, { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: fr });
+    await waitFor(() => expect(phaseColumn()).toEqual([...phases].sort().map((p) => `FR ${p}`)));
+  });
 });

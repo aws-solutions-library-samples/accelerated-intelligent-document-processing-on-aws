@@ -32,6 +32,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { documentEditHref } from '../../routes/constants';
 import { getFilePresignedUrl } from '../../graphql/generated';
 import { UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { isBaselineAvailable } from '../document-panel/document-export';
 import { actionReasonMessages } from '../document-actions/action-reasons';
 import { ColumnPreferences, fillTableColumns, useColumnPreferences } from '../common/detail-table-columns';
@@ -278,7 +279,8 @@ const messages = defineMessages<{
   downloadPredictionFailedWithError: {
     id: 'documents.sections.download.predictionFailedWithError',
     defaultMessage: 'Failed to download prediction data: {error}',
-    description: "Error notice when a section row's Download Data fails. {error} is the failure's message, in English.",
+    description:
+      "Error notice when a section row's Download Data fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent.",
   },
   downloadNoUrl: {
     id: 'documents.sections.download.noUrl',
@@ -300,7 +302,8 @@ const messages = defineMessages<{
   downloadBaselineFailedWithError: {
     id: 'documents.sections.download.baselineFailedWithError',
     defaultMessage: 'Failed to download baseline data: {error}',
-    description: "Error notice when a section row's Download Baseline fails. {error} is the failure's message, in English.",
+    description:
+      "Error notice when a section row's Download Baseline fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent.",
   },
   downloadBaselineNotFound: {
     id: 'documents.sections.download.baselineNotFound',
@@ -778,11 +781,11 @@ const ActionsCell = ({ item, documentItem }: { item: SectionItem; documentItem: 
     } catch (error) {
       logger.error(`Error downloading ${type} data:`, error);
 
-      // The failure's own message is shown as it is; which download failed picks the sentence.
-      const failure = error instanceof UiError ? error.wordedWith(intl) : (error as Error).message;
+      // Which download failed picks the sentence; the failure is shown in the UI's language, and matched as raised.
+      const failure = getErrorMessage(error, intl);
       let errorMessage = intl.formatMessage(type === 'baseline' ? messages.downloadBaselineFailed : messages.downloadPredictionFailed);
 
-      if (type === 'baseline' && failure?.includes('not found')) {
+      if (type === 'baseline' && getErrorMessage(error).includes('not found')) {
         errorMessage = intl.formatMessage(messages.downloadBaselineNotFound);
       } else if (failure) {
         errorMessage = intl.formatMessage(

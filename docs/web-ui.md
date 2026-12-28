@@ -1345,9 +1345,14 @@ once more.
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
   the warning's first sentence is translated, and the list of runs and reasons after it is the
-  backend's;
+  backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
+  not one of the common cases the UI words itself (a stray character, a cut-off file, an
+  unquoted property name);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
-  for the Inbox's message types and for the review queues, such as the **Default** queue;
+  for the Inbox's message types, for the review queues, such as the **Default** queue, and for
+  the sample documents on the **Upload** page;
+- the database schema the **Document Analytics** page shows when an agent read it, which is the
+  schema the Analytics agent is given, word for word;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a

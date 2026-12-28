@@ -11,6 +11,7 @@ import MarkdownViewer from '../document-viewer/MarkdownViewer';
 import PageImageViewer from '../common/PageImageViewer';
 import { getFileContents, uploadDocument } from '../../graphql/generated';
 import { displayImageUri } from '../common/page-image-uri';
+import { getErrorMessage } from '../../utils/errorUtils';
 import {
   colorBackgroundCellShaded,
   colorBackgroundContainerContent,
@@ -626,8 +627,9 @@ const PageTextEditorModal = ({
       }
     } catch (err) {
       logger.error('Error fetching content:', err);
-      // String(), as the template literal did: the API client rejects with a plain `{ errors }` object, which has no message.
-      setError(intl.formatMessage(messages.loadFailed, { error: String((err as Error).message) }));
+      // The API client rejects with a plain `{ errors }` object: getErrorMessage reads its text, and words a UiError
+      // and the server's codes in the UI's language.
+      setError(intl.formatMessage(messages.loadFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setIsLoading(false);
     }
@@ -650,7 +652,7 @@ const PageTextEditorModal = ({
       logger.info('Saved text content to:', savedUri);
     } catch (err) {
       logger.error('Error saving content:', err);
-      setError(intl.formatMessage(messages.saveFailed, { page: id, error: String((err as Error).message) }));
+      setError(intl.formatMessage(messages.saveFailed, { page: id, error: getErrorMessage(err, intl) }));
       setIsSaving(false);
       return;
     }
@@ -661,7 +663,7 @@ const PageTextEditorModal = ({
       await onSave?.({ pageId: id, textUri: savedUri });
     } catch (err) {
       logger.error('Saved the page text, but the follow-up failed:', err);
-      setUnfinished({ page: { pageId: id, textUri: savedUri }, originalText, message: (err as Error).message });
+      setUnfinished({ page: { pageId: id, textUri: savedUri }, originalText, message: getErrorMessage(err, intl) });
       setIsSaving(false);
       return;
     }
@@ -678,7 +680,7 @@ const PageTextEditorModal = ({
       setUnfinished(null);
       handleCloseModal();
     } catch (err) {
-      setUnfinished({ ...unfinished, message: (err as Error).message, restoreError: undefined });
+      setUnfinished({ ...unfinished, message: getErrorMessage(err, intl), restoreError: undefined });
     } finally {
       setIsRetrying(false);
     }
@@ -695,7 +697,7 @@ const PageTextEditorModal = ({
       setRestored(intl.formatMessage(messages.restored, { page: unfinished.page.pageId }));
       setUnfinished(null);
     } catch (err) {
-      setUnfinished({ ...unfinished, restoreError: intl.formatMessage(messages.restoreFailed, { error: String((err as Error).message) }) });
+      setUnfinished({ ...unfinished, restoreError: intl.formatMessage(messages.restoreFailed, { error: getErrorMessage(err, intl) }) });
     } finally {
       setIsRetrying(false);
     }

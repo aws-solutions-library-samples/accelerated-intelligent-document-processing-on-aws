@@ -22,6 +22,7 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 
 import { valueSourceLabel } from '../common/labels';
 import { colorBackgroundInputDisabled, colorTextBodyDefault } from '@cloudscape-design/design-tokens';
+import { getJsonValidationError } from '../common/utilities';
 
 /** The key of the edit history in the document's JSON: data, not text shown as a label of its own. */
 const EDIT_HISTORY_KEY = '_editHistory';
@@ -90,13 +91,13 @@ const messages = defineMessages<{
     id: 'documents.jsonEditor.invalidJson',
     defaultMessage: 'Invalid JSON: {detail}',
     description:
-      "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is the JSON parser's own message, shown as is.",
+      "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is.",
   },
   cannotFormat: {
     id: 'documents.jsonEditor.cannotFormat',
     defaultMessage: 'Cannot format: {detail}',
     description:
-      "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is the JSON parser's own message, shown as is.",
+      "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is.",
   },
   titleViewer: {
     id: 'documents.jsonEditor.titleViewer',
@@ -377,7 +378,7 @@ const JSONEditorTab = ({
         onPredictionChange(parsed);
       }
     } catch (e) {
-      setPredictionError({ kind: 'invalid', detail: (e as Error).message });
+      setPredictionError({ kind: 'invalid', detail: getJsonValidationError(e as Error, intl) });
     }
   };
 
@@ -392,7 +393,7 @@ const JSONEditorTab = ({
         onBaselineChange(parsed);
       }
     } catch (e) {
-      setBaselineError({ kind: 'invalid', detail: (e as Error).message });
+      setBaselineError({ kind: 'invalid', detail: getJsonValidationError(e as Error, intl) });
     }
   };
 
@@ -421,9 +422,9 @@ const JSONEditorTab = ({
       }
     } catch (e) {
       if (type === 'prediction') {
-        setPredictionError({ kind: 'cannotFormat', detail: (e as Error).message });
+        setPredictionError({ kind: 'cannotFormat', detail: getJsonValidationError(e as Error, intl) });
       } else {
-        setBaselineError({ kind: 'cannotFormat', detail: (e as Error).message });
+        setBaselineError({ kind: 'cannotFormat', detail: getJsonValidationError(e as Error, intl) });
       }
     }
   };

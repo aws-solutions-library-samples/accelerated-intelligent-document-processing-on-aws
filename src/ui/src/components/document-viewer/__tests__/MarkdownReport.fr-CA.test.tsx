@@ -113,9 +113,9 @@ const FR = {
   'documents.markdownViewer.expandDetails': 'Développer les détails',
   'documents.markdownViewer.download': 'Télécharger',
   'documents.markdownViewer.print': 'Imprimer',
-  'documents.markdownReport.summary.printTitle': 'Résumé du document',
+  'documents.markdownReport.summary.printTitle': 'Sommaire du document',
   'documents.markdownReport.evaluation.printTitle': 'Rapport d’évaluation',
-  'documents.markdownReport.ruleValidation.printTitle': 'Résumé de la validation des règles de politique',
+  'documents.markdownReport.ruleValidation.printTitle': 'Sommaire de validation des règles de politique',
   // Each report's three sentences, from the table above.
   ...Object.fromEntries(
     REPORTS.flatMap(({ report, fr }) =>
@@ -148,14 +148,14 @@ const deferred = () => {
 
 /** Each report's printed title in French, from the catalog above. */
 const FR_PRINT_TITLES: Record<MarkdownReportKind, string> = {
-  summary: 'Résumé du document',
+  summary: 'Sommaire du document',
   evaluation: 'Rapport d’évaluation',
-  ruleValidation: 'Résumé de la validation des règles de politique',
+  ruleValidation: 'Sommaire de validation des règles de politique',
 };
 
 const buttonLabels = () => screen.getAllByRole('button').map((button) => button.textContent);
 
-/** Presses the toolbar's Print button and returns the title and `lang` of the page it writes for printing. */
+/** Presses the toolbar's Print button and returns the title, the page's `lang` and the report body's `lang` it writes. */
 const printedPage = (printLabel: string) => {
   const written: string[] = [];
   const printWindow = { document: { open: vi.fn(), write: (html: string) => written.push(html), close: vi.fn() }, print: vi.fn() };
@@ -163,7 +163,7 @@ const printedPage = (printLabel: string) => {
   act(() => screen.getByRole('button', { name: printLabel }).click());
   open.mockRestore();
   const doc = new DOMParser().parseFromString(written.join(''), 'text/html');
-  return { title: doc.title, lang: doc.documentElement.lang };
+  return { title: doc.title, lang: doc.documentElement.lang, bodyLang: doc.body.firstElementChild?.getAttribute('lang') };
 };
 
 const dialog = () => createWrapper().findModal()!;
@@ -225,7 +225,8 @@ describe('the markdown reports under fr-CA', () => {
       renderWithIntl(markdownReport(report), FR_CA);
       expect(await screen.findByRole('button', { name: 'Imprimer' })).toBeInTheDocument();
       expect(buttonLabels()).toEqual(toolbar.fr);
-      expect(printedPage('Imprimer')).toEqual({ title: `${FR_PRINT_TITLES[report]} - doc.pdf`, lang: 'fr-CA' });
+      // The title follows the UI's language; the report body is generated in English, and says so.
+      expect(printedPage('Imprimer')).toEqual({ title: `${FR_PRINT_TITLES[report]} - doc.pdf`, lang: 'fr-CA', bodyLang: 'en' });
     });
   });
 
@@ -297,7 +298,7 @@ describe('the markdown reports under en', () => {
       renderWithIntl(markdownReport(report));
       expect(await screen.findByRole('button', { name: 'Print' })).toBeInTheDocument();
       expect(buttonLabels()).toEqual(toolbar.en);
-      expect(printedPage('Print')).toEqual({ title: `${printTitle} - doc.pdf`, lang: 'en' });
+      expect(printedPage('Print')).toEqual({ title: `${printTitle} - doc.pdf`, lang: 'en', bodyLang: 'en' });
     });
   });
 

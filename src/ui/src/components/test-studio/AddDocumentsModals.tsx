@@ -33,6 +33,7 @@ import { customCutoffIsInvalid, modifiedAfterMessages, resolveModifiedAfter } fr
 import AddProcessedDocumentsModal from './AddProcessedDocumentsModal';
 import { createLatestResponseGuard } from './latestResponseOnly';
 import { useFormatters } from '../../i18n/format';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
 import { defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   formatLeftOut,
@@ -239,7 +240,7 @@ const messages = defineMessages<{
     id: 'testStudio.addDocuments.structureOptionalNote',
     defaultMessage: '(optional — omit to add unlabeled documents)',
     description:
-      'Note written beside the baseline/ folder in the drawing of the required zip layout: the folder can be left out. Keep it short; it sits on one line of a text drawing.',
+      'Note written on its own line under the baseline/ folder in the drawing of the required zip layout: the folder can be left out. Keep it short; it is one line of a text drawing.',
   },
   structureNote: {
     id: 'testStudio.addDocuments.structureNote',
@@ -325,7 +326,8 @@ const REQUIRED_STRUCTURE = `documents.zip
     ├── input/
     │   ├── document1.pdf
     │   └── document2.pdf
-    └── baseline/                 ${OPTIONAL_NOTE_MARKER}
+    └── baseline/
+        ${OPTIONAL_NOTE_MARKER}
         ├── document1.pdf/
         │   └── sections/
         │       └── 1/
@@ -370,6 +372,7 @@ interface AddDocumentsModalsProps {
 const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocumentsModalsProps): React.JSX.Element => {
   const { formatFixed } = useFormatters();
   const intl = useIntl();
+  const fileTokenFormatters = useFileTokenFormatters();
   const bucketChoices = bucketOptions(intl);
   const timeFilterChoices = timeFilterOptions(intl);
   const [filePattern, setFilePattern] = useState('');
@@ -732,6 +735,8 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
               showFileSize
               constraintText={intl.formatMessage(messages.zipConstraint)}
               i18nStrings={{
+                // The chosen zip's size and date in the UI's language; Cloudscape's defaults are English only.
+                ...fileTokenFormatters,
                 uploadButtonText: () => intl.formatMessage(messages.zipChoose),
                 dropzoneText: () => intl.formatMessage(messages.zipDrop),
                 removeFileAriaLabel: (fileIndex: number) => intl.formatMessage(messages.zipRemove, { index: fileIndex + 1 }),

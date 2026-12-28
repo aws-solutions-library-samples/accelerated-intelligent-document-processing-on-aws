@@ -26,6 +26,7 @@ import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
 import { DOCUMENTS_PATH, MY_TASKS_PATH, documentEditHref, parseEditOrigin } from '../../routes/constants';
 import { usesAwsBlueprints } from '../../utils/blueprint-mode';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { baselineCopyBlockedReason, copyDocumentToBaseline } from '../common/copy-to-baseline';
 import { getConfigClassOptions } from '../common/config-class-options';
 import { saveDocumentGroupingOrThrow } from '../common/document-grouping';
@@ -249,7 +250,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
             {loadError === null || loadError === 'load-failed' ? (
               <FormattedMessage {...editScreenSharedMessages.documentCouldNotLoad} />
             ) : (
-              loadError
+              getErrorMessage(loadError, intl)
             )}{' '}
             {isAnnotatorOnly ? (
               <Link href={`#${MY_TASKS_PATH}`}>
