@@ -1340,8 +1340,8 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers and generated report headings, so that tools reading the exports keep
-  working;
+- CSV column headers, generated report headings and exported files' names, so that tools reading
+  the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
