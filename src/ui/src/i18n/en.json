@@ -10307,6 +10307,10 @@
     "defaultMessage": "{count, plural, one {# warning} other {# warnings}}",
     "description": "Status shown in the Policy Discovery jobs table for a completed job that has warnings."
   },
+  "discovery.warnings.documentSpecificRule": {
+    "defaultMessage": "Rule ''{rule}'' may hold values from one document: {text}",
+    "description": "One bullet of the warning on a Policy Discovery job page about a saved policy rule that may hold values from one document. {rule} is the name of the policy rule, kept as written. {text} is the list of amounts, dates or numbers found in the rule, separated by commas, kept as written. Reuse the French of policySchema.specificity.* where the meaning is the same (\"may hold values from one document\")."
+  },
   "discovery.warnings.rulesHeader": {
     "defaultMessage": "Some rules may hold values from one document",
     "description": "Header of the warning on a Policy Discovery job when some saved policy rules contain amounts, dates or account numbers that look like the values of one document."
@@ -10314,6 +10318,10 @@
   "discovery.warnings.sampleHeader": {
     "defaultMessage": "This document looks like a sample",
     "description": "Header of the warning on a Policy Discovery job when the uploaded document looks like a sample document (for example one bank statement) rather than a policy that states rules."
+  },
+  "discovery.warnings.sampleInput": {
+    "defaultMessage": "The uploaded document looks like a sample, not a policy. The rules were inferred for its document type; review them in the Policy Schema tab.",
+    "description": "One bullet of the warning on a Policy Discovery job page: the uploaded document looks like a sample document rather than a policy, so the saved rules were inferred from its document type. The Policy Schema tab is the Policy Schema tab of the Configuration page; use its translated name."
   },
   "discovery.writableProfiles.noneWritable": {
     "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only. Create a profile with Create profile if your configuration scope allows it, or ask an Admin to create one for you.",

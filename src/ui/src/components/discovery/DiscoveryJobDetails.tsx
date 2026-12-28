@@ -33,7 +33,7 @@ import { generateClient } from '../../api/client-shim';
 
 import { getConfigVersion, listDiscoveryJobs, onDiscoveryJobStatusChange, updateConfiguration } from '../../graphql/generated';
 import { applyMultiInstance, parseMultiInstanceHint } from './multiInstanceHint';
-import { discoveryWarningMessages, hasSampleInput, parseDiscoveryWarnings } from './discovery-warnings';
+import { describeDiscoveryWarning, discoveryWarningMessages, hasSampleInput, parseDiscoveryWarnings } from './discovery-warnings';
 import { DISCOVERY_PATH, configurationProfileHref, configurationProfilesHref } from '../../routes/constants';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
@@ -913,7 +913,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
               >
                 <ul>
                   {discoveryWarnings.map((warning) => (
-                    <li key={`${warning.code}-${warning.message}`}>{warning.message}</li>
+                    <li key={`${warning.code}-${warning.message}`}>{describeDiscoveryWarning(warning, intl)}</li>
                   ))}
                 </ul>
               </Alert>

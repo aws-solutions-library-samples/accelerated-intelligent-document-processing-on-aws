@@ -393,6 +393,63 @@ describe("the server's text and a caught error on the Discovery job page, worded
   });
 });
 
+describe('Policy Discovery warnings on the Discovery job page', () => {
+  const SAMPLE =
+    'The uploaded document looks like a sample, not a policy. The rules were inferred for its document type; review them in the Policy Schema tab.';
+  const MORE = '…and 3 more rules may hold values from one document.';
+  const WARNINGS = [
+    { code: 'SAMPLE_INPUT', message: SAMPLE },
+    {
+      code: 'DOCUMENT_SPECIFIC_RULE',
+      rule: 'max_amount',
+      text: '$5.47, 10/31/2024',
+      message: "Rule 'max_amount' may hold values from one document: $5.47, 10/31/2024",
+    },
+    { code: 'DOCUMENT_SPECIFIC_RULE', message: MORE },
+  ];
+  const policyJob = { status: 'COMPLETED', jobType: 'rules', discoveredClassName: 'invoice_class', statusMessage: 'Extracted 3 fields' };
+
+  it('shows only catalog text in fr-CA apart from the rule name, its trigger text and the "and more" entry', async () => {
+    respond({ ...policyJob, warnings: JSON.stringify(WARNINGS) });
+    const { container } = renderJob();
+    await screen.findByText('Extracted 3 fields');
+    expect(
+      textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
+    ).toEqual([]);
+    expect(container.textContent).toContain("⟦Rule '⟧max_amount⟦' may hold values from one document: ⟧$5.47, 10/31/2024");
+    expect(container.textContent).toContain('⟦' + SAMPLE + '⟧');
+    expect(container.textContent).toContain(MORE);
+  });
+
+  it('shows the backend sentences byte for byte in English, and the entry with no rule or no text as sent', async () => {
+    const { IntlProvider } = await import('react-intl');
+    const { render } = await import('@testing-library/react');
+    respond({
+      ...policyJob,
+      warnings: JSON.stringify([...WARNINGS, { code: 'DOCUMENT_SPECIFIC_RULE', rule: 'r', message: "Rule 'r' may hold values: as sent" }]),
+    });
+    const view = render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter initialEntries={['/job/job-1234']}>
+          <Routes>
+            <Route path="/job/:jobId" element={<DiscoveryJobDetails />} />
+          </Routes>
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    await screen.findByText('Extracted 3 fields');
+    const items = Array.from(view.container.querySelectorAll('ul li'))
+      .filter((li) => !li.closest('nav'))
+      .map((li) => li.textContent);
+    expect(items).toEqual([
+      SAMPLE,
+      "Rule 'max_amount' may hold values from one document: $5.47, 10/31/2024",
+      MORE,
+      "Rule 'r' may hold values: as sent",
+    ]);
+  });
+});
+
 describe('Discovery job help panel under fr-CA', () => {
   it('shows only catalog text', async () => {
     const { container } = renderWithIntl(<JobToolsPanel />, FR_CA);
