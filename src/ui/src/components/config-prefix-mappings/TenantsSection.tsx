@@ -441,7 +441,12 @@ const TenantsSection = (): React.JSX.Element => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // The tenant the dialog names, and whether it is the last one, are kept after the dialog closes, until the next
+  // open sets them: read from the list or emptied, the question blanks its name and its note turns from "others
+  // remain" to "last tenant" once the reload shrinks the list, while the dialog still fades.
   const [deleting, setDeleting] = useState<Tenant | null>(null);
+  const [deleteIsLast, setDeleteIsLast] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
 
   useEffect(() => {
@@ -507,7 +512,7 @@ const TenantsSection = (): React.JSX.Element => {
     setDeleteInFlight(true);
     const ok = await removeTenant(deleting.tenantId);
     setDeleteInFlight(false);
-    setDeleting(null);
+    setDeleteOpen(false);
     if (ok) await loadTenants();
   }, [deleting, deleteInFlight, removeTenant, loadTenants]);
 
@@ -584,7 +589,11 @@ const TenantsSection = (): React.JSX.Element => {
           <Button
             variant="inline-link"
             ariaLabel={intl.formatMessage(messages.deleteAria, { tenantId: t.tenantId })}
-            onClick={() => setDeleting(t)}
+            onClick={() => {
+              setDeleting(t);
+              setDeleteIsLast(tenants.length <= 1);
+              setDeleteOpen(true);
+            }}
           >
             <FormattedMessage {...messages.delete} />
           </Button>
@@ -778,15 +787,15 @@ const TenantsSection = (): React.JSX.Element => {
       </Modal>
 
       <Modal
-        visible={!!deleting}
+        visible={deleteOpen}
         onDismiss={() => {
-          if (!deleteInFlight) setDeleting(null);
+          if (!deleteInFlight) setDeleteOpen(false);
         }}
         header={intl.formatMessage(messages.deleteTitle)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
-              <Button variant="link" onClick={() => setDeleting(null)} disabled={deleteInFlight}>
+              <Button variant="link" onClick={() => setDeleteOpen(false)} disabled={deleteInFlight}>
                 <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" onClick={confirmDelete} loading={deleteInFlight}>
@@ -801,7 +810,7 @@ const TenantsSection = (): React.JSX.Element => {
             <FormattedMessage {...messages.deleteBody} values={{ tenantId: deleting?.tenantId ?? '', strong }} />
           </Box>
           <Box color="text-body-secondary">
-            <FormattedMessage {...(tenants.length > 1 ? messages.deleteNoteMany : messages.deleteNoteLast)} />
+            <FormattedMessage {...(deleteIsLast ? messages.deleteNoteLast : messages.deleteNoteMany)} />
           </Box>
         </SpaceBetween>
       </Modal>

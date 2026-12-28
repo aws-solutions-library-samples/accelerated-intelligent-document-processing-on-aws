@@ -728,7 +728,10 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
    * re-save -- a recoverable action, not a failure.
    */
   const [savedWithWarning, setSavedWithWarning] = useState(false);
+  // The mapping the dialog names stays after the dialog closes, until the next open sets it: emptied, the
+  // question reads a blank profile and prefix for the length of the close transition.
   const [deleting, setDeleting] = useState<ConfigPrefixMapping | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
   const [testKey, setTestKey] = useState('');
   const [testResult, setTestResult] = useState<ConfigAssignmentPreview | null>(null);
@@ -832,7 +835,7 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
     setDeleteInFlight(true);
     const ok = await removeMapping(deleting.prefix);
     setDeleteInFlight(false);
-    setDeleting(null);
+    setDeleteOpen(false);
     if (ok) await loadMappings();
   }, [deleting, deleteInFlight, removeMapping, loadMappings]);
 
@@ -992,7 +995,13 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
           <Button variant="inline-link" onClick={() => openEdit(m)}>
             <FormattedMessage {...messages.edit} />
           </Button>
-          <Button variant="inline-link" onClick={() => setDeleting(m)}>
+          <Button
+            variant="inline-link"
+            onClick={() => {
+              setDeleting(m);
+              setDeleteOpen(true);
+            }}
+          >
             <FormattedMessage {...messages.delete} />
           </Button>
           <MappingHistoryLink
@@ -1298,15 +1307,15 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
       </Modal>
 
       <Modal
-        visible={!!deleting}
+        visible={deleteOpen}
         onDismiss={() => {
-          if (!deleteInFlight) setDeleting(null);
+          if (!deleteInFlight) setDeleteOpen(false);
         }}
         header={intl.formatMessage(messages.deleteTitle)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
-              <Button variant="link" onClick={() => setDeleting(null)} disabled={deleteInFlight}>
+              <Button variant="link" onClick={() => setDeleteOpen(false)} disabled={deleteInFlight}>
                 <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" onClick={confirmDelete} loading={deleteInFlight}>
