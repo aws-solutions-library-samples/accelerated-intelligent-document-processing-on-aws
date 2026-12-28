@@ -715,9 +715,12 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [refreshing, setRefreshing] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditScopeModal, setShowEditScopeModal] = useState(false);
+  // The user the Edit scope dialog shows, and the user the Delete dialog asks about, are kept after their dialog
+  // closes, until the next open sets them: emptied on close, the dialogs lost the address and the scope they
+  // showed while they still faded. Each dialog shows while its own flag is set.
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  // The user the Delete dialog asks about; null while it is closed.
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
   const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
@@ -962,9 +965,6 @@ const UserManagementLayout = (): React.JSX.Element => {
       logger.debug('User scope updated successfully');
       setSuccess(intl.formatMessage(messages.scopeUpdated, { email: editingUser.email }));
       setShowEditScopeModal(false);
-      setEditingUser(null);
-      setEditScopeVersions([]);
-      setEditScopeTestSets([]);
       await loadUsers();
     } catch (err) {
       logger.error('Failed to update user scope:', err);
@@ -976,7 +976,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
     if (!awsConfig) {
-      setDeletingUser(null);
+      setDeleteOpen(false);
       setError(intl.formatMessage(messages.configNotReady));
       return;
     }
@@ -1004,7 +1004,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       setLoading(false);
       setDeleting(false);
       // Closed once the call settles, so its Delete button shows the call running.
-      setDeletingUser(null);
+      setDeleteOpen(false);
     }
   };
 
@@ -1029,8 +1029,6 @@ const UserManagementLayout = (): React.JSX.Element => {
   const handleEditScopeModalClose = () => {
     setError('');
     setShowEditScopeModal(false);
-    setEditingUser(null);
-    setEditScopeVersions([]);
   };
 
   const handleRefresh = () => {
@@ -1198,7 +1196,10 @@ const UserManagementLayout = (): React.JSX.Element => {
           )}
           <Button
             variant="link"
-            onClick={() => setDeletingUser(item)}
+            onClick={() => {
+              setDeletingUser(item);
+              setDeleteOpen(true);
+            }}
             disabled={loading || refreshing}
             ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
           >
@@ -1354,15 +1355,15 @@ const UserManagementLayout = (): React.JSX.Element => {
         </Modal>
 
         <Modal
-          visible={deletingUser != null}
+          visible={deleteOpen}
           onDismiss={() => {
-            if (!deleting) setDeletingUser(null);
+            if (!deleting) setDeleteOpen(false);
           }}
           header={intl.formatMessage(messages.deleteTitle)}
           footer={
             <Box float="right">
               <SpaceBetween direction="horizontal" size="xs">
-                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
+                <Button variant="link" disabled={deleting} onClick={() => setDeleteOpen(false)}>
                   {intl.formatMessage(messages.deleteCancel)}
                 </Button>
                 <Button
