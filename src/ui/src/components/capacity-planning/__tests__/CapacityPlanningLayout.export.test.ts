@@ -91,8 +91,8 @@ describe('Capacity Planning CSV files', () => {
     const toLocaleString = vi.spyOn(Number.prototype, 'toLocaleString');
     try {
       // A browser whose own language groups otherwise: an unset locale would follow it.
-      toLocaleString.mockImplementation(function (this: number, locale?: string | string[], options?: Intl.NumberFormatOptions) {
-        return Intl.NumberFormat(locale ?? 'fr-CA', options).format(this.valueOf());
+      toLocaleString.mockImplementation(function (this: number, locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {
+        return new Intl.NumberFormat(locales ?? 'fr-CA', options).format(this.valueOf());
       });
       expect(plan(1.2345)).toContain('"Extraction","1,234,567","1,000"');
       expect(fileNumber(1234567)).toBe('1,234,567');
