@@ -22759,6 +22759,10 @@
     "defaultMessage": "Unknown",
     "description": "Stand-in name in the list of the Test Studio delete dialog for an item that has no id and no name."
   },
+  "testStudio.docThumbnail.firstPageAlt": {
+    "defaultMessage": "First page of {name}",
+    "description": "Alternative text of the first-page thumbnail in the Preview column of a test set's Documents table. {name} is the document's file name."
+  },
   "testStudio.formatCost.notAvailable": {
     "defaultMessage": "N/A",
     "description": "Shown in the Unit Cost or Estimated Cost column of a Test Studio run's cost breakdown instead of an amount: the amount is not a number, or a priced service has no cost for this run. Not applicable; keep it as short."
@@ -24751,9 +24755,485 @@
     "defaultMessage": "Show only selected",
     "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
   },
+  "testStudio.testSetDetail.accuracyGroundTruth": {
+    "defaultMessage": "Ground truth",
+    "description": "Test Sets list, estimated label accuracy cell: badge of a set whose labels are hand-made ground truth, so there is nothing to estimate. Short."
+  },
+  "testStudio.testSetDetail.addDocuments": {
+    "defaultMessage": "Add documents",
+    "description": "Menu button above the Documents table of a test set's page. Short."
+  },
+  "testStudio.testSetDetail.addFromBucket": {
+    "defaultMessage": "From files in a bucket",
+    "description": "Item of the Add documents menu of a test set's page: add files that match a pattern in an S3 bucket."
+  },
+  "testStudio.testSetDetail.addFromProcessed": {
+    "defaultMessage": "From processed documents",
+    "description": "Item of the Add documents menu of a test set's page: add documents the pipeline already processed."
+  },
+  "testStudio.testSetDetail.addFromZip": {
+    "defaultMessage": "From a zip upload",
+    "description": "Item of the Add documents menu of a test set's page: upload a zip of documents."
+  },
+  "testStudio.testSetDetail.addGenerate": {
+    "defaultMessage": "Generate synthetic documents",
+    "description": "Item of the Add documents menu of a test set's page: generate synthetic documents into the set with the Test Set Generator extension."
+  },
+  "testStudio.testSetDetail.addSubmitted": {
+    "defaultMessage": "{message} This list refreshes when they arrive.",
+    "description": "Notice on a test set's page after documents were sent to it from a bucket, a zip or processed documents. {message} is the Add documents dialog's own summary sentence."
+  },
+  "testStudio.testSetDetail.administratorsOnly": {
+    "defaultMessage": "Administrators only",
+    "description": "Reason shown on the disabled \"From files in a bucket\" item of the Add documents menu, for a user who is not an administrator."
+  },
+  "testStudio.testSetDetail.advanced": {
+    "defaultMessage": "Advanced",
+    "description": "Header of the collapsed section of the Clear draft labels dialog that holds the reset of every label. Short."
+  },
+  "testStudio.testSetDetail.alertsConfiguredThreshold": {
+    "defaultMessage": "Alerts count fields below their configured threshold ({threshold}).",
+    "description": "Popover of a confidence alerts cell: how alerts are counted. {threshold} is the configured threshold, a formatted percentage."
+  },
+  "testStudio.testSetDetail.alertsDefaultThreshold": {
+    "defaultMessage": "Alerts count fields below the default 80% threshold.",
+    "description": "Popover of a confidence alerts cell: how alerts are counted when the result names no threshold."
+  },
+  "testStudio.testSetDetail.allLabelsReset": {
+    "defaultMessage": "All labels reset.",
+    "description": "Notice on a test set's page after every label was reset, when the server gave no summary of its own."
+  },
+  "testStudio.testSetDetail.awaitingReview": {
+    "defaultMessage": "Awaiting review",
+    "description": "Review state column of a test set document: it has machine-drafted labels that nobody has reviewed yet. Short."
+  },
+  "testStudio.testSetDetail.blockedEmpty": {
+    "defaultMessage": "This test set has no documents to publish",
+    "description": "Why the Publish version button of a test set page is disabled: the set is empty."
+  },
+  "testStudio.testSetDetail.blockedFailed": {
+    "defaultMessage": "This test set failed to build, so there is nothing settled to record",
+    "description": "Why the Publish version button of a test set page is disabled: the set failed to build."
+  },
+  "testStudio.testSetDetail.blockedInFlux": {
+    "defaultMessage": "This test set is {status, select, QUEUED {queued} COPYING {copying} GENERATING {generating} UPDATING {updating} other {{rawStatus}}}. Wait for it to finish before recording a version.",
+    "description": "Why the Publish version button of a test set page is disabled: the set is still being written. {status} is the set's status code (QUEUED: waiting to start; COPYING: documents being copied in; GENERATING: synthetic documents being generated; UPDATING: documents being added); any other code is shown lowercase as {rawStatus}."
+  },
+  "testStudio.testSetDetail.blockedLabeling": {
+    "defaultMessage": "Wait for draft labeling to finish, so the version records a settled set of labels",
+    "description": "Why the Publish version button of a test set page is disabled: draft labeling is running."
+  },
+  "testStudio.testSetDetail.blockedLoading": {
+    "defaultMessage": "Loading this test set",
+    "description": "Why the Publish version button of a test set page is disabled: the set is still loading."
+  },
+  "testStudio.testSetDetail.breadcrumbTestStudio": {
+    "defaultMessage": "Test Studio",
+    "description": "Breadcrumb on a test set's page that leads back to the Test Studio's test sets. Product area name."
+  },
+  "testStudio.testSetDetail.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Clear draft labels dialog: closes it without deleting anything. Short."
+  },
+  "testStudio.testSetDetail.clearDraftLabels": {
+    "defaultMessage": "Clear draft labels",
+    "description": "Button above the Documents table of a test set's page: opens the dialog that deletes the machine-drafted labels. Short."
+  },
+  "testStudio.testSetDetail.clearDraftsBody": {
+    "defaultMessage": "Deletes every machine-generated draft label in this test set, leaving the documents in place so you can re-label them with a different configuration.",
+    "description": "Body of the Clear draft labels dialog: what the confirm button does."
+  },
+  "testStudio.testSetDetail.clearDraftsHeader": {
+    "defaultMessage": "Clear draft labels",
+    "description": "Header of the dialog that deletes the machine-drafted labels of a test set."
+  },
+  "testStudio.testSetDetail.clearDraftsKept": {
+    "defaultMessage": "Reviewed labels, and any ground truth you uploaded or generated, are kept. Only labels tagged <b>Draft (machine)</b> are removed.",
+    "description": "Note in the Clear draft labels dialog. \"Draft (machine)\" in <b> is the name of the label badge of machine-drafted labels; use the same words as that badge."
+  },
+  "testStudio.testSetDetail.clearFailed": {
+    "defaultMessage": "Failed to clear draft labels. Please try again.",
+    "description": "Error on a test set's page when clearing the draft labels failed."
+  },
+  "testStudio.testSetDetail.clearedNotice": {
+    "defaultMessage": "{result} Generate draft labels again to re-label with a different configuration.",
+    "description": "Notice on a test set's page after its labels were cleared or reset. {result} is the server's summary, or \"Draft labels cleared.\" / \"All labels reset.\"."
+  },
+  "testStudio.testSetDetail.columnConfidenceAlerts": {
+    "defaultMessage": "Confidence alerts",
+    "description": "Column header of a test set's Documents table: how many fields are below their confidence threshold. Tight."
+  },
+  "testStudio.testSetDetail.columnDocument": {
+    "defaultMessage": "Document",
+    "description": "Column header of a test set's Documents table: the document's name. Tight."
+  },
+  "testStudio.testSetDetail.columnExtractionLabels": {
+    "defaultMessage": "Extraction labels",
+    "description": "Column header of a test set's Documents table: where the labels of the extracted field values came from. Tight."
+  },
+  "testStudio.testSetDetail.columnGtSections": {
+    "defaultMessage": "GT sections",
+    "description": "Column header of a test set's Documents table: how many sections the document's ground truth (GT) has. Tight."
+  },
+  "testStudio.testSetDetail.columnLastModified": {
+    "defaultMessage": "Last modified",
+    "description": "Column header of a test set's Documents table: when the file last changed. Tight."
+  },
+  "testStudio.testSetDetail.columnPreview": {
+    "defaultMessage": "Preview",
+    "description": "Column header of a test set's Documents table: a thumbnail of the first page. Tight."
+  },
+  "testStudio.testSetDetail.columnReviewState": {
+    "defaultMessage": "Review state",
+    "description": "Column header of a test set's Documents table: where the document stands in the review of its labels. Tight."
+  },
+  "testStudio.testSetDetail.columnSize": {
+    "defaultMessage": "Size",
+    "description": "Column header of a test set's Documents table: the file size. Tight."
+  },
+  "testStudio.testSetDetail.counterMatching": {
+    "defaultMessage": "({matches, number} matching)",
+    "description": "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. Tight."
+  },
+  "testStudio.testSetDetail.counterMatchingAtLeast": {
+    "defaultMessage": "({matches, number}+ matching)",
+    "description": "Counter beside the Documents table header of a test set's page under a search that stopped early: at least {matches} documents match (the + says it). Tight."
+  },
+  "testStudio.testSetDetail.counterRows": {
+    "defaultMessage": "({count, number})",
+    "description": "Counter beside the Documents table header of a test set's page: the number of documents shown. Tight."
+  },
+  "testStudio.testSetDetail.counterRowsOfMatching": {
+    "defaultMessage": "({shown, number} of {matches, number} matching)",
+    "description": "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. Tight."
+  },
+  "testStudio.testSetDetail.counterRowsOfMatchingAtLeast": {
+    "defaultMessage": "({shown, number} of {matches, number}+ matching)",
+    "description": "Counter beside the Documents table header of a test set's page under a search that stopped early: {shown} documents on this page of at least {matches} that match (the + says it). Tight."
+  },
+  "testStudio.testSetDetail.counterRowsOfTotal": {
+    "defaultMessage": "({shown, number} of {total, number})",
+    "description": "Counter beside the Documents table header of a test set's page: {shown} documents on this page of the set's {total}. Tight."
+  },
+  "testStudio.testSetDetail.deleteDraftLabels": {
+    "defaultMessage": "Delete draft labels",
+    "description": "Confirm button of the Clear draft labels dialog. Short."
+  },
+  "testStudio.testSetDetail.descriptionConfidence": {
+    "defaultMessage": "Confidence alerts are the fields below their configured threshold — review the documents with the most first.",
+    "description": "Description under the Documents table header of a test set's page, when its documents carry confidence scores."
+  },
+  "testStudio.testSetDetail.descriptionSortMatches": {
+    "defaultMessage": "Sorting orders this page of matches, not all of them.",
+    "description": "Description under the Documents table header of a test set's page, under a search with more matches than one page."
+  },
+  "testStudio.testSetDetail.descriptionSortPage": {
+    "defaultMessage": "Sorting orders this page, not the whole set.",
+    "description": "Description under the Documents table header of a test set's page, when the set is larger than one page."
+  },
+  "testStudio.testSetDetail.descriptionTruncated": {
+    "defaultMessage": "This set is too large to search in full, so there may be matches beyond the {count, number} found. Narrow the search.",
+    "description": "Description under the Documents table header of a test set's page, when the search stopped before the end of the set. {count} is the number of matches found."
+  },
+  "testStudio.testSetDetail.documentsArriving": {
+    "defaultMessage": "Documents are arriving — this set now has {count, plural, one {# document} other {# documents}}.",
+    "description": "Notice on a test set's page once documents added from a bucket or a zip start to land. {count} is the set's new size."
+  },
+  "testStudio.testSetDetail.documentsHeader": {
+    "defaultMessage": "Documents",
+    "description": "Header of the Documents table of a test set's page."
+  },
+  "testStudio.testSetDetail.draftLabelsCleared": {
+    "defaultMessage": "Draft labels cleared.",
+    "description": "Notice on a test set's page after its draft labels were cleared, when the server gave no summary of its own."
+  },
+  "testStudio.testSetDetail.edit": {
+    "defaultMessage": "Edit",
+    "description": "Link in the last column of a test set's Documents table: opens the document's ground truth for editing. Short."
+  },
+  "testStudio.testSetDetail.emptySet": {
+    "defaultMessage": "This test set has no documents. Use Add documents to bring some in: processed documents, files in a bucket, a zip upload, or generated documents.",
+    "description": "Empty state of a test set's Documents table when the set is empty. \"Add documents\" is the menu button above the table."
+  },
+  "testStudio.testSetDetail.estimatedAccuracy": {
+    "defaultMessage": "{accuracy} est.",
+    "description": "Test Sets list, estimated label accuracy cell: the estimated share of correct labels, beside the tier badge. {accuracy} is a formatted percentage such as \"98.2%\". \"est.\" is short for estimated. Tight."
+  },
+  "testStudio.testSetDetail.estimating": {
+    "defaultMessage": "Estimating",
+    "description": "Test Sets list, estimated label accuracy cell: the set's estimate is still being requested. Short."
+  },
+  "testStudio.testSetDetail.findDocuments": {
+    "defaultMessage": "Find documents in this set",
+    "description": "Placeholder and accessible name of the search box of a test set's Documents table; the search covers the whole set."
+  },
+  "testStudio.testSetDetail.generateDraftLabels": {
+    "defaultMessage": "Generate draft labels",
+    "description": "Button above the Documents table of a test set's page: opens the dialog that drafts labels with a configuration. Short."
+  },
   "testStudio.testSetDetail.generateWritersOnly": {
     "defaultMessage": "Admins and Authors only",
     "description": "Reason shown on the disabled Generate synthetic documents item of a test set's Add documents menu, for a user who is not an Admin or Author."
+  },
+  "testStudio.testSetDetail.generatingInto": {
+    "defaultMessage": "Generating documents into this set. They appear here when the job completes.",
+    "description": "Notice on a test set's page while synthetic documents are being generated into it."
+  },
+  "testStudio.testSetDetail.generationComplete": {
+    "defaultMessage": "Generation complete — the new documents are in this set.",
+    "description": "Notice on a test set's page when generating synthetic documents into it finished."
+  },
+  "testStudio.testSetDetail.generationFailed": {
+    "defaultMessage": "Generation failed: {error}",
+    "description": "Notice on a test set's page when generating synthetic documents into it failed. {error} is the job's own reason, as the generator sent it, or \"unknown error\"."
+  },
+  "testStudio.testSetDetail.generationProgress": {
+    "defaultMessage": "Generating documents into this set: {status}",
+    "description": "Notice on a test set's page while synthetic documents are generated into it. {status} is the job's progress text, as the generator sent it."
+  },
+  "testStudio.testSetDetail.generatorMissing": {
+    "defaultMessage": "Install the Test Set Generator extension to generate documents.",
+    "description": "Reason shown on the disabled \"Generate synthetic documents\" item when the Test Set Generator extension is not installed."
+  },
+  "testStudio.testSetDetail.labelingComplete": {
+    "defaultMessage": "Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled. Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.",
+    "description": "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels."
+  },
+  "testStudio.testSetDetail.labelingCompleteWithSkips": {
+    "defaultMessage": "Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, number} skipped (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.",
+    "description": "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth."
+  },
+  "testStudio.testSetDetail.labelingFailed": {
+    "defaultMessage": "Draft labeling failed.",
+    "description": "Error on a test set's page when the draft labeling job failed without a reason."
+  },
+  "testStudio.testSetDetail.labelingFailedWithReason": {
+    "defaultMessage": "Draft labeling failed: {error}",
+    "description": "Error on a test set's page when the draft labeling job failed. {error} is the job's reason, as the server sent it."
+  },
+  "testStudio.testSetDetail.labelingInProgress": {
+    "defaultMessage": "Draft labeling in progress — {labeled, number} of {total, plural, one {# document} other {# documents}} labeled. Labels appear here as they complete.",
+    "description": "Banner on a test set's page while draft labeling runs: {labeled} of the job's {total} documents have labels so far."
+  },
+  "testStudio.testSetDetail.labelingSkipping": {
+    "defaultMessage": "Skipping {count, plural, one {# document that already has ground truth} other {# documents that already have ground truth}}.",
+    "description": "Second sentence of the draft labeling banner: {count} documents are left out because they already carry ground truth."
+  },
+  "testStudio.testSetDetail.legendAuthored": {
+    "defaultMessage": "A set whose labels you uploaded or authored by hand is the reference other runs are scored against, so a low figure here is a statement about the confidence data behind the estimate, not about those labels. Where no estimate exists at all, the column says so rather than implying one.",
+    "description": "Last paragraph of the label-quality tiers popover: how to read the figure for a set of hand-made ground truth."
+  },
+  "testStudio.testSetDetail.legendBronze": {
+    "defaultMessage": "{tier} — below 95%, or still estimated from a cross-set prior. Review or score the set to earn a higher tier.",
+    "description": "Label-quality tiers popover: what the Bronze tier means. {tier} is the Bronze badge."
+  },
+  "testStudio.testSetDetail.legendGold": {
+    "defaultMessage": "{tier} — at least 99%, measured on this set rather than extrapolated.",
+    "description": "Label-quality tiers popover: what the Gold tier means. {tier} is the Gold badge."
+  },
+  "testStudio.testSetDetail.legendHeader": {
+    "defaultMessage": "Estimated label accuracy",
+    "description": "Header of the popover that explains the label-quality tiers, opened from the Test Sets list's accuracy column header."
+  },
+  "testStudio.testSetDetail.legendIntro": {
+    "defaultMessage": "An estimate of how often these labels are right, inferred from the confidence scores of the run that produced them. It is not a measurement against a known answer — a tier is earned from evidence on this set, never asserted.",
+    "description": "First paragraph of the label-quality tiers popover: what the estimated label accuracy is."
+  },
+  "testStudio.testSetDetail.legendSilver": {
+    "defaultMessage": "{tier} — at least 95%, with the confidence curve at least partly measured here.",
+    "description": "Label-quality tiers popover: what the Silver tier means. {tier} is the Silver badge."
+  },
+  "testStudio.testSetDetail.legendTrigger": {
+    "defaultMessage": "Est. label accuracy",
+    "description": "Column header of the Test Sets list that opens the label-quality tiers popover. \"Est.\" is short for estimated. Tight: a column header."
+  },
+  "testStudio.testSetDetail.legendUnrated": {
+    "defaultMessage": "{tier} — confidence does not rank errors on this set, so no accuracy claim is defensible. Reviewing only a subset would not be meaningful.",
+    "description": "Label-quality tiers popover: what the Unrated tier means. {tier} is the Unrated badge."
+  },
+  "testStudio.testSetDetail.loadFailed": {
+    "defaultMessage": "Failed to load test set documents. Please try again.",
+    "description": "Error on a test set's page when its documents could not be loaded."
+  },
+  "testStudio.testSetDetail.loadingDocuments": {
+    "defaultMessage": "Loading documents",
+    "description": "Shown in a test set's Documents table while its documents load."
+  },
+  "testStudio.testSetDetail.lowestConfidence": {
+    "defaultMessage": "Lowest field confidence: {confidence}",
+    "description": "Popover of a confidence alerts cell (test set page, annotation screen). {confidence} is the lowest confidence of the document, a coloured percentage, or \"-\" when there is none."
+  },
+  "testStudio.testSetDetail.noDocuments": {
+    "defaultMessage": "No documents",
+    "description": "Title of the empty state of a test set's Documents table."
+  },
+  "testStudio.testSetDetail.noEstimateForGroundTruth": {
+    "defaultMessage": "No accuracy estimate was returned for this set. Its labels are the reference other runs are scored against, so the absence is not a low rating — there is simply no confidence data here to infer a figure from.",
+    "description": "Test Sets list: popover of the Ground truth badge in the estimated label accuracy cell of a set of hand-made labels, which has no estimate."
+  },
+  "testStudio.testSetDetail.noMatch": {
+    "defaultMessage": "No document in this test set matches \"{search}\".",
+    "description": "Empty state of a test set's Documents table under a search. {search} is the text searched for."
+  },
+  "testStudio.testSetDetail.noneFlagged": {
+    "defaultMessage": "None of {fields, plural, one {# field} other {# fields}} flagged",
+    "description": "Confidence alerts cell of a test set document (test set page, annotation screen): none of the document's extracted fields is below its confidence threshold. {fields} is the number of fields."
+  },
+  "testStudio.testSetDetail.notAssessed": {
+    "defaultMessage": "Not assessed yet",
+    "description": "Test Sets list, estimated label accuracy cell: a set of machine-drafted labels that has no estimate yet."
+  },
+  "testStudio.testSetDetail.notRated": {
+    "defaultMessage": "Not rated",
+    "description": "Test Sets list, estimated label accuracy cell: the set has a tier but no accuracy figure that can be claimed. Short."
+  },
+  "testStudio.testSetDetail.pageDescription": {
+    "defaultMessage": "Browse this test set's documents and view or edit their ground truth",
+    "description": "Description under the header of a test set's page."
+  },
+  "testStudio.testSetDetail.pageTitle": {
+    "defaultMessage": "Test Set: {testSetId}",
+    "description": "Header of a test set's page. {testSetId} is the set's name."
+  },
+  "testStudio.testSetDetail.publishVersion": {
+    "defaultMessage": "Publish version",
+    "description": "Button in the header of a test set's page: opens the dialog that records a numbered version of the set. Short."
+  },
+  "testStudio.testSetDetail.publishedKeptReference": {
+    "defaultMessage": "Published version {version}. The set's active reference is unchanged.",
+    "description": "Notice on a test set's page after a version was published without moving the set's active reference. {version} is the version number."
+  },
+  "testStudio.testSetDetail.publishedMovedReference": {
+    "defaultMessage": "Published version {version} and made it this set's active reference.",
+    "description": "Notice on a test set's page after a version was published and made the set's active reference. {version} is the version number."
+  },
+  "testStudio.testSetDetail.refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Button above the Documents table of a test set's page: loads the documents again. Short."
+  },
+  "testStudio.testSetDetail.remove": {
+    "defaultMessage": "Remove",
+    "description": "Button above the Documents table of a test set's page: removes the selected documents from the set. Short."
+  },
+  "testStudio.testSetDetail.removeFailed": {
+    "defaultMessage": "Could not remove the documents: {error}",
+    "description": "Error on a test set's page when removing documents failed. {error} is the reason, as the server sent it."
+  },
+  "testStudio.testSetDetail.removed": {
+    "defaultMessage": "Removed {count, plural, one {# document} other {# documents}}.",
+    "description": "Notice on a test set's page after documents were removed from it, when the server gave no summary of its own. {count} is how many."
+  },
+  "testStudio.testSetDetail.resetAllLabels": {
+    "defaultMessage": "Reset all labels",
+    "description": "Button in the Advanced section of the Clear draft labels dialog: deletes every label of the test set. Short."
+  },
+  "testStudio.testSetDetail.resetBody": {
+    "defaultMessage": "This deletes <b>every</b> label in this test set — reviewed and confirmed annotations, uploaded ground truth, the review history, and the calibration measurements collected from past reviews. The documents themselves are kept. The test set returns to <b>Unlabeled</b>, as if it had just been created.",
+    "description": "Warning in the Advanced section of the Clear draft labels dialog: what resetting all labels deletes. \"Unlabeled\" in <b> is the name of the label state of a set with no labels."
+  },
+  "testStudio.testSetDetail.resetConfirmLabel": {
+    "defaultMessage": "To confirm, type <b>{testSetId}</b>",
+    "description": "Label of the field where an administrator types the test set's name, {testSetId}, to enable Reset all labels."
+  },
+  "testStudio.testSetDetail.resetFailed": {
+    "defaultMessage": "Failed to reset labels. Please try again.",
+    "description": "Error on a test set's page when resetting all labels failed."
+  },
+  "testStudio.testSetDetail.resetHeader": {
+    "defaultMessage": "Reset all labels, including reviewed ones",
+    "description": "Header of the warning in the Advanced section of the Clear draft labels dialog."
+  },
+  "testStudio.testSetDetail.resetNoUndo": {
+    "defaultMessage": "There is no undo. Annotation work discarded here cannot be recovered.",
+    "description": "Last paragraph of the reset warning in the Clear draft labels dialog."
+  },
+  "testStudio.testSetDetail.reviewStateGroundTruth": {
+    "defaultMessage": "Ground truth",
+    "description": "Review state column of a test set document: its labels were uploaded or generated, so there is nothing to review. Short."
+  },
+  "testStudio.testSetDetail.reviewStateUnlabeled": {
+    "defaultMessage": "Unlabeled",
+    "description": "Review state column of a test set document: it has no labels yet. Short."
+  },
+  "testStudio.testSetDetail.reviewed": {
+    "defaultMessage": "Reviewed",
+    "description": "Review state column of a test set document: a person reviewed its labels. Short."
+  },
+  "testStudio.testSetDetail.selectAllOnPage": {
+    "defaultMessage": "Select all documents on this page",
+    "description": "Accessible name of the select-all checkbox of a test set's Documents table."
+  },
+  "testStudio.testSetDetail.selectDocument": {
+    "defaultMessage": "Select {name}",
+    "description": "Accessible name of a row checkbox of a test set's Documents table. {name} is the document's name."
+  },
+  "testStudio.testSetDetail.selectToRemove": {
+    "defaultMessage": "Select documents to remove",
+    "description": "Tooltip of the disabled Remove button above the Documents table: no document is selected."
+  },
+  "testStudio.testSetDetail.selectionGroup": {
+    "defaultMessage": "Document selection",
+    "description": "Accessible name of the selection controls of a test set's Documents table."
+  },
+  "testStudio.testSetDetail.sizeBytes": {
+    "defaultMessage": "{size} B",
+    "description": "Test set page, Size column: a document's size in bytes. {size} is the number. Tight."
+  },
+  "testStudio.testSetDetail.sizeKilobytes": {
+    "defaultMessage": "{size} KB",
+    "description": "Test set page, Size column: a document's size in kilobytes. {size} is the formatted number. Tight."
+  },
+  "testStudio.testSetDetail.sizeMegabytes": {
+    "defaultMessage": "{size} MB",
+    "description": "Test set page, Size column: a document's size in megabytes. {size} is the formatted number. Tight."
+  },
+  "testStudio.testSetDetail.someFlagged": {
+    "defaultMessage": "{alerts, number} of {fields, plural, one {# field} other {# fields}} flagged",
+    "description": "Confidence alerts cell of a test set document: {alerts} of the document's {fields} extracted fields are below their confidence threshold and need a human."
+  },
+  "testStudio.testSetDetail.sortByName": {
+    "defaultMessage": "Sort by name",
+    "description": "Button above the Documents table of a test set's page: orders the documents by name instead of worst confidence first. Short."
+  },
+  "testStudio.testSetDetail.sortWorstFirst": {
+    "defaultMessage": "Sort worst-first",
+    "description": "Button above the Documents table of a test set's page: orders the documents by lowest confidence first. Short."
+  },
+  "testStudio.testSetDetail.startLabelingFailed": {
+    "defaultMessage": "Failed to start draft labeling. Please try again.",
+    "description": "Error on a test set's page when starting draft labeling failed and the server gave no reason."
+  },
+  "testStudio.testSetDetail.stillAdding": {
+    "defaultMessage": "Still adding documents. Refresh in a moment to see them.",
+    "description": "Notice on a test set's page when documents added from a bucket or a zip have not arrived after two minutes."
+  },
+  "testStudio.testSetDetail.tierBronze": {
+    "defaultMessage": "Bronze",
+    "description": "Name of the third label-quality tier of a test set, in a badge (see Gold). Short."
+  },
+  "testStudio.testSetDetail.tierGold": {
+    "defaultMessage": "Gold",
+    "description": "Name of the highest label-quality tier of a test set, in a badge of the Test Sets list's estimated label accuracy column and its legend. Short; the tiers are Gold, Silver, Bronze, Unrated."
+  },
+  "testStudio.testSetDetail.tierSilver": {
+    "defaultMessage": "Silver",
+    "description": "Name of the second label-quality tier of a test set, in a badge (see Gold). Short."
+  },
+  "testStudio.testSetDetail.tierUnrated": {
+    "defaultMessage": "Unrated",
+    "description": "Name of the label-quality tier of a test set whose confidence does not rank errors, so no accuracy is claimed. In a badge (see Gold). Short."
+  },
+  "testStudio.testSetDetail.unknownError": {
+    "defaultMessage": "unknown error",
+    "description": "The reason in \"Generation failed: {error}\" when the generator gave none. Lowercase, inside that sentence."
+  },
+  "testStudio.testSetDetail.unlabeledBadge": {
+    "defaultMessage": "Unlabeled",
+    "description": "Badge in the Extraction labels column of a test set document (and of the draft labels and annotation screens): the document has no labels yet. Short."
+  },
+  "testStudio.testSetDetail.waitForLabeling": {
+    "defaultMessage": "Wait for draft labeling to finish",
+    "description": "Tooltip of the disabled Remove button above the Documents table: draft labeling is running."
   },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",

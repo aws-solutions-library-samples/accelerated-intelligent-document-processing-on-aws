@@ -11,7 +11,15 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import {
+  defineMessages,
+  FormattedMessage,
+  useIntl,
+  type IntlShape,
+  type MessageTag,
+  type MessageValue,
+  type NoMessageValues,
+} from 'react-intl';
 import {
   Alert,
   AppLayout,
@@ -73,14 +81,791 @@ import type { Locale } from '../../i18n/locales';
 const client = generateClient();
 const logger = new ConsoleLogger('TestSetDetail');
 
-const messages = defineMessages<{ generateWritersOnly: NoMessageValues }>({
+type Bold = { readonly b: MessageTag };
+
+const messages = defineMessages<{
+  generateWritersOnly: NoMessageValues;
+  unlabeledBadge: NoMessageValues;
+  tierGold: NoMessageValues;
+  tierSilver: NoMessageValues;
+  tierBronze: NoMessageValues;
+  tierUnrated: NoMessageValues;
+  legendHeader: NoMessageValues;
+  legendIntro: NoMessageValues;
+  legendGold: { readonly tier: MessageValue };
+  legendSilver: { readonly tier: MessageValue };
+  legendBronze: { readonly tier: MessageValue };
+  legendUnrated: { readonly tier: MessageValue };
+  legendAuthored: NoMessageValues;
+  legendTrigger: NoMessageValues;
+  estimating: NoMessageValues;
+  noEstimateForGroundTruth: NoMessageValues;
+  accuracyGroundTruth: NoMessageValues;
+  notAssessed: NoMessageValues;
+  estimatedAccuracy: { readonly accuracy: string };
+  notRated: NoMessageValues;
+  lowestConfidence: { readonly confidence: MessageValue };
+  alertsDefaultThreshold: NoMessageValues;
+  alertsConfiguredThreshold: { readonly threshold: string };
+  noneFlagged: { readonly fields: number };
+  someFlagged: { readonly alerts: number; readonly fields: number };
+  reviewed: NoMessageValues;
+  awaitingReview: NoMessageValues;
+  reviewStateUnlabeled: NoMessageValues;
+  reviewStateGroundTruth: NoMessageValues;
+  sizeBytes: { readonly size: number };
+  sizeKilobytes: { readonly size: string };
+  sizeMegabytes: { readonly size: string };
+  loadFailed: NoMessageValues;
+  stillAdding: NoMessageValues;
+  documentsArriving: { readonly count: number };
+  generatingInto: NoMessageValues;
+  generationComplete: NoMessageValues;
+  generationFailed: { readonly error: MessageValue };
+  unknownError: NoMessageValues;
+  generationProgress: { readonly status: string };
+  removed: { readonly count: number };
+  removeFailed: { readonly error: string };
+  publishedMovedReference: { readonly version: number | string };
+  publishedKeptReference: { readonly version: number | string };
+  allLabelsReset: NoMessageValues;
+  resetFailed: NoMessageValues;
+  draftLabelsCleared: NoMessageValues;
+  clearFailed: NoMessageValues;
+  startLabelingFailed: NoMessageValues;
+  labelingFailedWithReason: { readonly error: string };
+  labelingFailed: NoMessageValues;
+  clearedNotice: { readonly result: MessageValue };
+  addSubmitted: { readonly message: string };
+  blockedLoading: NoMessageValues;
+  blockedLabeling: NoMessageValues;
+  blockedFailed: NoMessageValues;
+  blockedInFlux: { readonly status: string; readonly rawStatus: string };
+  blockedEmpty: NoMessageValues;
+  descriptionConfidence: NoMessageValues;
+  descriptionSortMatches: NoMessageValues;
+  descriptionSortPage: NoMessageValues;
+  descriptionTruncated: { readonly count: number };
+  counterRows: { readonly count: number };
+  counterRowsOfTotal: { readonly shown: number; readonly total: number };
+  counterMatching: { readonly matches: number };
+  counterMatchingAtLeast: { readonly matches: number };
+  counterRowsOfMatching: { readonly shown: number; readonly matches: number };
+  counterRowsOfMatchingAtLeast: { readonly shown: number; readonly matches: number };
+  breadcrumbTestStudio: NoMessageValues;
+  pageDescription: NoMessageValues;
+  publishVersion: NoMessageValues;
+  pageTitle: { readonly testSetId: string };
+  labelingInProgress: { readonly labeled: number; readonly total: number };
+  labelingSkipping: { readonly count: number };
+  labelingComplete: { readonly labeled: number };
+  labelingCompleteWithSkips: { readonly labeled: number; readonly skipped: number };
+  sortByName: NoMessageValues;
+  sortWorstFirst: NoMessageValues;
+  addFromProcessed: NoMessageValues;
+  addFromBucket: NoMessageValues;
+  administratorsOnly: NoMessageValues;
+  addFromZip: NoMessageValues;
+  addGenerate: NoMessageValues;
+  generatorMissing: NoMessageValues;
+  addDocuments: NoMessageValues;
+  generateDraftLabels: NoMessageValues;
+  clearDraftLabels: NoMessageValues;
+  selectToRemove: NoMessageValues;
+  waitForLabeling: NoMessageValues;
+  remove: NoMessageValues;
+  refresh: NoMessageValues;
+  documentsHeader: NoMessageValues;
+  columnPreview: NoMessageValues;
+  columnDocument: NoMessageValues;
+  columnExtractionLabels: NoMessageValues;
+  columnConfidenceAlerts: NoMessageValues;
+  columnReviewState: NoMessageValues;
+  columnSize: NoMessageValues;
+  columnLastModified: NoMessageValues;
+  columnGtSections: NoMessageValues;
+  edit: NoMessageValues;
+  selectionGroup: NoMessageValues;
+  selectAllOnPage: NoMessageValues;
+  selectDocument: { readonly name: string };
+  loadingDocuments: NoMessageValues;
+  findDocuments: NoMessageValues;
+  noDocuments: NoMessageValues;
+  noMatch: { readonly search: string };
+  emptySet: NoMessageValues;
+  clearDraftsHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  deleteDraftLabels: NoMessageValues;
+  clearDraftsBody: NoMessageValues;
+  clearDraftsKept: Bold;
+  advanced: NoMessageValues;
+  resetHeader: NoMessageValues;
+  resetBody: Bold;
+  resetNoUndo: NoMessageValues;
+  resetConfirmLabel: Bold & { readonly testSetId: string };
+  resetAllLabels: NoMessageValues;
+}>({
   generateWritersOnly: {
     id: 'testStudio.testSetDetail.generateWritersOnly',
     defaultMessage: 'Admins and Authors only',
     description:
       "Reason shown on the disabled Generate synthetic documents item of a test set's Add documents menu, for a user who is not an Admin or Author.",
   },
+  unlabeledBadge: {
+    id: 'testStudio.testSetDetail.unlabeledBadge',
+    defaultMessage: 'Unlabeled',
+    description:
+      'Badge in the Extraction labels column of a test set document (and of the draft labels and annotation screens): the document has no labels yet. Short.',
+  },
+  tierGold: {
+    id: 'testStudio.testSetDetail.tierGold',
+    defaultMessage: 'Gold',
+    description:
+      "Name of the highest label-quality tier of a test set, in a badge of the Test Sets list's estimated label accuracy column and its legend. Short; the tiers are Gold, Silver, Bronze, Unrated.",
+  },
+  tierSilver: {
+    id: 'testStudio.testSetDetail.tierSilver',
+    defaultMessage: 'Silver',
+    description: 'Name of the second label-quality tier of a test set, in a badge (see Gold). Short.',
+  },
+  tierBronze: {
+    id: 'testStudio.testSetDetail.tierBronze',
+    defaultMessage: 'Bronze',
+    description: 'Name of the third label-quality tier of a test set, in a badge (see Gold). Short.',
+  },
+  tierUnrated: {
+    id: 'testStudio.testSetDetail.tierUnrated',
+    defaultMessage: 'Unrated',
+    description:
+      'Name of the label-quality tier of a test set whose confidence does not rank errors, so no accuracy is claimed. In a badge (see Gold). Short.',
+  },
+  legendHeader: {
+    id: 'testStudio.testSetDetail.legendHeader',
+    defaultMessage: 'Estimated label accuracy',
+    description: "Header of the popover that explains the label-quality tiers, opened from the Test Sets list's accuracy column header.",
+  },
+  legendIntro: {
+    id: 'testStudio.testSetDetail.legendIntro',
+    defaultMessage:
+      'An estimate of how often these labels are right, inferred from the confidence scores of the run that produced them. It is not a measurement against a known answer — a tier is earned from evidence on this set, never asserted.',
+    description: 'First paragraph of the label-quality tiers popover: what the estimated label accuracy is.',
+  },
+  legendGold: {
+    id: 'testStudio.testSetDetail.legendGold',
+    defaultMessage: '{tier} — at least 99%, measured on this set rather than extrapolated.',
+    description: 'Label-quality tiers popover: what the Gold tier means. {tier} is the Gold badge.',
+  },
+  legendSilver: {
+    id: 'testStudio.testSetDetail.legendSilver',
+    defaultMessage: '{tier} — at least 95%, with the confidence curve at least partly measured here.',
+    description: 'Label-quality tiers popover: what the Silver tier means. {tier} is the Silver badge.',
+  },
+  legendBronze: {
+    id: 'testStudio.testSetDetail.legendBronze',
+    defaultMessage: '{tier} — below 95%, or still estimated from a cross-set prior. Review or score the set to earn a higher tier.',
+    description: 'Label-quality tiers popover: what the Bronze tier means. {tier} is the Bronze badge.',
+  },
+  legendUnrated: {
+    id: 'testStudio.testSetDetail.legendUnrated',
+    defaultMessage:
+      '{tier} — confidence does not rank errors on this set, so no accuracy claim is defensible. Reviewing only a subset would not be meaningful.',
+    description: 'Label-quality tiers popover: what the Unrated tier means. {tier} is the Unrated badge.',
+  },
+  legendAuthored: {
+    id: 'testStudio.testSetDetail.legendAuthored',
+    defaultMessage:
+      'A set whose labels you uploaded or authored by hand is the reference other runs are scored against, so a low figure here is a statement about the confidence data behind the estimate, not about those labels. Where no estimate exists at all, the column says so rather than implying one.',
+    description: 'Last paragraph of the label-quality tiers popover: how to read the figure for a set of hand-made ground truth.',
+  },
+  legendTrigger: {
+    id: 'testStudio.testSetDetail.legendTrigger',
+    defaultMessage: 'Est. label accuracy',
+    description:
+      'Column header of the Test Sets list that opens the label-quality tiers popover. "Est." is short for estimated. Tight: a column header.',
+  },
+  estimating: {
+    id: 'testStudio.testSetDetail.estimating',
+    defaultMessage: 'Estimating',
+    description: "Test Sets list, estimated label accuracy cell: the set's estimate is still being requested. Short.",
+  },
+  noEstimateForGroundTruth: {
+    id: 'testStudio.testSetDetail.noEstimateForGroundTruth',
+    defaultMessage:
+      'No accuracy estimate was returned for this set. Its labels are the reference other runs are scored against, so the absence is not a low rating — there is simply no confidence data here to infer a figure from.',
+    description:
+      'Test Sets list: popover of the Ground truth badge in the estimated label accuracy cell of a set of hand-made labels, which has no estimate.',
+  },
+  accuracyGroundTruth: {
+    id: 'testStudio.testSetDetail.accuracyGroundTruth',
+    defaultMessage: 'Ground truth',
+    description:
+      'Test Sets list, estimated label accuracy cell: badge of a set whose labels are hand-made ground truth, so there is nothing to estimate. Short.',
+  },
+  notAssessed: {
+    id: 'testStudio.testSetDetail.notAssessed',
+    defaultMessage: 'Not assessed yet',
+    description: 'Test Sets list, estimated label accuracy cell: a set of machine-drafted labels that has no estimate yet.',
+  },
+  estimatedAccuracy: {
+    id: 'testStudio.testSetDetail.estimatedAccuracy',
+    defaultMessage: '{accuracy} est.',
+    description:
+      'Test Sets list, estimated label accuracy cell: the estimated share of correct labels, beside the tier badge. {accuracy} is a formatted percentage such as "98.2%". "est." is short for estimated. Tight.',
+  },
+  notRated: {
+    id: 'testStudio.testSetDetail.notRated',
+    defaultMessage: 'Not rated',
+    description: 'Test Sets list, estimated label accuracy cell: the set has a tier but no accuracy figure that can be claimed. Short.',
+  },
+  lowestConfidence: {
+    id: 'testStudio.testSetDetail.lowestConfidence',
+    defaultMessage: 'Lowest field confidence: {confidence}',
+    description:
+      'Popover of a confidence alerts cell (test set page, annotation screen). {confidence} is the lowest confidence of the document, a coloured percentage, or "-" when there is none.',
+  },
+  alertsDefaultThreshold: {
+    id: 'testStudio.testSetDetail.alertsDefaultThreshold',
+    defaultMessage: 'Alerts count fields below the default 80% threshold.',
+    description: 'Popover of a confidence alerts cell: how alerts are counted when the result names no threshold.',
+  },
+  alertsConfiguredThreshold: {
+    id: 'testStudio.testSetDetail.alertsConfiguredThreshold',
+    defaultMessage: 'Alerts count fields below their configured threshold ({threshold}).',
+    description:
+      'Popover of a confidence alerts cell: how alerts are counted. {threshold} is the configured threshold, a formatted percentage.',
+  },
+  noneFlagged: {
+    id: 'testStudio.testSetDetail.noneFlagged',
+    defaultMessage: 'None of {fields, plural, one {# field} other {# fields}} flagged',
+    description:
+      "Confidence alerts cell of a test set document (test set page, annotation screen): none of the document's extracted fields is below its confidence threshold. {fields} is the number of fields.",
+  },
+  someFlagged: {
+    id: 'testStudio.testSetDetail.someFlagged',
+    defaultMessage: '{alerts, number} of {fields, plural, one {# field} other {# fields}} flagged',
+    description:
+      "Confidence alerts cell of a test set document: {alerts} of the document's {fields} extracted fields are below their confidence threshold and need a human.",
+  },
+  reviewed: {
+    id: 'testStudio.testSetDetail.reviewed',
+    defaultMessage: 'Reviewed',
+    description: 'Review state column of a test set document: a person reviewed its labels. Short.',
+  },
+  awaitingReview: {
+    id: 'testStudio.testSetDetail.awaitingReview',
+    defaultMessage: 'Awaiting review',
+    description: 'Review state column of a test set document: it has machine-drafted labels that nobody has reviewed yet. Short.',
+  },
+  reviewStateUnlabeled: {
+    id: 'testStudio.testSetDetail.reviewStateUnlabeled',
+    defaultMessage: 'Unlabeled',
+    description: 'Review state column of a test set document: it has no labels yet. Short.',
+  },
+  reviewStateGroundTruth: {
+    id: 'testStudio.testSetDetail.reviewStateGroundTruth',
+    defaultMessage: 'Ground truth',
+    description: 'Review state column of a test set document: its labels were uploaded or generated, so there is nothing to review. Short.',
+  },
+  sizeBytes: {
+    id: 'testStudio.testSetDetail.sizeBytes',
+    defaultMessage: '{size} B',
+    description: "Test set page, Size column: a document's size in bytes. {size} is the number. Tight.",
+  },
+  sizeKilobytes: {
+    id: 'testStudio.testSetDetail.sizeKilobytes',
+    defaultMessage: '{size} KB',
+    description: "Test set page, Size column: a document's size in kilobytes. {size} is the formatted number. Tight.",
+  },
+  sizeMegabytes: {
+    id: 'testStudio.testSetDetail.sizeMegabytes',
+    defaultMessage: '{size} MB',
+    description: "Test set page, Size column: a document's size in megabytes. {size} is the formatted number. Tight.",
+  },
+  loadFailed: {
+    id: 'testStudio.testSetDetail.loadFailed',
+    defaultMessage: 'Failed to load test set documents. Please try again.',
+    description: "Error on a test set's page when its documents could not be loaded.",
+  },
+  stillAdding: {
+    id: 'testStudio.testSetDetail.stillAdding',
+    defaultMessage: 'Still adding documents. Refresh in a moment to see them.',
+    description: "Notice on a test set's page when documents added from a bucket or a zip have not arrived after two minutes.",
+  },
+  documentsArriving: {
+    id: 'testStudio.testSetDetail.documentsArriving',
+    defaultMessage: 'Documents are arriving — this set now has {count, plural, one {# document} other {# documents}}.',
+    description: "Notice on a test set's page once documents added from a bucket or a zip start to land. {count} is the set's new size.",
+  },
+  generatingInto: {
+    id: 'testStudio.testSetDetail.generatingInto',
+    defaultMessage: 'Generating documents into this set. They appear here when the job completes.',
+    description: "Notice on a test set's page while synthetic documents are being generated into it.",
+  },
+  generationComplete: {
+    id: 'testStudio.testSetDetail.generationComplete',
+    defaultMessage: 'Generation complete — the new documents are in this set.',
+    description: "Notice on a test set's page when generating synthetic documents into it finished.",
+  },
+  generationFailed: {
+    id: 'testStudio.testSetDetail.generationFailed',
+    defaultMessage: 'Generation failed: {error}',
+    description:
+      'Notice on a test set\'s page when generating synthetic documents into it failed. {error} is the job\'s own reason, as the generator sent it, or "unknown error".',
+  },
+  unknownError: {
+    id: 'testStudio.testSetDetail.unknownError',
+    defaultMessage: 'unknown error',
+    description: 'The reason in "Generation failed: {error}" when the generator gave none. Lowercase, inside that sentence.',
+  },
+  generationProgress: {
+    id: 'testStudio.testSetDetail.generationProgress',
+    defaultMessage: 'Generating documents into this set: {status}',
+    description:
+      "Notice on a test set's page while synthetic documents are generated into it. {status} is the job's progress text, as the generator sent it.",
+  },
+  removed: {
+    id: 'testStudio.testSetDetail.removed',
+    defaultMessage: 'Removed {count, plural, one {# document} other {# documents}}.',
+    description:
+      "Notice on a test set's page after documents were removed from it, when the server gave no summary of its own. {count} is how many.",
+  },
+  removeFailed: {
+    id: 'testStudio.testSetDetail.removeFailed',
+    defaultMessage: 'Could not remove the documents: {error}',
+    description: "Error on a test set's page when removing documents failed. {error} is the reason, as the server sent it.",
+  },
+  publishedMovedReference: {
+    id: 'testStudio.testSetDetail.publishedMovedReference',
+    defaultMessage: "Published version {version} and made it this set's active reference.",
+    description:
+      "Notice on a test set's page after a version was published and made the set's active reference. {version} is the version number.",
+  },
+  publishedKeptReference: {
+    id: 'testStudio.testSetDetail.publishedKeptReference',
+    defaultMessage: "Published version {version}. The set's active reference is unchanged.",
+    description:
+      "Notice on a test set's page after a version was published without moving the set's active reference. {version} is the version number.",
+  },
+  allLabelsReset: {
+    id: 'testStudio.testSetDetail.allLabelsReset',
+    defaultMessage: 'All labels reset.',
+    description: "Notice on a test set's page after every label was reset, when the server gave no summary of its own.",
+  },
+  resetFailed: {
+    id: 'testStudio.testSetDetail.resetFailed',
+    defaultMessage: 'Failed to reset labels. Please try again.',
+    description: "Error on a test set's page when resetting all labels failed.",
+  },
+  draftLabelsCleared: {
+    id: 'testStudio.testSetDetail.draftLabelsCleared',
+    defaultMessage: 'Draft labels cleared.',
+    description: "Notice on a test set's page after its draft labels were cleared, when the server gave no summary of its own.",
+  },
+  clearFailed: {
+    id: 'testStudio.testSetDetail.clearFailed',
+    defaultMessage: 'Failed to clear draft labels. Please try again.',
+    description: "Error on a test set's page when clearing the draft labels failed.",
+  },
+  startLabelingFailed: {
+    id: 'testStudio.testSetDetail.startLabelingFailed',
+    defaultMessage: 'Failed to start draft labeling. Please try again.',
+    description: "Error on a test set's page when starting draft labeling failed and the server gave no reason.",
+  },
+  labelingFailedWithReason: {
+    id: 'testStudio.testSetDetail.labelingFailedWithReason',
+    defaultMessage: 'Draft labeling failed: {error}',
+    description: "Error on a test set's page when the draft labeling job failed. {error} is the job's reason, as the server sent it.",
+  },
+  labelingFailed: {
+    id: 'testStudio.testSetDetail.labelingFailed',
+    defaultMessage: 'Draft labeling failed.',
+    description: "Error on a test set's page when the draft labeling job failed without a reason.",
+  },
+  clearedNotice: {
+    id: 'testStudio.testSetDetail.clearedNotice',
+    defaultMessage: '{result} Generate draft labels again to re-label with a different configuration.',
+    description:
+      'Notice on a test set\'s page after its labels were cleared or reset. {result} is the server\'s summary, or "Draft labels cleared." / "All labels reset.".',
+  },
+  addSubmitted: {
+    id: 'testStudio.testSetDetail.addSubmitted',
+    defaultMessage: '{message} This list refreshes when they arrive.',
+    description:
+      "Notice on a test set's page after documents were sent to it from a bucket, a zip or processed documents. {message} is the Add documents dialog's own summary sentence.",
+  },
+  blockedLoading: {
+    id: 'testStudio.testSetDetail.blockedLoading',
+    defaultMessage: 'Loading this test set',
+    description: 'Why the Publish version button of a test set page is disabled: the set is still loading.',
+  },
+  blockedLabeling: {
+    id: 'testStudio.testSetDetail.blockedLabeling',
+    defaultMessage: 'Wait for draft labeling to finish, so the version records a settled set of labels',
+    description: 'Why the Publish version button of a test set page is disabled: draft labeling is running.',
+  },
+  blockedFailed: {
+    id: 'testStudio.testSetDetail.blockedFailed',
+    defaultMessage: 'This test set failed to build, so there is nothing settled to record',
+    description: 'Why the Publish version button of a test set page is disabled: the set failed to build.',
+  },
+  blockedInFlux: {
+    id: 'testStudio.testSetDetail.blockedInFlux',
+    defaultMessage:
+      'This test set is {status, select, QUEUED {queued} COPYING {copying} GENERATING {generating} UPDATING {updating} other {{rawStatus}}}. Wait for it to finish before recording a version.',
+    description:
+      "Why the Publish version button of a test set page is disabled: the set is still being written. {status} is the set's status code (QUEUED: waiting to start; COPYING: documents being copied in; GENERATING: synthetic documents being generated; UPDATING: documents being added); any other code is shown lowercase as {rawStatus}.",
+  },
+  blockedEmpty: {
+    id: 'testStudio.testSetDetail.blockedEmpty',
+    defaultMessage: 'This test set has no documents to publish',
+    description: 'Why the Publish version button of a test set page is disabled: the set is empty.',
+  },
+  descriptionConfidence: {
+    id: 'testStudio.testSetDetail.descriptionConfidence',
+    defaultMessage: 'Confidence alerts are the fields below their configured threshold — review the documents with the most first.',
+    description: "Description under the Documents table header of a test set's page, when its documents carry confidence scores.",
+  },
+  descriptionSortMatches: {
+    id: 'testStudio.testSetDetail.descriptionSortMatches',
+    defaultMessage: 'Sorting orders this page of matches, not all of them.',
+    description: "Description under the Documents table header of a test set's page, under a search with more matches than one page.",
+  },
+  descriptionSortPage: {
+    id: 'testStudio.testSetDetail.descriptionSortPage',
+    defaultMessage: 'Sorting orders this page, not the whole set.',
+    description: "Description under the Documents table header of a test set's page, when the set is larger than one page.",
+  },
+  descriptionTruncated: {
+    id: 'testStudio.testSetDetail.descriptionTruncated',
+    defaultMessage: 'This set is too large to search in full, so there may be matches beyond the {count, number} found. Narrow the search.',
+    description:
+      "Description under the Documents table header of a test set's page, when the search stopped before the end of the set. {count} is the number of matches found.",
+  },
+  counterRows: {
+    id: 'testStudio.testSetDetail.counterRows',
+    defaultMessage: '({count, number})',
+    description: "Counter beside the Documents table header of a test set's page: the number of documents shown. Tight.",
+  },
+  counterRowsOfTotal: {
+    id: 'testStudio.testSetDetail.counterRowsOfTotal',
+    defaultMessage: '({shown, number} of {total, number})',
+    description:
+      "Counter beside the Documents table header of a test set's page: {shown} documents on this page of the set's {total}. Tight.",
+  },
+  counterMatching: {
+    id: 'testStudio.testSetDetail.counterMatching',
+    defaultMessage: '({matches, number} matching)',
+    description:
+      "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. Tight.",
+  },
+  counterMatchingAtLeast: {
+    id: 'testStudio.testSetDetail.counterMatchingAtLeast',
+    defaultMessage: '({matches, number}+ matching)',
+    description:
+      "Counter beside the Documents table header of a test set's page under a search that stopped early: at least {matches} documents match (the + says it). Tight.",
+  },
+  counterRowsOfMatching: {
+    id: 'testStudio.testSetDetail.counterRowsOfMatching',
+    defaultMessage: '({shown, number} of {matches, number} matching)',
+    description:
+      "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. Tight.",
+  },
+  counterRowsOfMatchingAtLeast: {
+    id: 'testStudio.testSetDetail.counterRowsOfMatchingAtLeast',
+    defaultMessage: '({shown, number} of {matches, number}+ matching)',
+    description:
+      "Counter beside the Documents table header of a test set's page under a search that stopped early: {shown} documents on this page of at least {matches} that match (the + says it). Tight.",
+  },
+  breadcrumbTestStudio: {
+    id: 'testStudio.testSetDetail.breadcrumbTestStudio',
+    defaultMessage: 'Test Studio',
+    description: "Breadcrumb on a test set's page that leads back to the Test Studio's test sets. Product area name.",
+  },
+  pageDescription: {
+    id: 'testStudio.testSetDetail.pageDescription',
+    defaultMessage: "Browse this test set's documents and view or edit their ground truth",
+    description: "Description under the header of a test set's page.",
+  },
+  publishVersion: {
+    id: 'testStudio.testSetDetail.publishVersion',
+    defaultMessage: 'Publish version',
+    description: "Button in the header of a test set's page: opens the dialog that records a numbered version of the set. Short.",
+  },
+  pageTitle: {
+    id: 'testStudio.testSetDetail.pageTitle',
+    defaultMessage: 'Test Set: {testSetId}',
+    description: "Header of a test set's page. {testSetId} is the set's name.",
+  },
+  labelingInProgress: {
+    id: 'testStudio.testSetDetail.labelingInProgress',
+    defaultMessage:
+      'Draft labeling in progress — {labeled, number} of {total, plural, one {# document} other {# documents}} labeled. Labels appear here as they complete.',
+    description: "Banner on a test set's page while draft labeling runs: {labeled} of the job's {total} documents have labels so far.",
+  },
+  labelingSkipping: {
+    id: 'testStudio.testSetDetail.labelingSkipping',
+    defaultMessage:
+      'Skipping {count, plural, one {# document that already has ground truth} other {# documents that already have ground truth}}.',
+    description: 'Second sentence of the draft labeling banner: {count} documents are left out because they already carry ground truth.',
+  },
+  labelingComplete: {
+    id: 'testStudio.testSetDetail.labelingComplete',
+    defaultMessage:
+      'Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled. Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.',
+    description: "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels.",
+  },
+  labelingCompleteWithSkips: {
+    id: 'testStudio.testSetDetail.labelingCompleteWithSkips',
+    defaultMessage:
+      'Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, number} skipped (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.',
+    description:
+      "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth.",
+  },
+  sortByName: {
+    id: 'testStudio.testSetDetail.sortByName',
+    defaultMessage: 'Sort by name',
+    description:
+      "Button above the Documents table of a test set's page: orders the documents by name instead of worst confidence first. Short.",
+  },
+  sortWorstFirst: {
+    id: 'testStudio.testSetDetail.sortWorstFirst',
+    defaultMessage: 'Sort worst-first',
+    description: "Button above the Documents table of a test set's page: orders the documents by lowest confidence first. Short.",
+  },
+  addFromProcessed: {
+    id: 'testStudio.testSetDetail.addFromProcessed',
+    defaultMessage: 'From processed documents',
+    description: "Item of the Add documents menu of a test set's page: add documents the pipeline already processed.",
+  },
+  addFromBucket: {
+    id: 'testStudio.testSetDetail.addFromBucket',
+    defaultMessage: 'From files in a bucket',
+    description: "Item of the Add documents menu of a test set's page: add files that match a pattern in an S3 bucket.",
+  },
+  administratorsOnly: {
+    id: 'testStudio.testSetDetail.administratorsOnly',
+    defaultMessage: 'Administrators only',
+    description:
+      'Reason shown on the disabled "From files in a bucket" item of the Add documents menu, for a user who is not an administrator.',
+  },
+  addFromZip: {
+    id: 'testStudio.testSetDetail.addFromZip',
+    defaultMessage: 'From a zip upload',
+    description: "Item of the Add documents menu of a test set's page: upload a zip of documents.",
+  },
+  addGenerate: {
+    id: 'testStudio.testSetDetail.addGenerate',
+    defaultMessage: 'Generate synthetic documents',
+    description:
+      "Item of the Add documents menu of a test set's page: generate synthetic documents into the set with the Test Set Generator extension.",
+  },
+  generatorMissing: {
+    id: 'testStudio.testSetDetail.generatorMissing',
+    defaultMessage: 'Install the Test Set Generator extension to generate documents.',
+    description: 'Reason shown on the disabled "Generate synthetic documents" item when the Test Set Generator extension is not installed.',
+  },
+  addDocuments: {
+    id: 'testStudio.testSetDetail.addDocuments',
+    defaultMessage: 'Add documents',
+    description: "Menu button above the Documents table of a test set's page. Short.",
+  },
+  generateDraftLabels: {
+    id: 'testStudio.testSetDetail.generateDraftLabels',
+    defaultMessage: 'Generate draft labels',
+    description: "Button above the Documents table of a test set's page: opens the dialog that drafts labels with a configuration. Short.",
+  },
+  clearDraftLabels: {
+    id: 'testStudio.testSetDetail.clearDraftLabels',
+    defaultMessage: 'Clear draft labels',
+    description: "Button above the Documents table of a test set's page: opens the dialog that deletes the machine-drafted labels. Short.",
+  },
+  selectToRemove: {
+    id: 'testStudio.testSetDetail.selectToRemove',
+    defaultMessage: 'Select documents to remove',
+    description: 'Tooltip of the disabled Remove button above the Documents table: no document is selected.',
+  },
+  waitForLabeling: {
+    id: 'testStudio.testSetDetail.waitForLabeling',
+    defaultMessage: 'Wait for draft labeling to finish',
+    description: 'Tooltip of the disabled Remove button above the Documents table: draft labeling is running.',
+  },
+  remove: {
+    id: 'testStudio.testSetDetail.remove',
+    defaultMessage: 'Remove',
+    description: "Button above the Documents table of a test set's page: removes the selected documents from the set. Short.",
+  },
+  refresh: {
+    id: 'testStudio.testSetDetail.refresh',
+    defaultMessage: 'Refresh',
+    description: "Button above the Documents table of a test set's page: loads the documents again. Short.",
+  },
+  documentsHeader: {
+    id: 'testStudio.testSetDetail.documentsHeader',
+    defaultMessage: 'Documents',
+    description: "Header of the Documents table of a test set's page.",
+  },
+  columnPreview: {
+    id: 'testStudio.testSetDetail.columnPreview',
+    defaultMessage: 'Preview',
+    description: "Column header of a test set's Documents table: a thumbnail of the first page. Tight.",
+  },
+  columnDocument: {
+    id: 'testStudio.testSetDetail.columnDocument',
+    defaultMessage: 'Document',
+    description: "Column header of a test set's Documents table: the document's name. Tight.",
+  },
+  columnExtractionLabels: {
+    id: 'testStudio.testSetDetail.columnExtractionLabels',
+    defaultMessage: 'Extraction labels',
+    description: "Column header of a test set's Documents table: where the labels of the extracted field values came from. Tight.",
+  },
+  columnConfidenceAlerts: {
+    id: 'testStudio.testSetDetail.columnConfidenceAlerts',
+    defaultMessage: 'Confidence alerts',
+    description: "Column header of a test set's Documents table: how many fields are below their confidence threshold. Tight.",
+  },
+  columnReviewState: {
+    id: 'testStudio.testSetDetail.columnReviewState',
+    defaultMessage: 'Review state',
+    description: "Column header of a test set's Documents table: where the document stands in the review of its labels. Tight.",
+  },
+  columnSize: {
+    id: 'testStudio.testSetDetail.columnSize',
+    defaultMessage: 'Size',
+    description: "Column header of a test set's Documents table: the file size. Tight.",
+  },
+  columnLastModified: {
+    id: 'testStudio.testSetDetail.columnLastModified',
+    defaultMessage: 'Last modified',
+    description: "Column header of a test set's Documents table: when the file last changed. Tight.",
+  },
+  columnGtSections: {
+    id: 'testStudio.testSetDetail.columnGtSections',
+    defaultMessage: 'GT sections',
+    description: "Column header of a test set's Documents table: how many sections the document's ground truth (GT) has. Tight.",
+  },
+  edit: {
+    id: 'testStudio.testSetDetail.edit',
+    defaultMessage: 'Edit',
+    description: "Link in the last column of a test set's Documents table: opens the document's ground truth for editing. Short.",
+  },
+  selectionGroup: {
+    id: 'testStudio.testSetDetail.selectionGroup',
+    defaultMessage: 'Document selection',
+    description: "Accessible name of the selection controls of a test set's Documents table.",
+  },
+  selectAllOnPage: {
+    id: 'testStudio.testSetDetail.selectAllOnPage',
+    defaultMessage: 'Select all documents on this page',
+    description: "Accessible name of the select-all checkbox of a test set's Documents table.",
+  },
+  selectDocument: {
+    id: 'testStudio.testSetDetail.selectDocument',
+    defaultMessage: 'Select {name}',
+    description: "Accessible name of a row checkbox of a test set's Documents table. {name} is the document's name.",
+  },
+  loadingDocuments: {
+    id: 'testStudio.testSetDetail.loadingDocuments',
+    defaultMessage: 'Loading documents',
+    description: "Shown in a test set's Documents table while its documents load.",
+  },
+  findDocuments: {
+    id: 'testStudio.testSetDetail.findDocuments',
+    defaultMessage: 'Find documents in this set',
+    description: "Placeholder and accessible name of the search box of a test set's Documents table; the search covers the whole set.",
+  },
+  noDocuments: {
+    id: 'testStudio.testSetDetail.noDocuments',
+    defaultMessage: 'No documents',
+    description: "Title of the empty state of a test set's Documents table.",
+  },
+  noMatch: {
+    id: 'testStudio.testSetDetail.noMatch',
+    defaultMessage: 'No document in this test set matches "{search}".',
+    description: "Empty state of a test set's Documents table under a search. {search} is the text searched for.",
+  },
+  emptySet: {
+    id: 'testStudio.testSetDetail.emptySet',
+    defaultMessage:
+      'This test set has no documents. Use Add documents to bring some in: processed documents, files in a bucket, a zip upload, or generated documents.',
+    description: 'Empty state of a test set\'s Documents table when the set is empty. "Add documents" is the menu button above the table.',
+  },
+  clearDraftsHeader: {
+    id: 'testStudio.testSetDetail.clearDraftsHeader',
+    defaultMessage: 'Clear draft labels',
+    description: 'Header of the dialog that deletes the machine-drafted labels of a test set.',
+  },
+  cancel: {
+    id: 'testStudio.testSetDetail.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Clear draft labels dialog: closes it without deleting anything. Short.',
+  },
+  deleteDraftLabels: {
+    id: 'testStudio.testSetDetail.deleteDraftLabels',
+    defaultMessage: 'Delete draft labels',
+    description: 'Confirm button of the Clear draft labels dialog. Short.',
+  },
+  clearDraftsBody: {
+    id: 'testStudio.testSetDetail.clearDraftsBody',
+    defaultMessage:
+      'Deletes every machine-generated draft label in this test set, leaving the documents in place so you can re-label them with a different configuration.',
+    description: 'Body of the Clear draft labels dialog: what the confirm button does.',
+  },
+  clearDraftsKept: {
+    id: 'testStudio.testSetDetail.clearDraftsKept',
+    defaultMessage:
+      'Reviewed labels, and any ground truth you uploaded or generated, are kept. Only labels tagged <b>Draft (machine)</b> are removed.',
+    description:
+      'Note in the Clear draft labels dialog. "Draft (machine)" in <b> is the name of the label badge of machine-drafted labels; use the same words as that badge.',
+  },
+  advanced: {
+    id: 'testStudio.testSetDetail.advanced',
+    defaultMessage: 'Advanced',
+    description: 'Header of the collapsed section of the Clear draft labels dialog that holds the reset of every label. Short.',
+  },
+  resetHeader: {
+    id: 'testStudio.testSetDetail.resetHeader',
+    defaultMessage: 'Reset all labels, including reviewed ones',
+    description: 'Header of the warning in the Advanced section of the Clear draft labels dialog.',
+  },
+  resetBody: {
+    id: 'testStudio.testSetDetail.resetBody',
+    defaultMessage:
+      'This deletes <b>every</b> label in this test set — reviewed and confirmed annotations, uploaded ground truth, the review history, and the calibration measurements collected from past reviews. The documents themselves are kept. The test set returns to <b>Unlabeled</b>, as if it had just been created.',
+    description:
+      'Warning in the Advanced section of the Clear draft labels dialog: what resetting all labels deletes. "Unlabeled" in <b> is the name of the label state of a set with no labels.',
+  },
+  resetNoUndo: {
+    id: 'testStudio.testSetDetail.resetNoUndo',
+    defaultMessage: 'There is no undo. Annotation work discarded here cannot be recovered.',
+    description: 'Last paragraph of the reset warning in the Clear draft labels dialog.',
+  },
+  resetConfirmLabel: {
+    id: 'testStudio.testSetDetail.resetConfirmLabel',
+    defaultMessage: 'To confirm, type <b>{testSetId}</b>',
+    description: "Label of the field where an administrator types the test set's name, {testSetId}, to enable Reset all labels.",
+  },
+  resetAllLabels: {
+    id: 'testStudio.testSetDetail.resetAllLabels',
+    defaultMessage: 'Reset all labels',
+    description: 'Button in the Advanced section of the Clear draft labels dialog: deletes every label of the test set. Short.',
+  },
 });
+
+const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
+
+/** Display names of the label-quality tiers the estimator emits; any other tier is shown capitalised, as it was stored. */
+const TIER_MESSAGES: Record<string, (typeof messages)['tierGold']> = {
+  gold: messages.tierGold,
+  silver: messages.tierSilver,
+  bronze: messages.tierBronze,
+  unrated: messages.tierUnrated,
+};
+
+const TierName = ({ tier }: { tier: string }): React.JSX.Element => {
+  const known = Object.prototype.hasOwnProperty.call(TIER_MESSAGES, tier) ? TIER_MESSAGES[tier] : undefined;
+  return known ? <FormattedMessage {...known} /> : <>{tier.charAt(0).toUpperCase() + tier.slice(1)}</>;
+};
 
 const PAGE_SIZE = 50;
 
@@ -115,7 +900,12 @@ export interface TestSetDocumentItem {
 }
 
 export const renderLabelSource = (labelSource?: string | null): React.JSX.Element => {
-  if (!labelSource) return <Badge color="severity-neutral">Unlabeled</Badge>;
+  if (!labelSource)
+    return (
+      <Badge color="severity-neutral">
+        <FormattedMessage {...messages.unlabeledBadge} />
+      </Badge>
+    );
   const badge = LABEL_SOURCE_BADGES[labelSource];
   return badge ? <Badge color={badge.color}>{badge.text}</Badge> : <Badge color="grey">{labelSource}</Badge>;
 };
@@ -178,46 +968,80 @@ export const QUALITY_TIER_COLORS: Record<string, 'green' | 'blue' | 'severity-ne
  * `idp_common/evaluation/confidence_curve.py` — if the thresholds move there,
  * they move here.
  */
-export const LabelAccuracyLegend = (): React.JSX.Element => (
-  <Popover
-    dismissButton={false}
-    position="bottom"
-    size="large"
-    triggerType="custom"
-    header="Estimated label accuracy"
-    content={
-      <SpaceBetween size="xs">
-        <Box variant="span" fontSize="body-s">
-          An estimate of how often these labels are right, inferred from the confidence scores of the run that produced them. It is not a
-          measurement against a known answer — a tier is earned from evidence on this set, never asserted.
-        </Box>
-        <Box variant="span" fontSize="body-s">
-          <Badge color="green">Gold</Badge> — at least 99%, measured on this set rather than extrapolated.
-        </Box>
-        <Box variant="span" fontSize="body-s">
-          <Badge color="blue">Silver</Badge> — at least 95%, with the confidence curve at least partly measured here.
-        </Box>
-        <Box variant="span" fontSize="body-s">
-          <Badge color="severity-neutral">Bronze</Badge> — below 95%, or still estimated from a cross-set prior. Review or score the set to
-          earn a higher tier.
-        </Box>
-        <Box variant="span" fontSize="body-s">
-          <Badge color="severity-neutral">Unrated</Badge> — confidence does not rank errors on this set, so no accuracy claim is defensible.
-          Reviewing only a subset would not be meaningful.
-        </Box>
-        <Box variant="span" fontSize="body-s" color="text-body-secondary">
-          A set whose labels you uploaded or authored by hand is the reference other runs are scored against, so a low figure here is a
-          statement about the confidence data behind the estimate, not about those labels. Where no estimate exists at all, the column says
-          so rather than implying one.
-        </Box>
-      </SpaceBetween>
-    }
-  >
-    <Box variant="span" fontSize="body-s" color="text-status-info">
-      Est. label accuracy <Icon name="status-info" size="small" />
-    </Box>
-  </Popover>
-);
+export const LabelAccuracyLegend = (): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <Popover
+      dismissButton={false}
+      position="bottom"
+      size="large"
+      triggerType="custom"
+      header={intl.formatMessage(messages.legendHeader)}
+      content={
+        <SpaceBetween size="xs">
+          <Box variant="span" fontSize="body-s">
+            <FormattedMessage {...messages.legendIntro} />
+          </Box>
+          <Box variant="span" fontSize="body-s">
+            <FormattedMessage
+              {...messages.legendGold}
+              values={{
+                tier: (
+                  <Badge color="green">
+                    <FormattedMessage {...messages.tierGold} />
+                  </Badge>
+                ),
+              }}
+            />
+          </Box>
+          <Box variant="span" fontSize="body-s">
+            <FormattedMessage
+              {...messages.legendSilver}
+              values={{
+                tier: (
+                  <Badge color="blue">
+                    <FormattedMessage {...messages.tierSilver} />
+                  </Badge>
+                ),
+              }}
+            />
+          </Box>
+          <Box variant="span" fontSize="body-s">
+            <FormattedMessage
+              {...messages.legendBronze}
+              values={{
+                tier: (
+                  <Badge color="severity-neutral">
+                    <FormattedMessage {...messages.tierBronze} />
+                  </Badge>
+                ),
+              }}
+            />
+          </Box>
+          <Box variant="span" fontSize="body-s">
+            <FormattedMessage
+              {...messages.legendUnrated}
+              values={{
+                tier: (
+                  <Badge color="severity-neutral">
+                    <FormattedMessage {...messages.tierUnrated} />
+                  </Badge>
+                ),
+              }}
+            />
+          </Box>
+          <Box variant="span" fontSize="body-s" color="text-body-secondary">
+            <FormattedMessage {...messages.legendAuthored} />
+          </Box>
+        </SpaceBetween>
+      }
+    >
+      <Box variant="span" fontSize="body-s" color="text-status-info">
+        <FormattedMessage {...messages.legendTrigger} /> <Icon name="status-info" size="small" />
+      </Box>
+    </Popover>
+  );
+};
 
 /**
  * The accuracy cell, including the cases where there is no estimate to show.
@@ -241,7 +1065,12 @@ export const renderLabelAccuracy = (
   // were in flight, then replaced it with a percentage — caught on a live stack,
   // where a 2000-document set flashed "Ground truth" before settling on
   // "76.1% est. Bronze".
-  if (isEstimating) return <StatusIndicator type="loading">Estimating</StatusIndicator>;
+  if (isEstimating)
+    return (
+      <StatusIndicator type="loading">
+        <FormattedMessage {...messages.estimating} />
+      </StatusIndicator>
+    );
 
   if (labelState === 'labeled') {
     return (
@@ -252,17 +1081,22 @@ export const renderLabelAccuracy = (
         triggerType="custom"
         content={
           <Box variant="span" fontSize="body-s">
-            No accuracy estimate was returned for this set. Its labels are the reference other runs are scored against, so the absence is
-            not a low rating — there is simply no confidence data here to infer a figure from.
+            <FormattedMessage {...messages.noEstimateForGroundTruth} />
           </Box>
         }
       >
-        <Badge color="green">Ground truth</Badge>
+        <Badge color="green">
+          <FormattedMessage {...messages.accuracyGroundTruth} />
+        </Badge>
       </Popover>
     );
   }
 
-  return <Box color="text-status-inactive">Not assessed yet</Box>;
+  return (
+    <Box color="text-status-inactive">
+      <FormattedMessage {...messages.notAssessed} />
+    </Box>
+  );
 };
 
 /**
@@ -272,7 +1106,14 @@ export const renderLabelAccuracy = (
  */
 const EstimatedAccuracy = ({ accuracy, decimals }: { accuracy: number; decimals: number }): React.JSX.Element => {
   const { locale } = useFormatters();
-  return <Box variant="span">{formatPercent(accuracy, locale, { fractionDigits: decimals })} est.</Box>;
+  return (
+    <Box variant="span">
+      <FormattedMessage
+        {...messages.estimatedAccuracy}
+        values={{ accuracy: formatPercent(accuracy, locale, { fractionDigits: decimals }) }}
+      />
+    </Box>
+  );
 };
 
 export const renderQualityTier = (
@@ -285,7 +1126,7 @@ export const renderQualityTier = (
   decimals = 1,
 ): React.JSX.Element => {
   if (!tier) return <Box color="text-status-inactive">-</Box>;
-  const label = tier.charAt(0).toUpperCase() + tier.slice(1);
+  const label = <TierName tier={tier} />;
   const detail = (
     <SpaceBetween size="xxs">
       <Box variant="span" fontWeight="bold">
@@ -302,7 +1143,7 @@ export const renderQualityTier = (
     return (
       <Popover dismissButton={false} position="top" size="medium" triggerType="text" content={detail}>
         <Box variant="span" color="text-body-secondary">
-          Not rated
+          <FormattedMessage {...messages.notRated} />
         </Box>
       </Popover>
     );
@@ -314,7 +1155,7 @@ export const renderQualityTier = (
           <EstimatedAccuracy accuracy={accuracy} decimals={decimals} />
         ) : (
           <Box variant="span" color="text-body-secondary">
-            Not rated
+            <FormattedMessage {...messages.notRated} />
           </Box>
         )}
         <Badge color={QUALITY_TIER_COLORS[tier] ?? 'severity-neutral'}>{label}</Badge>
@@ -339,22 +1180,33 @@ export const renderAlertCount = (
   const detail = (
     <SpaceBetween size="xxs">
       <Box variant="span">
-        Lowest field confidence:{' '}
-        {minConfidence === null || minConfidence === undefined ? '-' : renderConfidence(minConfidence, threshold, locale)}
+        <FormattedMessage
+          {...messages.lowestConfidence}
+          values={{
+            confidence: minConfidence === null || minConfidence === undefined ? '-' : renderConfidence(minConfidence, threshold, locale),
+          }}
+        />
       </Box>
       <Box variant="span" fontSize="body-s" color="text-body-secondary">
-        {threshold === null || threshold === undefined
-          ? 'Alerts count fields below the default 80% threshold.'
-          : `Alerts count fields below their configured threshold (${formatPercent(threshold <= 1 ? threshold : threshold / 100, locale, {
-              fractionDigits: 0,
-            })}).`}
+        {threshold === null || threshold === undefined ? (
+          <FormattedMessage {...messages.alertsDefaultThreshold} />
+        ) : (
+          <FormattedMessage
+            {...messages.alertsConfiguredThreshold}
+            values={{ threshold: formatPercent(threshold <= 1 ? threshold : threshold / 100, locale, { fractionDigits: 0 }) }}
+          />
+        )}
       </Box>
     </SpaceBetween>
   );
   return (
     <Popover dismissButton={false} position="top" size="medium" triggerType="custom" content={detail}>
       <Box color={alertCount > 0 ? 'text-status-error' : 'text-status-success'} fontWeight={alertCount > 0 ? 'bold' : 'normal'}>
-        {alertCount === 0 ? `None of ${fieldCount ?? 0} fields flagged` : `${alertCount} of ${fieldCount ?? 0} fields flagged`}
+        {alertCount === 0 ? (
+          <FormattedMessage {...messages.noneFlagged} values={{ fields: fieldCount ?? 0 }} />
+        ) : (
+          <FormattedMessage {...messages.someFlagged} values={{ alerts: alertCount, fields: fieldCount ?? 0 }} />
+        )}
       </Box>
     </Popover>
   );
@@ -366,23 +1218,39 @@ export const renderAlertCount = (
  */
 export const renderReviewState = (labelSource?: string | null): React.JSX.Element => {
   if (labelSource === 'reviewed-human') {
-    return <StatusIndicator type="success">Reviewed</StatusIndicator>;
+    return (
+      <StatusIndicator type="success">
+        <FormattedMessage {...messages.reviewed} />
+      </StatusIndicator>
+    );
   }
   if (labelSource === 'draft-machine') {
-    return <StatusIndicator type="pending">Awaiting review</StatusIndicator>;
+    return (
+      <StatusIndicator type="pending">
+        <FormattedMessage {...messages.awaitingReview} />
+      </StatusIndicator>
+    );
   }
   if (!labelSource) {
-    return <StatusIndicator type="info">Unlabeled</StatusIndicator>;
+    return (
+      <StatusIndicator type="info">
+        <FormattedMessage {...messages.reviewStateUnlabeled} />
+      </StatusIndicator>
+    );
   }
   // Uploaded or generated ground truth: authored, so there is nothing to review.
-  return <StatusIndicator type="success">Ground truth</StatusIndicator>;
+  return (
+    <StatusIndicator type="success">
+      <FormattedMessage {...messages.reviewStateGroundTruth} />
+    </StatusIndicator>
+  );
 };
 
-export const formatSize = (size: number | null | undefined, locale: Locale): string => {
+export const formatSize = (size: number | null | undefined, locale: Locale, intl: IntlShape): string => {
   if (size === null || size === undefined) return '-';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${formatFixed(size / 1024, locale, 1)} KB`;
-  return `${formatFixed(size / (1024 * 1024), locale, 1)} MB`;
+  if (size < 1024) return intl.formatMessage(messages.sizeBytes, { size });
+  if (size < 1024 * 1024) return intl.formatMessage(messages.sizeKilobytes, { size: formatFixed(size / 1024, locale, 1) });
+  return intl.formatMessage(messages.sizeMegabytes, { size: formatFixed(size / (1024 * 1024), locale, 1) });
 };
 
 // Comparators for the sortable document columns.
@@ -466,7 +1334,12 @@ const TestSetDetail = (): React.JSX.Element => {
   /** The set's own status, carried on the documents page. `null` until it is read. */
   const [setStatus, setSetStatus] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /**
+   * Page notices and errors are held as rendered messages, worded when they render, so a
+   * notice set by a poll or a fetch created earlier follows the current language. Server text
+   * stays as the server sent it.
+   */
+  const [error, setError] = useState<React.ReactNode>(null);
   /**
    * The server refused the token for the page asked for (BAD_CURSOR: tokens are
    * sealed, bound to the caller and this listing, and expire after an hour). The
@@ -508,7 +1381,7 @@ const TestSetDetail = (): React.JSX.Element => {
    * open so a retry keeps the user's inputs, and an error behind a modal reaches nobody.
    */
   const [publishError, setPublishError] = useState<string | null>(null);
-  const [publishedMessage, setPublishedMessage] = useState<string | null>(null);
+  const [publishedMessage, setPublishedMessage] = useState<React.ReactNode>(null);
   /**
    * Highest version this set has published, for the publish dialog. Read when the
    * dialog opens rather than on page load, and `null` until then.
@@ -518,7 +1391,7 @@ const TestSetDetail = (): React.JSX.Element => {
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [isResetting, setIsResetting] = useState(false);
   const [isClearingDrafts, setIsClearingDrafts] = useState(false);
-  const [clearedMessage, setClearedMessage] = useState<string | null>(null);
+  const [clearedMessage, setClearedMessage] = useState<React.ReactNode>(null);
   const [worstFirst, setWorstFirst] = useState(true);
   /**
    * The column the user sorted by, or `null` for the default order. Held here
@@ -530,11 +1403,11 @@ const TestSetDetail = (): React.JSX.Element => {
   const [selectedItems, setSelectedItems] = useState<TestSetDocumentItem[]>([]);
   const [showRemoveModal, setShowRemoveModal] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
-  const [removedMessage, setRemovedMessage] = useState<string | null>(null);
+  const [removedMessage, setRemovedMessage] = useState<React.ReactNode>(null);
   const [addDocsMode, setAddDocsMode] = useState<AddDocumentsMode | null>(null);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   /** Progress of an add in flight, from any of the three sources. */
-  const [arrivalNotice, setArrivalNotice] = useState<{ type: 'info' | 'success' | 'error'; text: string } | null>(null);
+  const [arrivalNotice, setArrivalNotice] = useState<{ type: 'info' | 'success' | 'error'; text: React.ReactNode } | null>(null);
   const arrivalTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   /**
    * Lets only the newest document fetch render its reply. The search box issues a
@@ -620,7 +1493,7 @@ const TestSetDetail = (): React.JSX.Element => {
             // page 1's index rather than writing its token under the refused page's.
             setCurrentPageIndex(1);
           } else {
-            setError('Failed to load test set documents. Please try again.');
+            setError(<FormattedMessage {...messages.loadFailed} />);
           }
         }
       } finally {
@@ -700,7 +1573,7 @@ const TestSetDetail = (): React.JSX.Element => {
   useEffect(() => stopArrivalWatch, []);
 
   /** After a bucket or zip add: re-read the set's size until it moves, then refetch. */
-  const watchForArrival = (message: string) => {
+  const watchForArrival = (message: React.ReactNode) => {
     stopArrivalWatch();
     setRemovedMessage(null);
     const sizeBefore = totalCount;
@@ -709,7 +1582,7 @@ const TestSetDetail = (): React.JSX.Element => {
     arrivalTimer.current = setInterval(async () => {
       if (Date.now() - startedAt > ARRIVAL_WATCH_MS) {
         stopArrivalWatch();
-        setArrivalNotice({ type: 'info', text: 'Still adding documents. Refresh in a moment to see them.' });
+        setArrivalNotice({ type: 'info', text: <FormattedMessage {...messages.stillAdding} /> });
         return;
       }
       try {
@@ -720,7 +1593,7 @@ const TestSetDetail = (): React.JSX.Element => {
         const size = response.data?.getTestSetDocuments?.totalCount ?? null;
         if (size !== null && size !== sizeBefore) {
           stopArrivalWatch();
-          setArrivalNotice({ type: 'success', text: `Documents are arriving — this set now has ${size} document(s).` });
+          setArrivalNotice({ type: 'success', text: <FormattedMessage {...messages.documentsArriving} values={{ count: size }} /> });
           setCurrentPageIndex(1);
           fetchPageRef.current(1, [null]);
         }
@@ -734,20 +1607,31 @@ const TestSetDetail = (): React.JSX.Element => {
   const watchGeneration = (jobId: string) => {
     stopArrivalWatch();
     setRemovedMessage(null);
-    setArrivalNotice({ type: 'info', text: 'Generating documents into this set. They appear here when the job completes.' });
+    setArrivalNotice({ type: 'info', text: <FormattedMessage {...messages.generatingInto} /> });
     arrivalTimer.current = setInterval(async () => {
       const job = await getJobStatus(jobId);
       if (!job) return;
       if (job.status === 'COMPLETED') {
         stopArrivalWatch();
-        setArrivalNotice({ type: 'success', text: 'Generation complete — the new documents are in this set.' });
+        setArrivalNotice({ type: 'success', text: <FormattedMessage {...messages.generationComplete} /> });
         setCurrentPageIndex(1);
         fetchPageRef.current(1, [null]);
       } else if (job.status === 'FAILED') {
         stopArrivalWatch();
-        setArrivalNotice({ type: 'error', text: `Generation failed: ${job.errorMessage || 'unknown error'}` });
+        setArrivalNotice({
+          type: 'error',
+          text: (
+            <FormattedMessage
+              {...messages.generationFailed}
+              values={{ error: job.errorMessage || <FormattedMessage {...messages.unknownError} /> }}
+            />
+          ),
+        });
       } else if (job.statusMessage) {
-        setArrivalNotice({ type: 'info', text: `Generating documents into this set: ${job.statusMessage}` });
+        setArrivalNotice({
+          type: 'info',
+          text: <FormattedMessage {...messages.generationProgress} values={{ status: job.statusMessage }} />,
+        });
       }
     }, GENERATION_POLL_MS);
   };
@@ -768,13 +1652,17 @@ const TestSetDetail = (): React.JSX.Element => {
         variables: { testSetId, fileNames: selectedItems.map((d) => d.objectKey) },
       });
       setShowRemoveModal(false);
-      setRemovedMessage(response.data?.removeDocumentsFromTestSet?.lastAddResult ?? `Removed ${selectedItems.length} document(s).`);
+      setRemovedMessage(
+        response.data?.removeDocumentsFromTestSet?.lastAddResult ?? (
+          <FormattedMessage {...messages.removed} values={{ count: selectedItems.length }} />
+        ),
+      );
       setCurrentPageIndex(1);
       fetchPage(1, [null]);
     } catch (err) {
       logger.error('Error removing documents:', err);
       setShowRemoveModal(false);
-      setError(`Could not remove the documents: ${getErrorMessage(err)}`);
+      setError(<FormattedMessage {...messages.removeFailed} values={{ error: getErrorMessage(err) }} />);
     } finally {
       setIsRemoving(false);
     }
@@ -848,9 +1736,10 @@ const TestSetDetail = (): React.JSX.Element => {
       // request would announce a pointer move that never happened.
       const movedReference = published?.version != null && published.activeReference === published.version;
       setPublishedMessage(
-        movedReference
-          ? `Published version ${published?.version ?? ''} and made it this set's active reference.`
-          : `Published version ${published?.version ?? ''}. The set's active reference is unchanged.`,
+        <FormattedMessage
+          {...(movedReference ? messages.publishedMovedReference : messages.publishedKeptReference)}
+          values={{ version: published?.version ?? '' }}
+        />,
       );
     } catch (err) {
       logger.error('Error publishing test set version:', err);
@@ -875,12 +1764,12 @@ const TestSetDetail = (): React.JSX.Element => {
       setShowClearDraftsModal(false);
       setResetConfirmText('');
       setLabelJob(null);
-      setClearedMessage(response.data?.resetTestSetLabels?.lastAddResult ?? 'All labels reset.');
+      setClearedMessage(response.data?.resetTestSetLabels?.lastAddResult ?? <FormattedMessage {...messages.allLabelsReset} />);
       fetchPage(1, [null]);
       setCurrentPageIndex(1);
     } catch (err) {
       logger.error('Error resetting labels:', err);
-      setError('Failed to reset labels. Please try again.');
+      setError(<FormattedMessage {...messages.resetFailed} />);
     } finally {
       setIsResetting(false);
     }
@@ -897,12 +1786,12 @@ const TestSetDetail = (): React.JSX.Element => {
       setShowClearDraftsModal(false);
       // The job pointer is gone server-side, so drop the local banner with it.
       setLabelJob(null);
-      setClearedMessage(response.data?.clearDraftLabels?.lastAddResult ?? 'Draft labels cleared.');
+      setClearedMessage(response.data?.clearDraftLabels?.lastAddResult ?? <FormattedMessage {...messages.draftLabelsCleared} />);
       fetchPage(1, [null]);
       setCurrentPageIndex(1);
     } catch (err) {
       logger.error('Error clearing draft labels:', err);
-      setError('Failed to clear draft labels. Please try again.');
+      setError(<FormattedMessage {...messages.clearFailed} />);
     } finally {
       setIsClearingDrafts(false);
     }
@@ -932,7 +1821,7 @@ const TestSetDetail = (): React.JSX.Element => {
       logger.error('Error starting draft labeling:', err);
       // Surface the server's message: several are deliberate and actionable.
       const message = (err as { errors?: { message?: string }[] })?.errors?.[0]?.message;
-      setError(message || 'Failed to start draft labeling. Please try again.');
+      setError(message || <FormattedMessage {...messages.startLabelingFailed} />);
     } finally {
       setIsStartingLabels(false);
     }
@@ -970,7 +1859,13 @@ const TestSetDetail = (): React.JSX.Element => {
           });
           setDocumentsStale(true);
           if (job.status === 'FAILED') {
-            setError(job.error ? `Draft labeling failed: ${job.error}` : 'Draft labeling failed.');
+            setError(
+              job.error ? (
+                <FormattedMessage {...messages.labelingFailedWithReason} values={{ error: job.error }} />
+              ) : (
+                <FormattedMessage {...messages.labelingFailed} />
+              ),
+            );
           }
         }
       } catch (err) {
@@ -1021,15 +1916,15 @@ const TestSetDetail = (): React.JSX.Element => {
    * asserted in `test_test_set_resolver.py`, not here.
    */
   const publishBlockedReason = isLoading
-    ? 'Loading this test set'
+    ? intl.formatMessage(messages.blockedLoading)
     : labelJob?.status === 'RUNNING'
-      ? 'Wait for draft labeling to finish, so the version records a settled set of labels'
+      ? intl.formatMessage(messages.blockedLabeling)
       : setStatus === 'FAILED'
-        ? 'This test set failed to build, so there is nothing settled to record'
+        ? intl.formatMessage(messages.blockedFailed)
         : setStatus && setStatus !== 'COMPLETED'
-          ? `This test set is ${setStatus.toLowerCase()}. Wait for it to finish before recording a version.`
+          ? intl.formatMessage(messages.blockedInFlux, { status: setStatus, rawStatus: setStatus.toLowerCase() })
           : totalCount === 0 || (totalCount === null && documents.length === 0)
-            ? 'This test set has no documents to publish'
+            ? intl.formatMessage(messages.blockedEmpty)
             : null;
 
   const hasConfidence = documents.some((d) => d.minConfidence !== null && d.minConfidence !== undefined);
@@ -1055,23 +1950,19 @@ const TestSetDetail = (): React.JSX.Element => {
 
   const tableDescription =
     [
-      hasConfidence
-        ? 'Confidence alerts are the fields below their configured threshold — review the documents with the most first.'
-        : null,
+      hasConfidence ? intl.formatMessage(messages.descriptionConfidence) : null,
       // Sorting only, and only when the rows on screen are not all there is to
       // order. Search is no longer page-scoped, so the sentence no longer says it
       // is — and under a search what sorting falls short of is the matches, not
       // the set.
       searchText
         ? (matchCount ?? 0) > filteredDocs.length
-          ? 'Sorting orders this page of matches, not all of them.'
+          ? intl.formatMessage(messages.descriptionSortMatches)
           : null
         : totalCount !== null && totalCount > filteredDocs.length
-          ? 'Sorting orders this page, not the whole set.'
+          ? intl.formatMessage(messages.descriptionSortPage)
           : null,
-      searchTruncated
-        ? `This set is too large to search in full, so there may be matches beyond the ${matchCount} found. Narrow the search.`
-        : null,
+      searchTruncated ? intl.formatMessage(messages.descriptionTruncated, { count: matchCount ?? 0 }) : null,
     ]
       .filter(Boolean)
       .join(' ') || undefined;
@@ -1096,15 +1987,20 @@ const TestSetDetail = (): React.JSX.Element => {
       if (matchCount === null && isLoading) return undefined;
       // A search whose count the server did not return — only possible against an
       // older resolver — falls back to counting the page rather than claiming a total.
-      if (matchCount === null) return `(${filteredDocs.length})`;
+      if (matchCount === null) return intl.formatMessage(messages.counterRows, { count: filteredDocs.length });
       // '+' because a truncated search scanned part of the set, so its count is a
       // floor. Dropping it would report a lower bound as a total.
-      const matches = `${matchCount}${searchTruncated ? '+' : ''}`;
-      return matchCount > filteredDocs.length ? `(${filteredDocs.length} of ${matches} matching)` : `(${matches} matching)`;
+      if (matchCount > filteredDocs.length) {
+        return intl.formatMessage(searchTruncated ? messages.counterRowsOfMatchingAtLeast : messages.counterRowsOfMatching, {
+          shown: filteredDocs.length,
+          matches: matchCount,
+        });
+      }
+      return intl.formatMessage(searchTruncated ? messages.counterMatchingAtLeast : messages.counterMatching, { matches: matchCount });
     }
     return totalCount !== null && totalCount > filteredDocs.length
-      ? `(${filteredDocs.length} of ${totalCount})`
-      : `(${filteredDocs.length})`;
+      ? intl.formatMessage(messages.counterRowsOfTotal, { shown: filteredDocs.length, total: totalCount })
+      : intl.formatMessage(messages.counterRows, { count: filteredDocs.length });
   })();
 
   return (
@@ -1121,13 +2017,13 @@ const TestSetDetail = (): React.JSX.Element => {
             <SpaceBetween size="xs">
               <BreadcrumbGroup
                 items={[
-                  { text: 'Test Studio', href: `#${TEST_STUDIO_PATH}?tab=sets` },
+                  { text: intl.formatMessage(messages.breadcrumbTestStudio), href: `#${TEST_STUDIO_PATH}?tab=sets` },
                   { text: testSetId ?? '', href: '' },
                 ]}
               />
               <Header
                 variant="h1"
-                description="Browse this test set's documents and view or edit their ground truth"
+                description={intl.formatMessage(messages.pageDescription)}
                 actions={
                   // Set-level, so it belongs on the page header rather than in the
                   // Documents table's action row, which acts on rows. It sits here
@@ -1144,12 +2040,12 @@ const TestSetDetail = (): React.JSX.Element => {
                       disabledReason={publishBlockedReason ?? undefined}
                       loading={isPublishing}
                     >
-                      Publish version
+                      <FormattedMessage {...messages.publishVersion} />
                     </Button>
                   ) : undefined
                 }
               >
-                Test Set: {testSetId}
+                <FormattedMessage {...messages.pageTitle} values={{ testSetId: testSetId ?? '' }} />
               </Header>
             </SpaceBetween>
           }
@@ -1161,18 +2057,20 @@ const TestSetDetail = (): React.JSX.Element => {
             {labelJob && labelJob.status === 'RUNNING' && (
               <Alert type="info">
                 <StatusIndicator type="in-progress">
-                  Draft labeling in progress — {labelJob.labeled} of {labelJob.total} document(s) labeled. Labels appear here as they
-                  complete.
-                  {labelJob.skippedAlreadyLabeled
-                    ? ` Skipping ${labelJob.skippedAlreadyLabeled} document(s) that already have ground truth.`
-                    : ''}
+                  <FormattedMessage {...messages.labelingInProgress} values={{ labeled: labelJob.labeled, total: labelJob.total }} />
+                  {labelJob.skippedAlreadyLabeled ? (
+                    <>
+                      {' '}
+                      <FormattedMessage {...messages.labelingSkipping} values={{ count: labelJob.skippedAlreadyLabeled }} />
+                    </>
+                  ) : null}
                 </StatusIndicator>
               </Alert>
             )}
 
             {clearedMessage && (
               <Alert type="success" dismissible onDismiss={() => setClearedMessage(null)}>
-                {clearedMessage} Generate draft labels again to re-label with a different configuration.
+                <FormattedMessage {...messages.clearedNotice} values={{ result: clearedMessage }} />
               </Alert>
             )}
 
@@ -1203,9 +2101,14 @@ const TestSetDetail = (): React.JSX.Element => {
 
             {labelJob && labelJob.status === 'COMPLETED' && (
               <Alert type="success" dismissible onDismiss={() => setLabelJob(null)}>
-                Draft labeling complete — {labelJob.labeled} document(s) labeled
-                {labelJob.skippedAlreadyLabeled ? `, ${labelJob.skippedAlreadyLabeled} skipped (already had ground truth)` : ''}. Review the
-                documents with the most confidence alerts first, then publish a version to freeze them as ground truth.
+                {labelJob.skippedAlreadyLabeled ? (
+                  <FormattedMessage
+                    {...messages.labelingCompleteWithSkips}
+                    values={{ labeled: labelJob.labeled, skipped: labelJob.skippedAlreadyLabeled }}
+                  />
+                ) : (
+                  <FormattedMessage {...messages.labelingComplete} values={{ labeled: labelJob.labeled }} />
+                )}
               </Alert>
             )}
 
@@ -1226,20 +2129,25 @@ const TestSetDetail = (): React.JSX.Element => {
                             setSorting(null);
                           }}
                         >
-                          {worstFirst && !sorting ? 'Sort by name' : 'Sort worst-first'}
+                          <FormattedMessage {...(worstFirst && !sorting ? messages.sortByName : messages.sortWorstFirst)} />
                         </Button>
                       )}
                       <ButtonDropdown
                         items={[
-                          { id: 'add-processed', text: 'From processed documents' },
-                          { id: 'add-pattern', text: 'From files in a bucket', disabled: !isAdmin, disabledReason: 'Administrators only' },
-                          { id: 'add-upload', text: 'From a zip upload' },
+                          { id: 'add-processed', text: intl.formatMessage(messages.addFromProcessed) },
+                          {
+                            id: 'add-pattern',
+                            text: intl.formatMessage(messages.addFromBucket),
+                            disabled: !isAdmin,
+                            disabledReason: intl.formatMessage(messages.administratorsOnly),
+                          },
+                          { id: 'add-upload', text: intl.formatMessage(messages.addFromZip) },
                           {
                             id: 'add-generate',
-                            text: 'Generate synthetic documents',
+                            text: intl.formatMessage(messages.addGenerate),
                             disabled: !generatorAvailable || !canWrite,
                             disabledReason: !generatorAvailable
-                              ? 'Install the Test Set Generator extension to generate documents.'
+                              ? intl.formatMessage(messages.generatorMissing)
                               : intl.formatMessage(messages.generateWritersOnly),
                           },
                         ]}
@@ -1252,7 +2160,7 @@ const TestSetDetail = (): React.JSX.Element => {
                         disabled={isLoading}
                         expandToViewport
                       >
-                        Add documents
+                        <FormattedMessage {...messages.addDocuments} />
                       </ButtonDropdown>
                       <Button
                         iconName="gen-ai"
@@ -1260,7 +2168,7 @@ const TestSetDetail = (): React.JSX.Element => {
                         loading={isStartingLabels}
                         disabled={isLoading || labelJob?.status === 'RUNNING' || totalCount === 0}
                       >
-                        Generate draft labels
+                        <FormattedMessage {...messages.generateDraftLabels} />
                       </Button>
                       {/* Routed through the effort estimate rather than straight to
                           the queue, so "how much to review" is decided before
@@ -1279,14 +2187,14 @@ const TestSetDetail = (): React.JSX.Element => {
                         onClick={() => setShowClearDraftsModal(true)}
                         disabled={isLoading || labelJob?.status === 'RUNNING'}
                       >
-                        Clear draft labels
+                        <FormattedMessage {...messages.clearDraftLabels} />
                       </Button>
                       <span
                         title={
                           selectedItems.length === 0
-                            ? 'Select documents to remove'
+                            ? intl.formatMessage(messages.selectToRemove)
                             : labelJob?.status === 'RUNNING'
-                              ? 'Wait for draft labeling to finish'
+                              ? intl.formatMessage(messages.waitForLabeling)
                               : undefined
                         }
                       >
@@ -1295,7 +2203,7 @@ const TestSetDetail = (): React.JSX.Element => {
                           onClick={() => setShowRemoveModal(true)}
                           disabled={selectedItems.length === 0 || isLoading || labelJob?.status === 'RUNNING'}
                         >
-                          Remove
+                          <FormattedMessage {...messages.remove} />
                         </Button>
                       </span>
                       <Button
@@ -1303,25 +2211,25 @@ const TestSetDetail = (): React.JSX.Element => {
                         onClick={() => (tokenRefused ? restartFromFirstPage() : fetchPage(currentPageIndex, pageTokens))}
                         disabled={isLoading}
                       >
-                        Refresh
+                        <FormattedMessage {...messages.refresh} />
                       </Button>
                     </SpaceBetween>
                   }
                 >
-                  Documents
+                  <FormattedMessage {...messages.documentsHeader} />
                 </Header>
               }
               columnDefinitions={[
                 {
                   id: 'thumbnail',
-                  header: 'Preview',
+                  header: intl.formatMessage(messages.columnPreview),
                   cell: (item: TestSetDocumentItem) =>
                     testSetBucket ? <TestDocThumbnail bucket={testSetBucket} inputKey={item.inputKey} /> : null,
                   width: 130,
                 },
                 {
                   id: 'objectKey',
-                  header: 'Document',
+                  header: intl.formatMessage(messages.columnDocument),
                   cell: (item: TestSetDocumentItem) => (
                     <Link href={testSetAnnotateHref(testSetId ?? '', item.objectKey, 'test-studio')}>{item.objectKey}</Link>
                   ),
@@ -1331,13 +2239,13 @@ const TestSetDetail = (): React.JSX.Element => {
                   id: 'labelSource',
                   // Provenance of the extracted field values only — not of class or
                   // split labels, which are separate things.
-                  header: 'Extraction labels',
+                  header: intl.formatMessage(messages.columnExtractionLabels),
                   cell: (item: TestSetDocumentItem) => renderLabelSource(item.labelSource),
                   sortingComparator: compareByLabelSource,
                 },
                 {
                   id: 'alertCount',
-                  header: 'Confidence alerts',
+                  header: intl.formatMessage(messages.columnConfidenceAlerts),
                   cell: (item: TestSetDocumentItem) =>
                     renderAlertCount(item.alertCount, item.fieldCount, item.minConfidence, item.confidenceThreshold, locale),
                   sortingComparator: compareByAlertCount,
@@ -1347,23 +2255,23 @@ const TestSetDetail = (): React.JSX.Element => {
                   // The only column that moves as annotation progresses; confidence
                   // alerts are the model's own assessment and review never changes
                   // them.
-                  header: 'Review state',
+                  header: intl.formatMessage(messages.columnReviewState),
                   cell: (item: TestSetDocumentItem) => renderReviewState(item.labelSource),
                   sortingComparator: compareByReviewState,
                 },
                 {
                   id: 'size',
-                  header: 'Size',
-                  cell: (item: TestSetDocumentItem) => formatSize(item.size, locale),
+                  header: intl.formatMessage(messages.columnSize),
+                  cell: (item: TestSetDocumentItem) => formatSize(item.size, locale, intl),
                 },
                 {
                   id: 'lastModified',
-                  header: 'Last modified',
+                  header: intl.formatMessage(messages.columnLastModified),
                   cell: (item: TestSetDocumentItem) => (item.lastModified ? formatDateTime(new Date(item.lastModified)) : '-'),
                 },
                 {
                   id: 'sections',
-                  header: 'GT sections',
+                  header: intl.formatMessage(messages.columnGtSections),
                   cell: (item: TestSetDocumentItem) => item.sections.length,
                 },
                 {
@@ -1374,7 +2282,9 @@ const TestSetDetail = (): React.JSX.Element => {
                   width: 120,
                   cell: (item: TestSetDocumentItem) => (
                     <Box variant="span" fontSize="body-s">
-                      <Link href={testSetAnnotateHref(testSetId ?? '', item.objectKey, 'test-studio')}>Edit</Link>
+                      <Link href={testSetAnnotateHref(testSetId ?? '', item.objectKey, 'test-studio')}>
+                        <FormattedMessage {...messages.edit} />
+                      </Link>
                     </Box>
                   ),
                 },
@@ -1390,18 +2300,18 @@ const TestSetDetail = (): React.JSX.Element => {
               selectedItems={selectedItems}
               onSelectionChange={({ detail }) => setSelectedItems(detail.selectedItems)}
               ariaLabels={{
-                selectionGroupLabel: 'Document selection',
-                allItemsSelectionLabel: () => 'Select all documents on this page',
-                itemSelectionLabel: (_data, item) => `Select ${item.objectKey}`,
+                selectionGroupLabel: intl.formatMessage(messages.selectionGroup),
+                allItemsSelectionLabel: () => intl.formatMessage(messages.selectAllOnPage),
+                itemSelectionLabel: (_data, item) => intl.formatMessage(messages.selectDocument, { name: item.objectKey }),
               }}
               loading={isLoading}
-              loadingText="Loading documents"
+              loadingText={intl.formatMessage(messages.loadingDocuments)}
               trackBy="inputKey"
               filter={
                 <TextFilter
                   filteringText={filterText}
-                  filteringPlaceholder="Find documents in this set"
-                  filteringAriaLabel="Find documents in this set"
+                  filteringPlaceholder={intl.formatMessage(messages.findDocuments)}
+                  filteringAriaLabel={intl.formatMessage(messages.findDocuments)}
                   onChange={({ detail }) => setFilterText(detail.filteringText)}
                 />
               }
@@ -1416,7 +2326,9 @@ const TestSetDetail = (): React.JSX.Element => {
               }
               empty={
                 <Box textAlign="center" color="inherit">
-                  <b>No documents</b>
+                  <b>
+                    <FormattedMessage {...messages.noDocuments} />
+                  </b>
                   <Box variant="p" color="inherit">
                     {/* "in this test set", not "on this page": the search ran over the
                         whole set, so this is now a statement about the set.
@@ -1430,9 +2342,11 @@ const TestSetDetail = (): React.JSX.Element => {
                         not answered about yet. `searchText` is '' exactly when the
                         server was last asked without a search, which is the
                         condition this sentence is about. */}
-                    {searchText
-                      ? `No document in this test set matches "${searchText}".`
-                      : 'This test set has no documents. Use Add documents to bring some in: processed documents, files in a bucket, a zip upload, or generated documents.'}
+                    {searchText ? (
+                      <FormattedMessage {...messages.noMatch} values={{ search: searchText }} />
+                    ) : (
+                      <FormattedMessage {...messages.emptySet} />
+                    )}
                   </Box>
                 </Box>
               }
@@ -1473,7 +2387,7 @@ const TestSetDetail = (): React.JSX.Element => {
               onDismiss={() => setAddDocsMode(null)}
               onSubmitted={({ message }) => {
                 setAddDocsMode(null);
-                watchForArrival(`${message} This list refreshes when they arrive.`);
+                watchForArrival(<FormattedMessage {...messages.addSubmitted} values={{ message }} />);
               }}
             />
 
@@ -1506,17 +2420,17 @@ const TestSetDetail = (): React.JSX.Element => {
             <Modal
               visible={showClearDraftsModal}
               onDismiss={() => setShowClearDraftsModal(false)}
-              header="Clear draft labels"
+              header={<FormattedMessage {...messages.clearDraftsHeader} />}
               footer={
                 <Box float="right">
                   <SpaceBetween direction="horizontal" size="xs">
                     <Button variant="link" onClick={() => setShowClearDraftsModal(false)}>
-                      Cancel
+                      <FormattedMessage {...messages.cancel} />
                     </Button>
                     {/* Names what will be deleted, so the confirm button is not
                         interchangeable with every other primary in the app. */}
                     <Button variant="primary" iconName="remove" onClick={handleClearDraftLabels} loading={isClearingDrafts}>
-                      Delete draft labels
+                      <FormattedMessage {...messages.deleteDraftLabels} />
                     </Button>
                   </SpaceBetween>
                 </Box>
@@ -1524,14 +2438,12 @@ const TestSetDetail = (): React.JSX.Element => {
             >
               <SpaceBetween size="s">
                 <Box>
-                  Deletes every machine-generated draft label in this test set, leaving the documents in place so you can re-label them with
-                  a different configuration.
+                  <FormattedMessage {...messages.clearDraftsBody} />
                 </Box>
                 {/* Only draft-machine labels are removed; reviewed, uploaded and
                     generated ground truth survives a re-label. */}
                 <Alert type="info">
-                  Reviewed labels, and any ground truth you uploaded or generated, are kept. Only labels tagged <b>Draft (machine)</b> are
-                  removed.
+                  <FormattedMessage {...messages.clearDraftsKept} values={{ b: bold }} />
                 </Alert>
 
                 {/* Collapsed by default and Admin-only: a full reset discards the
@@ -1539,22 +2451,16 @@ const TestSetDetail = (): React.JSX.Element => {
                     reach than the safe action above and requires the set id typed
                     to confirm. */}
                 {isAdmin && (
-                  <ExpandableSection headerText="Advanced" variant="footer">
+                  <ExpandableSection headerText={<FormattedMessage {...messages.advanced} />} variant="footer">
                     <SpaceBetween size="s">
-                      <Alert type="warning" header="Reset all labels, including reviewed ones">
-                        This deletes <b>every</b> label in this test set — reviewed and confirmed annotations, uploaded ground truth, the
-                        review history, and the calibration measurements collected from past reviews. The documents themselves are kept. The
-                        test set returns to <b>Unlabeled</b>, as if it had just been created.
+                      <Alert type="warning" header={<FormattedMessage {...messages.resetHeader} />}>
+                        <FormattedMessage {...messages.resetBody} values={{ b: bold }} />
                         <Box variant="p" padding={{ top: 'xs' }}>
-                          There is no undo. Annotation work discarded here cannot be recovered.
+                          <FormattedMessage {...messages.resetNoUndo} />
                         </Box>
                       </Alert>
                       <FormField
-                        label={
-                          <>
-                            To confirm, type <b>{testSetId}</b>
-                          </>
-                        }
+                        label={<FormattedMessage {...messages.resetConfirmLabel} values={{ b: bold, testSetId: testSetId ?? '' }} />}
                       >
                         <Input
                           value={resetConfirmText}
@@ -1564,7 +2470,7 @@ const TestSetDetail = (): React.JSX.Element => {
                         />
                       </FormField>
                       <Button onClick={handleResetLabels} loading={isResetting} disabled={resetConfirmText !== testSetId}>
-                        Reset all labels
+                        <FormattedMessage {...messages.resetAllLabels} />
                       </Button>
                     </SpaceBetween>
                   </ExpandableSection>
