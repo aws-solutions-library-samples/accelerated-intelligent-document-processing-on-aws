@@ -7196,7 +7196,7 @@
     "sourceHash": "ccec68664e3c1534"
   },
   "configuration.library.listFailed": {
-    "message": "Impossible de lister les configurations",
+    "message": "Impossible de charger la liste des configurations",
     "sourceHash": "e496149d00bb3fa5"
   },
   "configuration.load.failed": {
@@ -7684,7 +7684,7 @@
     "sourceHash": "dfa33d6ef030ad4b"
   },
   "configuration.promptPreview.setting.forcedTool": {
-    "message": "Application du schéma : outil imposé",
+    "message": "Application du schéma : outil forcé",
     "sourceHash": "8da28397a48b8948"
   },
   "configuration.promptPreview.setting.multiInstance": {
@@ -8612,7 +8612,7 @@
     "sourceHash": "b63197b8186333b6"
   },
   "discovery.job.hintApplied": {
-    "message": "Activé pour la classe « {className} » dans la version « {version} ». Les références d’évaluation existantes de cette classe doivent être migrées (scripts/migrate_multi_instance_baselines.py).",
+    "message": "Activé pour la classe « {className} » dans le profil « {version} ». Les références d’évaluation existantes de cette classe doivent être migrées (scripts/migrate_multi_instance_baselines.py).",
     "sourceHash": "4325409312b59680"
   },
   "discovery.job.hintBody": {
@@ -8620,7 +8620,7 @@
     "sourceHash": "05337a41b1027432"
   },
   "discovery.job.hintClassNotFound": {
-    "message": "La classe « {className} » est introuvable dans la version « {version} »",
+    "message": "La classe « {className} » est introuvable dans le profil « {version} »",
     "sourceHash": "1078f5fe58b9e309"
   },
   "discovery.job.hintEnable": {
@@ -8632,7 +8632,7 @@
     "sourceHash": "2f644ef5c92eb656"
   },
   "discovery.job.hintLoadVersionFailed": {
-    "message": "Impossible de charger la version de la configuration",
+    "message": "Impossible de charger le profil de configuration",
     "sourceHash": "e5d7346458c76494"
   },
   "discovery.job.hintOpenInConfiguration": {
@@ -8760,7 +8760,7 @@
     "sourceHash": "973993aee233dddd"
   },
   "discovery.job.viewInConfiguration": {
-    "message": "Afficher dans la configuration →",
+    "message": "Afficher dans Configuration →",
     "sourceHash": "28e6eeb45137c427"
   },
   "discovery.job.viewJsonSchema": {
@@ -8844,7 +8844,7 @@
     "sourceHash": "859267e4ed792732"
   },
   "discovery.multiDoc.columnCreated": {
-    "message": "Création",
+    "message": "Créé le",
     "sourceHash": "d70b9e24bca26b40"
   },
   "discovery.multiDoc.columnCurrentStep": {
@@ -8936,7 +8936,7 @@
     "sourceHash": "a986d41e5b27d822"
   },
   "discovery.multiDoc.importantNotice": {
-    "message": "Utilisez la fonctionnalité de découverte dans des environnements hors production pour découvrir des modèles de classe à partir de documents et d’images. La découverte fournit un point de départ, et non une configuration finale de modèle de classe. Veillez à inspecter, tester et peaufiner la configuration de classe personnalisée générée avant de l’exporter en production.",
+    "message": "Utilisez la fonctionnalité de découverte dans des environnements hors production pour découvrir des modèles de classe à partir de documents et d’images. La découverte crée un point de départ, et non une configuration finale de modèle de classe. Veillez à inspecter, à tester et à peaufiner la configuration de classe personnalisée générée avant de l’exporter en production.",
     "sourceHash": "d20b773927f75436"
   },
   "discovery.multiDoc.importantNoticeHeader": {
@@ -8944,7 +8944,7 @@
     "sourceHash": "03d3ba93c632c26d"
   },
   "discovery.multiDoc.intro": {
-    "message": "Téléversez une collection de documents à classe unique (PDF, PNG, JPG, TIFF) — chaque document ne doit contenir qu’un seul type de document (pas de liasses à plusieurs sections). Le système utilisera l’IA pour identifier automatiquement les types de document en regroupant les documents similaires, puis générera un JSON Schema pour chaque classe découverte. Vous pouvez fournir les documents au moyen d’un chemin S3 ou téléverser un fichier zip.<strong> Au moins 2 documents par classe attendue sont requis</strong> — les groupes de moins de 2 documents sont filtrés comme du bruit.",
+    "message": "Téléversez une collection de documents à classe unique (PDF, PNG, JPG, TIFF) — chaque document ne doit contenir qu’un seul type de document (pas de paquets à plusieurs sections). Le système utilisera l’IA pour identifier automatiquement les types de document en regroupant les documents similaires, puis générera un JSON Schema pour chaque classe découverte. Vous pouvez fournir les documents au moyen d’un chemin S3 ou téléverser un fichier zip.<strong> Au moins 2 documents par classe attendue sont requis</strong> — les groupes de moins de 2 documents sont filtrés comme du bruit.",
     "sourceHash": "53601c75e844e9f8"
   },
   "discovery.multiDoc.jobProperties": {
@@ -9012,7 +9012,7 @@
     "sourceHash": "05925eecec82a52c"
   },
   "discovery.multiDoc.replaceWarning": {
-    "message": "Le mode Remplacer supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
+    "message": "Le mode de remplacement supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
     "sourceHash": "0fd054e5866ab43f"
   },
   "discovery.multiDoc.saveModeAdd": {
@@ -9076,7 +9076,7 @@
     "sourceHash": "da54d53726fcdc98"
   },
   "discovery.multiDoc.startDescription": {
-    "message": "Découvrez automatiquement des classes de document à partir d’une collection de documents. Le pipeline calculera les plongements de vos documents, les regroupera en groupes et les analysera pour générer des schémas JSON (JSON Schema) pour chaque type de document.",
+    "message": "Découvrez automatiquement des classes de document à partir d’une collection de documents. Le pipeline calculera les plongements de vos documents, les répartira en groupes et les analysera pour générer des schémas JSON pour chaque type de document.",
     "sourceHash": "a11e5781c5428c02"
   },
   "discovery.multiDoc.startDiscovery": {
@@ -9276,7 +9276,7 @@
     "sourceHash": "a986d41e5b27d822"
   },
   "discovery.panel.folderPrefixDescription": {
-    "message": "Préfixe de dossier S3 facultatif (p. ex., experiments/batch1)",
+    "message": "Préfixe de dossier S3 facultatif (p. ex. experiments/batch1)",
     "sourceHash": "a4019418486b8b1b"
   },
   "discovery.panel.folderPrefixLabel": {
@@ -9340,7 +9340,7 @@
     "sourceHash": "dea000cc079966ec"
   },
   "discovery.panel.modeMulti": {
-    "message": "Lot multisection",
+    "message": "Paquet multisection",
     "sourceHash": "afe7f17e822787dd"
   },
   "discovery.panel.modeMultiDescription": {
@@ -9412,7 +9412,7 @@
     "sourceHash": "e770988fe3fcc771"
   },
   "discovery.panel.replaceWarning": {
-    "message": "Le mode Remplacer supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
+    "message": "Le mode de remplacement supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
     "sourceHash": "0fd054e5866ab43f"
   },
   "discovery.panel.saveModeAdd": {
@@ -23148,7 +23148,7 @@
     "sourceHash": "115bcac298e17577"
   },
   "schemaBuilder.builder.arrayItemTypeHelp": {
-    "message": "Quel type d’éléments ce tableau contiendra-t-il? Référencez une classe pour créer une liste d’objets complexes (p. ex., une liste de personnes)",
+    "message": "Quel type d’éléments ce tableau contiendra-t-il? Référencez une classe pour créer une liste d’objets complexes (p. ex. une liste de personnes)",
     "sourceHash": "0a8d23377fcf7e99"
   },
   "schemaBuilder.builder.arrayItemTypeInfo": {
@@ -23160,7 +23160,7 @@
     "sourceHash": "ba2edaa9dd9c9329"
   },
   "schemaBuilder.builder.attributeDescriptionPlaceholder": {
-    "message": "p. ex., Le numéro de facture unique de ce document",
+    "message": "p. ex. le numéro de facture unique de ce document",
     "sourceHash": "7b0453b69fb60d65"
   },
   "schemaBuilder.builder.attributeName": {
@@ -23256,7 +23256,7 @@
     "sourceHash": "37ed4be02ad3d56c"
   },
   "schemaBuilder.builder.descriptionOptional": {
-    "message": "Description (facultatif)",
+    "message": "Description (facultative)",
     "sourceHash": "c3524d9f7abeed88"
   },
   "schemaBuilder.builder.deselectAttribute": {
@@ -23368,7 +23368,7 @@
     "sourceHash": "de482029a1ea331e"
   },
   "schemaBuilder.builder.referencePlaceholderObject": {
-    "message": "Sélectionnez une classe ou définissez-la en ligne",
+    "message": "Sélectionnez une classe ou définissez des propriétés intégrées",
     "sourceHash": "5903863d8a055391"
   },
   "schemaBuilder.builder.ruleName": {
@@ -23624,7 +23624,7 @@
     "sourceHash": "b7016c6c1d5c79c9"
   },
   "schemaBuilder.constraints.array.minItemsDescription": {
-    "message": "Nombre minimal d’éléments requis dans le tableau. Laissez vide pour n’imposer aucun minimum. En extraction avancée, ce minimum est strict et appliqué pendant le travail de l’agent — et par fragment lorsque la section est fragmentée, ce qui est le cas avec les valeurs par défaut fournies —, de sorte qu’un minimum qu’un document (ou un fragment) ne peut atteindre fait échouer l’extraction et ne conserve aucune ligne. N’indiquez qu’un minimum pour lequel vous acceptez un échec; pour recevoir plutôt un avertissement, laissez ce champ vide et fiez-vous au paramètre d’extraction « Résultat d’une liste tronquée » (par défaut : avertir), qui est évalué une seule fois sur la section fusionnée et conserve les lignes extraites.",
+    "message": "Nombre minimal d’éléments requis dans le tableau. Laissez vide pour n’imposer aucun minimum. En extraction avancée, ce minimum est strict et appliqué pendant le travail de l’agent, y compris par fragment lorsque la section est fragmentée (ce qui est le cas avec les valeurs par défaut fournies). Un minimum qu’un document (ou un fragment) ne peut atteindre fait donc échouer l’extraction et ne conserve aucune ligne. N’indiquez qu’un minimum pour lequel vous acceptez un échec; pour recevoir plutôt un avertissement, laissez ce champ vide et fiez-vous au paramètre d’extraction « Résultat d’une liste tronquée » (par défaut : Avertir), qui est évalué une seule fois sur la section fusionnée et conserve les lignes extraites.",
     "sourceHash": "6b282c362605ccda"
   },
   "schemaBuilder.constraints.array.minItemsLabel": {
@@ -23856,11 +23856,11 @@
     "sourceHash": "f3d3f773eb28bcd4"
   },
   "schemaBuilder.constraints.examples.namePlaceholder": {
-    "message": "p. ex., Exemple de facture 1",
+    "message": "p. ex. Exemple de facture 1",
     "sourceHash": "2341612303296047"
   },
   "schemaBuilder.constraints.examples.noneBody": {
-    "message": "Ajoutez des exemples pour fournir au modèle des exemples d’entrées et les sorties attendues. Les exemples aident à améliorer la précision des tâches de classification et d’extraction.",
+    "message": "Ajoutez des exemples pour fournir au modèle des entrées types et les sorties attendues. Les exemples aident à améliorer la précision des tâches de classification et d’extraction.",
     "sourceHash": "b02fcdd356fc991c"
   },
   "schemaBuilder.constraints.examples.noneHeader": {
@@ -23868,7 +23868,7 @@
     "sourceHash": "c665baead276dd81"
   },
   "schemaBuilder.constraints.examples.note": {
-    "message": "Chaque service n’envoie que les exemples dont sa propre invite est remplie, et seulement lorsque l’invite de tâche correspondante contient l’espace réservé <code>'{'FEW_SHOT_EXAMPLES'}'</code> (présent dans les invites fournies).",
+    "message": "Chaque service n’envoie que les exemples dont l’invite qui lui est propre est renseignée, et seulement lorsque l’invite de tâche correspondante contient l’espace réservé <code>'{'FEW_SHOT_EXAMPLES'}'</code> (présent dans les invites fournies).",
     "sourceHash": "05a1fd0e0798aefd"
   },
   "schemaBuilder.constraints.examples.removeExample": {
@@ -23884,7 +23884,7 @@
     "sourceHash": "647cc4253428b25f"
   },
   "schemaBuilder.constraints.metadata.defaultPlaceholder": {
-    "message": "p. ex., 0, S. O. ou une valeur JSON",
+    "message": "p. ex. 0, S. O. ou une valeur JSON",
     "sourceHash": "6e9b487d789f0642"
   },
   "schemaBuilder.constraints.metadata.descriptionHelp": {
@@ -23896,7 +23896,7 @@
     "sourceHash": "526e0087cc3f254d"
   },
   "schemaBuilder.constraints.metadata.descriptionPlaceholder": {
-    "message": "p. ex., Le montant total dû, taxes comprises, sous forme de nombre décimal",
+    "message": "p. ex. le montant total dû, taxes comprises, sous forme de nombre décimal",
     "sourceHash": "5cc5081cc10afc10"
   },
   "schemaBuilder.constraints.metadata.examplesHelp": {
@@ -23908,7 +23908,7 @@
     "sourceHash": "e68ee04dff59551b"
   },
   "schemaBuilder.constraints.metadata.examplesPlaceholder": {
-    "message": "p. ex., \"INV-2024-001\", \"PO-12345\" ou [\"John Doe\", \"Jane Smith\"]",
+    "message": "p. ex. \"INV-2024-001\", \"PO-12345\" ou [\"John Doe\", \"Jane Smith\"]",
     "sourceHash": "7914e444cdb53f0a"
   },
   "schemaBuilder.constraints.number.exclusiveMaximumDescription": {
@@ -24000,11 +24000,11 @@
     "sourceHash": "d68eb58d24fc26d7"
   },
   "schemaBuilder.constraints.pageTypes.descriptionLabel": {
-    "message": "Description (facultatif)",
+    "message": "Description (facultative)",
     "sourceHash": "c3524d9f7abeed88"
   },
   "schemaBuilder.constraints.pageTypes.descriptionPlaceholder": {
-    "message": "p. ex., première page avec le titulaire du compte et le sommaire",
+    "message": "p. ex. première page avec le titulaire du compte et le sommaire",
     "sourceHash": "44c9047ebd4f64ed"
   },
   "schemaBuilder.constraints.pageTypes.header": {
@@ -24124,11 +24124,11 @@
     "sourceHash": "4f8fecb91ac48ce0"
   },
   "schemaBuilder.constraints.value.constPlaceholderDefault": {
-    "message": "p. ex., actif",
+    "message": "p. ex. actif",
     "sourceHash": "f45825aafa9fb50b"
   },
   "schemaBuilder.constraints.value.constPlaceholderNumber": {
-    "message": "p. ex., 42",
+    "message": "p. ex. 42",
     "sourceHash": "355a0ceefd7666bf"
   },
   "schemaBuilder.constraints.value.enumConstraint": {
@@ -24148,15 +24148,15 @@
     "sourceHash": "e55a8d63b394cba2"
   },
   "schemaBuilder.constraints.value.enumPlaceholderBoolean": {
-    "message": "p. ex., true, false",
+    "message": "p. ex. true, false",
     "sourceHash": "4cd197f090d11a2a"
   },
   "schemaBuilder.constraints.value.enumPlaceholderDefault": {
-    "message": "p. ex., actif, en attente, terminé",
+    "message": "p. ex. actif, en attente, terminé",
     "sourceHash": "5804ab241bcfd6ec"
   },
   "schemaBuilder.constraints.value.enumPlaceholderNumber": {
-    "message": "p. ex., 1, 2, 3",
+    "message": "p. ex. 1, 2, 3",
     "sourceHash": "bbe932ce018e592f"
   },
   "schemaBuilder.constraints.value.header": {
@@ -24320,7 +24320,7 @@
     "sourceHash": "b0668a86ebf1f2fd"
   },
   "schemaBuilder.inspector.escalationModelHelp": {
-    "message": "Lorsque « Validation du schéma » est activée avec « Action en cas d’échec » réglée à « escalate », les champs en échec de cette classe sont extraits de nouveau avec ce modèle plus puissant. Remplace le paramètre global extraction.agentic.validation.escalation_model. Laissez vide pour utiliser la valeur globale par défaut.",
+    "message": "Lorsque « Validation du schéma » est activée avec « Action en cas d’échec » réglée à « escalate », les champs en échec de cette classe sont extraits de nouveau avec ce modèle plus puissant. Remplace le paramètre global extraction.agentic.validation.escalation_model. Sélectionnez la valeur vide pour utiliser la valeur globale par défaut.",
     "sourceHash": "8ca0c8388977a36d"
   },
   "schemaBuilder.inspector.escalationModelLabel": {
@@ -24328,7 +24328,7 @@
     "sourceHash": "434c8bcf34920d69"
   },
   "schemaBuilder.inspector.escalationModelPlaceholder": {
-    "message": "Sélectionner un modèle d’escalade de remplacement",
+    "message": "Sélectionnez un modèle d’escalade de remplacement",
     "sourceHash": "b73cb9e3c048cd97"
   },
   "schemaBuilder.inspector.evaluationConfigHeader": {
@@ -24344,7 +24344,7 @@
     "sourceHash": "cd6e0baba4656d8b"
   },
   "schemaBuilder.inspector.evaluationMethodPlaceholder": {
-    "message": "Sélectionner une méthode d’évaluation",
+    "message": "Sélectionnez une méthode d’évaluation",
     "sourceHash": "10e030ff066c6815"
   },
   "schemaBuilder.inspector.evaluationThresholdHelp": {
@@ -24392,7 +24392,7 @@
     "sourceHash": "dfc4641bb22ad29e"
   },
   "schemaBuilder.inspector.extractionModelLabel": {
-    "message": "Modèle d’extraction de remplacement (facultatif)",
+    "message": "Remplacement du modèle d’extraction (facultatif)",
     "sourceHash": "99237b98b344d2b1"
   },
   "schemaBuilder.inspector.extractionModelPlaceholder": {
@@ -24460,11 +24460,11 @@
     "sourceHash": "bdaf6e6fa89c73d5"
   },
   "schemaBuilder.inspector.pageContentRegexPlaceholderDocument": {
-    "message": "p. ex., (?i)(invoice\\s+number|bill\\s+to)",
+    "message": "p. ex. (?i)(invoice\\s+number|bill\\s+to)",
     "sourceHash": "c049bd7702964517"
   },
   "schemaBuilder.inspector.pageContentRegexPlaceholderPolicy": {
-    "message": "p. ex., (?i)(statement\\s+period)",
+    "message": "p. ex. (?i)(statement\\s+period)",
     "sourceHash": "6764b6c4f9e7128a"
   },
   "schemaBuilder.inspector.policyClassDescriptionLabel": {
@@ -24568,7 +24568,7 @@
     "sourceHash": "806215c4ae201812"
   },
   "schemaBuilder.inspector.sourcePageTypesLabel": {
-    "message": "Types de page sources (facultatif)",
+    "message": "Types de page sources (facultatifs)",
     "sourceHash": "12e04f0325d4bc33"
   },
   "schemaBuilder.inspector.sourcePageTypesPlaceholder": {
@@ -24644,7 +24644,7 @@
     "sourceHash": "5ff83121779aa839"
   },
   "schemaBuilder.instanceArray.validation.notAnArray": {
-    "message": "Tableau d’instances désigne « {designated} », dont le type est « {type} » : ce doit être un tableau, car chaque élément correspond à un document.",
+    "message": "Tableau d’instances désigne « {designated} », dont le type est « {type} » : il doit s’agir d’un tableau, car chaque élément correspond à un document.",
     "sourceHash": "0e52942ad1f318be"
   },
   "schemaBuilder.instanceArray.validation.typeUnset": {
@@ -24732,7 +24732,7 @@
     "sourceHash": "0b78ffa295ff2fd8"
   },
   "schemaBuilder.multiInstance.wrapper": {
-    "message": "Le niveau supérieur de cette classe ne contient que le tableau <strong>{arrayName}</strong> : elle ressemble donc déjà à un paquet d’enregistrements — vous obtiendriez <strong>instances[i].{arrayName}[j]</strong>, soit un niveau de trop. Choisissez plutôt <strong>cette classe les liste déjà</strong>.",
+    "message": "Le niveau supérieur de cette classe ne contient que le tableau <strong>{arrayName}</strong> : elle ressemble donc déjà à un paquet d’enregistrements — vous obtiendriez <strong>instances[i].{arrayName}[j]</strong>, soit un niveau de trop. Choisissez plutôt l’option <strong>cette classe les liste déjà</strong>.",
     "sourceHash": "c045351f28e6135b"
   },
   "schemaBuilder.preview.advancedHeader": {
@@ -24744,7 +24744,7 @@
     "sourceHash": "913c5e96ccce08c1"
   },
   "schemaBuilder.preview.draftNote": {
-    "message": "Représentation JSON Schema (version préliminaire 2020-12)",
+    "message": "Représentation JSON Schema (draft 2020-12)",
     "sourceHash": "7fdad48e1fbd6105"
   },
   "schemaBuilder.preview.includesDefs": {

@@ -108,7 +108,7 @@ few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sam
 field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
-forced tool,outil imposé,"Noun phrase; the schema enforcement that makes the model answer through one tool (Schema Enforcement: Forced Tool: Application du schéma : outil imposé), as the extraction settings already read."
+forced tool,outil forcé,"Noun phrase; the extraction's schema enforcement that makes the model answer through one tool (Schema Enforcement: Forced Tool: Application du schéma : outil forcé), as the extraction setting's section reads. The classification packet's enforcement option still reads Outil imposé."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
