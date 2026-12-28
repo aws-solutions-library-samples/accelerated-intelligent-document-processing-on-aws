@@ -11,9 +11,9 @@
  * them without importing a page.
  */
 
-import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
-import { PROCESS_CHANGES_LABEL, sharedLabelMessages } from '../common/labels';
+import { sharedLabelMessages } from '../common/labels';
 import { formatPercent } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
@@ -110,9 +110,6 @@ export const annotationEditMessages = defineMessages<{
       "Note under a document section's class field in the ground-truth editor, when the user's role cannot read the configuration profile. Admin and Author are role names.",
   },
 });
-
-/** Words the English shims below, for the edit screen until it formats the messages itself. */
-const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /** The role flags these decisions read, as `useUserRole` reports them. */
 export interface AnnotationRoles {
@@ -316,24 +313,6 @@ export const versionBadgeLabel = (intl: Formatter, draft: AnnotationDraft): stri
 export const draftBadgeHoverText = (intl: Formatter, draft: AnnotationDraft): string =>
   intl.formatMessage(annotationEditMessages.draftBadgeHover, { baseVersion: draft.baseVersion, draftVersion: draft.draftVersion });
 
-// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats versionBadgeLabel; drop it then.
-export const versionBadgeText = (draft: AnnotationDraft): string => versionBadgeLabel(englishIntl, draft);
-
-// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats draftBadgeHoverText; drop it then.
-export const draftBadgeHover = (draft: AnnotationDraft): string => draftBadgeHoverText(englishIntl, draft);
-
-/**
- * The edit screen's prompt while no draft version is open: what each step writes. No
- * version numbers, because the queue reports none until a draft version is open.
- */
-// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats annotationEditMessages.draftPromptHeader; drop it then.
-export const DRAFT_PROMPT_HEADER = String(annotationEditMessages.draftPromptHeader.defaultMessage);
-// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats annotationEditMessages.draftPromptBody; drop it then.
-export const DRAFT_PROMPT_BODY = String(annotationEditMessages.draftPromptBody.defaultMessage).replace(
-  '{processChanges}',
-  PROCESS_CHANGES_LABEL,
-);
-
 /**
  * The closing sentence of the "Already ground truth" alert, by whether this user may save
  * it, with the space that joins it to the alert's first sentence. The direct save counts
@@ -347,10 +326,6 @@ export const groundTruthAlertSuffixText = (intl: Formatter, canSaveDirectToBasel
         })
       : intl.formatMessage(annotationEditMessages.groundTruthReadOnly)
   }`;
-
-// shortcut: English for components/edit-screen/test-set-item-edit-model.tsx (PR 1) until it formats groundTruthAlertSuffixText; drop it then.
-export const groundTruthAlertSuffix = (canSaveDirectToBaseline: boolean): string =>
-  groundTruthAlertSuffixText(englishIntl, canSaveDirectToBaseline);
 
 /**
  * The queue rail's empty text. "No documents to review" is wrong when a filter is what

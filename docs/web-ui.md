@@ -1316,8 +1316,7 @@ once more.
 **What stays English.** These are not translated:
 
 - the text that is not yet in the UI's message catalog on the admin and configuration
-  screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page. The configuration editor's
+  screens, which are only partly translated. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads

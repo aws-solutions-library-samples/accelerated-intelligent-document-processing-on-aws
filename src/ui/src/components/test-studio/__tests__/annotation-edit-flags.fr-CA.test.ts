@@ -15,17 +15,7 @@ import { renderHookWithIntl } from '../../../test-utils/renderWithIntl';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 
-import {
-  DRAFT_PROMPT_BODY,
-  DRAFT_PROMPT_HEADER,
-  draftBadgeHover,
-  draftBadgeHoverText,
-  groundTruthAlertSuffix,
-  groundTruthAlertSuffixText,
-  queueEmptyText,
-  versionBadgeLabel,
-  versionBadgeText,
-} from '../annotation-edit-flags';
+import { draftBadgeHoverText, groundTruthAlertSuffixText, queueEmptyText, versionBadgeLabel } from '../annotation-edit-flags';
 
 const DRAFT = { baseVersion: 1, draftVersion: 1200 };
 const fr = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
@@ -73,15 +63,5 @@ describe('the annotation copy under fr-CA', () => {
       filtered: 'No document matches "inv".',
       empty: 'No documents to review.',
     });
-  });
-
-  it('keeps the English shims the edit screen reads unchanged', () => {
-    expect(versionBadgeText(DRAFT)).toBe('v1 → v1200');
-    expect(draftBadgeHover(DRAFT)).toBe('Corrections go into version v1200; v1 is preserved.');
-    expect(groundTruthAlertSuffix(false)).toBe(
-      ' Only its assignee, an Admin or an Author can change it — you can inspect the values below.',
-    );
-    expect(DRAFT_PROMPT_HEADER).toBe('Save keeps a draft');
-    expect(DRAFT_PROMPT_BODY).toMatch(/^Process Changes opens the next version/);
   });
 });

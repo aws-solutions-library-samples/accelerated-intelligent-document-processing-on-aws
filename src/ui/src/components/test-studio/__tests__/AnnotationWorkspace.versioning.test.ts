@@ -25,9 +25,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
-import { DRAFT_PROMPT_BODY, DRAFT_PROMPT_HEADER, annotationQueueLink, currentDraft, staleLinkVersion } from '../annotation-edit-flags';
+import { annotationEditMessages, annotationQueueLink, currentDraft, staleLinkVersion } from '../annotation-edit-flags';
+
+const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const DRAFT = { baseVersion: 1, draftVersion: 2 };
 
@@ -79,13 +82,13 @@ describe('AnnotationWorkspace version transition', () => {
   it('asks before committing, and says what the commitment preserves', () => {
     // What each step writes: Save a draft, Process Changes the next version (the current
     // one preserved) as reviewed ground truth, Publish version freezes it.
-    expect(DRAFT_PROMPT_HEADER).toBe('Save keeps a draft');
-    expect(DRAFT_PROMPT_BODY).toBe(
+    expect(english.formatMessage(annotationEditMessages.draftPromptHeader)).toBe('Save keeps a draft');
+    expect(english.formatMessage(annotationEditMessages.draftPromptBody, { processChanges: 'Process Changes' })).toBe(
       'Process Changes opens the next version of this set (the current version stays as it is) and writes these labels as reviewed ground truth. Publish version on the test set freezes it.',
     );
     // Shown, with no action, while no draft version is open and the user may edit.
     expect(SCREEN).toMatch(
-      /!draft &&\s*!editorReadOnly && \{\s*id: 'draft',[\s\S]*?<b>\{DRAFT_PROMPT_HEADER\}\.<\/b> \{DRAFT_PROMPT_BODY\}/,
+      /!draft &&\s*!editorReadOnly && \{\s*id: 'draft',[\s\S]*?<b>\{intl\.formatMessage\(annotationEditMessages\.draftPromptHeader\)\}\.<\/b>\{' '\}\s*\{intl\.formatMessage\(annotationEditMessages\.draftPromptBody, \{ processChanges \}\)\}/,
     );
     // Process Changes asks for the version, while none is open, with a confirmation.
     expect(SCREEN).toMatch(/confirm: draft \? undefined : \{ kind: 'version' \}/);
@@ -126,7 +129,9 @@ describe('AnnotationWorkspace version transition', () => {
     // Which version a correction lands in is asked while editing too, so the edit header
     // shows the same badge as the queue page while a draft version is open.
     expect(SOURCE).toMatch(/<VersionBadge text=\{versionBadgeLabel\(intl, draft\)\} hover=\{draftBadgeHoverText\(intl, draft\)\} \/>/);
-    expect(SCREEN).toMatch(/badge: draft \? \{ text: versionBadgeText\(draft\), hover: draftBadgeHover\(draft\) \} : undefined/);
+    expect(SCREEN).toMatch(
+      /badge: draft \? \{ text: versionBadgeLabel\(intl, draft\), hover: draftBadgeHoverText\(intl, draft\) \} : undefined/,
+    );
   });
 
   it('lets the primary action open the transition itself, only when none is open, and only on click', () => {

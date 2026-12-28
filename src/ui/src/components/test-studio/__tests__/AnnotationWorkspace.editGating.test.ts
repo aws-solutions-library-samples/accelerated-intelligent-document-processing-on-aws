@@ -51,19 +51,22 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import {
   NO_REVIEW_RECORD_MESSAGE,
   annotationEditFlags,
   annotationEditMessages,
-  groundTruthAlertSuffix,
+  groundTruthAlertSuffixText,
   isClassListUnavailable,
   mayChangeClassFor,
   requireReviewObjectKey,
   saveCapabilities,
 } from '../annotation-edit-flags';
 import type { AnnotationRoles } from '../annotation-edit-flags';
+
+const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const HERE = join(__dirname, '..');
 const SOURCE = readFileSync(join(HERE, 'AnnotationWorkspace.tsx'), 'utf-8');
@@ -140,10 +143,10 @@ describe('AnnotationWorkspace edit gating', () => {
   it('only promises editing to someone who can actually save it', () => {
     // The edit screen's alert already says "correct them if needed, then
     // Complete"; the suffix tells a saver what saving does, and anyone else who can.
-    expect(groundTruthAlertSuffix(true)).toBe(
+    expect(groundTruthAlertSuffixText(english, true)).toBe(
       ' Save keeps your changes; Process Changes writes the ground truth and counts the document as reviewed.',
     );
-    const refused = groundTruthAlertSuffix(false);
+    const refused = groundTruthAlertSuffixText(english, false);
     expect(refused).toMatch(/an Admin or an Author can change it/);
     expect(refused).not.toMatch(/Saving|Complete|correct it/);
   });
