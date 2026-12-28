@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.11 |
-| **Last Updated** | 2026-12-25 |
+| **Document Version** | 3.12 |
+| **Last Updated** | 2026-12-28 |
 | **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 | **System Name** | GenAI Intelligent Document Processing (IDP) Accelerator |
@@ -168,7 +168,7 @@ flowchart TD
 | **Rule Validation** | Configurable business rule checks on extracted data | Lambda, Bedrock |
 | **Evaluation** | Automated accuracy measurement against ground truth | Lambda, S3 |
 | **Quick Start** | Conversational config bootstrap agent; Admin-only, and off on the server when `EnableQuickStartWidget=false` (v0.6.16) | Bedrock, AgentCore |
-| **Review routing** (v0.6.16) | A per-profile routing table, Admin-only to change and importable from DMN, decides whether a processed document is held for review and in which production queue; review outcomes include send-back for reprocessing (HITL.T06) | Lambda, DynamoDB (`HITLTable`), Step Functions |
+| **Review routing** (v0.6.16) | A per-profile routing table, Admin-only to change and importable from DMN, decides whether a processed document is held for review and in which production queue, or runs again under another profile or with other settings; tables at hook points after OCR, classification, extraction and policy rule validation can also run it again, or change the settings of its later steps; review outcomes include send-back for reprocessing (HITL.T06) | Lambda, DynamoDB (`HITLTable`), Step Functions |
 | **Document attributes** (v0.6.16) | Uploader-supplied key-value pairs carried from upload to results and the post-processing hook (PM.T10) | S3 metadata, DynamoDB |
 | **Workflows** (preview, `EnableWorkflows=true`) | Workflow definitions and rule sets compiled to Step Functions state machines that process documents under a profile, wait for a matched document, evaluate DMN decisions on an Apache KIE engine, look up policies, totals and JSON records, ask a person through a review-queue item, call one configured Bedrock inference profile, and send to SQS queues tagged as workflow targets (WF.T01–WF.T07) | Step Functions, Lambda (including a Java DMN engine), DynamoDB, S3, EventBridge, SQS, API Gateway (SigV4), Bedrock |
 | **Decision models** | Optional classification and extraction-confidence calls to a deployment-named decision model, including the Strands Decider extension, whose image is built at publish time (HOOK.T08 to HOOK.T10, FEAT.T06) | Lambda, ECR |
