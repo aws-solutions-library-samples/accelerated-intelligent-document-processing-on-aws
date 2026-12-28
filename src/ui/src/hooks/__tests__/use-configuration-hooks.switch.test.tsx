@@ -22,6 +22,7 @@ vi.mock('../use-user-role', () => ({ default: () => ({ allowedConfigVersions: nu
 import useConfigProfileRevisions from '../use-config-profile-revisions';
 import useConfiguration from '../use-configuration';
 import useConfigurationVersions from '../use-configuration-versions';
+import useConfigurationLibrary from '../use-configuration-library';
 
 // Rendered in fr-CA with the marked catalog (a fixture catalog cannot be given for en), then switched to en.
 const BOTH = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
@@ -104,6 +105,25 @@ describe('a language switch', () => {
 
     await toEnglish(view, () => view.result.current.error);
     expect(view.result.current.error).toBe('No response received from fetch versions operation');
+    expect(graphql.mock.calls.length).toBe(requests);
+  });
+
+  it.each([
+    ['listConfigurations', 'listConfigurationLibrary', ['*'], 'Failed to list configurations'],
+    ['getFile', 'getConfigurationLibraryFile', ['p', 'c', 'f'], 'Failed to get file'],
+  ] as const)('rewords the configuration library error of %s and reads nothing again', async (fn, op, args, english) => {
+    graphql.mockResolvedValue({ data: { [op]: { success: false, error: null } } });
+    const view = renderHookWithIntl(() => useConfigurationLibrary(), BOTH);
+    await waitFor(async () => {
+      await act(async () => {
+        await (view.result.current[fn] as (...a: unknown[]) => Promise<unknown>)(...args);
+      });
+      expect(view.result.current.error).toBe(`⟦${english}⟧`);
+    });
+    const requests = graphql.mock.calls.length;
+
+    await toEnglish(view, () => view.result.current.error);
+    expect(view.result.current.error).toBe(english);
     expect(graphql.mock.calls.length).toBe(requests);
   });
 });
