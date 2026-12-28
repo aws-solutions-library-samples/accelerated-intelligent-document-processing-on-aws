@@ -208,16 +208,15 @@ describe('a section that can only partly be shown on the page', () => {
     expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
   });
 
-  it('still separates values from empty fields when nothing in the section has a box', () => {
-    // With no assessment data at all the coverage line reads 0 of 10, the six
-    // rows with a value say the assessment step skipped the field, and the four
-    // empty rows say no value was extracted. The second line is kept there: it
-    // states that six-and-four split for the section in one place, which the
-    // rows only give one at a time.
+  it('leaves out the value count when nothing in the section has a box', () => {
+    // With no assessment data the coverage line reads 0 of 10 and every value
+    // lacks a box for one reason shared by the section, which the rows state.
+    // Counting the six values there would read as six values that each failed
+    // to be placed on the page.
     renderSection({ explainabilityInfo: null });
 
     expect(screen.getByText(/^0 of 10 fields have a bounding box$/)).toBeInTheDocument();
-    expect(screen.getByText('Fields with a value but no bounding box: 6')).toBeInTheDocument();
+    expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
   });
 
   it('scopes the value count to the section while a filter hides fields', () => {

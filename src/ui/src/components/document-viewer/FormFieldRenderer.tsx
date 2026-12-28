@@ -1732,8 +1732,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       without one are empty, which is the common case and needs no
                       looking into; a value with no box is the one a reader asks
                       about, and on a long section it is a handful of rows among
-                      hundreds. A count rather than a cause, for the reason below. */}
-                  {coverage.located < coverage.total && (
+                      hundreds. A count rather than a cause, for the reason below.
+                      Not when nothing is located: every value would be counted for
+                      a cause shared by the whole section, which each row states. */}
+                  {coverage.located > 0 && coverage.located < coverage.total && (
                     <div>
                       {/* Scoped to the section under a filter, like the line above:
                           the counted field may be one the filter hides. */}
