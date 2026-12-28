@@ -437,7 +437,8 @@ class TestTheSender:
         assert refused.value.code == "REVISION_HAS_PREPROCESSING_HOOK"
         assert "preprocessing hook" in refused.value.message
         assert documents.updated == [] and queue.sent == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        # It stays on the row too, until the tracker has failed the document.
+        assert documents.removed == []
         # The audit of why the document was routed survives the refusal.
         (entry,) = history.entries
         assert (entry.event, entry.source_id) == (
