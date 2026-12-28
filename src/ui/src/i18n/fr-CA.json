@@ -9880,11 +9880,11 @@
     "sourceHash": "c0674657da0282bb"
   },
   "documents.downloadProgress.files": {
-    "message": "{total, plural, one {{completed, number} fichier sur # traité} other {{completed, number} fichiers sur # traités}}",
+    "message": "{completed, number} sur {total, plural, one {# fichier traité} other {# fichiers traités}}",
     "sourceHash": "43f476b20e45f6bf"
   },
   "documents.downloadProgress.filesAndDocuments": {
-    "message": "{total, plural, one {{completed, number} fichier sur # traité} other {{completed, number} fichiers sur # traités}} · {documentsCompleted, number} {documentsTotal, plural, one {document sur #} other {documents sur #}}",
+    "message": "{completed, number} sur {total, plural, one {# fichier traité} other {# fichiers traités}} · {documentsCompleted, number} sur {documentsTotal, plural, one {# document} other {# documents}}",
     "sourceHash": "4fa3e42a01267d63"
   },
   "documents.downloadProgress.label": {
@@ -10572,7 +10572,7 @@
     "sourceHash": "e8987e97419870f9"
   },
   "documents.evaluationReport.tile.extractionHint": {
-    "message": "{total, plural, one {{matched, number} champ correspondant sur #} other {{matched, number} champs correspondants sur #}}",
+    "message": "{matched, number} sur {total, plural, one {# champ correspondant} other {# champs correspondants}}",
     "sourceHash": "61428c3b2b4b4efe"
   },
   "documents.evaluationReport.tile.extractionHintWeighted": {
@@ -10592,7 +10592,7 @@
     "sourceHash": "46e72ef70abf03b6"
   },
   "documents.evaluationReport.tile.splitHint": {
-    "message": "{total, plural, one {{correct, number} section sur # · dans l’ordre {score}} other {{correct, number} sections sur # · dans l’ordre {score}}}",
+    "message": "{correct, number} sur {total, plural, one {# section} other {# sections}} · dans l’ordre {score}",
     "sourceHash": "f5a35f600e5b6a07"
   },
   "documents.evaluationReport.title": {
@@ -10776,11 +10776,11 @@
     "sourceHash": "a732190d3bfbe907"
   },
   "documents.formField.coverage": {
-    "message": "{total, plural, one {{located} champ sur # a une zone de délimitation} other {{located} champs sur # ont une zone de délimitation}}",
+    "message": "{located} sur {total, plural, one {# champ doté} other {# champs dotés}} d’une zone de délimitation",
     "sourceHash": "9ccdac6104307bc0"
   },
   "documents.formField.coverageInSection": {
-    "message": "{total, plural, one {{located} champ sur # a une zone de délimitation dans cette section} other {{located} champs sur # ont une zone de délimitation dans cette section}}",
+    "message": "{located} sur {total, plural, one {# champ doté} other {# champs dotés}} d’une zone de délimitation dans cette section",
     "sourceHash": "3ba475b04d059541"
   },
   "documents.formField.edited": {
@@ -22880,7 +22880,7 @@
     "sourceHash": "77266c8334559a3f"
   },
   "testStudio.addProcessedDocuments.losesLabelsBody": {
-    "message": "Ce jeu est {labelState}. {unlabeledCount, plural, one {# des {selectedCount} documents sélectionnés n’a pas de vérité terrain, et son ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’il soit doté d’ébauches d’étiquettes.} other {# des {selectedCount} documents sélectionnés n’ont pas de vérité terrain, et leur ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’ils soient dotés d’ébauches d’étiquettes.}} Ses étiquettes existantes sont conservées.",
+    "message": "Ce jeu est {labelState}. {unlabeledCount, plural, one {# document sélectionné sur {selectedCount} n’a pas de vérité terrain, et son ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’il soit doté d’ébauches d’étiquettes.} other {# documents sélectionnés sur {selectedCount} n’ont pas de vérité terrain, et leur ajout fait passer l’état d’étiquetage du jeu à Non étiqueté jusqu’à ce qu’ils soient dotés d’ébauches d’étiquettes.}} Ses étiquettes existantes sont conservées.",
     "sourceHash": "28cadf15eee79e02"
   },
   "testStudio.addProcessedDocuments.matchCount": {
