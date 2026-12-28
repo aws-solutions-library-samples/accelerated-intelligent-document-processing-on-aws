@@ -23999,6 +23999,50 @@
     "defaultMessage": "Synthetic documents",
     "description": "Name a test set row on the Test Sets page is listed under while a synthetic-document generation job started elsewhere (for example from Quick Start) runs without a test set name or configuration version."
   },
+  "testStudio.toolsPanel.featureComparison": {
+    "defaultMessage": "<strong>Comparison:</strong> Compare results across multiple test runs to measure the impact of configuration changes",
+    "description": "An item of the list of what Test Studio offers, in its info panel. <strong> holds a short name of the page that compares test runs (Compare Test Runs), followed by a colon."
+  },
+  "testStudio.toolsPanel.featureExecutions": {
+    "defaultMessage": "<strong>Executions:</strong> Run test sets against your current configuration and track progress in real time",
+    "description": "An item of the list of what Test Studio offers, in its info panel. <strong> holds a short name of the Test Executions page (side navigation: Test Executions), followed by a colon."
+  },
+  "testStudio.toolsPanel.featureResults": {
+    "defaultMessage": "<strong>Results:</strong> Review detailed per-document and per-field accuracy metrics with enhanced reporting",
+    "description": "An item of the list of what Test Studio offers, in its info panel. <strong> holds a short name of the page that shows one run’s results, followed by a colon."
+  },
+  "testStudio.toolsPanel.featureTestSets": {
+    "defaultMessage": "<strong>Test Sets:</strong> Create and manage collections of test documents with expected results (ground truth)",
+    "description": "An item of the list of what Test Studio offers, in its info panel. <strong> holds the name of the Test Sets page, as the side navigation shows it, followed by a colon."
+  },
+  "testStudio.toolsPanel.featuresHeading": {
+    "defaultMessage": "Features",
+    "description": "Heading of the list of what Test Studio offers, in its info panel."
+  },
+  "testStudio.toolsPanel.intro": {
+    "defaultMessage": "Run tests, view results, and compare test outcomes to evaluate and improve document processing accuracy.",
+    "description": "First paragraph of the Test Studio info panel: what Test Studio is for."
+  },
+  "testStudio.toolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Heading of the footer of the Test Studio info panel, above a list of links into the product documentation. Short."
+  },
+  "testStudio.toolsPanel.linkEnhancedReporting": {
+    "defaultMessage": "Enhanced Reporting",
+    "description": "Label of a \"Learn more\" link, in the Test Studio info panel, to the documentation page on the evaluation’s enhanced reporting."
+  },
+  "testStudio.toolsPanel.linkEvaluation": {
+    "defaultMessage": "Evaluation",
+    "description": "Label of a \"Learn more\" link, in the Test Studio info panel, to the documentation page on evaluation (scoring results against ground truth)."
+  },
+  "testStudio.toolsPanel.linkTestStudio": {
+    "defaultMessage": "Test Studio",
+    "description": "Label of a \"Learn more\" link, in the Test Studio info panel, to the documentation page on Test Studio."
+  },
+  "testStudio.toolsPanel.title": {
+    "defaultMessage": "Test Studio",
+    "description": "Title of the info panel (help panel) of Test Studio: the name of the feature."
+  },
   "topNavigation.feedback.ariaLabel": {
     "defaultMessage": "Feedback and issue reporting",
     "description": "Screen-reader label of the feedback menu button in the top navigation."
