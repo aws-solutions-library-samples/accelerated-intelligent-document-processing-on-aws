@@ -92,7 +92,7 @@ const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: mark
 
 const onCreated = vi.fn();
 
-const renderWizard = (props: { generatorAvailable?: boolean } = {}) =>
+const renderWizard = async (props: { generatorAvailable?: boolean } = {}): Promise<void> => {
   renderWithIntl(
     <CreateTestSetWizard
       visible
@@ -103,6 +103,10 @@ const renderWizard = (props: { generatorAvailable?: boolean } = {}) =>
     />,
     FR_CA,
   );
+  // Cloudscape's French built-ins load after the first render, apart from the catalog: until they
+  // arrive the step navigation reads "Steps", so wait for its French label before any check.
+  await waitFor(() => expect(document.querySelector('nav[aria-label="Étapes"]')).not.toBeNull());
+};
 
 const wizard = () => createWrapper(document.body).findWizard()!;
 const dialog = (): HTMLElement => document.querySelector('[role="dialog"]') as HTMLElement;
@@ -147,7 +151,7 @@ afterEach(() => {
 
 describe('the Create test set wizard under fr-CA', () => {
   it('takes the source step, its tiles and its notes from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-labeled');
     expect(screen.getByText(/⟦Upload documents with ground truth⟧/)).toBeTruthy();
     expect(screen.getByText(/⟦Ready to publish⟧/)).toBeTruthy();
@@ -157,20 +161,20 @@ describe('the Create test set wizard under fr-CA', () => {
 
   it('takes the notes for a user who cannot import or generate from the catalog', async () => {
     Object.assign(role, { isAdmin: false, canWrite: false });
-    renderWizard();
+    await renderWizard();
     await screen.findByText(/⟦Importing by file pattern from a bucket is available to administrators\.⟧/);
     expect(screen.getByText(/⟦Generating synthetic documents is available to Admins and Authors\.⟧/)).toBeTruthy();
     expect(outside()).toEqual([]);
   });
 
   it('takes the note shown when the generator is not installed from the catalog', async () => {
-    renderWizard({ generatorAvailable: false });
+    await renderWizard({ generatorAvailable: false });
     await screen.findByText(/⟦Synthetic generation needs the data-generator extension installed\.⟧/);
     expect(outside()).toEqual([]);
   });
 
   it('shows the example name from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-labeled');
     next();
     await screen.findByText(/⟦Zip file⟧/);
@@ -178,7 +182,7 @@ describe('the Create test set wizard under fr-CA', () => {
   });
 
   it('takes the upload Configure step, its zip structure and its step errors from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-labeled');
     next();
     await screen.findByText(/⟦Zip file⟧/);
@@ -205,7 +209,7 @@ describe('the Create test set wizard under fr-CA', () => {
   });
 
   it('draws the zip structure with the translated note on a line of its own', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-labeled');
     next();
     await screen.findByText(/⟦Zip file⟧/);
@@ -222,7 +226,7 @@ describe('the Create test set wizard under fr-CA', () => {
   it('takes the upload Review step, the submit errors and the created message from the catalog', async () => {
     const fetchMock = vi.fn(async () => ({ ok: false, status: 403, statusText: 'Forbidden' }));
     vi.stubGlobal('fetch', fetchMock);
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-labeled');
     next();
     nameIt();
@@ -273,7 +277,7 @@ describe('the Create test set wizard under fr-CA', () => {
       'fetch',
       vi.fn(async () => ({ ok: true, status: 204, statusText: 'No Content' })),
     );
-    renderWizard();
+    await renderWizard();
     await chooseSource('upload-documents');
     next();
     await screen.findByText(/⟦Labeling needs a configuration⟧/);
@@ -298,7 +302,7 @@ describe('the Create test set wizard under fr-CA', () => {
   });
 
   it('takes the pattern Configure step, its check results and errors, and its custom date from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('existing-files');
     next();
     await screen.findByText(/⟦File pattern⟧/);
@@ -344,7 +348,7 @@ describe('the Create test set wizard under fr-CA', () => {
   });
 
   it('takes the pattern Review step and its created message from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('existing-files');
     next();
     nameIt();
@@ -359,7 +363,7 @@ describe('the Create test set wizard under fr-CA', () => {
   });
 
   it('takes the empty set Review step, its note and its created message from the catalog', async () => {
-    renderWizard();
+    await renderWizard();
     await chooseSource('empty');
     next();
     nameIt();
@@ -379,7 +383,7 @@ describe('the Create test set wizard under fr-CA', () => {
 
   it('takes the generation steps and its failure from the catalog', async () => {
     generateForm.error = GENERATION_REASON;
-    renderWizard();
+    await renderWizard();
     await chooseSource('generate');
     next();
     await screen.findByText(/⟦Generation needs a configuration⟧/);
