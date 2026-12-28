@@ -1,6 +1,6 @@
 {
   "ablation": "EX-03",
-  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or W-2 forms, and high cost more on both. Test it on your own documents.",
+  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Low (preset default)": [

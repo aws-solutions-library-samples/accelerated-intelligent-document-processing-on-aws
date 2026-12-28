@@ -1,6 +1,6 @@
 {
   "ablation": "EX-12",
-  "verdict": "Structured output, or the schema in the prompt, is a good place to start; structured output is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). Avoid the forced tool: with Claude Haiku 5.5 it lowered W-2 accuracy from 0.995 to 0.91. Test it on your own documents.",
+  "verdict": "The schema in the prompt, or structured output, is a good place to start; structured output is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). On RealKIE invoices, no way of enforcing the schema measurably changed any model's weighted accuracy. With Claude Haiku 5.5, the schema in the prompt got every field right on 7% of invoices and the other two on none, for $27 per 1,000 invoices against about $22. On synthetic W-2 forms the forced tool lowered Claude Haiku 5.5's accuracy from 0.995 to 0.91. We didn't see that drop on real invoices, so check the forced tool on your own documents before you use it.",
   "runs": {
     "realkie": {
       "Structured output \u00b7 Claude Haiku 5.5": [

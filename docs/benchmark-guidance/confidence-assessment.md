@@ -68,7 +68,7 @@ Full definitions: Stickler's [Confidence Metrics](https://awslabs.github.io/stic
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 15 Test Studio runs, listed in `benchmarks/results/guidance/CF-02.json`.*
 
-Amazon Nova Lite, the preset's scoring model, caught 31%, what reviewing a random 30% finds. Amazon Nova 2 Lite caught 45%, fewer than Claude Haiku 5.5's 79%, and cost more ($31 against $26 per 1,000 invoices). Claude Sonnet 5.6 caught 81%, as many as Claude Sonnet 5.5, for $125. W-2 forms aren't shown: after Claude Haiku 5.5 extraction a run has about one wrong value, too few to compare scoring models.
+Amazon Nova Lite, the preset's scoring model, caught 31%, what reviewing a random 30% finds. Amazon Nova 2 Lite caught 45%, fewer than Claude Haiku 5.5's 79%, and cost more ($31 against $26 per 1,000 invoices). Claude Sonnet 5.6 caught 81%, as many as Claude Sonnet 5.5, for $125. Synthetic W-2 forms aren't shown: after Claude Haiku 5.5 extraction a run has about one wrong value, too few to compare scoring models.
 
 | | |
 |---|---|
@@ -105,13 +105,13 @@ Amazon Nova Lite, the preset's scoring model, caught 31%, what reviewing a rando
 
 *Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/CF-03.json`.*
 
-Integrated scoring lowered W-2 accuracy from 0.997 to 0.98 to save $1.09 per 1,000 forms. On RealKIE invoices it ran as a separate pass anyway: the accelerator scores a document with line items in a separate pass even when integrated scoring is on.
+On synthetic W-2 forms integrated scoring lowered accuracy from 0.997 to 0.98 to save $1.09 per 1,000 forms. On RealKIE invoices it ran as a separate pass anyway: the accelerator scores a document with line items in a separate pass even when integrated scoring is on.
 
 | | |
 |---|---|
 | **Changes** | Confidence mode |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: Claude Haiku 5.5, single-pass · Scoring: varies (the setting under test). |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -120,9 +120,9 @@ Integrated scoring lowered W-2 accuracy from 0.997 to 0.98 to save $1.09 per 1,0
 | RealKIE | **Separate (recommended)** | 0.8 ± 0.07 | 0.88 ± 0.04 | 2.6× ± 0.4× | 6,684 ± 190 | 10,817 ± 2,288 | 17,501 ± 2,474 | $22.4 ± $0.43 | 32 ± 4.7 | no measurable gain |
 | RealKIE | Integrated | 0.8 ± 0.07 | 0.81 ± 0.07 | 2.3× ± 0.3× | 6,803 ± 20 | 9,913 ± 518 | 16,716 ± 537 | $22.3 ± $0.21 | 32 ± 8.35 | no measurable gain |
 | RealKIE | Off | 0.8 ± 0.07 | — | — | 6,787 ± 12 | — | **6,787 ± 12** | **$19.4 ± $0.03** | **15 ± 0.25** | — |
-| Fake-W2 | **Separate (recommended)** | 1 ± 0 | **1 ± 0** | 3.3× ± 0.0× | 7,424 ± 35 | 10,697 ± 64 | 18,122 ± 65 | $7.98 ± $0.03 | 27 ± 0.12 | no measurable gain |
-| Fake-W2 | Integrated | 0.98 ± 0.01 | 0.91 ± 0.03 | 3.3× ± 0.0× | 10,333 ± 63 | — | 10,333 ± 63 | $6.89 ± $0.03 | 24 ± 0.38 | no measurable gain |
-| Fake-W2 | Off | 1 ± 0 | — | — | 7,426 ± 24 | — | **7,426 ± 24** | **$5.35 ± $0.01** | **15 ± 0.27** | — |
+| Fake-W2 (synthetic) | **Separate (recommended)** | 1 ± 0 | **1 ± 0** | 3.3× ± 0.0× | 7,424 ± 35 | 10,697 ± 64 | 18,122 ± 65 | $7.98 ± $0.03 | 27 ± 0.12 | no measurable gain |
+| Fake-W2 (synthetic) | Integrated | 0.98 ± 0.01 | 0.91 ± 0.03 | 3.3× ± 0.0× | 10,333 ± 63 | — | 10,333 ± 63 | $6.89 ± $0.03 | 24 ± 0.38 | no measurable gain |
+| Fake-W2 (synthetic) | Off | 1 ± 0 | — | — | 7,426 ± 24 | — | **7,426 ± 24** | **$5.35 ± $0.01** | **15 ± 0.27** | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 

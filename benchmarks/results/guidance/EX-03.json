@@ -3,7 +3,7 @@
   "measured": "December 2026",
   "region": "us-west-2",
   "source": "Test Studio runs RealKIE-FCC-Verified-20261224-084300, RealKIE-FCC-Verified-20261224-084312, RealKIE-FCC-Verified-20261224-084306, RealKIE-FCC-Verified-20261224-084318, RealKIE-FCC-Verified-20261224-084523, RealKIE-FCC-Verified-20261224-084539, RealKIE-FCC-Verified-20261224-084627, RealKIE-FCC-Verified-20261224-084649, RealKIE-FCC-Verified-20261224-084924, Fake-W2-Tax-Forms-20261224-085016, Fake-W2-Tax-Forms-20261224-084943, Fake-W2-Tax-Forms-20261224-085152, Fake-W2-Tax-Forms-20261224-085215, Fake-W2-Tax-Forms-20261224-085201, Fake-W2-Tax-Forms-20261224-085328, Fake-W2-Tax-Forms-20261224-085335, Fake-W2-Tax-Forms-20261224-085440, Fake-W2-Tax-Forms-20261224-085454",
-  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or W-2 forms, and high cost more on both. Test it on your own documents.",
+  "verdict": "Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or synthetic W-2 forms, and high cost more on both. Test it on your own documents.",
   "finding": {
     "release": "0.7.1.dev1-a78e7ec",
     "measured": "December 2026",

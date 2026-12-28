@@ -123,11 +123,11 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 ### Textract features
 
-![Layout only scores best and costs least: weighted accuracy and documents with every field right against cost per 1,000 documents, one point per Textract features](../../images/benchmark-guidance/DG-06-fields.svg)
+![Layout only costs least, and nothing scores measurably better: weighted accuracy and documents with every field right against cost per 1,000 documents, one point per Textract features](../../images/benchmark-guidance/DG-06-fields.svg)
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:9c3157a0403e`): Layout only is a good place to start: it got every field right on 80% of W-2 forms, against 55% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.
+**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:9c3157a0403e`): Layout only is a good place to start. On RealKIE invoices no set of Textract features scored measurably better, and Layout only cost the least: $26 per 1,000 invoices, against $68 to $270. On synthetic W-2 forms it also got every field right most often, on 80% of forms against 55% with the preset's tables, layout and signatures. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
@@ -138,7 +138,7 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 |---|---|
 | **Changes** | `ocr.features` |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: varies (the setting under test) · Extraction: Claude Haiku 5.5, single-pass · Scoring: Claude Haiku 5.5. |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -148,10 +148,10 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 | RealKIE | Tables, layout, signatures (preset default) | 0.79 ± 0.07 | 0.02 ± 0.03 | — | 17,837 ± 2,116 | $68.7 ± $0.50 | no measurable gain |
 | RealKIE | Tables only | 0.78 ± 0.07 | 0.02 ± 0.03 | — | 20,188 ± 2,644 | $67.9 ± $0.82 | no measurable gain |
 | RealKIE | Tables, layout, signatures, forms | 0.77 ± 0.08 | 0 ± 0 | — | 18,706 ± 920 | $270 ± $0.19 | no measurable gain |
-| Fake-W2 | **Layout only (recommended)** | **1 ± 0** | **0.8 ± 0** | — | **18,277 ± 340** | **$8.01 ± $0.05** | — |
-| Fake-W2 | Tables, layout, signatures (preset default) | 0.96 ± 0.01 | 0.55 ± 0.1 | — | 18,922 ± 265 | $18.5 ± $0.03 | no measurable gain |
-| Fake-W2 | Tables only | 0.94 ± 0.02 | 0.48 ± 0.09 | — | 18,818 ± 252 | $18.5 ± $0.04 | no measurable gain |
-| Fake-W2 | Tables, layout, signatures, forms | 0.95 ± 0.02 | 0.5 ± 0 | — | 18,662 ± 50 | $68.5 ± $0.03 | no measurable gain |
+| Fake-W2 (synthetic) | **Layout only (recommended)** | **1 ± 0** | **0.8 ± 0** | — | **18,277 ± 340** | **$8.01 ± $0.05** | — |
+| Fake-W2 (synthetic) | Tables, layout, signatures (preset default) | 0.96 ± 0.01 | 0.55 ± 0.1 | — | 18,922 ± 265 | $18.5 ± $0.03 | no measurable gain |
+| Fake-W2 (synthetic) | Tables only | 0.94 ± 0.02 | 0.48 ± 0.09 | — | 18,818 ± 252 | $18.5 ± $0.04 | no measurable gain |
+| Fake-W2 (synthetic) | Tables, layout, signatures, forms | 0.95 ± 0.02 | 0.5 ± 0 | — | 18,662 ± 50 | $68.5 ± $0.03 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 

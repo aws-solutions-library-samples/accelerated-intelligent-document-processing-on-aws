@@ -1,6 +1,6 @@
 {
   "ablation": "EX-01",
-  "verdict": "Single-pass is a good place to start for most documents. For documents with exceptionally long or complex extractions, such as invoices or receipts with many line items, agentic extraction may do better: on [RealKIE](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified) invoices with more than about 100 line items, single-pass got almost no line items right and agentic with Claude Haiku 5.5 got 0.44 to 0.79. Below that, single-pass scored as well or better, at about the same cost or less (agentic calls over 100,000 tokens, which Claude Haiku 5.5 bills at a higher rate, aren't priced here). Test it on your own documents.",
+  "verdict": "Single-pass is a good place to start for most documents. Agentic extraction may do better on exceptionally long or complex extractions, such as invoices or receipts with many line items. We could score 4 [RealKIE](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified) invoices with more than 100 line items, a small sample. With Claude Haiku 5.5, single-pass got almost none of their line items right, and agentic got 44% to 79%. Up to 100 line items, single-pass scored as well or better, for about the same cost or less. Agentic costs here are a floor: we can't price its calls over 100,000 tokens, which Claude Haiku 5.5 charges more for. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Single-pass (Simple, default)": [
@@ -170,5 +170,10 @@
     "RealKIE-FCC-Verified-20261116-152545",
     "RealKIE-FCC-Verified-20261116-152950",
     "RealKIE-FCC-Verified-20261116-152952"
-  ]
+  ],
+  "finding": {
+    "release": "0.6.15.dev1",
+    "measured": "November 2026",
+    "data": "sha256:15a2ef1b44c8"
+  }
 }
