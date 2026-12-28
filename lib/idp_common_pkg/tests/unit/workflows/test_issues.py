@@ -200,6 +200,12 @@ def _looked_up(name: str, service: str, field: str) -> Callable[[dict], None]:
     return mutate
 
 
+#: A DMN model whose definitions element has no name, which the engine needs.
+NAMELESS_MODEL = (
+    '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+    'namespace="urn:test:nameless"/>'
+)
+
 CASES = [
     # --- schema -------------------------------------------------------------------
     (
@@ -1078,6 +1084,14 @@ CASES = [
         "dmn.NOT_XML",
         "/models/m",
         "<not xml",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(lambda d: d.update(models={"cover": NAMELESS_MODEL})),
+        "dmn.NO_MODEL_NAME",
+        "/models/cover",
+        NAMELESS_MODEL,
         None,
     ),
 ]

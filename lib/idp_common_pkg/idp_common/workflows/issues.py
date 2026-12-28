@@ -124,6 +124,7 @@ CODES: dict[str, str] = {
     "dmn.DTD_REFUSED": "the model declares a DTD or entity",
     "dmn.NOT_XML": "the model is not XML",
     "dmn.NOT_DMN": "the model is not a DMN 1.3-1.5 definitions element",
+    "dmn.NO_MODEL_NAME": "the definitions element has no name",
     "dmn.NON_FEEL_LANGUAGE": "an expression language other than FEEL",
     "dmn.NON_FEEL_FUNCTION": "a function of kind Java or PMML",
     "dmn.UNREADABLE_FEEL": "a FEEL text the guard cannot check",

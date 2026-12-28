@@ -225,3 +225,40 @@ def test_an_item_that_refers_refers_the_step_and_the_unknown_refers():
     # The gaps of the items that did not refer still travel with the refer.
     assert combined["missing"] == [GAP]
     assert combined["output"] == [{}, {"A": None}, {}, {}]
+
+
+def test_the_engine_is_sent_the_definitions_name_not_the_models_key():
+    """A workflow may key a model by any name: the engine finds the model by the
+    namespace and name on its definitions element, so those are what is sent."""
+    case = golden("claim-b-complete")
+    engine = RecordedEngine(case["response"])
+    outcome = evaluate_decision_step(
+        models={"cover": model("payable.dmn")},
+        inputs=case["request"]["context"],
+        required=["Payable amount"],
+        model_name="cover",
+        model_ref="cover",
+        engine=KieEngine(invoke=engine),
+    )
+    assert outcome.status == "ok"
+    (request,) = engine.requests
+    assert request["modelName"] == "payable"
+    assert request["namespace"] == "urn:idp:workflows:test:payable"
+
+
+def test_a_keyed_model_with_no_definitions_name_refers_naming_the_key():
+    nameless = model("payable.dmn").replace(' name="payable"', "", 1)
+    assert ' name="payable"' not in nameless
+    engine = RecordedEngine({"ok": True})
+    outcome = evaluate_decision_step(
+        models={"cover": nameless},
+        inputs={},
+        required=["Payable amount"],
+        model_name="cover",
+        model_ref="cover",
+        engine=KieEngine(invoke=engine),
+    )
+    assert outcome.status == "refer"
+    assert outcome.event["error"]["code"] == "NO_MODEL_NAME"
+    assert "'cover'" in outcome.event["error"]["message"]
+    assert engine.requests == []

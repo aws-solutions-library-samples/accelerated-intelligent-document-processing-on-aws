@@ -12,6 +12,10 @@ The DMN engine applies the same rules again before it loads a model
 (``nested/workflows/src/dmn_engine/.../ModelGuard.java``), so a model that reaches the
 engine some other way is refused there too. Both are tested against the same malicious
 fixtures.
+
+One finding here is not about code: a model whose ``definitions`` element has no name
+(``NO_MODEL_NAME``) cannot be evaluated, because the engine finds a model by that name.
+The engine has no copy of that check; a decision step refers on such a model instead.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Optional
 
 #: DMN 1.3, 1.4 and 1.5 model namespaces: the versions the engine reads.
 DMN_NAMESPACES = frozenset(
@@ -133,6 +138,19 @@ def model_namespace(xml: str) -> str:
         return ""
 
 
+def model_identity(xml: str) -> Optional[tuple[str, str]]:
+    """A model's ``(namespace, name)``, read from its ``definitions`` element, or
+    ``None`` when it cannot be read. Either may be ``""`` when the attribute is absent.
+
+    The engine finds the model to evaluate by these, never by the key a workflow or
+    rule set stores the model under, so a caller that has a key sends these instead."""
+    try:
+        root = _parse(xml)
+    except Exception:  # noqa: BLE001 - an unreadable model is reported by check_model
+        return None
+    return root.get("namespace", ""), root.get("name", "")
+
+
 def check_model(
     name: str, xml: str, revision_namespaces: frozenset[str]
 ) -> list[Finding]:
@@ -159,6 +177,16 @@ def check_model(
         return [Finding(name, "NOT_DMN", f"root element is {root.tag}")]
 
     findings: list[Finding] = []
+    if not root.get("name", "").strip():
+        # The engine finds a model by this name, so one without it cannot be evaluated.
+        findings.append(
+            Finding(
+                name,
+                "NO_MODEL_NAME",
+                "the definitions element has no name, and the engine finds a model "
+                "by that name",
+            )
+        )
     skipped = {
         id(inner)
         for element in root.iter()

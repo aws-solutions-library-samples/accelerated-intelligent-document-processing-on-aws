@@ -338,7 +338,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 
 | Step | State machine | What the step function does |
 |---|---|---|
-| `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
+| `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated`. The engine is sent the namespace and name on the model's `<definitions>` element, so the key a model is stored under need not equal its name; a model with no definitions name is refused when the revision is validated (`dmn.NO_MODEL_NAME`) |
 | `decision` with `forEach` | Inline `Map` of item tasks, then a `Task` and a routing `Choice` | Evaluates the decision once per item, as above, then combines the items' outcomes. See [Decisions over a list](#decisions-over-a-list) |
 | `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |

@@ -164,3 +164,15 @@ def test_feel_code_blanks_strings_and_comments():
     code, problem = feel_code('a "s" // c\nb /* d */ c')
     assert problem == ""
     assert code.split() == ["a", "b", "c"]
+
+
+def test_a_model_with_no_definitions_name_is_refused_naming_its_key():
+    for root in (
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'namespace="urn:test:m"/>',
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'name="  " namespace="urn:test:m"/>',
+    ):
+        findings = check_models({"cover": root})
+        assert [(f.model, f.code) for f in findings] == [("cover", "NO_MODEL_NAME")]
+        assert "'cover'" in findings[0].message
