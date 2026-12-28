@@ -83,8 +83,20 @@ class StackDeletionResult(BaseModel):
         default=None,
         description=(
             "Results of the force-delete cleanup phase: dynamodb_deleted, "
-            "logs_deleted, buckets_deleted, errors, and kms_keys_retained (the "
-            "retained KMS keys, which the cleanup does not delete)"
+            "logs_deleted, buckets_deleted, errors, kms_keys_retained (the "
+            "retained KMS keys, which the cleanup does not delete) and "
+            "kms_key_users (for each of those keys, the tables and buckets still "
+            "encrypted with it, and what could not be checked)"
+        ),
+    )
+    retained_kms_keys: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "For a completed delete without the force-delete cleanup, and for a "
+            "Terraform delete: "
+            "kms_keys_retained and kms_key_users, as in cleanup_result. None for a "
+            "delete that was not waited for, and when the stack kept no key or its "
+            "resource list could not be read"
         ),
     )
     retained_resources: Optional[Dict[str, Any]] = Field(

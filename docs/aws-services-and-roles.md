@@ -411,7 +411,8 @@ Key role scopes include:
 
 * **Configuration Resolver Role**, tenant additions: `dynamodb:Scan` on the UsersTable (the table only, not its indexes), so that saving a [tenant](./multi-tenancy.md) can refuse one that would leave a stored user scope crossing a tenant boundary.
 * **Test Runner Role**, tenant additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to check the caller's configuration scope before a test run starts.
-* **PII Anonymizer Feature API Role**: `ssm:GetParameter` on the single parameter `/<StackName>/tenant-isolation-mode`, which carries the stack's `TenantIsolationMode`.
+* **PII Anonymizer Feature API Role**: `ssm:GetParameter` on the parameters `/<StackName>/tenant-isolation-mode` and `/<StackName>/tenant-grant-source`, which carry the stack's `TenantIsolationMode` and `TenantGrantSource`.
+* **Test Set Generator Feature API Role**: `ssm:GetParameter` on the same two parameters, and `dynamodb:GetItem` and `dynamodb:Query` on the UsersTable and its indexes, to resolve a caller's configuration scope before a generation job names or reads a profile.
 * **Value Protection Resolver Role** (`revealProtectedValues`, `protectReviewEdits`): read on the Configuration table and bucket (the document's profile), `dynamodb:GetItem` on the Tracking table, `dynamodb:Query` and `GetItem` on the UsersTable and its indexes (the caller's scope), and `lambda:InvokeFunction` on functions tagged `idp:feature-id`, with an explicit deny on functions tagged `idp:api-resolver`, the same pair the pipeline hooks dispatcher holds.
 * **PII Tokenizer Role** (PII Anonymization extension, tokenize-and-restore mode):
   * `dynamodb:Query`, `PutItem` and `BatchWriteItem` on the extension's token vault table, and `dynamodb:GetItem` on the Configuration table, to check the document's profile before processing

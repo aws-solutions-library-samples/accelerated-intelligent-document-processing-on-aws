@@ -98,11 +98,17 @@ participants:
     name: Extension Terraform runner (a Terraform host's in-account installs)
     docs: docs/feature-platform.md
   orphan-sweep:
-    name: Deleted-stack resource sweep (idp-cli remove-deleted-stack-resources)
+    name: Deleted-stack log-group cleanup (idp-cli remove-deleted-stack-resources and delete)
     docs: docs/idp-cli.md
   error-analyzer:
     name: Error Analyzer agent
     docs: docs/error-analyzer.md
+  feature-platform-host:
+    name: Feature Platform nested stack (installed-features registry)
+    docs: docs/feature-platform.md
+  case-workflows:
+    name: Case workflows nested stack
+    docs: docs/workflows-design.md
 
 contracts:
   registry-lookup: >-
@@ -138,7 +144,10 @@ edges:
       - kind: registry-lookup
         detail: featureId idp-data-generator, field generationQueueArn
       - kind: queue-message
-        detail: the generation job body the bootstrap processor reads
+        detail: >-
+          the generation job body the bootstrap processor reads, including the
+          writer (Admin or not, and the caller's configuration scope) that the
+          processor holds the profile it writes or reads a class from to
       - kind: iam-grant
         detail: sqs:SendMessage on any queue tagged idp:feature-id
       - kind: prompt
@@ -209,17 +218,32 @@ edges:
     between: [idp-data-generator, configuration]
     summary: >-
       The bootstrap processor writes the generated document class into a
-      configuration profile through the host's ConfigurationManager.
+      configuration profile through the host's ConfigurationManager. For a caller
+      who is not an Admin it applies the host's profile-write rule first
+      (idp_common.config.profile_writer over profile_write_check), with the writer
+      the feature API or Quick Start put on the job; the feature API applies the
+      same rule to a profile it can name when the request arrives.
     contract:
       - kind: library-import
         detail: idp_common.config.configuration_manager
+      - kind: library-import
+        detail: idp_common.config.profile_writer
+      - kind: shared-rule
+        detail: who may write which profile (profile_write_refusal, then the caller's scope)
     sides:
       configuration:
         - lib/idp_common_pkg/idp_common/config/configuration_manager.py
+        - lib/idp_common_pkg/idp_common/config/profile_writer.py
       idp-data-generator:
         - feature-platform/idp-data-generator/bootstrap-processor/**
+        - feature-platform/idp-data-generator/feature-api/handler.py
     sites:
       - import:idp-data-generator:idp_common.config
+    docs:
+      - docs/extensions/idp-data-generator.md#who-can-write-which-profile
+    tests:
+      - feature-platform/idp-data-generator/feature-api/tests/test_profile_write_rule.py
+      - lib/idp_common_pkg/tests/unit/config/test_profile_writer.py
 
   host-ui-calls-generator-api:
     between: [test-studio, configuration, idp-data-generator]
@@ -413,6 +437,39 @@ edges:
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
       - scripts/tests/test_cognito_groups_vendored.py
+
+  generator-reads-profile-scope:
+    between: [idp-data-generator, profile-scoping]
+    summary: >-
+      The generator's feature API resolves the configuration scope of a caller who
+      is not an Admin from the host's users table by the host's own lookup
+      (idp_common.config_scope.find_scope_row), failing closed, and reads the
+      host's tenant isolation mode and grant source at run time from the
+      parameters the host publishes, as the anonymizer's feature API does.
+    contract:
+      - kind: shared-record
+        detail: the users-table scope row and its SUB# pointer item
+      - kind: library-import
+        detail: idp_common.config_scope (find_scope_row, normalize_scope)
+      - kind: library-import
+        detail: idp_common.cognito_groups (groups_from_claim)
+      - kind: host-parameter
+        detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
+    sides:
+      idp-data-generator:
+        - feature-platform/idp-data-generator/feature-api/handler.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+        - lib/idp_common_pkg/idp_common/cognito_groups.py
+        - feature-platform/main-stack-extensions/template.yaml
+    sites:
+      - import:idp-data-generator:idp_common.config_scope
+      - import:idp-data-generator:idp_common.cognito_groups
+    docs:
+      - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
+    tests:
+      - feature-platform/idp-data-generator/feature-api/tests/test_profile_write_rule.py
+      - scripts/tests/test_scope_lookup_fail_closed.py
 
   bulk-skip-lists-profiles:
     between: [review-queues, configuration]
@@ -1338,23 +1395,71 @@ edges:
       extension's stack, so the sweep must not accept those names after the main
       stack's, or a live extension's log group would go once the main stack is
       deleted. The sweep also reads the Feature Platform nested stack's
-      FeaturePlatformStack name as nested in its root.
+      FeaturePlatformStack name as nested in its root. idp-cli delete's
+      post-delete cleanup depends on the same names: it leaves a group to a
+      live extension stack (<MainStackName>-feature-<FeatureId>) by that
+      stack's path-shaped groups and by the <MainStackName>-<FeatureId>
+      spelling its functions are named after.
     contract:
       - kind: naming-convention
         detail: the main-stack-named log groups in the extension templates, which
           LOG_GROUP_FUNCTION_SUFFIXES and LOG_GROUP_STATE_MACHINE_SUFFIXES must not
-          accept
+          accept, and StackDeployer._excluding_other_live_stacks must attribute
+          to the live extension stack
     sides:
       orphan-sweep:
         - lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py
+        - lib/idp_sdk/idp_sdk/_core/stack.py
       idp-data-generator:
         - feature-platform/idp-data-generator/template.yaml
       confbench-testset:
         - feature-platform/confbench-testset/template.yaml
     docs:
       - docs/idp-cli.md#remove-deleted-stack-resources
+      - docs/idp-cli.md#delete
     tests:
       - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py
+      - lib/idp_sdk/tests/unit/test_stack_deployer_teardown.py
+
+  delete-checks-what-still-uses-the-retained-key:
+    between: [orphan-sweep, feature-platform-host, case-workflows, pii-anonymizer]
+    summary: >-
+      The Feature Platform nested stack retains InstalledFeaturesTable (and the
+      opt-in ExtensionTerraformStateBucket), the workflows nested stack retains
+      its Workflows, Cases and Policies tables, and the PII anonymizer's stack
+      retains RestrictedBucket, all encrypted with the host's KMS key, which the
+      host also retains. idp-cli delete prints the command that schedules the
+      key's deletion only when no table or bucket named after the stack, or
+      retained by it or a nested stack, is still encrypted with the key; and
+      remove-deleted-stack-resources attributes the nested tables to their root
+      stack by the <root>-<NestedLogicalId>-<id>-<Table>-<id> name CloudFormation
+      gives them. Renaming one of those logical ids, or dropping its retention or
+      the host key, changes what both have to find.
+    contract:
+      - kind: naming-convention
+        detail: _NESTED_RETAINED_TABLES in cleanup_orphaned.py names each nested
+          retained table by its logical id and its nested stack's logical id in
+          template.yaml; retained_key_users finds an extension stack's resources
+          by the <MainStackName>- prefix of their names
+    sides:
+      orphan-sweep:
+        - lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py
+        - lib/idp_sdk/idp_sdk/_core/retained_key_users.py
+        - lib/idp_sdk/idp_sdk/_core/stack.py
+        - lib/idp_cli_pkg/idp_cli/cli.py
+      feature-platform-host:
+        - feature-platform/main-stack-extensions/template.yaml
+      case-workflows:
+        - nested/workflows/template.yaml
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/template.yaml
+    docs:
+      - docs/idp-cli.md#the-retained-kms-key
+      - docs/idp-cli.md#remove-deleted-stack-resources
+    tests:
+      - lib/idp_sdk/tests/unit/test_retained_key_users.py
+      - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py
+      - lib/idp_cli_pkg/tests/test_delete_commands.py
 
   error-analyzer-follows-the-flow-viewers-stack-trace-rule:
     between: [error-analyzer, processing-pipeline]

@@ -571,6 +571,11 @@ relied on the exit status of `remove-deleted-stack-resources`.
   through a bucket policy instead of object ACLs, and need `s3:GetBucketPublicAccessBlock`,
   `s3:GetBucketPolicy` and `s3:PutBucketPolicy` instead of `s3:PutObjectAcl`. A bucket whose
   Block Public Access blocks public policies is refused.
+- **The Test Set Generator holds Authors to the profile rule the configuration editor
+  applies**: a class is written only into a profile the Author may write, and read only
+  from one in their scope. Update the extension (it now reads the host's users table and
+  tenant parameters). A job queued before the update is held only to the earlier rule.
+  See [Who can write which profile](./extensions/idp-data-generator.md#who-can-write-which-profile).
 - **A marketplace simulator with an IAM-authorized control endpoint** is supported
   through two optional stack parameters, `FeaturePlatformSimulatorControlEndpoint` and
   `FeaturePlatformSimulatorControlFunctionArn`. Empty, the default, keeps the earlier
@@ -585,7 +590,7 @@ version 0.3.7.
 
 **What changes:** the wizard now asks for the detection model. A profile it wrote
 earlier has none, so every document under it failed. The extension's version in this
-release is 0.3.12; from 0.3.10 the tokenizer also treats the W-2 values Amazon
+release is 0.3.13; from 0.3.10 the tokenizer also treats the W-2 values Amazon
 Comprehend misreports differently, and a failed tokenizer deletes the untokenized page
 artifacts of its run.
 

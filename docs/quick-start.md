@@ -178,10 +178,11 @@ Quick Start answers in the language the web UI is in (see
 settings and extensions as that language shows them. In French (Canada), for
 example, it points to **Configuration › Afficher/modifier la configuration**, to
 **Studio de test › Jeux de tests** for a generated test set, and to the
-**Générateur de jeux de tests** extension. Where the UI still shows a label in English
-because its text is not yet in the message catalog, Quick Start uses the English
-label too. Names that come from your work, such as profile, document class,
-field and sample names, are kept as they are. If you ask it to use another
+**Générateur de jeux de tests** extension. Where the UI still shows a label in English,
+because its text is not yet in the message catalog or because an extension's catalog
+entry has no name in that language, Quick Start uses the English label too. Names
+that come from your work, such as profile, document class, field and sample names,
+are kept as they are. If you ask it to use another
 language, it does.
 
 The panel sends the UI's language with each message. The agent uses it only when it
@@ -276,8 +277,12 @@ upload your own documents instead.
 - **In a deployed stack**, install the **Test Set Generator** extension from the
   **Extensions** page (Feature Platform). The Quick Start agent discovers it at
   runtime and offers generation only when it's present.
-- **Locally**, install the generator alongside the library:
-  `pip install -e "lib/idp_common_pkg[synthesis]"`.
+- **Locally**, `pip install -e "lib/idp_common_pkg[synthesis]"` installs what
+  schema authoring and config and test-set creation need, but not the generator.
+  Local document generation also needs the separate `seed-data` package, which the
+  library does not install because it needs a numpy and a Pillow that conflict with
+  the library's pins (the extension installs it in its own container). When it is
+  missing, the CLI and the agent say so and suggest `pip install seed-data`.
 
 Generation is slow (minutes) and costs money — roughly a few dollars and several
 minutes per document at the default quality threshold, more at higher thresholds
@@ -311,4 +316,5 @@ minutes per document at the default quality threshold, more at higher thresholds
   model on Amazon Bedrock; request access before use (see
   [AWS Service Requirements](../README.md)).
 - **Synthetic generation** additionally requires the Test Set Generator extension
-  (deployed stack) or `idp_common[synthesis]` (local), as above.
+  (deployed stack) or, locally, the separate `seed-data` package alongside
+  `idp_common[synthesis]`, as above.

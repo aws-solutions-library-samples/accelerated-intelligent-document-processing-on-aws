@@ -1748,7 +1748,7 @@ Delete an IDP CloudFormation stack.
 - `force_delete_all` (bool, optional): Force delete all retained resources after deletion (default: False)
 - `wait` (bool, optional): Wait for deletion to complete (default: True)
 
-**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result` and `warnings`. `warnings` holds what every cleanup run of the delete has to tell the user, each once: with `force_delete_all` the cleanup runs a second time, and what only that run reports is there too
+**Returns:** `StackDeletionResult` with `success`, `status`, `stack_name`, `stack_id`, `error`, `cleanup_result`, `retained_kms_keys` and `warnings`. `warnings` holds what every cleanup run of the delete has to tell the user, each once: with `force_delete_all` the cleanup runs a second time, and what only that run reports is there too
 
 Before the delete, any running Glue crawler in the stack or its nested stacks is
 stopped and waited for (up to ten minutes), because CloudFormation cannot delete a
@@ -1786,7 +1786,7 @@ attached; after a failed delete, one pass is made without waiting
 would not delete, is listed in `warnings`. See
 [Network interfaces after a delete](./deployment-private-network.md#network-interfaces-after-a-delete).
 
-With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
+With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)). `kms_key_users` maps each of those keys to `users`, the DynamoDB tables and S3 buckets still encrypted with it after the cleanup (`"DynamoDB table <name>"`, `"S3 bucket <name>"`), and `unchecked`, what could not be read; schedule a key's deletion only when both are empty. A completed delete without `force_delete_all` reports the same two keys in `retained_kms_keys`, and so does `delete_terraform`; it is `None` when the stack kept no key or its resource list could not be read.
 
 ```python
 result = client.stack.delete(

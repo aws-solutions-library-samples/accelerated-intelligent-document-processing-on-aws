@@ -22,13 +22,13 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 import { getFieldConfidenceInfo } from '../common/confidence-alerts-utils';
 import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
-import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
+import { hasAnyDrawableGeometry, summariseGeometryCoverage, type GeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
 import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
 import { DOCUMENT_DATA_ROOT_KEY } from '../edit-screen/field-focus';
 
 /** Stands in at every level below the root, which does not render the count. */
-const EMPTY_COVERAGE = { located: 0, total: 0 };
+const EMPTY_COVERAGE: GeometryCoverage = { located: 0, total: 0, unlocatedWithValue: 0 };
 /** Where a list's structure controls are found again, to move focus after a remove. */
 const STRUCTURE_LIST_SELECTOR = '[data-structure-list]';
 const STRUCTURE_REMOVE_SELECTOR = '[data-structure-remove]';
@@ -64,6 +64,8 @@ const messages = defineMessages<{
   groupScoreWithReason: { readonly score: string; readonly reason: string };
   coverage: { readonly located: number; readonly total: number };
   coverageInSection: { readonly located: number; readonly total: number };
+  coverageUnlocatedValues: { readonly count: number };
+  coverageUnlocatedValuesInSection: { readonly count: number };
   itemCount: { readonly label: string; readonly count: number };
   listScore: { readonly score: string };
   listScoreWithReason: { readonly score: string; readonly reason: string };
@@ -195,6 +197,18 @@ const messages = defineMessages<{
     defaultMessage: '{located} of {total, plural, one {# field} other {# fields}} have a bounding box in this section',
     description:
       "Under the heading of the open section's fields in the Visual Editor tab of the edit page's section editor, while the Show fields menu leaves some fields out: how many of the whole section's fields have a bounding box on the page image. {located} and {total} are numbers of fields.",
+  },
+  coverageUnlocatedValues: {
+    id: 'documents.formField.coverageUnlocatedValues',
+    defaultMessage: 'Fields with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the section has a bounding box somewhere: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
+  coverageUnlocatedValuesInSection: {
+    id: 'documents.formField.coverageUnlocatedValuesInSection',
+    defaultMessage: 'Fields in this section with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none, the section has a bounding box somewhere, and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
   },
   itemCount: {
     id: 'documents.formField.itemCount',
@@ -1714,6 +1728,25 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     <FormattedMessage {...messages.coverageInSection} values={{ located: coverage.located, total: coverage.total }} />
                   ) : (
                     <FormattedMessage {...messages.coverage} values={{ located: coverage.located, total: coverage.total }} />
+                  )}
+                  {/* Whether any field without a box holds a value. Most fields
+                      without one are empty, which is the common case and needs no
+                      looking into; a value with no box is the one a reader asks
+                      about, and on a long section it is a handful of rows among
+                      hundreds. A count rather than a cause, for the reason below.
+                      Not for a section with no assessment data at all, where nothing
+                      was ever looked for, nor for one with no box anywhere, where
+                      every row gives the section-wide cause: in both, every value
+                      would be counted for one reason the whole section shares. */}
+                  {Boolean(explainabilityInfo) && geometryAvailable && coverage.located < coverage.total && (
+                    <div>
+                      {/* Scoped to the section under a filter, like the line above:
+                          the counted field may be one the filter hides. */}
+                      <FormattedMessage
+                        {...(filterMode !== 'none' ? messages.coverageUnlocatedValuesInSection : messages.coverageUnlocatedValues)}
+                        values={{ count: coverage.unlocatedWithValue }}
+                      />
+                    </div>
                   )}
                   {/* No clause naming the causes. There are four of them, only one
                       applies to any given row, and which one requires that row's own
