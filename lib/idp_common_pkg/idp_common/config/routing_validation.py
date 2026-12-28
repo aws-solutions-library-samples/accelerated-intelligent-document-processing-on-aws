@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, List, NamedTuple, NoReturn, Optional, Sequence
 
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.routing_models import (
     ACTION_REVIEW_QUEUE,
     ACTION_RUN_FROM,
@@ -655,7 +656,7 @@ def _check_run_from(
             f"'{action.start_at}' is not a step a document can run again from; "
             f"use one of {', '.join(RUN_FROM_STARTS)}"
         )
-    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    blueprint_mode = flag_is_true(blueprint_mode_value(config))
     if blueprint_mode and profile_lookup is not None and profile:
         # This configuration selects Blueprint mode; its documents run in it
         # only with a project linked to the profile, as at run time.
