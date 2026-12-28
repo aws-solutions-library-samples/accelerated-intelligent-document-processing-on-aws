@@ -1823,23 +1823,36 @@ class StackDeployer:
             )
             return []
 
+        # The names each stack's log groups are spelled after: its own name, and for
+        # an extension installed beside this stack (`<stack>-feature-<FeatureId>`)
+        # also `<stack>-<FeatureId>`, which an extension names a function after
+        # (the Test Set Generator's `<MainStackName>-<FeatureId>-runtime-manager`).
+        extension_prefix = f"{stack_name}-feature-"
+        spellings = {stack_name: stack_name}
+        for name in others:
+            spellings[name] = name
+            feature_id = name[len(extension_prefix) :]
+            if name.startswith(extension_prefix) and feature_id:
+                spellings.setdefault(f"{stack_name}-{feature_id}", name)
+
         def owner_is_another_stack(log_group_name: str) -> bool:
             # Longest match wins: for group "/aws/lambda/IDP-DEV-Fn-abc" with
             # stacks {IDP, IDP-DEV}, "IDP-DEV" is the owner, not us.
-            best = ""
-            for candidate_owner in others | {stack_name}:
+            best, owner = "", stack_name
+            for spelling, candidate_owner in spellings.items():
                 for prefix in (
-                    f"/aws/lambda/{candidate_owner}-",
-                    f"/{candidate_owner}-",
-                    f"/aws/codebuild/{candidate_owner}-",
-                    f"/aws-glue/crawlers-role/{candidate_owner}-",
-                    f"{candidate_owner}-",
+                    f"/aws/lambda/{spelling}-",
+                    f"/{spelling}-",
+                    # A group a stack names `/<StackName>/...`, as an extension
+                    # stack names its own (`/<Main>-feature-<id>/lambda/<Fn>`).
+                    f"/{spelling}/",
+                    f"/aws/codebuild/{spelling}-",
+                    f"/aws-glue/crawlers-role/{spelling}-",
+                    f"{spelling}-",
                 ):
-                    if log_group_name.startswith(prefix) and len(candidate_owner) > len(
-                        best
-                    ):
-                        best = candidate_owner
-            return bool(best) and best != stack_name
+                    if log_group_name.startswith(prefix) and len(spelling) > len(best):
+                        best, owner = spelling, candidate_owner
+            return bool(best) and owner != stack_name
 
         kept, skipped = [], []
         for log_group_name in candidates:
@@ -2571,17 +2584,29 @@ class StackDeployer:
             # Clean up additional log groups that might not be caught by standard cleanup
             logs_client = boto3.client("logs", region_name=self.region)
             try:
-                response = logs_client.describe_log_groups()
-                for log_group in response.get("logGroups", []):
-                    log_group_name = log_group.get("logGroupName", "")
-                    # Only match exact patterns for this stack
-                    if log_group_name.startswith(
-                        f"/{stack_name}-"
-                    ) or log_group_name.startswith(
-                        f"/aws-glue/crawlers-role/{stack_name}-"
-                    ):
-                        logs_client.delete_log_group(logGroupName=log_group_name)
-                        logger.info(f"Deleted additional log group: {log_group_name}")
+                candidates: List[str] = []
+                for prefix in (
+                    f"/{stack_name}-",
+                    f"/aws-glue/crawlers-role/{stack_name}-",
+                ):
+                    request: Dict[str, Any] = {"logGroupNamePrefix": prefix}
+                    while True:
+                        page = logs_client.describe_log_groups(**request)
+                        for log_group in page.get("logGroups", []):
+                            log_group_name = log_group.get("logGroupName", "")
+                            if log_group_name.startswith(prefix):
+                                candidates.append(log_group_name)
+                        if not page.get("nextToken"):
+                            break
+                        request["nextToken"] = page["nextToken"]
+                # `/<stack>-` also matches every group of a live stack whose name
+                # extends this one, an extension's `/<stack>-feature-<id>/...`
+                # among them, so those are left to their own stack.
+                for log_group_name in self._excluding_other_live_stacks(
+                    candidates, stack_name
+                ):
+                    logs_client.delete_log_group(logGroupName=log_group_name)
+                    logger.info(f"Deleted additional log group: {log_group_name}")
             except Exception as e:
                 logger.warning(f"Failed to clean up additional log groups: {e}")
 

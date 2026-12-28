@@ -895,7 +895,7 @@ The `--force-delete-all` flag performs a comprehensive cleanup AFTER CloudFormat
 
 1. **CloudFormation Deletion Phase**: Standard stack deletion
 2. **Additional Resource Cleanup Phase** (happens with `--wait` on all deletions and always with `--force-delete-all`): Removes stack-specific resources not tracked by CloudFormation:
-   - CloudWatch Log Groups (Lambda functions, Glue crawlers)
+   - CloudWatch Log Groups (Lambda functions, Glue crawlers). The groups of an extension still installed beside the stack (`/<StackName>-feature-<FeatureId>/...`, and `<StackName>-<FeatureId>-...` such as the Test Set Generator's `runtime-manager`) belong to the extension and are left alone, as are those of any other live stack whose name begins with this one's
    - AppSync APIs and their log groups (only ever present in stacks created before AppSync was removed; current stacks create none)
    - This stack's own CloudFront distributions, identified from the stack's resource list rather than by their comment, which carries only the stack name and so is shared by a same-named stack in another Region. A distribution has to be disabled, and finish deploying (15-20 minutes), before it can be deleted, so each pass moves it one step: an enabled one is disabled, a disabled and deployed one is deleted, and one still deploying is left with a message to re-run. Other stacks' distributions, including disabled orphans, are `remove-deleted-stack-resources`'s job
    - This stack's own CloudFront Response Headers Policy, identified from the stack's resource list rather than by name. No other stack's policy is touched: CloudFront is global, so the account's policy list includes those of IDP stacks in every Region, and sweeping orphans out of it is `remove-deleted-stack-resources`'s job. A policy is usually already gone, because CloudFormation deletes it with the stack; one left by a failed stack deletion cannot be deleted until its distribution has finished deleting (15-20 minutes after it is disabled), and the CLI logs that and says to re-run rather than reporting a failure
@@ -928,7 +928,7 @@ and the deletion completes. See
 - This stack's own CloudFront response headers policy, once its distribution is gone
 - CloudWatch Logs resource policies (stack-specific)
 - AppSync log groups (pre-migration stacks only)
-- Additional log groups containing stack name
+- Additional log groups containing stack name, except those of an extension still installed beside the stack and of any other live stack whose name begins with this one's
 - Gracefully handles missing/already-deleted resources
 
 **Resources Deleted Only by --force-delete-all:**
