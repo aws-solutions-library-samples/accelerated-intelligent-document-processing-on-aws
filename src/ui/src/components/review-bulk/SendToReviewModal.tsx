@@ -67,7 +67,7 @@ const SendToReviewModal = ({ objectKeys, onDismiss, onDone }: SendToReviewModalP
     try {
       onDone(await sendToReview(objectKeys, reason, note));
     } catch (e) {
-      setError(intl.formatMessage(messages.failed, { error: getErrorMessage(e) }));
+      setError(intl.formatMessage(messages.failed, { error: getErrorMessage(e, intl) }));
     } finally {
       setBusy(false);
     }

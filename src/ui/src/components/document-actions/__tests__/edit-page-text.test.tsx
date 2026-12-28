@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   versionsPanel: null as null | Record<string, unknown>,
 }));
 
+vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 vi.mock('@monaco-editor/react', () => ({
   Editor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <textarea data-testid="text-editor" value={value} onChange={(e) => onChange(e.target.value)} />
@@ -128,7 +129,7 @@ const doc = (over: Record<string, unknown> = {}) => ({
 });
 
 const getDocumentDetailsFromIds = vi.fn();
-const renderPanel = (item = doc()) =>
+const renderPanel = (item = doc(), options?: Parameters<typeof renderWithIntl>[1]) =>
   renderWithIntl(
     <DocumentPanel
       item={item as never}
@@ -137,6 +138,7 @@ const renderPanel = (item = doc()) =>
       onReprocess={vi.fn()}
       onAbort={vi.fn()}
     />,
+    options,
   );
 
 /** The variables of each call that sent `op`, in order. */
@@ -211,8 +213,8 @@ beforeEach(() => {
   }) as never;
 });
 
-const openEditor = async () => {
-  renderPanel();
+const openEditor = async (options?: Parameters<typeof renderWithIntl>[1]) => {
+  renderPanel(doc(), options);
   detailBar.chooseMenuItem('More Actions', 'Edit Page Text');
   const dialog = await waitFor(() => shown(modalTitled(TITLE)));
   // The page has no OCR lines, so the editor opens on Markdown; its raw source is the editable view.
@@ -280,6 +282,26 @@ describe('Edit Page Text', () => {
     await waitFor(() => expect(sent('processChanges')).toHaveLength(2));
     expect(uploads).toHaveLength(1);
     await waitFor(() => expect(modalTitled(TITLE)).toBeUndefined());
+  });
+
+  it('words its own reprocess error in French under fr-CA', async () => {
+    // The server refuses with no reason: submitProcessChanges raises its own UiError (noResponse).
+    routes.processChanges = () => ({ data: { processChanges: { success: false } } });
+    await openEditor({
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: {
+        'documents.pageText.unfinished': 'Le texte de la page a été enregistré, mais le document n’a pas été retraité : {message}',
+        'common.processChanges.noResponse': 'Échec du traitement des modifications : aucune réponse reçue',
+      },
+    });
+    await act(async () => save().click());
+    await waitFor(() =>
+      expect(modalTitled(TITLE)!.getElement().textContent).toContain(
+        'Le texte de la page a été enregistré, mais le document n’a pas été retraité : Échec du traitement des modifications : aucune réponse reçue',
+      ),
+    );
+    expect(modalTitled(TITLE)!.getElement().textContent).not.toContain('no response received');
   });
 
   it('Restore original text uploads the text as it was opened, and reprocesses nothing', async () => {

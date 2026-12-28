@@ -49,6 +49,7 @@ let editorProps: Record<string, unknown> | null = null;
 const server: { doc: Record<string, unknown> } = { doc: {} };
 const configured: { config: Record<string, unknown> } = { config: { classes: [] } };
 
+vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }) }));
 vi.mock('../../../contexts/app', () => ({
   default: () => ({ user: { username: 'alice', signInDetails: { loginId: 'alice@example.com' } }, setSuccessMessage }),
@@ -183,6 +184,26 @@ beforeEach(() => {
   controller.save.mockReset().mockResolvedValue(true);
   controller.discard.mockReset();
   controller.isDirty.mockReset().mockReturnValue(false);
+});
+
+describe('a direct edit whose first read fails', () => {
+  it('words the server’s coded refusal in the UI’s language', async () => {
+    graphql.mockImplementation(async () => {
+      throw new Error('BAD_ARGUMENT: objectKey is malformed');
+    });
+    renderWithIntl(
+      <MemoryRouter initialEntries={['/documents/in%2Fdoc.pdf/edit']}>
+        <DocumentEdit objectKey="in/doc.pdf" />
+      </MemoryRouter>,
+      {
+        locale: 'fr-CA',
+        enabledLocales: ['en', 'fr-CA'],
+        messages: { 'common.apiError.code.badArgument': 'Argument non valide : {detail}' },
+      },
+    );
+    await waitFor(() => expect(document.body.textContent).toContain('Argument non valide : objectKey is malformed'));
+    expect(document.body.textContent).not.toContain('BAD_ARGUMENT');
+  });
 });
 
 describe('the direct edit', () => {

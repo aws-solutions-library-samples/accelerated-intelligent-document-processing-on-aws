@@ -112,7 +112,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
         const xml = await routingToDmn(routing, version);
         await exportToTextFile(xml, `routing-${profileName}`, 'dmn', 'application/xml');
       } catch (err) {
-        setError({ header: intl.formatMessage(messages.exportError), text: extractGraphQLErrorMessage(err) });
+        setError({ header: intl.formatMessage(messages.exportError), text: extractGraphQLErrorMessage(err, intl) });
       } finally {
         onBusyChange?.(false);
       }
@@ -132,7 +132,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
         setPending({ file: file.name, routing: await routingFromDmn(await file.text()) });
       } catch (err) {
         // The server names the construct it could not read; show its message as it is.
-        setError({ header: intl.formatMessage(messages.importError), text: extractGraphQLErrorMessage(err) });
+        setError({ header: intl.formatMessage(messages.importError), text: extractGraphQLErrorMessage(err, intl) });
       } finally {
         onBusyChange?.(false);
       }

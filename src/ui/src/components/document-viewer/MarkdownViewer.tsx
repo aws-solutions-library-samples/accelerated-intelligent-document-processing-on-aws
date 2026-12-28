@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Box, Button, SpaceBetween } from '@cloudscape-design/components';
-import { defineMessages, FormattedMessage, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import SafeMarkdown from '../common/SafeMarkdown';
@@ -48,6 +48,8 @@ const messages = defineMessages<{
   expandDetails: NoMessageValues;
   download: NoMessageValues;
   print: NoMessageValues;
+  printFallbackTitle: NoMessageValues;
+  printFallbackDocument: NoMessageValues;
 }>({
   noContent: {
     id: 'documents.markdownViewer.noContent',
@@ -75,6 +77,42 @@ const messages = defineMessages<{
     id: 'documents.markdownViewer.print',
     defaultMessage: 'Print',
     description: 'Button in the toolbar of a report shown as markdown: opens the report in a new window and prints it.',
+  },
+  printFallbackTitle: {
+    id: 'documents.markdownViewer.printFallbackTitle',
+    defaultMessage: 'Report',
+    description:
+      'Start of the title of the print window, used when the viewer was not given a report title. The title reads "<this> - <document name>".',
+  },
+  printFallbackDocument: {
+    id: 'documents.markdownViewer.printFallbackDocument',
+    defaultMessage: 'Document',
+    description:
+      'End of the title of the print window, used when the viewer was not given a document name. The title reads "<report title> - <this>".',
+  },
+});
+
+/** Each report's title in the print window's title bar and printed header. */
+const printTitleMessages = defineMessages<{
+  summary: NoMessageValues;
+  evaluation: NoMessageValues;
+  ruleValidation: NoMessageValues;
+}>({
+  summary: {
+    id: 'documents.markdownReport.summary.printTitle',
+    defaultMessage: 'Document Summary',
+    description: 'Title of the window that opens to print the document summary. It is followed by " - " and the document name.',
+  },
+  evaluation: {
+    id: 'documents.markdownReport.evaluation.printTitle',
+    defaultMessage: 'Evaluation Report',
+    description: 'Title of the window that opens to print the evaluation report. It is followed by " - " and the document name.',
+  },
+  ruleValidation: {
+    id: 'documents.markdownReport.ruleValidation.printTitle',
+    defaultMessage: 'Policy Rule Validation Summary',
+    description:
+      'Title of the window that opens to print the policy rule validation summary. It is followed by " - " and the document name.',
   },
 });
 
@@ -158,11 +196,11 @@ const reportSentences: Record<MarkdownReportKind, Record<'loading' | 'binary' | 
 };
 
 /**
- * Each report's title on its printed page, also used to name the report in the log lines of its
- * fetch. English by design, like the rest of the print window, and counted by the string-debt
- * gate with it.
+ * Each report's name in the log lines of its fetch. English by design: log text, not shown to
+ * anyone, and counted by the string-debt gate. The title a person reads on the printed page is
+ * `printTitleMessages`.
  */
-const printTitles: Record<MarkdownReportKind, string> = {
+const logNames: Record<MarkdownReportKind, string> = {
   summary: 'Document Summary',
   evaluation: 'Evaluation Report',
   ruleValidation: 'Policy Rule Validation Summary',
@@ -179,6 +217,7 @@ const MarkdownViewer = ({
   simple = false,
   height = MARKDOWN_DEFAULT_HEIGHT,
 }: MarkdownViewerProps): React.JSX.Element => {
+  const intl = useIntl();
   const contentRef = useRef<HTMLDivElement>(null);
   const [showOnlyUnmatched, setShowOnlyUnmatched] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -266,9 +305,10 @@ const MarkdownViewer = ({
     const printWindow = window.open('', '_blank') as Window | null;
     const printContent = `
       <!DOCTYPE html>
-      <html>
+      <html lang="${escapeHtmlText(intl.locale)}">
+        <!-- The title is in the UI's language; the report below is generated in English. -->
         <head>
-          <title>${escapeHtmlText(title || 'Report')} - ${escapeHtmlText(documentName || 'Document')}</title>
+          <title>${escapeHtmlText(title || intl.formatMessage(messages.printFallbackTitle))} - ${escapeHtmlText(documentName || intl.formatMessage(messages.printFallbackDocument))}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 20px; }
             table { border-collapse: collapse; margin: 16px 0; width: auto; }
@@ -281,7 +321,7 @@ const MarkdownViewer = ({
           </style>
         </head>
         <body>
-          <div>${contentRef.current?.innerHTML || ''}</div>
+          <div lang="en">${contentRef.current?.innerHTML || ''}</div>
         </body>
       </html>
     `;
@@ -408,6 +448,7 @@ const MarkdownViewer = ({
 };
 
 const MarkdownReport = ({ reportUri, documentId, report, emptyMessage }: MarkdownReportProps): React.JSX.Element | null => {
+  const intl = useIntl();
   const { versionIdForUri, runId } = useDocumentVersion();
   const [reportContent, setReportContent] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -415,7 +456,7 @@ const MarkdownReport = ({ reportUri, documentId, report, emptyMessage }: Markdow
   const [error, setError] = useState<'binary' | 'denied' | 'failed' | null>(null);
 
   useEffect(() => {
-    const title = printTitles[report];
+    const title = logNames[report];
     const fetchReport = async () => {
       if (!reportUri) return;
 
@@ -483,7 +524,11 @@ const MarkdownReport = ({ reportUri, documentId, report, emptyMessage }: Markdow
   }
 
   return reportContent ? (
-    <MarkdownViewer content={reportContent} documentName={documentId || 'document'} title={printTitles[report]} />
+    <MarkdownViewer
+      content={reportContent}
+      documentName={documentId || 'document'}
+      title={intl.formatMessage(printTitleMessages[report])}
+    />
   ) : null;
 };
 

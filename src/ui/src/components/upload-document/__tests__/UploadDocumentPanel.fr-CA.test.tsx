@@ -8,7 +8,7 @@
  * French, its links keeping their docs-site `href`. Under `en` the same texts read English.
  */
 import React from 'react';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { FileUpload } from '@cloudscape-design/components';
 import { createIntl } from 'react-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -98,6 +98,36 @@ describe('the upload page under fr-CA', () => {
     expect(fr.formatMessage(submitMessages.upload, { count: 0 })).toBe('Téléverser');
     expect(fr.formatMessage(submitMessages.upload, { count: 1 })).toBe('Téléverser (1 fichier)');
     expect(fr.formatMessage(submitMessages.upload, { count: 2 })).toBe('Téléverser (2 fichiers)');
+  });
+});
+
+/** Chooses one 3 330 000-byte file, last modified on 2026-10-30 at 17:40:05, in the panel's picker. */
+const chooseFile = async (): Promise<Date> => {
+  const modified = new Date(2026, 9, 30, 17, 40, 5);
+  const file = new File(['x'], 'releve.pdf', { type: 'application/pdf', lastModified: modified.getTime() });
+  Object.defineProperty(file, 'size', { value: 3_330_000 });
+  const input = (await screen.findByLabelText(/^(Choisir des fichiers|Choose files)$/)) as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [file] } });
+  return modified;
+};
+
+describe('the file picker tokens', () => {
+  it('shows the size and the date in French under fr-CA', async () => {
+    renderWithIntl(<UploadDocumentPanel />, {
+      ...FR_CA,
+      messages: { ...FR, 'common.fileSize.mb': '{size} Mo' },
+    });
+    const modified = await chooseFile();
+    expect(await screen.findByText('3,33 Mo')).toBeInTheDocument();
+    expect(screen.getByText(modified.toLocaleString('fr-CA'))).toBeInTheDocument();
+    expect(screen.queryByText('3.33 MB')).toBeNull();
+  });
+
+  it('shows Cloudscape’s own size and date text under en', async () => {
+    renderWithIntl(<UploadDocumentPanel />);
+    await chooseFile();
+    expect(await screen.findByText('3.33 MB')).toBeInTheDocument();
+    expect(screen.getByText('2026-10-30T17:40:05')).toBeInTheDocument();
   });
 });
 

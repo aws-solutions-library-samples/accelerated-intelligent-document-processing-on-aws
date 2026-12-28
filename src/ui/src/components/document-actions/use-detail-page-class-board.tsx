@@ -92,7 +92,7 @@ export const useDetailPageClassBoard = ({ item, gates, mergedConfig, refresh }: 
     canChangeClass: gates.canChangeClass,
     consequence: <FormattedMessage {...messages.consequence} values={{ b: bold }} />,
     save: async (next) => {
-      const message = await saveDocumentGroupingOrThrow(key, next);
+      const message = await saveDocumentGroupingOrThrow(key, next, intl);
       await refresh();
       return message;
     },

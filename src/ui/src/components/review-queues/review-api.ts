@@ -5,7 +5,7 @@
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
-import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { extractGraphQLErrorMessage, raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import {
   claimNextReviewItem as claimNextReviewItemMutation,
   claimReviewItem as claimReviewItemMutation,
@@ -44,7 +44,7 @@ export interface ItemRef {
 }
 
 const required = <T>(value: T | null | undefined, field: string): T => {
-  if (value == null) throw new Error(`${field} returned no result`);
+  if (value == null) throw new UiError(raisedErrorMessages.noResult, { operation: field });
   return value;
 };
 

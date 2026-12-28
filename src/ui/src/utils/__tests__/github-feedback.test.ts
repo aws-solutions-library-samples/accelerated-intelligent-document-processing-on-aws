@@ -14,6 +14,8 @@ import {
   BUG_REPORT_TEMPLATE,
   FEATURE_REQUEST_TEMPLATE,
   FORM_FIELDS,
+  REDACTION_NOTE,
+  TRUNCATION_NOTE,
 } from '../github-feedback';
 
 const ctx = {
@@ -437,5 +439,72 @@ describe('buildFullDetailsText', () => {
     expect(text).toContain('Pipeline mode');
     expect(text).toContain('boom');
     expect(text).toContain('redact');
+  });
+});
+
+describe('translated notes (fr-CA)', () => {
+  const LIMIT = 7800;
+  const markdownFindings = (lines: number): string =>
+    Array.from(
+      { length: lines },
+      (_, i) => `### 🔍 Finding ${i + 1}: extraction timed out ⚠\n- **Step:** \`ExtractionStep\` (shard ${i})\n`,
+    ).join('\n');
+  const FR_REDACTION =
+    "> ⚠ Les tickets de ce dépôt sont publics. Vérifiez les détails ci-dessous et **masquez toute donnée sensible de document** avant l'envoi.";
+  const FR_TRUNCATION = "…(tronqué — utilisez « Copier tous les détails » dans l'application et collez le reste ici)";
+  const notes = { redaction: FR_REDACTION, truncation: FR_TRUNCATION };
+  const count = (text: string, part: string): number => text.split(part).length - 1;
+
+  it('writes the English redaction note, then the French one on the next line, once', () => {
+    const url = new URL(buildBugReportUrl(ctx, { objectKey: 'a.pdf', findings: 'short' }, 'chat', notes));
+    for (const id of ['troubleshoot', 'additional-context']) {
+      const value = url.searchParams.get(id) ?? '';
+      expect(value.startsWith(`${REDACTION_NOTE}\n${FR_REDACTION}\n\n`), id).toBe(true);
+      expect(count(value, FR_REDACTION)).toBe(1);
+    }
+    const feature = new URL(buildFeatureRequestUrl(ctx, 'why', notes)).searchParams.get('additional-context') ?? '';
+    expect(feature).toBe(`${REDACTION_NOTE}\n${FR_REDACTION}\n\nwhy`);
+  });
+
+  it('adds the French note to the copied full details', () => {
+    const text = buildFullDetailsText(ctx, { objectKey: 'a.pdf' }, notes);
+    expect(text.endsWith(`${REDACTION_NOTE}\n${FR_REDACTION}`)).toBe(true);
+  });
+
+  it('leaves every output byte-identical without a translation, or with the English as the "translation"', () => {
+    const doc = { objectKey: 'a.pdf', findings: markdownFindings(400) };
+    const plain = buildBugReportUrl(ctx, doc, 'chat');
+    expect(buildBugReportUrl(ctx, doc, 'chat', {})).toBe(plain);
+    expect(buildBugReportUrl(ctx, doc, 'chat', { redaction: REDACTION_NOTE, truncation: TRUNCATION_NOTE })).toBe(plain);
+    expect(buildFeatureRequestUrl(ctx, 'why', { redaction: REDACTION_NOTE })).toBe(buildFeatureRequestUrl(ctx, 'why'));
+    expect(buildFullDetailsText(ctx, doc, {})).toBe(buildFullDetailsText(ctx, doc));
+    expect(new URL(plain).searchParams.get('troubleshoot')).toContain(`\n\n${TRUNCATION_NOTE}`);
+  });
+
+  it('writes the truncation note once, English then French after it, and keeps the budget', () => {
+    for (const findings of ['F'.repeat(30000), markdownFindings(400), '- **Étape:** `S` délai dépassé\n'.repeat(400)]) {
+      const url = buildBugReportUrl(ctx, { objectKey: 'a.pdf', findings }, undefined, notes);
+      expect(url.length).toBeLessThanOrEqual(LIMIT);
+      const value = new URL(url).searchParams.get('troubleshoot') ?? '';
+      expect(count(value, FR_TRUNCATION)).toBe(1);
+      expect(value.endsWith(`\n\n${TRUNCATION_NOTE}\n${FR_TRUNCATION}`)).toBe(true);
+      expect(url.length, `only ${url.length} bytes used of a 7800-byte budget`).toBeGreaterThan(7000);
+    }
+  });
+
+  it('keeps the budget when both fields are large and a very long French note is passed', () => {
+    const long = { ...notes, truncation: `${FR_TRUNCATION} ${'très '.repeat(60)}` };
+    for (const n of [6000, 20000]) {
+      const url = new URL(buildBugReportUrl(ctx, { objectKey: 'a.pdf', findings: 'F'.repeat(n) }, 'E'.repeat(n), long));
+      expect(url.toString().length).toBeLessThanOrEqual(LIMIT);
+      expect(url.searchParams.get('troubleshoot')).not.toBeNull();
+      expect(url.searchParams.get('additional-context')).not.toBeNull();
+    }
+  });
+
+  it('does not add the truncation note when nothing is cut', () => {
+    const value =
+      new URL(buildBugReportUrl(ctx, { objectKey: 'a.pdf', findings: 'short' }, undefined, notes)).searchParams.get('troubleshoot') ?? '';
+    expect(value).not.toContain(FR_TRUNCATION);
   });
 });
