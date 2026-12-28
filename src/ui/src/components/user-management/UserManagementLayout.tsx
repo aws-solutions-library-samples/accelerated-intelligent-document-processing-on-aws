@@ -43,6 +43,13 @@ import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
 
+// Cognito group names: the values the backend stores, never text a person reads.
+const GROUP_ADMIN = 'Admin';
+const GROUP_AUTHOR = 'Author';
+const GROUP_REVIEWER = 'Reviewer';
+const GROUP_ANNOTATOR = 'Annotator';
+const GROUP_VIEWER = 'Viewer';
+
 const messages = defineMessages<{
   testSetsLabel: NoMessageValues;
   testSetsLabelOptional: { readonly em: MessageTag };
@@ -700,7 +707,7 @@ const UserManagementLayout = (): React.JSX.Element => {
   // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
   const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
-  const [persona, setPersona] = useState('Reviewer');
+  const [persona, setPersona] = useState(GROUP_REVIEWER);
   const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
   const [editScopeVersions, setEditScopeVersions] = useState<readonly { label: string; value: string }[]>([]);
   // Test-set scope for Annotators — a separate axis from config-version scope.
@@ -726,24 +733,32 @@ const UserManagementLayout = (): React.JSX.Element => {
 
   // `value` is the Cognito group name the backend stores; only the label and description are shown.
   const personaOptions = [
-    { label: intl.formatMessage(messages.roleAdmin), value: 'Admin', description: intl.formatMessage(messages.roleAdminDescription) },
-    { label: intl.formatMessage(messages.roleAuthor), value: 'Author', description: intl.formatMessage(messages.roleAuthorDescription) },
+    { label: intl.formatMessage(messages.roleAdmin), value: GROUP_ADMIN, description: intl.formatMessage(messages.roleAdminDescription) },
+    {
+      label: intl.formatMessage(messages.roleAuthor),
+      value: GROUP_AUTHOR,
+      description: intl.formatMessage(messages.roleAuthorDescription),
+    },
     {
       label: intl.formatMessage(messages.roleReviewer),
-      value: 'Reviewer',
+      value: GROUP_REVIEWER,
       description: intl.formatMessage(messages.roleReviewerDescription),
     },
     {
       label: intl.formatMessage(messages.roleAnnotator),
-      value: 'Annotator',
+      value: GROUP_ANNOTATOR,
       description: intl.formatMessage(messages.roleAnnotatorDescription),
     },
-    { label: intl.formatMessage(messages.roleViewer), value: 'Viewer', description: intl.formatMessage(messages.roleViewerDescription) },
+    {
+      label: intl.formatMessage(messages.roleViewer),
+      value: GROUP_VIEWER,
+      description: intl.formatMessage(messages.roleViewerDescription),
+    },
   ];
 
   const configVersionOptions = useMemo(() => {
     return [...versions]
-      .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
+      .sort((a, b) => a.versionName.localeCompare(b.versionName, intl.locale, { numeric: true, sensitivity: 'base' }))
       .map((v) => ({
         label: v.isActive ? intl.formatMessage(messages.versionActive, { name: v.versionName }) : v.versionName,
         value: v.versionName,
@@ -863,7 +878,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       setSuccess(intl.formatMessage(messages.userCreated, { email }));
       setShowCreateModal(false);
       setEmail('');
-      setPersona('Reviewer');
+      setPersona(GROUP_REVIEWER);
       setSelectedConfigVersions([]);
       setSelectedTestSets([]);
       await loadUsers();
@@ -973,7 +988,7 @@ const UserManagementLayout = (): React.JSX.Element => {
   const handleCreateModalClose = () => {
     setShowCreateModal(false);
     setEmail('');
-    setPersona('Reviewer');
+    setPersona(GROUP_REVIEWER);
     setSelectedConfigVersions([]);
     setError('');
     setEmailError('');
