@@ -565,6 +565,22 @@ describe('adding and deleting a table', () => {
     expect(last(onChange).tables.at(-1)).toMatchObject({ id: 'routing-table-5', stage: 'post_rule_validation', enabled: true });
   });
 
+  it.each([[{ tables: [] }], [undefined]])(
+    'shows that %j runs the built-in routing rules, and adds only the table asked for',
+    async (routing) => {
+      const onChange = await renderTab({ routing });
+
+      expect(widgets()).toHaveLength(0);
+      expect(screen.getByText(/so that step uses the built-in routing rules/)).toBeTruthy();
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add routing table' }));
+
+      // No table at the Review Routing step, where an empty one would switch the built-in rules off.
+      expect(last(onChange).tables.map(({ id, stage }) => [id, stage])).toEqual([['routing-table-1', 'post_rule_validation']]);
+    },
+  );
+
   it('deletes a table once the deletion is confirmed', async () => {
     const onChange = await renderTab();
 
@@ -633,6 +649,26 @@ describe('what the server refused', () => {
 });
 
 describe('importing a DMN file into one table', () => {
+  const importInto = async (from: string | undefined): Promise<RoutingTable> => {
+    const read = { ...table('from-file', 'after_policy_rule_validation'), engine: from };
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify({ tables: [read] }), xml: null } } });
+    const onChange = await renderTab({ routing: { ...SECTION, tables: [table('scored', 'post_ocr', { engine: 'kie' })] } });
+    const input = within(widget('scored').getElement()).getByLabelText('DMN file to import') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['<definitions/>'], 'scored.dmn', { type: 'application/xml' })] } });
+    });
+    fireEvent.click(within(openModals()[0].getElement()).getByRole('button', { name: 'Replace' }));
+    return tableIn(last(onChange), 'scored');
+  };
+
+  it('takes the engine the file names', async () => {
+    expect((await importInto('builtin')).engine).toBe('builtin');
+  });
+
+  it('keeps the engine of the table when the file names none', async () => {
+    expect((await importInto(undefined)).engine).toBe('kie');
+  });
+
   it('replaces that table’s routing rules and keeps where it runs', async () => {
     const imported = {
       tables: [{ id: 'from-file', stage: 'after_policy_rule_validation', rules: [rule('imported')], default_outcome: { actions: [] } }],

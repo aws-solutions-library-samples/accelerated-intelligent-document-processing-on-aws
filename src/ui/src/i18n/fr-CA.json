@@ -21891,6 +21891,10 @@
     "message": "Ajouter une règle d’acheminement",
     "sourceHash": "f0b5b553a838c5ce"
   },
+  "routing.ruleModal.discardDraft": {
+    "message": "La boîte de dialogue de la règle d’acheminement contient des modifications qui ne sont pas encore dans la table. Voulez-vous les abandonner et ouvrir l’autre règle d’acheminement?",
+    "sourceHash": "0c40389f293d7b2b"
+  },
   "routing.ruleModal.editHeader": {
     "message": "Modifier la règle d’acheminement {id}",
     "sourceHash": "32162dca2ec17be3"

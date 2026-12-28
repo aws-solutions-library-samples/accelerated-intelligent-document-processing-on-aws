@@ -12,7 +12,7 @@ import { Alert, Checkbox, Container, Header, SpaceBetween } from '@cloudscape-de
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
-import { isBuiltIn, readRouting, tableOf } from '../config-routing/routing-types';
+import { isBuiltIn, readRouting } from '../config-routing/routing-types';
 import WorkflowDiagram, { WorkflowLegend } from './WorkflowDiagram';
 import { buildWorkflowGraph, type WorkflowGraph, type WorkflowTarget } from './workflow-graph';
 
@@ -86,7 +86,7 @@ const WorkflowTab = ({ formValues, onOpen, defaults = null }: WorkflowTabProps):
   const [showDisabled, setShowDisabled] = useState(readShowDisabled);
 
   // What the Review Routing step runs when the profile has no table there.
-  const builtInRules = useMemo(() => (defaults ? tableOf(readRouting(defaults)).rules.filter(isBuiltIn) : []), [defaults]);
+  const builtInRules = useMemo(() => (readRouting(defaults).tables[0]?.rules ?? []).filter(isBuiltIn), [defaults]);
   const graph = useMemo((): WorkflowGraph | null => {
     try {
       return buildWorkflowGraph(formValues, { showDisabled, builtInRules });

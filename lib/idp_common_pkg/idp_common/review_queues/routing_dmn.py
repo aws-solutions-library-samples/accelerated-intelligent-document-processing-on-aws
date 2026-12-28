@@ -58,7 +58,6 @@ from idp_common.config.routing_models import (
     ACTION_RUN_FROM,
     DEFAULT_TABLE_ID,
     DEFAULT_TABLE_ORDER,
-    ENGINE_BUILTIN,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
     RoutingAction,
     RoutingCondition,
@@ -693,6 +692,7 @@ def from_decision_table(
             f"The decision table's idp:order {order_text!r} is not a whole number",
             "decisionTable",
         )
+    engine = table_attributes.get(_ATTR_ENGINE)
     return RoutingTable(
         id=table_attributes.get(_ATTR_ID) or _slug(table.id, DEFAULT_TABLE_ID),
         label=table_attributes.get(_ATTR_LABEL) or "",
@@ -701,10 +701,17 @@ def from_decision_table(
         stage=table_attributes.get(_ATTR_STAGE) or STAGE_AFTER_POLICY_RULE_VALIDATION,
         order=int(order_text) if order_text else DEFAULT_TABLE_ORDER,
         hit_policy=table.hit_policy,
-        engine=table_attributes.get(_ATTR_ENGINE) or ENGINE_BUILTIN,
         rules=rules,
         default_outcome=default_outcome,
+        # Set only when the file names one, so an import into a table can tell a
+        # file that names no engine (``names_engine``) and keep the table's own.
+        **({"engine": engine} if engine else {}),
     )
+
+
+def names_engine(table: RoutingTable) -> bool:
+    """Whether the DMN file ``table`` was read from names an engine."""
+    return "engine" in table.model_fields_set
 
 
 def _xml_id(value: str, prefix: str) -> str:
@@ -754,10 +761,13 @@ def table_of(routing: RoutingConfig, table_id: Optional[str] = None) -> RoutingT
 def with_table(routing: RoutingConfig, table: RoutingTable) -> RoutingConfig:
     """``routing`` with ``table`` in place of the table with its id, or added
     after the others when no table has it. The other tables are kept as they
-    are."""
+    are. A ``table`` that names no engine (:func:`names_engine`) takes the engine
+    of the table it replaces."""
     tables = list(routing.tables)
     for position, existing in enumerate(tables):
         if existing.id == table.id:
+            if not names_engine(table):
+                table = table.model_copy(update={"engine": existing.engine})
             tables[position] = table
             break
     else:

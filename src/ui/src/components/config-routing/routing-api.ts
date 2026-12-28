@@ -50,11 +50,16 @@ export const routingToDmn = async (routing: RoutingConfig, dmnVersion: DmnVersio
   return r.data.convertRoutingDmn.xml ?? '';
 };
 
-/** A DMN file's decision table as a routing section. The server refuses what it cannot read. */
-export const routingFromDmn = async (xml: string): Promise<RoutingConfig> => {
+/**
+ * A DMN file's decision table as a routing section. The server refuses what it cannot
+ * read, and names no engine when the file names none: the table then keeps `engine`, the
+ * one of the table it is imported into.
+ */
+export const routingFromDmn = async (xml: string, engine: string): Promise<RoutingConfig> => {
   const r = await client.graphql({ query: convertRoutingDmnQuery, variables: { direction: 'from_dmn', content: xml } });
   const routing = r.data.convertRoutingDmn.routing;
-  return readRouting(typeof routing === 'string' ? JSON.parse(routing) : routing);
+  const section: { tables?: { engine?: string }[] } | null = typeof routing === 'string' ? JSON.parse(routing) : routing;
+  return readRouting({ ...section, tables: section?.tables?.map((table) => ({ ...table, engine: table.engine || engine })) });
 };
 
 /**
