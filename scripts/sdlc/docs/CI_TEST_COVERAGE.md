@@ -160,6 +160,7 @@ nightly schedule or on request.
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
+| **integration_tests** (`govcloud_test_request`) | Advisory: posts a "GovCloud test needed" request to Slack with a link to the pipeline, for the release candidate (a `develop` push or MR to it that changes `VERSION` to a final version), the release (the `main` push `make release` makes), or on request; only where the manual `govcloud_deploy` exists - see "GovCloud test request" below | No | `needs: []`, seconds |
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
@@ -1326,6 +1327,102 @@ kept for 90 days. To run it on demand inside a pipeline, press **Run** on that s
 outside one, `make stacktest-load STACK_NAME=… DRY_RUN=1` shows the plan and
 validates the configurations without touching AWS, and the same command without
 `DRY_RUN` runs it (`LOAD_PROBE_ARGS="…"` passes driver options).
+
+### GovCloud test request
+
+The real-GovCloud `--govcloud` deploy test is three jobs on the GovCloud runners
+(`govcloud_deploy`, `govcloud_test`, `govcloud_teardown`), and `govcloud_deploy` is a
+manual button that only a person on the GovCloud access list can press: a project
+access token or a bot account is refused before the clone. The test therefore cannot
+start itself. `govcloud_test_request` tells the GovCloud testers which pipeline needs
+it: it posts to Slack, with a link to that exact pipeline, as soon as the pipeline
+starts (`needs: []`). It runs on the standard runner and holds no AWS credentials. It
+is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` exits
+0 whatever Slack answers) and absent from `SHARED_GATES`. The result still comes from
+`govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
+teardown finishes.
+
+It asks at two points of a release, and the post's `status` and `reason` say which:
+
+| Pipeline | `status` | `reason` |
+|---|---|---|
+| A push to `develop`, or a merge request to it, that changes `VERSION` to a final `x.y.z`: the release candidate, which has to pass before it is tagged | `GovCloud test needed: release candidate` | `release candidate v1.2.3` |
+| The push to `main` that `make release` makes (it merges `develop` with `--no-ff`, then tags the merge): the release | `GovCloud test needed: release` | `release v1.2.3` |
+| `REQUEST_GOVCLOUD_TEST=true` on Run pipeline for `develop`, `main` or a merge request to `develop`, or a merge request to `develop` labelled `govcloud-test`, on any version | `GovCloud test needed: requested` | `requested via REQUEST_GOVCLOUD_TEST` or `requested via govcloud-test label` |
+
+GitLab starts no pipeline for a tag push here, because no `workflow: rules` entry
+admits one, so the `main` push is the one pipeline per release, and its commit is the
+tagged one. The GovCloud jobs exist on `main` pipelines for that reason, as manual
+buttons, like `develop`'s. A version that is not final (`.dev1`, a release candidate
+suffix) posts nothing, so the post-release `.dev1` bump on `develop` stays quiet.
+
+The job's rules, in order. The first that matches decides:
+
+1. never when `GOVCLOUD_CI_ROLE_ARN` is unset or empty (the GovCloud jobs are not
+   created either);
+2. never on a scheduled pipeline (nor are they);
+3. run when `REQUEST_GOVCLOUD_TEST == "true"` on a merge request pipeline targeting
+   `develop` or a `develop` or `main` branch pipeline;
+4. run on a merge request pipeline targeting `develop` whose labels include
+   `govcloud-test`;
+5. run on a merge request pipeline targeting `develop` with `changes: [VERSION]`;
+6. run on a `develop` or `main` branch pipeline from a **push** with
+   `changes: [VERSION]`;
+7. otherwise never.
+
+Every pipeline that matches 3 to 6 also has `govcloud_deploy` as a manual job, and
+`scripts/tests/test_request_govcloud_test.py` checks that over a set of pipeline
+shapes. `changes:` compares an MR's whole diff with its target on a merge request
+pipeline, and a branch push with the previous push to that branch. For any other
+pipeline source GitLab reads `changes:` as true, which is why rule 6 is limited to
+pushes. A merge request pipeline and a branch pipeline cannot both post for one push,
+because the workflow rules create no branch pipeline while the branch has an open
+merge request. Each push to a merge request that changes `VERSION` posts again,
+since each is a new commit to test. A label added to an open merge request starts no
+pipeline, so it applies from the next push or from Run pipeline on the merge request.
+
+**The payload.** A flat JSON object, every value a string, because a Slack Workflow
+Builder webhook variable is a string:
+
+| Key | Value |
+|---|---|
+| `status` | one of the three `status` lines above |
+| `version` | the contents of `VERSION` |
+| `commit` | the first 8 characters of `CI_COMMIT_SHA` |
+| `branch` | `CI_COMMIT_REF_NAME` |
+| `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
+| `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
+| `reason` | as above, followed by the merge request's title in parentheses when there is one |
+| `instructions` | `Click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
+
+`python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
+variable it would post to, and posts nothing.
+
+**Setting up the Slack workflow**, once:
+
+1. In Slack, create a workflow in Workflow Builder that starts **from a webhook**.
+   Add each key in the table above as a variable of type Text.
+2. Add a step that sends a message to the CI/CD channel the GovCloud results are
+   posted to. Begin it with the people who can press the button, ideally a user group
+   such as `@idp-govcloud-testers` rather than individuals, then the `status`,
+   `reason`, `version`, `branch`, `commit`, `pipeline_url`, `mr_url` and
+   `instructions` variables.
+3. Publish the workflow and copy its webhook URL.
+4. In GitLab, **Settings → CI/CD → Variables**, add `GOVCLOUD_REQUEST_WEBHOOK_URL`
+   with that URL, **Visibility** Masked and **Protect variable** set. A protected
+   variable reaches only pipelines on protected branches and tags, so a merge request
+   pipeline from an unprotected branch does not see it and uses the fallback below.
+5. Create a project label named `govcloud-test`, for asking on a merge request that
+   does not change `VERSION`.
+
+Without `GOVCLOUD_REQUEST_WEBHOOK_URL` the request goes to `SLACK_WEBHOOK_URL`, the
+workflow `govcloud_notification` posts results to, in that workflow's own four keys:
+`status` (the request's `status` followed by `(a request, not a result)`), `commit`,
+`job_url` (the pipeline) and `summary` (the reason, version, branch, merge request
+and instructions). That message reaches the result channel but mentions only
+whoever the result workflow mentions. With neither variable set the job prints that it
+posted nothing. Neither URL is ever printed. No webhook URL or account id belongs in
+the repository (`scripts/check_account_ids.py`).
 
 ### Why fast_checks is eight jobs
 
@@ -4106,6 +4203,10 @@ additions.
       GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
       credentials last one hour and a whole run takes longer. Not a gate.
+      They exist on `develop`, `main` and MR-to-`develop` pipelines, and
+      `govcloud_test_request` asks the GovCloud testers in Slack to press
+      the button for a release candidate and for a release (see "GovCloud
+      test request").
       ⚠️ `govcloud_deploy` cannot build its container images on its current
       runner, so starting it gets a failed run: the build needs the
       docker-in-docker service, which must run privileged, and the

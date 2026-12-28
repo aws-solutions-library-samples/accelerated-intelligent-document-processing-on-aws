@@ -45,6 +45,8 @@ This release tightens access controls across the solution: who can change config
 
 - **A section's extracted fields now say how many have a value but no bounding box.** Wherever extracted fields are shown with their bounding-box count, under a section's *"35 of 45 fields have a bounding box"*, a second line, *"Fields with a value but no bounding box: 1"*, separates the fields without a box that hold a value from the empty ones, which make up most fields without a box. On a long section you no longer have to read every row to learn whether there is an unhighlighted value to look into; its row's control says why it has no box. See [What the viewers show](docs/extraction-and-confidence.md#what-the-viewers-show).
 
+- **The GitLab pipeline asks for its GovCloud test in Slack.** The GovCloud deploy test is a manual job that only people on the GovCloud access list can start, so a new advisory job, `govcloud_test_request`, posts a "GovCloud test needed" request with a link to the exact pipeline: for a release candidate when `VERSION` is stamped final on `develop`, for the release itself when it is merged to `main`, and on request. The manual GovCloud jobs now also exist on `main` pipelines. See [CI test coverage](scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
+
 - **A guide for connecting the reporting database to AWS Context.** [AWS Context](docs/aws-context.md) describes the customer-run sample under `samples/aws-context/`, which is only for principals already entitled to the whole reporting database, since the connection has no per-user or configuration-profile scoping ([#2351](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2351)).
 
 ### Changed

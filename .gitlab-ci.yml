@@ -1667,6 +1667,12 @@ load_probe:
 # Not on a schedule either, deliberately: integration_tests runs on EVERY
 # scheduled pipeline, so a GovCloud schedule would also start a commercial
 # deploy, and a schedule must be owned by a person on the access list.
+#
+# The button also exists on `main`, which is where a release lands: `make
+# release` merges develop into main and tags the merge, and GitLab starts a
+# pipeline for the main push but none for the tag (no `workflow: rules` entry
+# admits a tag pipeline). That gives the released commit a GovCloud test button,
+# which govcloud_test_request asks for. Still manual, like develop's.
 .govcloud_rules_manual: &govcloud_rules_manual
   - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
     when: never
@@ -1674,6 +1680,9 @@ load_probe:
     when: manual
     allow_failure: true
   - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    when: manual
+    allow_failure: true
+  - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "schedule"
     when: manual
     allow_failure: true
   - when: never
@@ -1717,6 +1726,90 @@ load_probe:
     - *python_setup
   after_script:
     - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
+
+# Asks the GovCloud testers, in Slack, to press govcloud_deploy on THIS pipeline.
+#
+# Why it exists: govcloud_deploy is a manual button that only a person on the
+# GovCloud access list can press (a token or bot is refused before the clone), so
+# the GovCloud test cannot start itself, and the people who can press the button
+# are not the people who stamp the version or run the release. This job tells
+# them, with a link to the exact pipeline, instead of leaving them to find it. It
+# runs on the standard runner, never the GovCloud one, and holds no AWS
+# credentials, so the GovCloud runners' one-hour credentials play no part: the
+# hour starts only when someone presses the button.
+#
+# It asks at two points of a release, told apart in the post's `status` and
+# `reason` ("release candidate v1.2.3" against "release v1.2.3"):
+#   - the RELEASE CANDIDATE, when VERSION is stamped final on develop (or on an MR
+#     to it). That run has to pass before the release is tagged;
+#   - the RELEASE, when `make release` pushes the merge to main. GitLab starts no
+#     pipeline for the tag push (no `workflow: rules` entry admits one), so the
+#     main push is the one pipeline per release and the request names that
+#     commit, which is the tagged one.
+#
+# When it posts, decided in two places:
+#   - the rules below decide whether the job exists, and they are the
+#     govcloud_deploy rules narrowed, so it never asks for a button the pipeline
+#     lacks: never without GOVCLOUD_CI_ROLE_ARN, never on a schedule, and only on
+#     a develop or main branch pipeline or a develop-targeted MR pipeline, when
+#     REQUEST_GOVCLOUD_TEST is "true", the MR carries the `govcloud-test` label,
+#     or a push or MR changes VERSION;
+#   - scripts/sdlc/request_govcloud_test.py then posts for an explicit request or
+#     the label, and otherwise only when VERSION is a final x.y.z, so the
+#     post-release `.dev1` bump (which also changes VERSION) stays quiet.
+#
+# `changes: [VERSION]` means different things on the two pipeline types. On an MR
+# pipeline it compares the MR's whole diff with its target, so every push to an
+# MR that changes VERSION matches. On a branch push it compares with the previous
+# push to that branch, so a develop or main push matches once, when VERSION moves.
+# For any other source (web, api, trigger) GitLab treats `changes` as always
+# true, which is why the branch rules are limited to `push`; Run pipeline asks
+# with REQUEST_GOVCLOUD_TEST=true instead. An MR pipeline and a branch pipeline
+# cannot both post for one push: the workflow rules at the top of this file
+# create no branch pipeline while the branch has an open MR. Merging such an MR on
+# GitLab does post once more, for the merge commit on develop, which is a
+# different commit.
+#
+# A label added to an open MR starts no pipeline, so it takes effect on the next
+# push or on "Run pipeline" for the MR.
+#
+# Requirements, all outside this file:
+#   - GOVCLOUD_REQUEST_WEBHOOK_URL, an optional masked and protected CI/CD
+#     variable holding a Slack Workflow Builder webhook whose message step
+#     @mentions the GovCloud testers or their user group (for example
+#     @idp-govcloud-testers). Without it the request goes to SLACK_WEBHOOK_URL,
+#     the GovCloud result workflow, in that workflow's own four keys. The
+#     payload contract and the workflow setup are in
+#     scripts/sdlc/docs/CI_TEST_COVERAGE.md ("GovCloud test request").
+#   - A `govcloud-test` project label, for asking on an MR that does not change
+#     VERSION.
+#   No webhook URL or account id belongs in this file (scripts/check_account_ids.py).
+#
+# Not a gate: allow_failure, a script that exits 0 whatever Slack answers, and
+# absent from SHARED_GATES. `needs: []` so it posts as soon as the pipeline
+# starts rather than behind the deploy DAG.
+govcloud_test_request:
+  stage: integration_tests
+  needs: []
+  interruptible: true
+  allow_failure: true
+  timeout: 5m
+  variables:
+    GIT_DEPTH: "1"
+  rules:
+    - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $REQUEST_GOVCLOUD_TEST == "true" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" || $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main")
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_LABELS =~ /(^|,)govcloud-test(,|$)/
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+      changes: [VERSION]
+    - if: ($CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main") && $CI_PIPELINE_SOURCE == "push"
+      changes: [VERSION]
+    - when: never
+  script:
+    - python3 scripts/sdlc/request_govcloud_test.py
 
 govcloud_deploy:
   <<: *govcloud_job
@@ -1778,6 +1871,7 @@ govcloud_test:
       when: never
     - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
     - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "schedule"
     - when: never
   script:
     - python3 scripts/sdlc/transform_deploy_test.py govcloud
