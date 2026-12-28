@@ -292,19 +292,28 @@ const phaseMessages = defineMessages<Record<string, NoMessageValues>>({
 const phaseLabel = (context: string, intl: Pick<IntlShape, 'formatMessage'>): string =>
   Object.hasOwn(phaseMessages, context) ? intl.formatMessage(phaseMessages[context]) : context;
 
+// A cell's text wraps between words, never inside one, and a long label (« Sous-total Détection
+// automatique des sections : ») takes more lines instead of running past the cell's edge.
+// shortcut: a single word wider than the cell still overflows; widen the column then.
+const WRAP_AT_WORDS: React.CSSProperties = { whiteSpace: 'normal', overflowWrap: 'normal', wordBreak: 'normal', minWidth: 0 };
+
 // Helper function to format cost cells
 const formatCostCell = (rowItem: MeteringRowItem): React.JSX.Element | string => {
   if (rowItem.isTotal) {
     return (
       <Box fontWeight="bold">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
   if (rowItem.isSubtotal) {
     return (
       <Box fontWeight="bold" color="text-body-secondary">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
@@ -333,7 +342,7 @@ const METERING_COLUMN_MIN_WIDTH = { context: 130, unit: 150, value: 100, unitCos
 const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps): React.JSX.Element | null => {
   // Use usePricing hook to get pricing data from the new separate pricing config
   const { pricing, nonChargeableUnits, loading } = usePricing();
-  const { locale, formatUsDollars } = useFormatters();
+  const { locale, formatUsDollars, formatNumber } = useFormatters();
   const intl = useIntl();
   const [pricingData, setPricingData] = useState<PricingLookup>({});
   // We no longer use a default unit cost, showing "None" instead
@@ -366,7 +375,9 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
     context,
     serviceApi,
     unit,
-    value: String(value),
+    // Display only: the cost is priced from the number above, and nothing exports this cell.
+    // Up to six fraction digits, so a small gb_seconds count does not read 0.
+    value: formatNumber(value, { maximumFractionDigits: 6 }),
     // The same adaptive rule as Test Studio's cost table, so one price renders one way on both screens.
     unitCost: unitPrice !== null ? formatUnitCostUsd(unitPrice, locale) : intl.formatMessage(messages.unpricedUnitCost),
     cost: unitPrice !== null ? formatUsDollars(cost, { fractionDigits: 4 }) : intl.formatMessage(messages.unpricedCost),
@@ -470,9 +481,12 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           cell: (rowItem: MeteringRowItem) =>
             rowItem.cacheNote ? (
               <Box fontSize="body-s">
-                <StatusIndicator type={rowItem.cacheNote.indicator}>{rowItem.cacheNote.headline}</StatusIndicator>
+                <StatusIndicator type={rowItem.cacheNote.indicator}>
+                  {/* The status indicator breaks anywhere (word-break: break-word); the span puts it back to between words. */}
+                  <span style={WRAP_AT_WORDS}>{rowItem.cacheNote.headline}</span>
+                </StatusIndicator>
                 <Box fontSize="body-s" color="text-body-secondary">
-                  {rowItem.cacheNote.detail}
+                  <div style={WRAP_AT_WORDS}>{rowItem.cacheNote.detail}</div>
                 </Box>
               </Box>
             ) : (
