@@ -3,8 +3,7 @@
 /**
  * A test set's page under `fr-CA`, rendered from the marked catalog: every text it shows comes
  * from the catalog, apart from fixture data, the numbers, dates and percentages `Intl` formats,
- * Cloudscape's own French built-ins, and the shared labels `components/common/labels.ts` still
- * holds in English (the lead converts that file). Checked for the page loading, failing, empty
+ * Cloudscape's own French built-ins. Checked for the page loading, failing, empty
  * and with documents; a set in each status the publish guard words; the search, its count and
  * its empty state; the Add documents menu with and without the Test Set Generator extension
  * (the review stack does not have it), and the notices of an add, a generation, a removal, a
