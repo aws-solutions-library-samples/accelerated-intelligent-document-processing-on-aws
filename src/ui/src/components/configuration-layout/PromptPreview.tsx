@@ -533,28 +533,28 @@ const messages = defineMessages<{
     defaultMessage:
       '<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.',
     description:
-      "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
+      "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, or an infinitive phrase, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {pattern} is a regular expression and is not translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
   },
   divergenceRestatesSchema: {
     id: 'configuration.promptPreview.divergence.restatesSchema',
     defaultMessage:
       "<strong>{setting}</strong> is on, so the agent's built-in system prompt ends with the <code>{label}</code> block, which the <strong>System Prompt</strong> tab below shows — as an <strong>approximation</strong>. The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with <code>{nullType}</code>, and object-level descriptions are dropped. The real block is therefore substantially LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of leaving the restatement on.",
     description:
-      "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it and {label} the block's label in the prompt; neither is translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name.",
+      "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, or an infinitive phrase, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {label} is the block's label in the prompt and is not translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name.",
   },
   divergenceWrapped: {
     id: 'configuration.promptPreview.divergence.wrapped',
     defaultMessage:
       '<strong>{setting}</strong> is on for this class, so the schema actually sent wraps the fields below in an <code>instances[]</code> array — one entry per instance found in the section.',
     description:
-      "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it; it is not translated, nor is instances[].",
+      "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it, worded by its own message in the UI language: a noun phrase of any gender or number, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). instances[] is not translated.",
   },
   divergenceProbe: {
     id: 'configuration.promptPreview.divergence.probe',
     defaultMessage:
       '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.',
     description:
-      "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
+      "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {property} is a property name and is not translated. Advanced is an extraction mode.",
   },
   divergenceAuthoritative: {
     id: 'configuration.promptPreview.divergence.authoritative',

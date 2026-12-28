@@ -72,6 +72,17 @@ describe('the fr-CA terms one glossary row settles', () => {
     }
   });
 
+  it('introduces a Preview prompts setting as a name, so the sentence agrees with any setting name', () => {
+    // {setting} is the setting's own French name: feminine, plural or an infinitive phrase.
+    for (const id of ['forcedTool', 'wrapped', 'probe', 'restatesSchema']) {
+      const key = `configuration.promptPreview.divergence.${id}`;
+      expect(english[key].description, key).toMatch(/worded by its own message/);
+      expect(french[key].message, key).toMatch(/^Le paramètre <strong>\{setting\}<\/strong> est activé[ ;]/);
+    }
+    // The property the probe adds is what the result drops, not the section.
+    expect(french['configuration.promptPreview.divergence.probe'].message).toMatch(/ Cette propriété est retirée du résultat/);
+  });
+
   it('keeps the wording each sibling message already uses', () => {
     const say = (id: string): string => french[id].message;
     // An upload result reads like its failure line (« Échec »), with no participle to agree with « vérité terrain ».

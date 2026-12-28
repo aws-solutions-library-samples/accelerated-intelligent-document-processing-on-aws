@@ -7608,7 +7608,7 @@
     "sourceHash": "a7464d25a9cfce9e"
   },
   "configuration.promptPreview.divergence.forcedTool": {
-    "message": "<strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
     "sourceHash": "041c620295bcdd45"
   },
   "configuration.promptPreview.divergence.header": {
@@ -7616,15 +7616,15 @@
     "sourceHash": "e8ddf768b888c2fd"
   },
   "configuration.promptPreview.divergence.probe": {
-    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. Lorsque le mode Avancé divise une section en fragments par plages de pages, chaque fragment est interrogé sur ses propres pages et la section indique la plus grande réponse comme minimum. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. Lorsque le mode Avancé divise une section en fragments par plages de pages, chaque fragment est interrogé sur ses propres pages et la section indique la plus grande réponse comme minimum. Cette propriété est retirée du résultat et n’apparaît jamais dans vos données extraites.",
     "sourceHash": "a690e6e5b7f91005"
   },
   "configuration.promptPreview.divergence.restatesSchema": {
-    "message": "<strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
     "sourceHash": "17e3f4051d566d8a"
   },
   "configuration.promptPreview.divergence.wrapped": {
-    "message": "<strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
     "sourceHash": "512883ae2bc08c86"
   },
   "configuration.promptPreview.extractionDowngraded": {
