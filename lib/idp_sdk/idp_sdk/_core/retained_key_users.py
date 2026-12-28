@@ -48,8 +48,9 @@ def _error_code(exc: Exception) -> str:
 class KeyUsers:
     """Finds the tables and buckets still encrypted with one or more keys.
 
-    ``dynamodb``, ``s3`` and ``kms`` are boto3 clients. Every lookup is cached, so
-    checking several keys costs one listing of the account's tables and buckets.
+    ``dynamodb``, ``s3`` and ``kms`` are boto3 clients. Each table's, bucket's and
+    key's lookup is cached, and one :meth:`find` over several keys lists the
+    account's tables and buckets once.
     """
 
     def __init__(self, dynamodb: Any, s3: Any, kms: Any) -> None:
@@ -131,18 +132,13 @@ class KeyUsers:
 
     def _prefixed_buckets(self, prefix: str) -> List[str]:
         names: List[str] = []
-        token: Optional[str] = None
-        while True:
-            kwargs: Dict[str, Any] = {"ContinuationToken": token} if token else {}
-            page = self.s3.list_buckets(**kwargs)
+        for page in self.s3.get_paginator("list_buckets").paginate():
             names.extend(
                 b["Name"]
                 for b in page.get("Buckets", [])
                 if b.get("Name", "").startswith(prefix)
             )
-            token = page.get("ContinuationToken")
-            if not token:
-                return names
+        return names
 
     def find(
         self,
@@ -202,7 +198,9 @@ class KeyUsers:
             for k, k_id in wanted.items():
                 if key and key == k_id:
                     users[k].add(f"{BUCKET} {name}")
-        unchecked = listing_errors + sorted(self._unreadable)
+        unchecked = listing_errors + [
+            f"{what} ({why})" for what, why in sorted(self._unreadable.items())
+        ]
         for k in wanted:
             report[k]["users"] = sorted(users[k])
             report[k]["unchecked"] = list(unchecked)

@@ -94,8 +94,9 @@ class StackDeletionResult(BaseModel):
         description=(
             "For a completed delete without the force-delete cleanup, and for a "
             "Terraform delete: "
-            "kms_keys_retained and kms_key_users, as in cleanup_result. None when "
-            "the stack kept no key or its resource list could not be read"
+            "kms_keys_retained and kms_key_users, as in cleanup_result. None for a "
+            "delete that was not waited for, and when the stack kept no key or its "
+            "resource list could not be read"
         ),
     )
     retained_resources: Optional[Dict[str, Any]] = Field(

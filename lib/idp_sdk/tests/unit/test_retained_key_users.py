@@ -158,7 +158,10 @@ def test_a_key_reference_that_does_not_resolve_is_unchecked(aws):
     report = key_users(REGION, [key["id"]], STACK)
 
     assert report[key["id"]]["users"] == []
-    assert report[key["id"]]["unchecked"] == [f"S3 bucket {STACK}-inputbucket-abc"]
+    assert report[key["id"]]["unchecked"] == [
+        f"S3 bucket {STACK}-inputbucket-abc (its key "
+        "alias/ctm-ext1224-customer-encryption-key could not be resolved)"
+    ]
 
 
 def test_what_could_not_be_read_is_reported_rather_than_read_as_unused(aws):
@@ -187,7 +190,9 @@ def test_what_could_not_be_read_is_reported_rather_than_read_as_unused(aws):
     report = finder.find([key["id"]], STACK)
 
     assert report[key["id"]]["users"] == []
-    assert report[key["id"]]["unchecked"] == [f"DynamoDB table {NESTED_TABLE}"]
+    assert report[key["id"]]["unchecked"] == [
+        f"DynamoDB table {NESTED_TABLE} (not authorized to describe)"
+    ]
 
 
 class FakeCfn:

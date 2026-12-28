@@ -1144,7 +1144,12 @@ which takes in an extension stack's. It prints the `aws kms schedule-key-deletio
 command only for a key nothing it found uses. For any other key it names each table
 and bucket still encrypted with it, and anything it could not read, and prints no
 command. This runs with `--wait` and `--force-delete-all` and after a Terraform
-delete; `delete` without `--wait` cannot, and prints the steps below. The
+delete. Without `--wait`, `delete` says nothing about the key; follow the steps
+below. With `--wait`, a key whose stack's resource list could not be read is
+printed with these steps instead. The check calls `dynamodb:ListTables`,
+`dynamodb:DescribeTable`, `s3:ListAllMyBuckets`, `s3:GetEncryptionConfiguration` and
+`kms:DescribeKey`; what a missing permission keeps it from reading is listed under
+"Not checked", and the command is then not printed. The
 `remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
 because CloudFormation shortens a nested stack's bucket names unpredictably; delete it
 yourself when `delete` names it.
