@@ -1310,7 +1310,7 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin, configuration and Test
+- the text that is not yet in the UI's message catalog on the configuration and Test
   Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
   item's edit page and on a test set's queue page in Review Studio. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
@@ -1331,8 +1331,8 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers and generated report headings, so that tools reading the exports keep
-  working;
+- CSV column headers and the words in their cells, generated report headings and exported
+  files' names, so that tools reading the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
