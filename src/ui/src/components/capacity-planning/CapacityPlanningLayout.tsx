@@ -4272,6 +4272,12 @@ const CapacityPlanningLayout = () => {
               columnDefinitions={[
                 {
                   id: 'hour',
+                  // At least 288: a row whose hour has no option (Import Schedule CSV makes one from a
+                  // bad hour) shows the French placeholder « Sélectionnez l’heure de traitement », 209 px
+                  // wide, and the Select takes 75 px of this first column for the cell's padding and its
+                  // own, with the caret, so the 280 px the even share gave it on the stack cut it.
+                  // 209 + 75 = 284, plus 4 px to spare. The English placeholder (138 px) fitted.
+                  minWidth: 288,
                   header: intl.formatMessage(scheduleMessages.colHours),
                   cell: (item) => (
                     <Select
