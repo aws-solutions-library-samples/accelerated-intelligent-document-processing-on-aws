@@ -1328,8 +1328,8 @@
     "description": "Text of a native alert when \"Request Quota Increases\" is chosen and no quota needs an increase."
   },
   "capacityPlanning.exportImport.scheduleParseError": {
-    "defaultMessage": "Error parsing CSV file. Please check format. Expected format: Hour,Document Type,Docs Per Hour",
-    "description": "Text of a native alert when a schedule CSV file could not be read. Keeps the line break. The header after \"Expected format:\" is the English header the import reads and stays English."
+    "defaultMessage": "Error parsing CSV file. Please check format.{br}Expected format: Hour,Document Type,Docs Per Hour",
+    "description": "Text of a native alert when a schedule CSV file could not be read. {br} is a line break; keep it. The header after \"Expected format:\" is the English header the import reads and stays English."
   },
   "capacityPlanning.exportImport.tooFewRows": {
     "defaultMessage": "Error: CSV file must have at least a header row and one data row.",
@@ -1728,8 +1728,8 @@
     "description": "Primary button of the Capacity Planning page. Starts the calculation. Quoted by the Blueprint-mode warning."
   },
   "capacityPlanning.processing.equalsMinutes": {
-    "defaultMessage": "= {minutes} minutes",
-    "description": "Shown beside the maximum latency input. {minutes} is the same value converted to minutes with one decimal, such as 1.5."
+    "defaultMessage": "= {minutes} {count, plural, one {minutes} other {minutes}}",
+    "description": "Shown beside the maximum latency input. {minutes} is the same value converted to minutes with one decimal, such as 1.0 or 1.5; {count} is that number, for the plural. English writes \"minutes\" after any number with a decimal (1.0 minutes), so both forms read \"minutes\"; a language whose singular covers numbers below 2 (French: 0,5 minute, 1,5 minute) uses it."
   },
   "capacityPlanning.processing.equalsMinutesEmpty": {
     "defaultMessage": "= -- minutes",

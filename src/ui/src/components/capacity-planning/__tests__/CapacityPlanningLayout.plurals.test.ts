@@ -10,6 +10,8 @@ import { createIntl, type IntlShape } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 import en from '../../../i18n/en.json';
 import frCA from '../../../i18n/fr-CA.json';
+import { formatFixed } from '../../../i18n/format';
+import { latencyInMinutes } from '../CapacityPlanningLayout';
 
 type Values = Record<string, string | number>;
 type AtZeroOneTwo = readonly [string, string, string];
@@ -247,5 +249,43 @@ describe('counted messages at 0, 1 and 2', () => {
 
   it.each(CASES)('%s, in French (Canada)', (_name, id, values, _english, expected) => {
     expect([0, 1, 2].map((n) => say(french, id, values(n)))).toEqual(expected);
+  });
+});
+
+it('keeps the line break of the schedule CSV error in French (Canada)', () => {
+  const id = 'capacityPlanning.exportImport.scheduleParseError';
+  const text = french.formatMessage({ id, defaultMessage: catalog[id].defaultMessage }, { br: '\n' });
+  expect(text.split('\n')).toHaveLength(2);
+  expect(text.split('\n')[1]).toMatch(/Hour,Document Type,Docs Per Hour$/);
+});
+
+describe('the maximum latency in minutes, beside its input', () => {
+  // 30, 60, 90, 119 and 120 seconds: 0.5, 1.0, 1.5, 2.0 (1.98 shown and counted as 2.0) and 2.0 minutes.
+  const SECONDS = ['30', '60', '90', '119', '120'];
+  const minutes = (intl: IntlShape, locale: 'en' | 'fr-CA', seconds: string): string =>
+    say(
+      intl,
+      'capacityPlanning.processing.equalsMinutes',
+      latencyInMinutes(seconds, (value, digits) => formatFixed(value, locale, digits)),
+    );
+
+  it('reads "minutes" after any number in English, as before', () => {
+    expect(SECONDS.map((seconds) => minutes(english, 'en', seconds))).toEqual([
+      '= 0.5 minutes',
+      '= 1.0 minutes',
+      '= 1.5 minutes',
+      '= 2.0 minutes',
+      '= 2.0 minutes',
+    ]);
+  });
+
+  it('takes the singular below 2 in French (Canada), counting the number shown', () => {
+    expect(SECONDS.map((seconds) => minutes(french, 'fr-CA', seconds))).toEqual([
+      '= 0,5 minute',
+      '= 1,0 minute',
+      '= 1,5 minute',
+      '= 2,0 minutes',
+      '= 2,0 minutes',
+    ]);
   });
 });

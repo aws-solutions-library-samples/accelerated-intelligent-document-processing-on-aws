@@ -190,7 +190,10 @@ describe('Capacity Planning browser dialogs in fr-CA', () => {
     expect(await lastAlert(2)).toMatch(/⟦Imported [^⟧]*⟧/);
 
     await importFile(IMPORT_SCHEDULE, null);
-    expect(await lastAlert(3)).toContain('⟦Error parsing CSV file. Please check format.');
+    // The expected header goes on a line of its own, in every language: a {br} in the message.
+    expect(await lastAlert(3)).toContain(
+      '⟦Error parsing CSV file. Please check format.⟧\n⟦Expected format: Hour,Document Type,Docs Per Hour⟧',
+    );
   });
 
   it('asks for the export file name in French', async () => {

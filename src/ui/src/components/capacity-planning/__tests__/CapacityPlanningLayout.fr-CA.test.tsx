@@ -13,6 +13,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
+import { formatDateTime } from '../../../i18n/format';
 
 const ctx = vi.hoisted(() => ({ value: {} as Record<string, unknown>, graphql: vi.fn() }));
 // Stable objects: the page re-runs effects on identity changes.
@@ -144,7 +145,11 @@ describe('Capacity Planning page in fr-CA', () => {
     await userEvent.click(screen.getByRole('button', { name: /⟦Populate tokens from Documents⟧/ }));
     const dialog = (await screen.findByText(/⟦Select Documents to Populate Tokens⟧/)).closest<HTMLElement>('[role="dialog"]')!;
     await within(dialog).findByText(/docs\/payslip\.pdf/);
-    expect(textOutsideCatalog(dialog, { allowed: [...FIXTURE_TEXT, '2026-10-24T11:00:00Z'] })).toEqual([]);
+    // The submission time reads in the French date format, as on the Document List, not as stored.
+    const submitted = formatDateTime(new Date(FULL_RECORD.InitialEventTime), 'fr-CA');
+    expect(within(dialog).getByText(submitted)).toBeInTheDocument();
+    expect(within(dialog).queryByText(FULL_RECORD.InitialEventTime)).toBeNull();
+    expect(textOutsideCatalog(dialog, { allowed: [...FIXTURE_TEXT, submitted] })).toEqual([]);
 
     // Use the document: one row of the token table.
     await userEvent.click(within(dialog).getAllByRole('checkbox')[1]);
@@ -166,7 +171,6 @@ describe('Capacity Planning page in fr-CA', () => {
           ...FIXTURE_TEXT,
           '5', // the volume typed above
           'Notifications', // the notification bar's own label: Cloudscape's French built-in, the same word as in English
-          'Total Docs', // card labels the page does not know are shown as the service wrote them
         ],
       }),
     ).toEqual([]);
@@ -206,6 +210,16 @@ describe('Capacity Planning page in fr-CA', () => {
       expect(screen.getByText('⟦Active⟧')).toBeInTheDocument();
     } finally {
       stable.versions.getVersionOptions = englishOptions;
+    }
+  });
+
+  it('lets a step name wrap in the token table header, as French names run longer', async () => {
+    renderWithIntl(<CapacityPlanningLayout />, FR);
+    await screen.findByText(/⟦Capacity Planning⟧/);
+    for (const step of ['⟦OCR⟧', '⟦Classification⟧', '⟦Extraction⟧', '⟦Assessment⟧', '⟦Summarization⟧']) {
+      const header = screen.getAllByText(step).find((element) => element.closest('th'));
+      expect(header, step).toBeDefined();
+      expect(header).toHaveStyle({ whiteSpace: 'normal' });
     }
   });
 

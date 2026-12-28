@@ -301,6 +301,23 @@ const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{
 const codeChunks = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
 const lineChunks = (chunks: React.ReactNode[]): React.JSX.Element => <div>{chunks}</div>;
 
+// A step's name wraps in the token table's header instead of being cut, as « Évaluation de la
+// confiance » would be; the table's headers do not wrap on their own.
+const WRAPPING_HEADER: React.CSSProperties = { whiteSpace: 'normal' };
+
+/**
+ * The maximum latency in minutes, as shown beside its input: the text with one decimal, and that
+ * same rounded number for the plural, so 119 seconds reads « 2,0 minutes », not « 2,0 minute ».
+ * `toFixed` rounds as the formatter does, from the number's exact value.
+ */
+export const latencyInMinutes = (
+  seconds: string,
+  formatFixed: (value: number, fractionDigits: number) => string,
+): { minutes: string; count: number } => {
+  const count = Number((parseFloat(seconds) / 60).toFixed(1));
+  return { minutes: formatFixed(count, 1), count };
+};
+
 // Its own component so that `useIntl` runs only for a Blueprint-mode profile.
 const BlueprintModeNotSupported = ({ configuration }: { configuration: Record<string, unknown> | null }): React.JSX.Element => {
   const intl = useIntl();
@@ -790,7 +807,7 @@ const importMessages = defineMessages<{
   importedConfigs: { readonly count: number };
   parseError: NoMessageValues;
   importedSlots: { readonly count: number };
-  scheduleParseError: NoMessageValues;
+  scheduleParseError: { readonly br: string };
   quotasSufficient: NoMessageValues;
   filenamePrompt: NoMessageValues;
 }>({
@@ -831,9 +848,9 @@ const importMessages = defineMessages<{
   },
   scheduleParseError: {
     id: 'capacityPlanning.exportImport.scheduleParseError',
-    defaultMessage: 'Error parsing CSV file. Please check format.\nExpected format: Hour,Document Type,Docs Per Hour',
+    defaultMessage: 'Error parsing CSV file. Please check format.{br}Expected format: Hour,Document Type,Docs Per Hour',
     description:
-      'Text of a native alert when a schedule CSV file could not be read. Keeps the line break. The header after "Expected format:" is the English header the import reads and stays English.',
+      'Text of a native alert when a schedule CSV file could not be read. {br} is a line break; keep it. The header after "Expected format:" is the English header the import reads and stays English.',
   },
   quotasSufficient: {
     id: 'capacityPlanning.exportImport.quotasSufficient',
@@ -1035,7 +1052,7 @@ const processingMessages = defineMessages<{
   maxLatencyDescription: NoMessageValues;
   maxLatencyConstraint: NoMessageValues;
   maxLatencyPlaceholder: NoMessageValues;
-  equalsMinutes: { readonly minutes: string };
+  equalsMinutes: { readonly minutes: string; readonly count: number };
   equalsMinutesEmpty: NoMessageValues;
   understanding: { readonly strong: MessageTag };
   quickReference: { readonly strong: MessageTag };
@@ -1073,8 +1090,9 @@ const processingMessages = defineMessages<{
   },
   equalsMinutes: {
     id: 'capacityPlanning.processing.equalsMinutes',
-    defaultMessage: '= {minutes} minutes',
-    description: 'Shown beside the maximum latency input. {minutes} is the same value converted to minutes with one decimal, such as 1.5.',
+    defaultMessage: '= {minutes} {count, plural, one {minutes} other {minutes}}',
+    description:
+      'Shown beside the maximum latency input. {minutes} is the same value converted to minutes with one decimal, such as 1.0 or 1.5; {count} is that number, for the plural. English writes "minutes" after any number with a decimal (1.0 minutes), so both forms read "minutes"; a language whose singular covers numbers below 2 (French: 0,5 minute, 1,5 minute) uses it.',
   },
   equalsMinutesEmpty: {
     id: 'capacityPlanning.processing.equalsMinutesEmpty',
@@ -3968,7 +3986,7 @@ const CapacityPlanningLayout = () => {
                         id: 'ocrTokens',
                         header: (
                           <div>
-                            <div>{intl.formatMessage(stepMessages.ocr)}</div>
+                            <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.ocr)}</div>
                             <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                               {intl.formatMessage(documentTypesMessages.modelLine, {
                                 model: configuration?.ocr?.model_id || intl.formatMessage(populateMessages.notConfigured),
@@ -3993,7 +4011,7 @@ const CapacityPlanningLayout = () => {
                   id: 'classificationTokens',
                   header: (
                     <div>
-                      <div>{intl.formatMessage(stepMessages.classification)}</div>
+                      <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.classification)}</div>
                       <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: classificationModelOf(configuration?.classification) || intl.formatMessage(populateMessages.notConfigured),
@@ -4018,7 +4036,7 @@ const CapacityPlanningLayout = () => {
                   id: 'extractionTokens',
                   header: (
                     <div>
-                      <div>{intl.formatMessage(stepMessages.extraction)}</div>
+                      <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.extraction)}</div>
                       <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: configuration?.extraction?.model || intl.formatMessage(populateMessages.notConfigured),
@@ -4041,7 +4059,7 @@ const CapacityPlanningLayout = () => {
                   id: 'assessmentTokens',
                   header: (
                     <div>
-                      <div>{intl.formatMessage(stepMessages.assessment)}</div>
+                      <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.assessment)}</div>
                       <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model:
@@ -4066,7 +4084,7 @@ const CapacityPlanningLayout = () => {
                   id: 'summarizationTokens',
                   header: (
                     <div>
-                      <div>{intl.formatMessage(stepMessages.summarization)}</div>
+                      <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.summarization)}</div>
                       <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: configuration?.summarization?.model || intl.formatMessage(populateMessages.notConfigured),
@@ -4402,7 +4420,7 @@ const CapacityPlanningLayout = () => {
                           alert(intl.formatMessage(importMessages.importedSlots, { count: importedSlots.length }));
                         }
                       } catch (error) {
-                        alert(intl.formatMessage(importMessages.scheduleParseError));
+                        alert(intl.formatMessage(importMessages.scheduleParseError, { br: LINE_BREAK }));
                       }
                     };
                     reader.readAsText(file);
@@ -4451,9 +4469,7 @@ const CapacityPlanningLayout = () => {
                 />
                 <Box variant="span" color="text-body-secondary" padding={{ top: 'xs' }}>
                   {processingConfig.maxLatency
-                    ? intl.formatMessage(processingMessages.equalsMinutes, {
-                        minutes: formatFixed(parseFloat(processingConfig.maxLatency) / 60, 1),
-                      })
+                    ? intl.formatMessage(processingMessages.equalsMinutes, latencyInMinutes(processingConfig.maxLatency, formatFixed))
                     : intl.formatMessage(processingMessages.equalsMinutesEmpty)}
                 </Box>
               </SpaceBetween>

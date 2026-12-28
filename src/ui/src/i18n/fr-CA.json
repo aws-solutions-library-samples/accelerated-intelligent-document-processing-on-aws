@@ -1328,8 +1328,8 @@
     "sourceHash": "968d064d5e061774"
   },
   "capacityPlanning.exportImport.scheduleParseError": {
-    "message": "Erreur lors de l’analyse du fichier CSV. Veuillez vérifier le format. Format attendu : Hour,Document Type,Docs Per Hour",
-    "sourceHash": "6a9be1750f516737"
+    "message": "Erreur lors de l’analyse du fichier CSV. Veuillez vérifier le format.{br}Format attendu : Hour,Document Type,Docs Per Hour",
+    "sourceHash": "c2f96a0c76a543ec"
   },
   "capacityPlanning.exportImport.tooFewRows": {
     "message": "Erreur : le fichier CSV doit contenir au moins une ligne d’en-tête et une ligne de données.",
@@ -1728,8 +1728,8 @@
     "sourceHash": "97d2d40943a21a22"
   },
   "capacityPlanning.processing.equalsMinutes": {
-    "message": "= {minutes} minutes",
-    "sourceHash": "6080b96fa266cacc"
+    "message": "= {minutes} {count, plural, one {minute} other {minutes}}",
+    "sourceHash": "5115d03e3a5287a0"
   },
   "capacityPlanning.processing.equalsMinutesEmpty": {
     "message": "= -- minutes",

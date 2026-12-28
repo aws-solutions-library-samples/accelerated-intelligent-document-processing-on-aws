@@ -24,7 +24,7 @@ import {
   Badge,
 } from '@cloudscape-design/components';
 import useLocaleCollection from '../../hooks/use-locale-collection';
-import { formatNumber, useFormatters } from '../../i18n/format';
+import { formatDateTime, formatNumber, useFormatters } from '../../i18n/format';
 import { compareByShownText } from '../../i18n/collate';
 import type { Locale } from '../../i18n/locales';
 import { statusLabel } from '../common/object-status-renderer';
@@ -225,6 +225,17 @@ const columnMessages = defineMessages<{
 
 const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
+/**
+ * A stored timestamp in the UI's date and time format and the browser's time zone, as the Document
+ * List shows the same field; a value `Date` cannot read is shown as stored. Display only: the column
+ * sorts, and the filter matches, on the stored value.
+ */
+const shownTime = (value: string | undefined, locale: Locale): string => {
+  if (!value) return '-';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : formatDateTime(date, locale);
+};
+
 const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | undefined, locale: Locale, intl: IntlShape) => [
   {
     id: 'ObjectKey',
@@ -236,7 +247,7 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
   {
     id: 'InitialEventTime',
     header: intl.formatMessage(columnMessages.submitted),
-    cell: (item: DocumentItem) => item.InitialEventTime || '-',
+    cell: (item: DocumentItem) => shownTime(item.InitialEventTime, locale),
     sortingField: 'InitialEventTime',
     width: 200,
   },
