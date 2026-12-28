@@ -40,7 +40,7 @@ import {
   unknownSectionSplittingIn,
 } from '../../utils/classification-config';
 import { configurationProfilePath } from '../../routes/constants';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, describeServerText } from '../../hooks/utils/graphql-error';
 import { getErrorMessage } from '../../utils/errorUtils';
 import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
@@ -915,7 +915,9 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         onCreated={async (versionName, warnings) => {
           setShowCreateProfileModal(false);
           // Replaces the save's own message, so its warnings are repeated here.
-          setSuccessMessage([intl.formatMessage(messages.created, { profile: versionName }), ...warnings].join(' '));
+          setSuccessMessage(
+            [intl.formatMessage(messages.created, { profile: versionName }), ...warnings.map((w) => describeServerText(w, intl))].join(' '),
+          );
           await fetchVersions();
           // Creating a profile is how you start editing it.
           openProfile(versionName);

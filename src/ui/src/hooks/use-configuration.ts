@@ -58,7 +58,7 @@ const messages = defineMessages<{
     id: 'configuration.save.savedWithWarnings',
     defaultMessage: 'Configuration saved. Note: {warnings}',
     description:
-      'Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, joined by spaces, shown as they are.',
+      'Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, each worded in the language of the UI when it is a coded text, joined by spaces.',
   },
   updateFailedNoReason: {
     id: 'configuration.save.failedNoReason',
@@ -530,7 +530,9 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       const response = result.data.updateConfiguration;
 
       if (response?.success && response.warnings?.length) {
-        appContext?.setSuccessMessage(intl.formatMessage(messages.saved, { warnings: response.warnings.join(' ') }));
+        appContext?.setSuccessMessage(
+          intl.formatMessage(messages.saved, { warnings: response.warnings.map((w) => describeServerText(w, intl)).join(' ') }),
+        );
         report.onWarnings?.(response.warnings);
       }
 

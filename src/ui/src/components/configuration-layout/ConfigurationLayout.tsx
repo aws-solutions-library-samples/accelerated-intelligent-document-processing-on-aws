@@ -2232,7 +2232,10 @@ const ConfigurationLayout = (): React.JSX.Element => {
       if (result.success) {
         // Replaces the save's own message, so its warnings are repeated here.
         setSuccessMessage(
-          [intl.formatMessage(pageMessages.savedAsProfile, { name: saveAsVersionName }), ...(result.warnings ?? [])].join(' '),
+          [
+            intl.formatMessage(pageMessages.savedAsProfile, { name: saveAsVersionName }),
+            ...(result.warnings ?? []).map((w) => describeServerText(w, intl)),
+          ].join(' '),
         );
         setShowSaveAsVersionModal(false);
         setSaveAsVersionName('');

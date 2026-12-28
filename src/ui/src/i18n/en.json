@@ -8613,7 +8613,7 @@
   },
   "configuration.save.savedWithWarnings": {
     "defaultMessage": "Configuration saved. Note: {warnings}",
-    "description": "Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, joined by spaces, shown as they are."
+    "description": "Success notification after saving a configuration the server accepted with warnings (things the saved configuration will not do). {warnings} is the warnings the server sent, each worded in the language of the UI when it is a coded text, joined by spaces."
   },
   "configuration.save.unknownGraphqlError": {
     "defaultMessage": "Unknown GraphQL error",

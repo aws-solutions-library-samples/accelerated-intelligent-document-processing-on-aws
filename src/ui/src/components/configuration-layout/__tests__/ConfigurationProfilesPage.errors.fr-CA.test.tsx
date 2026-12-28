@@ -4,7 +4,7 @@
 /**
  * The Configuration Profiles list under fr-CA: the text of a failed library listing that is not an `Error`
  * (an Amplify `{ errors }` rejection) is read through PR 1's helpers, so a coded text reads in French
- * and the line never shows "undefined".
+ * and the line never shows "undefined"; the warnings a created profile's save returned are worded the same way.
  */
 
 import { act } from '@testing-library/react';
@@ -116,5 +116,17 @@ describe('the Configuration Profiles list under fr-CA', () => {
     const text = alert.getElement().textContent ?? '';
     expect(text).not.toContain('undefined');
     expect(text).toContain('⟦BAD_ARGUMENT: ⟧the folder is missing');
+  });
+
+  it('words the warnings a created profile came with', async () => {
+    renderPage();
+    // The catalog arrives asynchronously: report again until the text is the catalog's.
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await state.onCreated!('my-copy', ['BAD_ARGUMENT: the rule is empty.', 'B.']);
+      });
+      expect(state.setSuccessMessage.mock.calls.at(-1)?.[0]).toContain('⟦');
+    });
+    expect(state.setSuccessMessage.mock.calls.at(-1)?.[0]).toContain('⟦BAD_ARGUMENT: ⟧the rule is empty. B.');
   });
 });

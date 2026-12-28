@@ -150,4 +150,30 @@ describe('useConfiguration text', () => {
     });
     expect(sent[sent.length - 1]).toBe('⟦Configuration saved. Note: ⟧A. B.');
   });
+
+  it('words a coded warning the server sends with a saved configuration, and leaves any other as sent', async () => {
+    graphql.mockImplementation(async ({ query }: { query: string }) =>
+      query === 'updateConfiguration'
+        ? { data: { updateConfiguration: { success: true, warnings: ['BAD_ARGUMENT: the rule is empty.', 'B.'] } } }
+        : profile({}),
+    );
+    const sent: string[] = [];
+    const app = { setSuccessMessage: (m: string) => sent.push(m), setErrorMessage: vi.fn() } as unknown as AppContextValue;
+    const wrapper = ({ children }: { children: React.ReactNode }) => <AppContext.Provider value={app}>{children}</AppContext.Provider>;
+
+    const bare = renderHook(() => useConfiguration(null), { wrapper });
+    await act(async () => {
+      await bare.result.current.updateConfiguration('p', {});
+    });
+    expect(sent[0]).toBe('Configuration saved. Note: BAD_ARGUMENT: the rule is empty. B.');
+
+    const fr = renderHookWithIntl(() => useConfiguration(null), { ...FR_CA, wrapper });
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await fr.result.current.updateConfiguration('p', {});
+      });
+      expect(sent[sent.length - 1]).toContain('⟦');
+    });
+    expect(sent[sent.length - 1]).toBe('⟦Configuration saved. Note: ⟧⟦BAD_ARGUMENT: ⟧the rule is empty. B.');
+  });
 });
