@@ -56,7 +56,8 @@ const messages = defineMessages<{
     id: 'documents.abortModal.warning',
     defaultMessage:
       'This action will stop the processing workflow. Documents will be marked as "ABORTED" and will not complete processing.',
-    description: 'Warning in the Abort dialog; "ABORTED" is the stored document status and stays as written.',
+    description:
+      'Warning in the Abort dialog. "ABORTED" is the document status the Status column shows; a translation writes it as that column does (documents.status.aborted).',
   },
   list: {
     id: 'documents.abortModal.list',

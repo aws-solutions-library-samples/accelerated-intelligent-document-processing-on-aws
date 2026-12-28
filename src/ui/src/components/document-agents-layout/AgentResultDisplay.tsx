@@ -71,6 +71,28 @@ const messages = defineMessages<{
   },
 });
 
+/** The result types the agents return, as labels. English is the stored value; a type not listed is shown as stored. */
+const responseTypeMessages = defineMessages<Record<string, NoMessageValues>>({
+  text: {
+    id: 'agents.result.responseTypeName.text',
+    defaultMessage: 'text',
+    description:
+      'Result type of an agent\'s answer as stored, after "Response type:". English shows the stored value; a translation spells it out as a short readable label. text: the answer is text.',
+  },
+  table: {
+    id: 'agents.result.responseTypeName.table',
+    defaultMessage: 'table',
+    description:
+      'Result type of an agent\'s answer as stored, after "Response type:". English shows the stored value; a translation spells it out as a short readable label. table: the answer is a table.',
+  },
+  plotData: {
+    id: 'agents.result.responseTypeName.plotData',
+    defaultMessage: 'plotData',
+    description:
+      'Result type of an agent\'s answer as stored, after "Response type:". English shows the stored value; a translation spells it out as a short readable label. plotData: the answer is a chart.',
+  },
+});
+
 /** Renders an `<i>...</i>` element value: the question. */
 const italic = (chunks: React.ReactNode[]): React.JSX.Element => <i>{chunks}</i>;
 
@@ -80,9 +102,11 @@ const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks
 interface AgentResultDisplayProps {
   result?: string | Record<string, unknown> | null;
   query?: string;
+  /** Shown in the heading in place of `query` when given: the query is sent in English, this is the same text for the screen. */
+  displayQuery?: string;
 }
 
-const AgentResultDisplay = ({ result = null, query = '' }: AgentResultDisplayProps): React.JSX.Element | null => {
+const AgentResultDisplay = ({ result = null, query = '', displayQuery }: AgentResultDisplayProps): React.JSX.Element | null => {
   const intl = useIntl();
 
   if (!result) {
@@ -211,20 +235,24 @@ const AgentResultDisplay = ({ result = null, query = '' }: AgentResultDisplayPro
     }
   };
 
+  const storedType = parsedResult.responseType as string | undefined;
+  const shownType = !storedType
+    ? intl.formatMessage(messages.unknownTypeName)
+    : Object.hasOwn(responseTypeMessages, storedType)
+      ? intl.formatMessage(responseTypeMessages[storedType])
+      : storedType;
+
   return (
     <Container
       header={
         <Header variant="h2">
-          <FormattedMessage {...messages.resultsFor} values={{ query, i: italic }} />
+          <FormattedMessage {...messages.resultsFor} values={{ query: displayQuery ?? query, i: italic }} />
         </Header>
       }
     >
       <SpaceBetween size="m">
         <Alert type="info">
-          <FormattedMessage
-            {...messages.responseType}
-            values={{ type: (parsedResult.responseType as string) || intl.formatMessage(messages.unknownTypeName), strong }}
-          />
+          <FormattedMessage {...messages.responseType} values={{ type: shownType, strong }} />
         </Alert>
 
         {renderResultContent()}

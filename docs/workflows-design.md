@@ -137,6 +137,13 @@ It also refuses a model larger than 512 KB. The same rules exist twice:
 in the engine applies them before KIE loads anything. Both are tested against the same
 malicious fixtures (`src/test/resources/malicious/`).
 
+`dmn_guard` also refuses two things that are not code, and the engine has no copy of
+them: a model whose `<definitions>` element has no name (`dmn.NO_MODEL_NAME`), and two
+models of one revision with the same namespace and definitions name
+(`dmn.DUPLICATE_MODEL_NAME`). A decision step addresses the engine by that namespace
+and name rather than by the key the model is stored under, so either would leave the
+step unable to say which model it means; a decision step on such a stored model refers.
+
 ### Decision steps never pass on a missing value
 
 A `decision` step names the decisions it `required`. Each of them must succeed with a
@@ -346,7 +353,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 
 | Step | State machine | What the step function does |
 |---|---|---|
-| `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
+| `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated`. The engine is sent the namespace and name on the model's `<definitions>` element, so the key a model is stored under need not equal its name; a model with no definitions name, or two with the same namespace and name, is refused when the revision is validated (see [Refusing code in DMN models](#refusing-code-in-dmn-models)) |
 | `decision` with `forEach` | Inline `Map` of item tasks, then a `Task` and a routing `Choice` | Evaluates the decision once per item, as above, then combines the items' outcomes. See [Decisions over a list](#decisions-over-a-list) |
 | `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |

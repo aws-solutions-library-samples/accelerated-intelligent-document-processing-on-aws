@@ -33,6 +33,7 @@ from idp_common.decision_tables.models import (
     TableRule,
     UnaryTestSyntaxError,
 )
+from idp_common.workflows.dmn_guard import model_identity
 
 pytestmark = pytest.mark.unit
 
@@ -252,6 +253,20 @@ class TestTheAnswer:
         [request] = engine.requests
         assert request["decisions"] == [MODEL_DECISION]
         assert request["context"] == {"in_1": {"as_number": Decimal("1200.5")}}
+
+    def test_the_request_picks_the_table_s_model_whatever_its_id(self):
+        """The model is keyed by the table's id and named by its ``definitions``
+        element, and the engine selects by the latter: a request that names a model
+        must name that one, and one that names none must hold it alone."""
+        engine = _Engine(_answer("senior", matched=["rule_1"]))
+        table = TABLE.model_copy(update={"id": "review-routing", "name": "Claims"})
+        KieEngine(invoke=engine).evaluate(table, {"total": 1200.5})
+        (request,) = engine.requests
+        (model,) = request["models"]
+        namespace, name = model_identity(model["xml"])
+        assert model["name"] == "review-routing" != name
+        assert request["modelName"] in ("", name)
+        assert request["namespace"] in ("", namespace)
 
     def test_no_match_is_the_default(self):
         result = KieEngine(invoke=_Engine(_answer("none"))).evaluate(TABLE, {})

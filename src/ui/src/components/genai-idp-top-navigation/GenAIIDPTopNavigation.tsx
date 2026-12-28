@@ -16,7 +16,7 @@ import { useLanguageSwitcherUtility } from '../../i18n/LanguageSwitcher';
 import { useInboxBellUtility } from '../inbox/inbox-bell';
 import useTenantSwitcher from '../tenant-selection/useTenantSwitcher';
 import { clearTenantHint } from '../../utils/tenant-selection';
-import { buildBugReportUrl, buildFeatureRequestUrl } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFeatureRequestUrl, feedbackNotes } from '../../utils/github-feedback';
 import { GITHUB_ISSUES_URL } from '../../constants/github';
 
 const logger = new ConsoleLogger('TopNavigation');
@@ -228,8 +228,8 @@ const GenAIIDPTopNavigation = (): React.JSX.Element => {
   // the current deployment (version/region/stack/pattern). Items use `href` +
   // `external` so they render as real links (middle-click / open-in-new-tab
   // work) and open in a new tab via onItemFollow.
-  const bugReportUrl = buildBugReportUrl(deploymentContext);
-  const featureRequestUrl = buildFeatureRequestUrl(deploymentContext);
+  const bugReportUrl = buildBugReportUrl(deploymentContext, undefined, undefined, feedbackNotes(intl));
+  const featureRequestUrl = buildFeatureRequestUrl(deploymentContext, undefined, feedbackNotes(intl));
   const feedbackUtility: TopNavigationProps.Utility = {
     type: 'menu-dropdown',
     iconName: 'contact',

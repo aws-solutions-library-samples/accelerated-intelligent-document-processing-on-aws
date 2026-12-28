@@ -14,6 +14,7 @@ import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
 import { saveDocumentSectionEdits, saveSectionReviewEdits } from '../../graphql/generated';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import type { SaveDocumentSectionEditsMutation } from '../../graphql/generated/operation-types';
 import { reviewErrorCode } from '../review-queues/review-api';
 import { EditPageError } from './edit-messages';
@@ -40,9 +41,12 @@ const messages = defineMessages<{ inReviewSaveRefused: NoMessageValues; staleSav
 export const IN_REVIEW_SAVE_REFUSED = String(messages.inReviewSaveRefused.defaultMessage);
 export const STALE_SAVE_REFUSED = String(messages.staleSaveRefused.defaultMessage);
 
+/** The Web Crypto name of the hashing algorithm: technical, never shown. */
+const SHA_ALGORITHM = 'SHA-256';
+
 /** The lowercase hex sha256 of `text`'s UTF-8 bytes: the `baseHash` of a section result's text. */
 export const sha256Hex = async (text: string): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const digest = await crypto.subtle.digest(SHA_ALGORITHM, new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 };
 
@@ -140,7 +144,7 @@ export const saveDirectSectionEdits = async ({
           query: saveSectionReviewEdits,
           variables: { objectKey, sectionId, editedData: JSON.stringify(prediction) },
         });
-        if (!response?.data?.saveSectionReviewEdits) throw new Error('saveSectionReviewEdits returned no data');
+        if (!response?.data?.saveSectionReviewEdits) throw new UiError(raisedErrorMessages.noData, { operation: 'saveSectionReviewEdits' });
       } catch (err) {
         throw refusal(err);
       }
@@ -167,7 +171,7 @@ export const saveDirectSectionEdits = async ({
   } catch (err) {
     throw refusal(err);
   }
-  if (!saved) throw new Error('saveDocumentSectionEdits returned no data');
+  if (!saved) throw new UiError(raisedErrorMessages.noData, { operation: 'saveDocumentSectionEdits' });
   return {
     prediction: JSON.parse(saved.savedData) as Record<string, unknown>,
     baseline: saved.baselineData ? (JSON.parse(saved.baselineData) as Record<string, unknown>) : baseline,

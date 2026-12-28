@@ -1,0 +1,919 @@
+{
+  "release": "0.7.1-develop-94f32a9",
+  "measured": "December 2026",
+  "region": "us-west-2",
+  "source": "Test Studio runs ExtractBenchPro-Stratified-20261228-164254, ExtractBenchPro-Stratified-20261228-165110, ExtractBenchPro-Stratified-20261228-164301, ExtractBenchPro-Stratified-20261228-165125, ExtractBenchPro-Stratified-20261228-164316, ExtractBenchPro-Stratified-20261228-165100",
+  "verdict": "Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.",
+  "finding": {
+    "release": "0.7.1-develop-94f32a9",
+    "measured": "December 2026",
+    "data": "sha256:0cc6a10ab1c7"
+  },
+  "cells": {
+    "extractbenchpro|Single-pass (Simple, preset default)|weighted_accuracy": {
+      "mean": 0.53121,
+      "se": 0.073291
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|extraction_tokens": {
+      "mean": 6583.617006,
+      "se": 7.648983
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|scoring_tokens": {
+      "mean": 37339.719477,
+      "se": 3240.15843
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|total_tokens": {
+      "mean": 43923.336483,
+      "se": 3232.509448
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|median_seconds": {
+      "mean": 306.192605,
+      "se": 2.613754
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|list_recall": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|all_fields_right": {
+      "mean": 0.211538,
+      "se": 0.019231
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|auroc": {
+      "mean": 0.452854,
+      "se": 0.094887
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|calibration_error": {
+      "mean": 0.002587,
+      "se": 0.000772
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|errors_caught_30": {
+      "mean": 0.253722,
+      "se": 0.071627
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|errors_caught_30_random": {
+      "mean": 0.299831,
+      "se": 3.4e-05
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|ecarb_30": {
+      "mean": 0.846191,
+      "se": 0.238797
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Single-pass (Simple, preset default)|extraction_cost_per_1000_docs": {
+      "mean": 510.300915,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|weighted_accuracy": {
+      "mean": 0.339621,
+      "se": 0.064925
+    },
+    "extractbenchpro|Agentic (Advanced)|extraction_tokens": {
+      "mean": 23456.219477,
+      "se": 88.847384
+    },
+    "extractbenchpro|Agentic (Advanced)|scoring_tokens": {
+      "mean": 8164.93968,
+      "se": 304.34811
+    },
+    "extractbenchpro|Agentic (Advanced)|total_tokens": {
+      "mean": 31621.159157,
+      "se": 393.195494
+    },
+    "extractbenchpro|Agentic (Advanced)|median_seconds": {
+      "mean": 254.011775,
+      "se": 16.095747
+    },
+    "extractbenchpro|Agentic (Advanced)|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|auroc": {
+      "mean": 0.595898,
+      "se": 0.001069
+    },
+    "extractbenchpro|Agentic (Advanced)|calibration_error": {
+      "mean": 0.037302,
+      "se": 0.008176
+    },
+    "extractbenchpro|Agentic (Advanced)|errors_caught_30": {
+      "mean": 0.45848,
+      "se": 0.016523
+    },
+    "extractbenchpro|Agentic (Advanced)|errors_caught_30_random": {
+      "mean": 0.299848,
+      "se": 0.000152
+    },
+    "extractbenchpro|Agentic (Advanced)|ecarb_30": {
+      "mean": 1.52907,
+      "se": 0.055883
+    },
+    "extractbenchpro|Agentic (Advanced)|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic (Advanced)|extraction_cost_per_1000_docs": {
+      "mean": 599.38967,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|weighted_accuracy": {
+      "mean": 0.403301,
+      "se": 0.069493
+    },
+    "extractbenchpro|Agentic, correction pass on|extraction_tokens": {
+      "mean": 24268.824855,
+      "se": 445.294331
+    },
+    "extractbenchpro|Agentic, correction pass on|scoring_tokens": {
+      "mean": 12782.625727,
+      "se": 124.351017
+    },
+    "extractbenchpro|Agentic, correction pass on|total_tokens": {
+      "mean": 42131.651163,
+      "se": 284.428779
+    },
+    "extractbenchpro|Agentic, correction pass on|median_seconds": {
+      "mean": 292.411586,
+      "se": 7.792545
+    },
+    "extractbenchpro|Agentic, correction pass on|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|all_fields_right": {
+      "mean": 0.019231,
+      "se": 0.019231
+    },
+    "extractbenchpro|Agentic, correction pass on|auroc": {
+      "mean": 0.394271,
+      "se": 0.001679
+    },
+    "extractbenchpro|Agentic, correction pass on|calibration_error": {
+      "mean": 0.018803,
+      "se": 0.000867
+    },
+    "extractbenchpro|Agentic, correction pass on|errors_caught_30": {
+      "mean": 0.185309,
+      "se": 0.003983
+    },
+    "extractbenchpro|Agentic, correction pass on|errors_caught_30_random": {
+      "mean": 0.3,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|ecarb_30": {
+      "mean": 0.617695,
+      "se": 0.013277
+    },
+    "extractbenchpro|Agentic, correction pass on|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "extractbenchpro|Agentic, correction pass on|extraction_cost_per_1000_docs": {
+      "mean": 566.475407,
+      "se": 0.0
+    }
+  },
+  "sample": {
+    "extractbenchpro|Single-pass (Simple, preset default)": {
+      "docs": [
+        26,
+        26
+      ],
+      "failed": [
+        0,
+        0
+      ],
+      "runs": 2
+    },
+    "extractbenchpro|Agentic (Advanced)": {
+      "docs": [
+        26,
+        26
+      ],
+      "failed": [
+        0,
+        0
+      ],
+      "runs": 2
+    },
+    "extractbenchpro|Agentic, correction pass on": {
+      "docs": [
+        26,
+        26
+      ],
+      "failed": [
+        0,
+        0
+      ],
+      "runs": 2
+    }
+  },
+  "models": {
+    "extractbenchpro|Single-pass (Simple, preset default)": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, page by page (no calls billed)",
+      "Extraction": "Claude Sonnet 5.5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0",
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    },
+    "extractbenchpro|Agentic (Advanced)": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, page by page (no calls billed)",
+      "Extraction": "Claude Sonnet 5.5, agentic",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0",
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    },
+    "extractbenchpro|Agentic, correction pass on": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, page by page (no calls billed)",
+      "Extraction": "Claude Sonnet 5.5, agentic",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0",
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "extractbenchpro|Single-pass (Simple, preset default)": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 38927.4231,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 50966.8077,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 740882.5769,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 8930.8462,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 10358.4615,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 150319.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 13737.5769,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 21707.7692,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 35891.5769,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 2080.6154,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2939.2308,
+        "textract/analyze_document-Tables|pages": 26.4615
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 34626.8077,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 48827.4615,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 918809.8846,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 9832.3462,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 10358.4615,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 150319.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 13332.7692,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 43415.5385,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 14183.8077,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 1826.8846,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2283.2692,
+        "textract/analyze_document-Tables|pages": 26.4615
+      }
+    ],
+    "extractbenchpro|Agentic (Advanced)": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 48715.1154,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 8749.0385,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 122876.1154,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 21301.1154,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 454609.8846,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 104819.1154,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 43960.6538,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 14946.9615,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 954.0769,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 3817.5,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 593.3077,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 997.0769,
+        "textract/analyze_document-Tables|pages": 26.4615
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 61249.0385,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 8128.4615,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 131434.5769,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 20503.4615,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 501567.5385,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 66852.3462,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 40470.8846,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 14147.9231,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 1908.8077,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 251.0,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 635.0385,
+        "textract/analyze_document-Tables|pages": 26.4615
+      }
+    ],
+    "extractbenchpro|Agentic, correction pass on": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 86104.0769,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 8870.1923,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 186107.5385,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 27677.3462,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 580367.6923,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 122632.8462,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 45401.4231,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 17401.4615,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 1908.7692,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 26171.8077,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 1974.5769,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2724.1538,
+        "textract/analyze_document-Tables|pages": 26.4615
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 86938.8462,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 5320.2308,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 190574.6923,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 27041.0385,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 574790.3077,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 147845.5385,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 47291.3077,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 17510.1538,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 3817.6154,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 17384.2692,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 1634.3462,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2246.3846,
+        "textract/analyze_document-Tables|pages": 26.4615
+      }
+    ]
+  },
+  "cost_basis": {
+    "extractbenchpro|Single-pass (Simple, preset default)": {
+      "mode": "cold-run",
+      "run": "ExtractBenchPro-Stratified-20261228-164254",
+      "index": 0
+    },
+    "extractbenchpro|Agentic (Advanced)": {
+      "mode": "cold-run",
+      "run": "ExtractBenchPro-Stratified-20261228-164301",
+      "index": 0
+    },
+    "extractbenchpro|Agentic, correction pass on": {
+      "mode": "cold-run",
+      "run": "ExtractBenchPro-Stratified-20261228-165100",
+      "index": 1
+    }
+  },
+  "per_doc": {
+    "extractbenchpro|Single-pass (Simple, preset default)": {
+      "care_home_census_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996094,
+        "cost": 0.787096
+      },
+      "container_demurrage_claim_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.08,
+        "cost": 0.705503
+      },
+      "contractor_dispute_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.857143,
+        "cost": 0.991757
+      },
+      "customs_entry_7501_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.999714,
+        "cost": 2.595257
+      },
+      "demand_response_settlement_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.914717,
+        "cost": 2.770508
+      },
+      "drilling_report_bundle_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.53125,
+        "cost": 0.520403
+      },
+      "eligibility_appeals_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.779926
+      },
+      "engine_utilisation_return_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.4,
+        "cost": 0.525276
+      },
+      "fund_structure_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.745486,
+        "cost": 0.81251
+      },
+      "grant_award_form_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.933333,
+        "cost": 1.283623
+      },
+      "insurance_programme_file_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.25,
+        "cost": 0.574292
+      },
+      "insurance_schedule_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.999934,
+        "cost": 2.219065
+      },
+      "med_gas_shutdown_notice_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.458333,
+        "cost": 0.545519
+      },
+      "mortgage_servicing_report_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.033333,
+        "cost": 0.731266
+      },
+      "one_line_commissioning_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.506718,
+        "cost": 0.814079
+      },
+      "parking_variance_hearing_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.166667,
+        "cost": 1.303631
+      },
+      "payment_remittance_01.pdf": {
+        "list_score": 0.0,
+        "list_rows": 71,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.5,
+        "cost": 1.477193
+      },
+      "payroll_audit_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.192308,
+        "cost": 1.820531
+      },
+      "rezoning_notice_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.611111,
+        "cost": 0.645238
+      },
+      "show_entry_check_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 1.531611
+      },
+      "time_location_chart_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.144413
+      },
+      "tournament_results_pack_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.970313,
+        "cost": 0.791894
+      },
+      "transit_ridership_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.398333,
+        "cost": 0.840905
+      },
+      "utility_invoice_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 2.314884
+      },
+      "water_loss_audit_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.266667,
+        "cost": 0.535967
+      },
+      "wireline_log_03.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.402211
+      }
+    },
+    "extractbenchpro|Agentic (Advanced)": {
+      "care_home_census_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.324763,
+        "cost": 0.82713
+      },
+      "container_demurrage_claim_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.024,
+        "cost": 0.659726
+      },
+      "contractor_dispute_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.562736
+      },
+      "customs_entry_7501_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.250147,
+        "cost": 1.770634
+      },
+      "demand_response_settlement_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.204918,
+        "cost": 1.938833
+      },
+      "drilling_report_bundle_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0625,
+        "cost": 0.473119
+      },
+      "eligibility_appeals_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.805556,
+        "cost": 0.80724
+      },
+      "engine_utilisation_return_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.033333,
+        "cost": 0.433931
+      },
+      "fund_structure_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.839583,
+        "cost": 0.719899
+      },
+      "grant_award_form_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.913794,
+        "cost": 1.096243
+      },
+      "insurance_programme_file_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.208333,
+        "cost": 0.521121
+      },
+      "insurance_schedule_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.955064,
+        "cost": 1.927827
+      },
+      "med_gas_shutdown_notice_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.487179,
+        "cost": 0.729716
+      },
+      "mortgage_servicing_report_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.033333,
+        "cost": 0.610175
+      },
+      "one_line_commissioning_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.428571,
+        "cost": 0.842653
+      },
+      "parking_variance_hearing_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.060764,
+        "cost": 0.606907
+      },
+      "payment_remittance_01.pdf": {
+        "list_score": 0.543641,
+        "list_rows": 71,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.37507,
+        "cost": 3.387366
+      },
+      "payroll_audit_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.4534,
+        "cost": 1.362746
+      },
+      "rezoning_notice_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.247007
+      },
+      "show_entry_check_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.193374,
+        "cost": 2.131317
+      },
+      "time_location_chart_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.953274
+      },
+      "tournament_results_pack_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.25,
+        "cost": 0.258522
+      },
+      "transit_ridership_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.263252,
+        "cost": 0.551823
+      },
+      "utility_invoice_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996534,
+        "cost": 1.132876
+      },
+      "water_loss_audit_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.666667,
+        "cost": 0.578962
+      },
+      "wireline_log_03.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 1.713461
+      }
+    },
+    "extractbenchpro|Agentic, correction pass on": {
+      "care_home_census_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.992188,
+        "cost": 0.656513
+      },
+      "container_demurrage_claim_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.024,
+        "cost": 0.812399
+      },
+      "contractor_dispute_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.811207
+      },
+      "customs_entry_7501_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.325579,
+        "cost": 2.343813
+      },
+      "demand_response_settlement_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.235528,
+        "cost": 1.846607
+      },
+      "drilling_report_bundle_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.088542,
+        "cost": 0.571019
+      },
+      "eligibility_appeals_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.988889,
+        "cost": 0.768981
+      },
+      "engine_utilisation_return_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.3,
+        "cost": 0.614701
+      },
+      "fund_structure_file_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.722569,
+        "cost": 0.777722
+      },
+      "grant_award_form_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.982971,
+        "cost": 1.549813
+      },
+      "insurance_programme_file_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.208333,
+        "cost": 0.399809
+      },
+      "insurance_schedule_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.952676,
+        "cost": 1.871344
+      },
+      "med_gas_shutdown_notice_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.717949,
+        "cost": 0.558005
+      },
+      "mortgage_servicing_report_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.216667,
+        "cost": 0.99401
+      },
+      "one_line_commissioning_binder_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.428571,
+        "cost": 1.008471
+      },
+      "parking_variance_hearing_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.088319,
+        "cost": 0.830245
+      },
+      "payment_remittance_01.pdf": {
+        "list_score": 0.397297,
+        "list_rows": 71,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.310158,
+        "cost": 3.106853
+      },
+      "payroll_audit_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.522391,
+        "cost": 4.134213
+      },
+      "rezoning_notice_packet_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.537213
+      },
+      "show_entry_check_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.176981,
+        "cost": 2.261495
+      },
+      "time_location_chart_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.445424
+      },
+      "tournament_results_pack_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.25,
+        "cost": 0.324263
+      },
+      "transit_ridership_review_01.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.339983,
+        "cost": 0.836895
+      },
+      "utility_invoice_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996878,
+        "cost": 2.376184
+      },
+      "water_loss_audit_02.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.616667,
+        "cost": 0.508253
+      },
+      "wireline_log_03.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 1.803075
+      }
+    }
+  },
+  "pages_per_doc": {
+    "extractbenchpro": 26.4615
+  },
+  "sections_per_doc": {
+    "extractbenchpro": 1.0
+  }
+}

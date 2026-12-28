@@ -103,6 +103,12 @@ participants:
   error-analyzer:
     name: Error Analyzer agent
     docs: docs/error-analyzer.md
+  feature-platform-host:
+    name: Feature Platform nested stack (installed-features registry)
+    docs: docs/feature-platform.md
+  case-workflows:
+    name: Case workflows nested stack
+    docs: docs/workflows-design.md
 
 contracts:
   registry-lookup: >-
@@ -1439,6 +1445,46 @@ edges:
     tests:
       - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py
       - lib/idp_sdk/tests/unit/test_stack_deployer_teardown.py
+
+  delete-checks-what-still-uses-the-retained-key:
+    between: [orphan-sweep, feature-platform-host, case-workflows, pii-anonymizer]
+    summary: >-
+      The Feature Platform nested stack retains InstalledFeaturesTable (and the
+      opt-in ExtensionTerraformStateBucket), the workflows nested stack retains
+      its Workflows, Cases and Policies tables, and the PII anonymizer's stack
+      retains RestrictedBucket, all encrypted with the host's KMS key, which the
+      host also retains. idp-cli delete prints the command that schedules the
+      key's deletion only when no table or bucket named after the stack, or
+      retained by it or a nested stack, is still encrypted with the key; and
+      remove-deleted-stack-resources attributes the nested tables to their root
+      stack by the <root>-<NestedLogicalId>-<id>-<Table>-<id> name CloudFormation
+      gives them. Renaming one of those logical ids, or dropping its retention or
+      the host key, changes what both have to find.
+    contract:
+      - kind: naming-convention
+        detail: _NESTED_RETAINED_TABLES in cleanup_orphaned.py names each nested
+          retained table by its logical id and its nested stack's logical id in
+          template.yaml; retained_key_users finds an extension stack's resources
+          by the <MainStackName>- prefix of their names
+    sides:
+      orphan-sweep:
+        - lib/idp_sdk/idp_sdk/_core/cleanup_orphaned.py
+        - lib/idp_sdk/idp_sdk/_core/retained_key_users.py
+        - lib/idp_sdk/idp_sdk/_core/stack.py
+        - lib/idp_cli_pkg/idp_cli/cli.py
+      feature-platform-host:
+        - feature-platform/main-stack-extensions/template.yaml
+      case-workflows:
+        - nested/workflows/template.yaml
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/template.yaml
+    docs:
+      - docs/idp-cli.md#the-retained-kms-key
+      - docs/idp-cli.md#remove-deleted-stack-resources
+    tests:
+      - lib/idp_sdk/tests/unit/test_retained_key_users.py
+      - lib/idp_sdk/tests/unit/test_cleanup_orphaned_name_extraction.py
+      - lib/idp_cli_pkg/tests/test_delete_commands.py
 
   error-analyzer-follows-the-flow-viewers-stack-trace-rule:
     between: [error-analyzer, processing-pipeline]

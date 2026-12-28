@@ -51,6 +51,7 @@ class TestStackOperationsMocked:
             "status": "DELETE_COMPLETE",
             "stack_id": "arn:aws:cloudformation:...",
         }
+        mock_instance.retained_kms_keys.return_value = None
         mock_deployer.return_value = mock_instance
 
         # Test

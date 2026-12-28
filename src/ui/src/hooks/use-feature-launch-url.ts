@@ -4,12 +4,21 @@
 import { useCallback, useState } from 'react';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { GET_FEATURE_LAUNCH_URL } from '../graphql/feature-platform';
 import type { FeatureLaunchUrl } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useFeatureLaunchUrl');
+
+const messages = defineMessages<{ noLaunchUrl: NoMessageValues }>({
+  noLaunchUrl: {
+    id: 'featurePage.noLaunchUrl',
+    defaultMessage: 'No launch URL returned from the server',
+    description: "Error on an installed extension's page when the server gave no address to open the extension at and gave no reason.",
+  },
+});
 
 interface UseFeatureLaunchUrlReturn {
   /** Fetch a CloudFormation Console quick-create URL for a given feature. */
@@ -40,12 +49,13 @@ export default function useFeatureLaunchUrl(): UseFeatureLaunchUrlReturn {
       })) as { data?: { getFeatureLaunchUrl?: FeatureLaunchUrl } };
       const url = resp.data?.getFeatureLaunchUrl;
       if (!url) {
-        throw new Error('No launch URL returned from the server');
+        throw new UiError(messages.noLaunchUrl);
       }
       return url;
     } catch (e) {
       logger.error(`getFeatureLaunchUrl failed for ${featureId}:`, e);
-      const err = new Error(extractGraphQLErrorMessage(e));
+      // An error raised here is kept as it is, so the screen words it in the UI's language.
+      const err = e instanceof UiError ? e : new Error(extractGraphQLErrorMessage(e));
       setError(err);
       throw err;
     } finally {

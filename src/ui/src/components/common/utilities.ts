@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import { createIntl, defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+
 export const getTimestampStr = (): string => {
   const now = new Date();
   const year = now.getFullYear();
@@ -14,7 +16,53 @@ export const getTimestampStr = (): string => {
   return formattedDate;
 };
 
-export const getJsonValidationError = (error: { message?: string; toString: () => string }): string => {
+/** Words the English form for a caller that passes no `intl`, as `describeApiError` does. */
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+const jsonErrorMessages = defineMessages<{
+  invalidCharacter: { readonly token: string; readonly position: string };
+  invalidSyntax: NoMessageValues;
+  incomplete: NoMessageValues;
+  invalidPropertyName: NoMessageValues;
+  invalidString: NoMessageValues;
+}>({
+  invalidCharacter: {
+    id: 'common.jsonError.invalidCharacter',
+    defaultMessage: "Invalid character ''{token}'' found at position {position}. Check for missing quotes, commas, or brackets.",
+    description:
+      'Error shown when a JSON file the user chose cannot be read. {token} is the offending character, shown between single quotes; {position} is its position in the file, counted in characters from 0.',
+  },
+  invalidSyntax: {
+    id: 'common.jsonError.invalidSyntax',
+    defaultMessage: 'Invalid JSON syntax. Check for missing quotes, commas, or brackets.',
+    description: 'Error shown when a JSON file the user chose cannot be read because its syntax is wrong.',
+  },
+  incomplete: {
+    id: 'common.jsonError.incomplete',
+    defaultMessage: 'Incomplete JSON file. The file appears to be cut off or missing closing brackets.',
+    description: 'Error shown when a JSON file the user chose ends before its structure is complete.',
+  },
+  invalidPropertyName: {
+    id: 'common.jsonError.invalidPropertyName',
+    defaultMessage: 'Invalid property name. Property names must be enclosed in double quotes.',
+    description: 'Error shown when a JSON file the user chose has a property name without double quotes.',
+  },
+  invalidString: {
+    id: 'common.jsonError.invalidString',
+    defaultMessage: 'Invalid string format. Check for unescaped quotes or missing commas between properties.',
+    description: 'Error shown when a JSON file the user chose has a string where the syntax does not allow one.',
+  },
+});
+
+/**
+ * A readable reason a JSON file does not parse. Worded with `intl` when the caller has one; a
+ * caller that passes none gets today's English. The parser's own message, matched below and
+ * returned as is when nothing matches, is the browser's English text.
+ */
+export const getJsonValidationError = (
+  error: { message?: string; toString: () => string },
+  intl: Pick<IntlShape, 'formatMessage'> = englishIntl,
+): string => {
   const message = error.message || error.toString();
 
   // Common JSON syntax errors with user-friendly messages
@@ -22,21 +70,21 @@ export const getJsonValidationError = (error: { message?: string; toString: () =
     const match = message.match(/Unexpected token (.+?) in JSON at position (\d+)/);
     if (match) {
       const [, token, position] = match;
-      return `Invalid character '${token}' found at position ${position}. Check for missing quotes, commas, or brackets.`;
+      return intl.formatMessage(jsonErrorMessages.invalidCharacter, { token, position });
     }
-    return 'Invalid JSON syntax. Check for missing quotes, commas, or brackets.';
+    return intl.formatMessage(jsonErrorMessages.invalidSyntax);
   }
 
   if (message.includes('Unexpected end of JSON input')) {
-    return 'Incomplete JSON file. The file appears to be cut off or missing closing brackets.';
+    return intl.formatMessage(jsonErrorMessages.incomplete);
   }
 
   if (message.includes('Expected property name or')) {
-    return 'Invalid property name. Property names must be enclosed in double quotes.';
+    return intl.formatMessage(jsonErrorMessages.invalidPropertyName);
   }
 
   if (message.includes('Unexpected string in JSON')) {
-    return 'Invalid string format. Check for unescaped quotes or missing commas between properties.';
+    return intl.formatMessage(jsonErrorMessages.invalidString);
   }
 
   // Return the original message if we can't provide a better one

@@ -1297,6 +1297,11 @@ instead.
 > first. **Please review every field and redact any sensitive document data**
 > (names, account numbers, PII) before submitting.
 
+The issue forms are in English, so the pre-filled text is English in every interface
+language. In French (Canada), the reminder to redact and the note that a long text was cut
+(which names the **Copy full details** button) are each followed by their French on the next
+line.
+
 The in-app links select an issue form with `?template=` and fill its individual
 fields by name. A pre-filled `body` cannot be combined with that — GitHub ignores
 `body` once a form template is selected — so the fields are the mechanism, and the
@@ -1356,11 +1361,14 @@ once more.
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page, and the error shown when the grouping cannot be saved on the document page
-  or on a document's edit page;
+  for dragging a page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
+- the text the **Report an issue** links pre-fill into the repository's GitHub issue forms,
+  which are in English for the maintainers who triage them. In French (Canada), the two notes
+  written to you, that issues are public and that a long text was cut, are followed by their
+  French on the next line (see [Feedback & Issue Reporting](#feedback--issue-reporting));
 - the prompt a suggested chat prompt sends (its label is translated);
 - in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
   external MCP agents, which send their queries to services outside the deployment; the reply
@@ -1371,15 +1379,20 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers and generated report headings, so that tools reading the exports keep
-  working;
+- CSV column headers, generated report headings and exported files' names, so that tools reading
+  the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
   the warning's first sentence is translated, and the list of runs and reasons after it is the
-  backend's;
+  backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
+  not one of the common cases the UI words itself, such as a stray character, a cut-off file, an
+  unquoted property name or a misplaced string;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
-  for the Inbox's message types and for the review queues, such as the **Default** queue;
+  for the Inbox's message types, for the review queues, such as the **Default** queue, and for
+  the sample documents on the **Upload** page;
+- the database schema the **Document Analytics** page shows when an agent read it, which mirrors
+  the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
   such as an extension's. The review queue and Test Studio messages (an item assigned to you,
   a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a

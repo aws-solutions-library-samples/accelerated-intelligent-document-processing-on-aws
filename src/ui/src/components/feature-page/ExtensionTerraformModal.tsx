@@ -43,6 +43,8 @@ import { useFormatters } from '../../i18n/format';
 import type { ExtensionTerraformAction, ExtensionTerraformFile, ExtensionTerraformRun } from '../../types/feature-platform';
 import { exportToTextFile } from '../common/download-func';
 import { TerraformUnavailableReason } from './FeatureStateMessages';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { UiError } from '../../hooks/utils/graphql-error';
 import { terraformRunStatusIs } from '../../types/feature-platform';
 import { colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 
@@ -803,7 +805,7 @@ const ExtensionTerraformModal = ({
       {current?.message && <Box variant="p">{current.message}</Box>}
       {readError && (
         <Alert type="warning" header={intl.formatMessage(messages.readErrorHeader)}>
-          <FormattedMessage {...messages.readError} values={{ error: readError.message }} />
+          <FormattedMessage {...messages.readError} values={{ error: getErrorMessage(readError, intl) }} />
         </Alert>
       )}
       <SpaceBetween size="xs">
@@ -863,7 +865,7 @@ const ExtensionTerraformModal = ({
       )}
       {startError && !attached && (
         <Alert type="error" header={intl.formatMessage(messages.startError)}>
-          {startError.message}
+          {getErrorMessage(startError, intl)}
         </Alert>
       )}
       {attached ? (
@@ -906,7 +908,8 @@ const ExtensionTerraformModal = ({
         }
       >
         {/* The server's reason a release cannot be installed here reads in the UI's language. */}
-        {error?.message ? <TerraformUnavailableReason reason={error.message} /> : null}
+        {/* The reason is matched against the server's English, so it is passed as sent; an error the UI raised is worded. */}
+        {error?.message ? <TerraformUnavailableReason reason={error instanceof UiError ? error.wordedWith(intl) : error.message} /> : null}
       </Alert>
     );
   } else {
