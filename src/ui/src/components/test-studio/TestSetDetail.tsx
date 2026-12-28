@@ -169,8 +169,8 @@ const messages = defineMessages<{
   addGenerate: NoMessageValues;
   generatorMissing: NoMessageValues;
   addDocuments: NoMessageValues;
-  generateDraftLabels: NoMessageValues;
-  clearDraftLabels: NoMessageValues;
+  generateDraftLabelsButton: NoMessageValues;
+  clearDraftLabelsButton: NoMessageValues;
   selectToRemove: NoMessageValues;
   waitForLabeling: NoMessageValues;
   remove: NoMessageValues;
@@ -669,12 +669,15 @@ const messages = defineMessages<{
     defaultMessage: 'Add documents',
     description: "Menu button above the Documents table of a test set's page. Short.",
   },
-  generateDraftLabels: {
+  // These two keys are not the names of the generateDraftLabels and clearDraftLabels operations:
+  // test_page_role_operation_parity.py reads a key of `messages` as a call to the operation of
+  // that name, and the queue page, open to Annotators, reads `messages` through renderLabelSource.
+  generateDraftLabelsButton: {
     id: 'testStudio.testSetDetail.generateDraftLabels',
     defaultMessage: 'Generate draft labels',
     description: "Button above the Documents table of a test set's page: opens the dialog that drafts labels with a configuration. Short.",
   },
-  clearDraftLabels: {
+  clearDraftLabelsButton: {
     id: 'testStudio.testSetDetail.clearDraftLabels',
     defaultMessage: 'Clear draft labels',
     description: "Button above the Documents table of a test set's page: opens the dialog that deletes the machine-drafted labels. Short.",
@@ -2174,7 +2177,7 @@ const TestSetDetail = (): React.JSX.Element => {
                         loading={isStartingLabels}
                         disabled={isLoading || labelJob?.status === 'RUNNING' || totalCount === 0}
                       >
-                        <FormattedMessage {...messages.generateDraftLabels} />
+                        <FormattedMessage {...messages.generateDraftLabelsButton} />
                       </Button>
                       {/* Routed through the effort estimate rather than straight to
                           the queue, so "how much to review" is decided before
@@ -2193,7 +2196,7 @@ const TestSetDetail = (): React.JSX.Element => {
                         onClick={() => setShowClearDraftsModal(true)}
                         disabled={isLoading || labelJob?.status === 'RUNNING'}
                       >
-                        <FormattedMessage {...messages.clearDraftLabels} />
+                        <FormattedMessage {...messages.clearDraftLabelsButton} />
                       </Button>
                       <span
                         title={
