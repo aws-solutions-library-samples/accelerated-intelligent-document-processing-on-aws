@@ -1391,7 +1391,10 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       id: 'version',
       header: intl.formatMessage(messages.columnConfigProfile),
       cell: (item: DiscoveryJob) => formatConfigVersionLink(item.version, versions as unknown as ConfigVersion[]),
-      width: 140,
+      // 205 rather than 140: the fr-CA header « Profil de configuration » is 157 px wide at the
+      // default font and a header cell keeps 40 px for its padding and sort icon, so 140 cut it
+      // to « Profil de con… » (measured in the browser). 157 + 40 = 197, plus a few to spare.
+      width: 205,
     },
     {
       id: 'status',

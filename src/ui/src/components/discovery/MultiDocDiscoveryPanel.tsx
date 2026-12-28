@@ -1112,19 +1112,24 @@ const MultiDocDiscoveryPanel = () => {
       id: 'totalDocuments',
       header: intl.formatMessage(messages.columnDocuments),
       cell: (item: MultiDocJob) => (item.totalDocuments != null ? formatNumber(item.totalDocuments) : '—'),
-      width: 100,
+      // These three widths fit their fr-CA headers, measured in the browser at the default font: a
+      // header cell keeps 40 px for its padding and sort icon. « Documents » is 80 px (100 cut it to
+      // « Docu… », as it did the English), « Groupes » 58 px (90 cut it to « Grou… ») and
+      // « Profil de configuration » 157 px (140 cut it to « Profil de con… »); each width is the
+      // text plus 40, plus a few to spare.
+      width: 125,
     },
     {
       id: 'clustersFound',
       header: intl.formatMessage(messages.columnClusters),
       cell: (item: MultiDocJob) => (item.clustersFound != null ? formatNumber(item.clustersFound) : '—'),
-      width: 90,
+      width: 105,
     },
     {
       id: 'version',
       header: intl.formatMessage(messages.columnConfigProfile),
       cell: (item: MultiDocJob) => formatConfigVersionLink(item.version, versions as unknown as ConfigVersion[]),
-      width: 140,
+      width: 205,
     },
     {
       id: 'createdAt',
