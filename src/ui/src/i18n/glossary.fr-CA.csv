@@ -137,7 +137,7 @@ no documents,aucun document,Fixed UI phrase.
 no pending reviews,aucune révision en attente,Fixed UI phrase.
 no test sets,aucun jeu de tests,Fixed UI phrase.
 object key,clé d’objet,"Noun phrase; feminine. The name of an S3 object, such as a document’s key."
-on-demand,à la demande,"Adjective phrase; an on-demand deployment or inference is billed per token, with no hourly charge."
+on-demand inference,inférence à la demande,"Noun phrase; feminine. A custom model's inference billed per token, with no hourly charge. The same à la demande in on-demand deployment (déploiement à la demande) and billed on-demand (facturé à la demande)."
 output bucket,compartiment de sortie,Noun phrase.
 page class,classe de page,Noun phrase.
 page grouping,regroupement de pages,Noun phrase.
