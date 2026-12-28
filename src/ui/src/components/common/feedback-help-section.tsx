@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { Icon } from '@cloudscape-design/components';
-import { defineMessages, FormattedMessage, type MessageTag, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import useDeploymentContext from '../../hooks/use-deployment-context';
-import { buildBugReportUrl, buildFeatureRequestUrl } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFeatureRequestUrl, feedbackNotes } from '../../utils/github-feedback';
 import { GITHUB_ISSUES_URL } from '../../constants/github';
 
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
@@ -59,8 +59,10 @@ const messages = defineMessages<{
  */
 const FeedbackHelpSection = (): React.JSX.Element => {
   const deploymentContext = useDeploymentContext();
-  const bugReportUrl = buildBugReportUrl(deploymentContext);
-  const featureRequestUrl = buildFeatureRequestUrl(deploymentContext);
+  const intl = useIntl();
+  const notes = feedbackNotes(intl);
+  const bugReportUrl = buildBugReportUrl(deploymentContext, undefined, undefined, notes);
+  const featureRequestUrl = buildFeatureRequestUrl(deploymentContext, undefined, notes);
 
   return (
     <div>

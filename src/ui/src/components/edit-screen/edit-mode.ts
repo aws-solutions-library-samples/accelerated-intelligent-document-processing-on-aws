@@ -7,10 +7,21 @@
 // tracking row's HITLStatus is only its mirror. The choice fails closed: a document in
 // review never opens as an editable direct edit — an unreadable item is an error with
 // Retry, and a lagging mirror opens the direct edit read-only.
+import { defineMessages, type NoMessageValues } from 'react-intl';
+
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
-import { isAuthorizationError } from '../../hooks/utils/graphql-error';
+import { isAuthorizationError, UiError } from '../../hooks/utils/graphql-error';
 import { QueueItemState, normalizeHitlStatus } from '../common/review-status';
 import { reviewErrorCode } from '../review-queues/review-api';
+
+const messages = defineMessages<{ notRead: NoMessageValues }>({
+  notRead: {
+    id: 'editScreen.mode.notRead',
+    defaultMessage: 'The review item was not read',
+    description:
+      'Why the edit page of a document in a review queue could not open its review item, after "Failed to load the review item:": the item was not read from the server.',
+  },
+});
 
 /**
  * Item states in which the document is in review: the queue owns it. Mirrors
@@ -69,7 +80,7 @@ export const decideEditMode = ({
   if (view.kind !== 'in_review') return { mode: 'direct' };
   // In review, for a role that does not work queues: read-only, edited in the queue.
   if (!canWorkReviewQueues) return { mode: 'direct', lock: 'in-review-elsewhere' };
-  if (item.kind === 'not-read') return { mode: 'item-failed', error: new Error('The review item was not read') };
+  if (item.kind === 'not-read') return { mode: 'item-failed', error: new UiError(messages.notRead) };
   if (item.kind === 'failed') {
     const { error } = item;
     if (isNotFound(error)) return { mode: 'direct', lock: 'mirror-lag' };

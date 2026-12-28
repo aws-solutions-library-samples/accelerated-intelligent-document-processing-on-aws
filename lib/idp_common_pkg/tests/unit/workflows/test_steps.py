@@ -1196,7 +1196,10 @@ def test_a_decision_records_its_evaluation_and_returns_decimal_text(world):
         step_id="assess",
     )
     assert out["status"] == "ok" and out["output"]["Payable amount"] == "486"
-    assert engine.requests[-1]["modelName"] == "claim-assessment"
+    # The rule set keys the model "claim-assessment"; the engine is sent the name and
+    # namespace on the model's definitions element, which is how it finds the model.
+    assert engine.requests[-1]["modelName"] == "payable"
+    assert engine.requests[-1]["namespace"] == "urn:idp:workflows:test:payable"
     assert engine.requests[-1]["context"]["Billed amount"] == Decimal("640")
     event = runner.cases.events(case_id)[-1]
     assert event["type"] == "decision_evaluated" and event["output"]["outcome"] == "ok"

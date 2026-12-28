@@ -48,6 +48,9 @@ import { useTestSetEditorSlots } from './test-set-editor-slots';
 import { useLeavePath } from './use-edit-exit';
 import type { EditorSession } from './use-editor-session';
 
+/** Query piece of the link to one field of a document: technical, never shown. */
+const FIELD_QUERY = '?field=';
+
 type Name = { readonly name: string };
 type ProcessChanges = { readonly processChanges: string };
 
@@ -482,7 +485,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
   });
 
   const buildFieldLink = useCallback(
-    (fieldPath: string) => `${window.location.origin}/${testSetAnnotateHref(testSetId, objectKey)}?field=${encodeURIComponent(fieldPath)}`,
+    (fieldPath: string) =>
+      `${window.location.origin}/${testSetAnnotateHref(testSetId, objectKey)}${FIELD_QUERY}${encodeURIComponent(fieldPath)}`,
     [testSetId, objectKey],
   );
 

@@ -6,6 +6,8 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import usePricing from '../../hooks/use-pricing';
+import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { describePromptCache, summarizeCacheUsage } from '../common/promptCacheModel';
 import type { PromptCacheDescription } from '../common/promptCacheModel';
 import { priceMetering } from './metering-cost';
@@ -119,7 +121,7 @@ const messages = defineMessages<{
     id: 'documents.estimatedCost.subtotal',
     defaultMessage: '{context} Subtotal',
     description:
-      "Label of a phase's subtotal row in the Estimated Cost column of Reports › Estimated Cost on the document page, before the amount. {context} is the phase as metered, such as Extraction, shown as written.",
+      "Label of a phase's subtotal row in the Estimated Cost column of Reports › Estimated Cost on the document page, before the amount. {context} is the phase as in the Context column, such as Extraction.",
   },
   total: {
     id: 'documents.estimatedCost.total',
@@ -135,24 +137,45 @@ const messages = defineMessages<{
   },
 });
 
+// A cell's text wraps between words, never inside one, and a long label (« Sous-total Détection
+// automatique des sections : ») takes more lines instead of running past the cell's edge.
+// shortcut: a single word wider than the cell still overflows; widen the column then.
+const WRAP_AT_WORDS: React.CSSProperties = { whiteSpace: 'normal', overflowWrap: 'normal', wordBreak: 'normal', minWidth: 0 };
+
 // Helper function to format cost cells
 const formatCostCell = (rowItem: MeteringRowItem): React.JSX.Element | string => {
   if (rowItem.isTotal) {
     return (
       <Box fontWeight="bold">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
   if (rowItem.isSubtotal) {
     return (
       <Box fontWeight="bold" color="text-body-secondary">
-        <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        <div style={WRAP_AT_WORDS}>
+          <FormattedMessage {...messages.costCell} values={{ label: String(rowItem.note), cost: rowItem.cost }} />
+        </div>
       </Box>
     );
   }
   return rowItem.cost;
 };
+
+// The phases in pipeline order: sort keys matched against the context as metered, never shown.
+const PHASE_ORDER = [
+  'BDAProject',
+  'TextractInsights',
+  'OCR',
+  'Classification',
+  'Splitting',
+  'SectionClassification',
+  'Extraction',
+  'Summarization',
+];
 
 // Component to display metering information in a table
 // Floors for the metering table's short-valued columns, in px. With none, a narrow
@@ -164,7 +187,7 @@ const METERING_COLUMN_MIN_WIDTH = { context: 130, unit: 150, value: 100, unitCos
 const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps): React.JSX.Element | null => {
   // Use usePricing hook to get pricing data from the new separate pricing config
   const { pricing, nonChargeableUnits, loading } = usePricing();
-  const { locale, formatUsDollars } = useFormatters();
+  const { locale, formatUsDollars, formatNumber } = useFormatters();
   const intl = useIntl();
   const [pricingData, setPricingData] = useState<PricingLookup>({});
   // We no longer use a default unit cost, showing "None" instead
@@ -197,7 +220,9 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
     context,
     serviceApi,
     unit,
-    value: String(value),
+    // Display only: the cost is priced from the number above, and nothing exports this cell.
+    // Up to six fraction digits, so a small gb_seconds count does not read 0.
+    value: formatNumber(value, { maximumFractionDigits: 6 }),
     // The same adaptive rule as Test Studio's cost table, so one price renders one way on both screens.
     unitCost: unitPrice !== null ? formatUnitCostUsd(unitPrice, locale) : intl.formatMessage(messages.unpricedUnitCost),
     cost: unitPrice !== null ? formatUsDollars(cost, { fractionDigits: 4 }) : intl.formatMessage(messages.unpricedCost),
@@ -225,19 +250,9 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
   // halves of the split-then-classify strategy (classification.strategy: split_then_classify) and
   // appear in place of 'Classification', never alongside it — they sit where it
   // sits so the cost table reads in pipeline order either way.
-  const contextOrder = [
-    'BDAProject',
-    'TextractInsights',
-    'OCR',
-    'Classification',
-    'Splitting',
-    'SectionClassification',
-    'Extraction',
-    'Summarization',
-  ];
   const sortedContexts = Object.keys(contextGroups).sort((a, b) => {
-    const aIndex = contextOrder.indexOf(a);
-    const bIndex = contextOrder.indexOf(b);
+    const aIndex = PHASE_ORDER.indexOf(a);
+    const bIndex = PHASE_ORDER.indexOf(b);
 
     // If both contexts are in the predefined order, sort by their position
     if (aIndex !== -1 && bIndex !== -1) {
@@ -271,7 +286,7 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
       costValue: contextTotal,
       isTotal: false,
       isSubtotal: true,
-      note: intl.formatMessage(messages.subtotal, { context }),
+      note: intl.formatMessage(messages.subtotal, { context: phaseLabel(context, intl) }),
       cacheNote:
         cacheSummary && cacheSummary.state !== 'no-cache-data'
           ? describePromptCache(cacheSummary, { phaseOnly: true, context }, intl)
@@ -303,7 +318,7 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           id: 'context',
           header: intl.formatMessage(messages.columnContext),
           minWidth: METERING_COLUMN_MIN_WIDTH.context,
-          cell: (rowItem: MeteringRowItem) => rowItem.context,
+          cell: (rowItem: MeteringRowItem) => phaseLabel(rowItem.context, intl),
         },
         {
           id: 'serviceApi',
@@ -311,9 +326,12 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           cell: (rowItem: MeteringRowItem) =>
             rowItem.cacheNote ? (
               <Box fontSize="body-s">
-                <StatusIndicator type={rowItem.cacheNote.indicator}>{rowItem.cacheNote.headline}</StatusIndicator>
+                <StatusIndicator type={rowItem.cacheNote.indicator}>
+                  {/* The status indicator breaks anywhere (word-break: break-word); the span puts it back to between words. */}
+                  <span style={WRAP_AT_WORDS}>{rowItem.cacheNote.headline}</span>
+                </StatusIndicator>
                 <Box fontSize="body-s" color="text-body-secondary">
-                  {rowItem.cacheNote.detail}
+                  <div style={WRAP_AT_WORDS}>{rowItem.cacheNote.detail}</div>
                 </Box>
               </Box>
             ) : (
@@ -324,7 +342,7 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
           id: 'unit',
           header: intl.formatMessage(messages.columnUnit),
           minWidth: METERING_COLUMN_MIN_WIDTH.unit,
-          cell: (rowItem: MeteringRowItem) => rowItem.unit,
+          cell: (rowItem: MeteringRowItem) => pricingUnitLabel(rowItem.unit, intl),
         },
         {
           id: 'value',

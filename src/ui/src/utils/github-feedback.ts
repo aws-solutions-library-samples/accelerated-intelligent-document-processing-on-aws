@@ -36,6 +36,7 @@
  * Nothing is submitted automatically — GitHub always shows the pre-filled form
  * for the user to review (and redact) before submitting.
  */
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { GITHUB_NEW_ISSUE_URL } from '../constants/github';
 
 /** Issue-form files in `.github/ISSUE_TEMPLATE/`. */
@@ -127,8 +128,28 @@ export const buildEnvironmentSummary = (ctx: DeploymentContext, includeDeploymen
   return lines.join('\n');
 };
 
-const REDACTION_NOTE =
+/**
+ * The two lines that speak to the person filing, in English (the language of the issue forms).
+ * A caller under another locale passes its own translation as `FeedbackNotes`; the builders
+ * write the English line and, when the translation differs, the translation on the line
+ * after it. Both are exported so a caller's message can use the same text as its `defaultMessage`.
+ */
+export const REDACTION_NOTE =
   '> ⚠️ Issues on this repository are public. Please review the details below and **redact any sensitive document data** before submitting.';
+
+/** The caller's translations of `REDACTION_NOTE` and `TRUNCATION_NOTE`; absent or equal to the English means English only. */
+export interface FeedbackNotes {
+  redaction?: string;
+  truncation?: string;
+}
+
+const NEWLINE = '\n';
+
+/** The English note, then the translation on the next line when there is one that differs. */
+const withTranslation = (english: string, translated?: string): string => {
+  const extra = translated?.trim();
+  return extra && extra !== english ? [english, extra].join(NEWLINE) : english;
+};
 
 /** Markdown block describing the document + agent findings for a bug report. */
 const buildTroubleshootSection = (doc: DocumentContext): string => {
@@ -161,7 +182,33 @@ const buildTroubleshootSection = (doc: DocumentContext): string => {
  * request line's method and HTTP-version bytes around the URL.
  */
 const MAX_URL_BYTES = 7800;
-const TRUNCATION_NOTE = '\n\n…(truncated — use "Copy full details" in the app and paste the rest here)';
+export const TRUNCATION_NOTE = '…(truncated — use "Copy full details" in the app and paste the rest here)';
+
+// shortcut: the two defaultMessages repeat the constants above because formatjs extraction needs string literals; a test keeps them equal.
+const noteMessages = defineMessages<{ redaction: NoMessageValues; truncation: NoMessageValues }>({
+  redaction: {
+    id: 'feedback.issueNote.redaction',
+    defaultMessage:
+      '> ⚠️ Issues on this repository are public. Please review the details below and **redact any sensitive document data** before submitting.',
+    description:
+      'Markdown note written in the GitHub issue the person files from the app, on the line after the English note. It tells them issues are public ' +
+      'and that they must redact sensitive document data before submitting. Keep the leading "> " and the ** around the bold phrase.',
+  },
+  truncation: {
+    id: 'feedback.issueNote.truncation',
+    defaultMessage: '…(truncated — use "Copy full details" in the app and paste the rest here)',
+    description:
+      'Markdown note written in the GitHub issue, on the line after the English note, where the app cut the document findings to fit the link. ' +
+      'The quoted button name must be the label of the "Copy full details" button of the Troubleshoot dialog (documents.troubleshoot.copy) exactly as the screen shows it.',
+  },
+});
+
+/** The caller's translations of the two notes, for the builders' `notes` argument. Under `en` they equal the English, so the output is unchanged. */
+export const feedbackNotes = (intl: Pick<IntlShape, 'formatMessage'>): FeedbackNotes => ({
+  redaction: intl.formatMessage(noteMessages.redaction),
+  truncation: intl.formatMessage(noteMessages.truncation),
+});
+
 // Enough passes for the estimate-driven loop to converge, after which an
 // unconditional halving guarantees termination. The estimate is only a way to
 // get there in two or three passes instead of twenty; correctness comes from the
@@ -218,11 +265,11 @@ const stripLoneSurrogate = (value: string): string => (/[\uD800-\uDBFF]$/.test(v
  * fence, after which the truncation note renders as code and everything
  * following it is swallowed.
  */
-const shorten = (value: string, keepUnits: number): string => {
+const shorten = (value: string, keepUnits: number, note: string): string => {
   const kept = stripLoneSurrogate(value.slice(0, Math.max(0, keepUnits)));
   const fenceCount = kept.match(/```/g)?.length ?? 0;
   const closed = fenceCount % 2 === 1 ? `${kept}\n\`\`\`` : kept;
-  return `${closed}${TRUNCATION_NOTE}`;
+  return `${closed}${note}`;
 };
 
 /**
@@ -259,13 +306,15 @@ const MAX_FIELD_UNITS = 20000;
  * why `MAX_SHRINK_PASSES` and the fallback exist — the floor is around 149 units
  * per field, and five such fields cannot approach the budget.
  */
-const buildUrl = (template: string, title: string, fields: Record<string, string | undefined>): string => {
+const buildUrl = (template: string, title: string, fields: Record<string, string | undefined>, notes?: FeedbackNotes): string => {
+  // The note actually written (English, plus the translation when given): the byte budget counts this one.
+  const note = NEWLINE + NEWLINE + withTranslation(TRUNCATION_NOTE, notes?.truncation);
   const entries: [string, string][] = Object.entries(fields)
     .map(([id, value]): [string, string] => [id, value?.trim() ?? ''])
     .filter(([, value]) => value !== '')
     .map(([id, value]): [string, string] => [
       id,
-      value.length > MAX_FIELD_UNITS ? shorten(value, MAX_FIELD_UNITS) : stripLoneSurrogate(value),
+      value.length > MAX_FIELD_UNITS ? shorten(value, MAX_FIELD_UNITS, note) : stripLoneSurrogate(value),
     ]);
 
   // The title is clamped rather than shrunk. GitHub caps an issue title at 256
@@ -300,7 +349,7 @@ const buildUrl = (template: string, title: string, fields: Record<string, string
     const value = entries[target][1];
     const over = url.length - MAX_URL_BYTES;
     const bytesPerUnit = value.length > 0 ? targetCost / value.length : 1;
-    const estimated = value.length - Math.ceil(over / bytesPerUnit) - TRUNCATION_NOTE.length - 8;
+    const estimated = value.length - Math.ceil(over / bytesPerUnit) - note.length - 8;
 
     // ⚠️ The halving is the FALLBACK, not a ceiling on the estimate. Capping the
     // estimate at half was measured discarding about half the findings that fit:
@@ -317,14 +366,14 @@ const buildUrl = (template: string, title: string, fields: Record<string, string
     // zero means the field is reduced rather than deleted, and the next pass
     // picks whichever field is now costliest — so the shrinking spreads across
     // both instead of destroying one outright with no notice.
-    const usable = estimated > 0 && estimated < value.length - TRUNCATION_NOTE.length;
+    const usable = estimated > 0 && estimated < value.length - note.length;
     const keep = usable ? estimated : Math.floor(value.length / 2);
-    entries[target][1] = shorten(value, keep);
+    entries[target][1] = shorten(value, keep, note);
     url = assemble();
 
     // A field reduced to just the note cannot shrink further; drop it so the
     // next pass can work on another one.
-    if (entries[target][1] === TRUNCATION_NOTE) entries.splice(target, 1);
+    if (entries[target][1] === note) entries.splice(target, 1);
   }
 
   // Terminating fallback, so the budget is a guarantee rather than a best
@@ -349,7 +398,7 @@ const buildUrl = (template: string, title: string, fields: Record<string, string
  * and its own redaction warning, so only the environment and any
  * document/findings context are carried in.
  */
-export const buildBugReportUrl = (ctx: DeploymentContext, doc?: DocumentContext, extraContext?: string): string => {
+export const buildBugReportUrl = (ctx: DeploymentContext, doc?: DocumentContext, extraContext?: string, notes?: FeedbackNotes): string => {
   const title = doc?.objectKey ? `[Bug]: Issue processing ${doc.objectKey}` : '[Bug]: ';
 
   // ⚠️ Which field the context goes to is decided by WHAT the context is, not by
@@ -366,15 +415,20 @@ export const buildBugReportUrl = (ctx: DeploymentContext, doc?: DocumentContext,
 
   // The redaction reminder rides with whichever field can carry document data;
   // the form's own header carries the general warning for everything else.
-  const withNote = (value: string): string => (value ? `${REDACTION_NOTE}\n\n${value}` : '');
+  const withNote = (value: string): string => (value ? `${withTranslation(REDACTION_NOTE, notes?.redaction)}\n\n${value}` : '');
 
-  return buildUrl(BUG_REPORT_TEMPLATE, title, {
-    version: buildEnvironmentSummary(ctx, false),
-    region: ctx.region,
-    mode: toProcessingMode(ctx.pattern),
-    troubleshoot: withNote(isAgentOutput ? section : ''),
-    'additional-context': withNote(additional),
-  });
+  return buildUrl(
+    BUG_REPORT_TEMPLATE,
+    title,
+    {
+      version: buildEnvironmentSummary(ctx, false),
+      region: ctx.region,
+      mode: toProcessingMode(ctx.pattern),
+      troubleshoot: withNote(isAgentOutput ? section : ''),
+      'additional-context': withNote(additional),
+    },
+    notes,
+  );
 };
 
 /**
@@ -384,12 +438,17 @@ export const buildBugReportUrl = (ctx: DeploymentContext, doc?: DocumentContext,
  * that motivated the request), which is the only part that can hold document
  * data.
  */
-export const buildFeatureRequestUrl = (ctx: DeploymentContext, context?: string): string => {
+export const buildFeatureRequestUrl = (ctx: DeploymentContext, context?: string, notes?: FeedbackNotes): string => {
   const trimmed = context?.trim();
-  return buildUrl(FEATURE_REQUEST_TEMPLATE, '[Feature]: ', {
-    version: buildEnvironmentSummary(ctx),
-    'additional-context': trimmed ? `${REDACTION_NOTE}\n\n${trimmed}` : '',
-  });
+  return buildUrl(
+    FEATURE_REQUEST_TEMPLATE,
+    '[Feature]: ',
+    {
+      version: buildEnvironmentSummary(ctx),
+      'additional-context': trimmed ? `${withTranslation(REDACTION_NOTE, notes?.redaction)}\n\n${trimmed}` : '',
+    },
+    notes,
+  );
 };
 
 /**
@@ -397,10 +456,10 @@ export const buildFeatureRequestUrl = (ctx: DeploymentContext, context?: string)
  * flow — includes everything (environment + document + full findings), since
  * the URL-based prefill is length-capped.
  */
-export const buildFullDetailsText = (ctx: DeploymentContext, doc: DocumentContext): string => {
+export const buildFullDetailsText = (ctx: DeploymentContext, doc: DocumentContext, notes?: FeedbackNotes): string => {
   const sections: string[] = [`## Environment\n${buildEnvironmentSummary(ctx)}`];
   const docBlock = buildTroubleshootSection(doc);
   if (docBlock) sections.push(docBlock);
-  sections.push(REDACTION_NOTE);
+  sections.push(withTranslation(REDACTION_NOTE, notes?.redaction));
   return sections.join('\n\n');
 };

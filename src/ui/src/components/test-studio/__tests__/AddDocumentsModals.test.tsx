@@ -278,6 +278,12 @@ describe('AddDocumentsModals, pattern dialog text (#1817)', () => {
   });
 });
 
+/** Pick a file in the dialog's Cloudscape file picker, as a person does through its button. */
+const chooseZip = (file: File): void => {
+  const input = createWrapper(document.body).findFileUpload()!.findNativeInput().getElement();
+  fireEvent.change(input, { target: { files: [file] } });
+};
+
 describe('AddDocumentsModals, zip dialog', () => {
   const realFetch = globalThis.fetch;
   const fetchMock = vi.fn();
@@ -306,7 +312,7 @@ describe('AddDocumentsModals, zip dialog', () => {
     expect(submit).toHaveProperty('disabled', true);
 
     const file = new File([new Uint8Array([1, 2, 3])], 'more.zip', { type: 'application/zip' });
-    fireEvent.change(screen.getByLabelText('Zip file'), { target: { files: [file] } });
+    chooseZip(file);
     expect(submit).toHaveProperty('disabled', false);
 
     fireEvent.click(submit);
@@ -321,11 +327,17 @@ describe('AddDocumentsModals, zip dialog', () => {
     expect(onSubmitted.mock.calls[0][0]).toMatchObject({ kind: 'upload', testSet: { id: 'invoices', status: 'UPDATING' } });
   });
 
+  it('shows the chosen zip’s size as before', () => {
+    render(<AddDocumentsModals testSet={target} mode="upload" onDismiss={vi.fn()} onSubmitted={vi.fn()} />, { wrapper: English });
+    chooseZip(new File([new Uint8Array(1_500_000)], 'documents.zip', { type: 'application/zip' }));
+    expect(createWrapper(document.body).findFileUpload()!.findFileToken(1)!.getElement().textContent).toContain('1.50 MB');
+  });
+
   it('refuses a zip over the size limit without calling the server', () => {
     render(<AddDocumentsModals testSet={target} mode="upload" onDismiss={vi.fn()} onSubmitted={vi.fn()} />, { wrapper: English });
     const big = new File([], 'huge.zip');
     Object.defineProperty(big, 'size', { value: 1073741825 });
-    fireEvent.change(screen.getByLabelText('Zip file'), { target: { files: [big] } });
+    chooseZip(big);
     expect(screen.getByText(/exceeds maximum limit of 1 GB/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Upload and Add Documents' })).toHaveProperty('disabled', true);
     expect(graphql).not.toHaveBeenCalled();

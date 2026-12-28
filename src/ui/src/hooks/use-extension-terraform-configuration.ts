@@ -4,12 +4,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { GET_EXTENSION_TERRAFORM_CONFIGURATION } from '../graphql/feature-platform';
 import type { ExtensionTerraformAction, ExtensionTerraformConfiguration } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useExtensionTerraformConfiguration');
+
+const messages = defineMessages<{ noConfiguration: NoMessageValues }>({
+  noConfiguration: {
+    id: 'featurePage.terraform.noConfiguration',
+    defaultMessage: 'No Terraform configuration returned from the server',
+    description:
+      'Error in the extension Terraform dialog when the server answered with no Terraform configuration for the extension and gave no reason. Terraform is a product name; keep it as it is.',
+  },
+});
 
 interface UseExtensionTerraformConfigurationReturn {
   configuration: ExtensionTerraformConfiguration | null;
@@ -49,14 +59,15 @@ export default function useExtensionTerraformConfiguration(
       })) as { data?: { getExtensionTerraformConfiguration?: ExtensionTerraformConfiguration | null } };
       const value = resp.data?.getExtensionTerraformConfiguration ?? null;
       if (!value) {
-        throw new Error('No Terraform configuration returned from the server');
+        throw new UiError(messages.noConfiguration);
       }
       if (seq === requestSeq.current) setConfiguration(value);
     } catch (e) {
       logger.error(`getExtensionTerraformConfiguration failed for ${featureId} (${action}):`, e);
       if (seq === requestSeq.current) {
         setConfiguration(null);
-        setError(new Error(extractGraphQLErrorMessage(e)));
+        // An error raised here is kept as it is, so the screen words it in the UI's language.
+        setError(e instanceof UiError ? e : new Error(extractGraphQLErrorMessage(e)));
       }
     } finally {
       if (seq === requestSeq.current) setLoading(false);
