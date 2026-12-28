@@ -52,6 +52,8 @@ from idp_common.review_queues.routing_step import (
 )
 from idp_common.review_queues.statuses import ReviewStatus
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
+from idp_common.run_plan.asl import to_execution_input
+from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.restart import layout_of
 from idp_common.utils.transient_errors import TransientError
 
@@ -2931,25 +2933,108 @@ class TestRunFrom:
         assert result.placed_queue is None
 
 
-class TestOncePerChain:
-    """C19: one predicate, which every decider asks."""
+#: Every kind of run, as the plans the product builds: the start, the sections it
+#: names, and whether the run skips ``run_from`` outcomes.
+_RUNS = {
+    "new_upload": [("beginning", (), False)],
+    "reprocess": [
+        ("beginning", (), False),
+        ("classification", (), False),
+        ("extraction", (), False),
+        # The results of the other sections, or of every section, are kept, with
+        # any edits in them.
+        ("extraction", ("1",), True),
+        ("assessment", (), True),
+        ("policy_rule_validation", (), True),
+        ("summarization", (), True),
+        ("evaluation", (), True),
+    ],
+    "sent_back": [("beginning", (), False), ("classification", (), False)],
+    "routing_rerun": [
+        ("classification", (), True),
+        ("extraction", (), True),
+        ("policy_rule_validation", (), True),
+    ],
+    "saved_edits": [
+        ("beginning", (), True),
+        ("classification", (), True),
+        ("extraction", (), True),
+        ("extraction", ("1",), True),
+        ("policy_rule_validation", (), True),
+    ],
+    "review_completed": [
+        ("apply_review_changes", (), True),
+        ("extraction", ("1",), True),
+        ("extraction", (), True),
+    ],
+    "review_skipped": [("policy_rule_validation", (), True)],
+    "review_rejected": [("rejected", (), True)],
+    "restart_failed": [
+        ("beginning", (), True),
+        ("extraction", (), True),
+        ("assessment", (), True),
+    ],
+    "legacy_review": [("beginning", (), True)],
+}
+
+
+def _run_plan(kind, start, sections=(), *, mode="pipeline", reviewed=False):
+    """The ``runPlan`` block the queue processor writes for a run."""
+    return to_execution_input(
+        RunPlan(kind=kind, start=start, sections=list(sections), reviewed=reviewed),
+        mode=mode,
+        policy_rule_validation_enabled=True,
+    )
+
+
+class TestWhichRunsRunADocumentAgain:
+    """C19: one predicate, which every decider asks. A rule never starts a run that
+    discards a person's edits or a finished review, and starts one per chain."""
+
+    def test_every_kind_of_run_is_decided(self):
+        """A new kind fails here until someone decides what it does."""
+        kinds = {kind.value for kind in RunKind}
+
+        assert {kind.value for kind in routing_step._STARTS_A_CHAIN} == kinds
+        assert set(_RUNS) == kinds
 
     @pytest.mark.parametrize(
-        ("kind", "finalizing", "skips"),
-        [
-            ("routing_rerun", False, True),
-            ("review_completed", False, True),
-            ("reprocess", True, True),
-            ("reprocess", False, False),
-            ("sent_back", False, False),
-            ("new_upload", False, False),
-            (None, False, False),
-        ],
+        ("kind", "start", "sections", "skips"),
+        [(kind, *run) for kind, runs in _RUNS.items() for run in runs],
     )
-    def test_which_runs_skip_run_from(self, kind, finalizing, skips):
-        plan = {"kind": kind} if kind else None
+    def test_which_runs_skip_run_from(self, kind, start, sections, skips):
+        plan = _run_plan(kind, start, sections)
 
-        assert routing_step.skips_run_from(plan, finalizing=finalizing) is skips
+        assert routing_step.skips_run_from(plan, finalizing=False) is skips
+        assert routing_step.skips_run_from(plan, finalizing=True) is True
+
+    @pytest.mark.parametrize(
+        "plan", [None, {}, {"kind": "from_a_later_release", "startAt": "beginning"}]
+    )
+    def test_a_run_it_cannot_tell_skips_them(self, plan):
+        assert routing_step.skips_run_from(plan, finalizing=False) is True
+
+    @pytest.mark.parametrize("reviewed", [False, True])
+    @pytest.mark.parametrize("kind", ["saved_edits", "reprocess", "restart_failed"])
+    def test_a_corrected_value_is_not_extracted_again(self, store, s3, kind, reviewed):
+        """The run after Process Changes evaluates the corrected value, and the rule
+        that matches it would have the result it is in deleted."""
+        key = "a.pdf"
+        document = _document(
+            key,
+            _section(key, s3, "1", values={"Total": 12000}),
+            hitl_status="complete" if reviewed else None,
+        )
+        config = _rerun_config(
+            _run_from("rescan", _HIGH_VALUE), _rule("check", "default", _HIGH_VALUE)
+        )
+        plan = _run_plan(kind, "policy_rule_validation", reviewed=reviewed)
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=plan)
+
+        assert decision.decision == "hold"
+        assert decision.rule_id == "check"
+        assert asked == []
 
 
 class TestWithoutRunFrom:

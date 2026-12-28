@@ -71,6 +71,9 @@ class _Documents:
         self.removed = []
         #: The review attributes of each row (``read_review_record``).
         self.records = {}
+        #: The row's hand-off attributes, read to give up a waiting run
+        #: (``release_hand_off``): none, unless a test sets them.
+        self.client = SimpleNamespace(get_item=lambda key, **_: None)
         self.unreadable_records = set()
         self.unwritable_records = set()
         self._events = events if events is not None else []
