@@ -28,7 +28,7 @@
 import { defineMessages, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 import { conditionText } from '../config-routing/RoutingConditionsEditor';
-import type { RoutingCondition } from '../config-routing/routing-types';
+import { BUILT_IN_RULES, type RoutingCondition } from '../config-routing/routing-types';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import { flagIsTrue, stepEnabled } from '../step-function-flow/is-step-disabled';
 import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
@@ -103,12 +103,6 @@ export interface WorkflowGraph {
 export interface WorkflowOptions {
   /** Keep the steps, hooks, tables and rules that are off, marked disabled. */
   showDisabled: boolean;
-  /**
-   * The built-in routing rules, from the routing section of the system defaults. The
-   * Review Routing step runs them when the profile has no table there; without them that
-   * step is drawn with its default outcome only.
-   */
-  builtInRules?: readonly unknown[];
 }
 
 const messages = defineMessages<{
@@ -557,7 +551,9 @@ const readTables = (routing: unknown): TableEntry[] => {
   const seen = new Set<string>();
   return asList(asRecord(routing).tables).flatMap((value, index) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-    const table = value as Rec;
+    // A table that names no rules runs the built-in ones, as on the server.
+    const held = value as Rec;
+    const table: Rec = { ...held, rules: Array.isArray(held.rules) ? held.rules : BUILT_IN_RULES };
     const id = asString(table.id) || `table-${index + 1}`;
     const key = seen.has(id) ? `${id}#${index}` : id;
     seen.add(key);
@@ -873,7 +869,7 @@ const assessmentDetails = (config: Rec): WorkflowText[] => {
 };
 
 /** The configuration's form values as the graph the Workflow tab draws. */
-export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules = [] }: WorkflowOptions): WorkflowGraph => {
+export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOptions): WorkflowGraph => {
   const cfg = asRecord(config);
   const enabled = stepEnabled(cfg);
   const blueprint = usesAwsBlueprints(cfg);
@@ -985,7 +981,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules
       id: '',
       stage: REVIEW_ROUTING_STAGE,
       enabled: true,
-      table: { rules: [...builtInRules] },
+      table: { rules: BUILT_IN_RULES },
       index: -1,
     };
   const routingDisabled = !enabled.review_routing || !routingEntry.enabled;

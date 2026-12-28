@@ -2474,7 +2474,7 @@ const ConfigBuilder = ({
                   label: <FormattedMessage {...messages.workflowTab} />,
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
-                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} defaults={defaultConfig?.routing} />
+                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
                     </ExtBox>
                   ),
                 },
