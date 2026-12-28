@@ -1784,8 +1784,10 @@ class StackDeployer:
         The teardown prefixes are intentionally broad, so a stack named ``IDP``
         matches ``IDP-DEV``'s groups. This asks CloudFormation which other stacks
         currently exist and drops any candidate whose name is claimed by one of
-        them, keyed on the longest matching stack name so the more specific owner
-        always wins.
+        them, keyed on the longest matching spelling of a stack's name so the more
+        specific owner always wins; for an extension installed beside this stack
+        the spellings include the ``<stack>-<FeatureId>`` its functions are named
+        after.
 
         Fails **safe**: if the stacks cannot be listed, every candidate is
         dropped. Skipping cleanup leaves orphaned log groups, which costs money;
@@ -1831,9 +1833,10 @@ class StackDeployer:
         spellings = {stack_name: stack_name}
         for name in others:
             spellings[name] = name
-            feature_id = name[len(extension_prefix) :]
-            if name.startswith(extension_prefix) and feature_id:
-                spellings.setdefault(f"{stack_name}-{feature_id}", name)
+            if name.startswith(extension_prefix):
+                feature_id = name[len(extension_prefix) :]
+                if feature_id:
+                    spellings.setdefault(f"{stack_name}-{feature_id}", name)
 
         def owner_is_another_stack(log_group_name: str) -> bool:
             # Longest match wins: for group "/aws/lambda/IDP-DEV-Fn-abc" with
