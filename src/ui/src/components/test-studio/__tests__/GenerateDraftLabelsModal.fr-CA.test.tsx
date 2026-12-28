@@ -3,8 +3,7 @@
 /**
  * The Generate draft labels dialog under `fr-CA`, rendered from the marked catalog: every text
  * it shows comes from the catalog, apart from fixture data, `Intl`-formatted percentages,
- * Cloudscape's French built-ins and the label-source badges `components/common/labels.ts`
- * still holds in English (the lead converts that file). Checked for a set larger than one
+ * and Cloudscape's French built-ins. Checked for a set larger than one
  * page, a set shown whole with protected documents, a set with nothing to label, the replace
  * warning, the chosen-documents table with its selection count, its load error and its
  * refused page token, and the configuration profile list with its active profile.
