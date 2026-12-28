@@ -387,6 +387,17 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     expect(screen.getByText('⟦Configuration⟧', { selector: 'a' })).toHaveAttribute('href', '#/configuration');
     expect(textOutsideCatalog(flash, { allowed: ['my-config'] })).toEqual([]);
   });
+
+  // The profile lists show the saved description later, so a French user reads it.
+  it('saves catalog text as the description when the Description field is left empty', async () => {
+    const { dialog } = await open();
+    await pickSource(dialog);
+    setName(dialog, 'my-config');
+    submit(dialog);
+    await screen.findByText(/⟦Config Profile Created⟧/);
+    const [[update]] = mockGraphql.mock.calls.filter(([arg]) => String(arg.query).includes('UpdateConfiguration'));
+    expect(update.variables.description).toBe('⟦Created from ⟧invoices⟦ with custom model deployment from job "⟧invoice-extraction-v1⟦"⟧');
+  });
 });
 
 describe('the help panels under fr-CA', () => {
@@ -453,6 +464,23 @@ describe('the fine-tuning job page under en', () => {
         'Config Profile CreatedConfiguration profile my-config created successfully with the custom model deployment ARN. You can view and edit it in the Configuration page.',
       ),
     );
+  });
+
+  it('saves the default description as it always did', async () => {
+    renderEn();
+    await screen.findByText('Job Details');
+    act(() => buttonByText(/Create Config Profile/).click());
+    const dialog = await modalWith(/Create Configuration Profile with Custom Model/);
+    await waitFor(() => expect(mockGraphql.mock.calls.some(([arg]) => String(arg.query).includes('GetConfigVersions'))).toBe(true));
+    const select = createWrapper(dialog.getElement()).findSelect()!;
+    act(() => select.openDropdown());
+    await waitFor(() => expect(select.findDropdown().findOptions().length).toBeGreaterThan(0));
+    act(() => select.selectOption(2));
+    act(() => createWrapper(dialog.getElement()).findAllInputs()[0].setInputValue('my-config'));
+    act(() => dialog.findFooter()!.findAllButtons()[1].click());
+    await screen.findByText('Config Profile Created');
+    const [[update]] = mockGraphql.mock.calls.filter(([arg]) => String(arg.query).includes('UpdateConfiguration'));
+    expect(update.variables.description).toBe('Created from invoices with custom model deployment from job "invoice-extraction-v1"');
   });
 
   it('reads the dialog texts as they always did', async () => {

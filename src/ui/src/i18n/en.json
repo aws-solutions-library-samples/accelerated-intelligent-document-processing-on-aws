@@ -10187,6 +10187,10 @@
     "defaultMessage": "Failed to create configuration profile.",
     "description": "Error when the new profile could not be saved and the server gave no reason."
   },
+  "customModels.createConfigVersion.defaultDescription": {
+    "defaultMessage": "Created from {source} with custom model deployment from job \"{jobName}\"",
+    "description": "Description saved with the new configuration profile when the Description field is left empty; the profile lists show it later. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1."
+  },
   "customModels.createConfigVersion.descriptionHelp": {
     "defaultMessage": "Optional description for the new configuration profile",
     "description": "Help text under the Description field."

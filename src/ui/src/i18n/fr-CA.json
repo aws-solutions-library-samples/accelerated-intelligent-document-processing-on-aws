@@ -10187,6 +10187,10 @@
     "message": "Échec de la création du profil de configuration.",
     "sourceHash": "f82cb669ec0330f4"
   },
+  "customModels.createConfigVersion.defaultDescription": {
+    "message": "Créé à partir de {source} avec le déploiement du modèle personnalisé issu du travail « {jobName} »",
+    "sourceHash": "565dc8305d3aa365"
+  },
   "customModels.createConfigVersion.descriptionHelp": {
     "message": "Description facultative du nouveau profil de configuration",
     "sourceHash": "baaf8053b9eaf164"

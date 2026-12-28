@@ -36,6 +36,7 @@ const messages = defineMessages<{
   descriptionLabel: NoMessageValues;
   descriptionHelp: NoMessageValues;
   descriptionPlaceholder: { readonly jobName: string };
+  defaultDescription: { readonly source: string; readonly jobName: string };
   applyLabel: NoMessageValues;
   applyDescription: NoMessageValues;
   extractionOption: { readonly strong: MessageTag; readonly code: MessageTag };
@@ -185,6 +186,12 @@ const messages = defineMessages<{
     defaultMessage: 'Created from source config with custom model from "{jobName}"',
     description:
       "Example shown inside the empty Description field. {jobName} is the fine-tuning job's name, for example invoice-extraction-v1.",
+  },
+  defaultDescription: {
+    id: 'customModels.createConfigVersion.defaultDescription',
+    defaultMessage: 'Created from {source} with custom model deployment from job "{jobName}"',
+    description:
+      "Description saved with the new configuration profile when the Description field is left empty; the profile lists show it later. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1.",
   },
   applyLabel: {
     id: 'customModels.createConfigVersion.applyLabel',
@@ -468,7 +475,8 @@ const CreateConfigVersionModal = ({
         variables: {
           versionName: newVersionName,
           customConfig: JSON.stringify(configWithFlag),
-          description: description || `Created from ${selectedSourceOption!.value} with custom model deployment from job "${jobName}"`,
+          // Saved text a French user reads later in the profile lists: in the UI language at Create.
+          description: description || formatMessage(messages.defaultDescription, { source: selectedSourceOption!.value, jobName }),
         },
       })) as {
         data: {
