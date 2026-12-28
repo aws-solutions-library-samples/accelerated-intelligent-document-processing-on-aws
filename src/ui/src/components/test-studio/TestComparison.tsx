@@ -499,6 +499,14 @@ const messages = defineMessages<{
 /** The metric group in a row label, in grey before the metric's name. */
 const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span style={{ color: colorTextBodySecondary }}>{chunks}</span>;
 
+/**
+ * A cell's words that wrap inside a table whose lines do not (the page's wrapLines preference starts off): the cost
+ * and usage tables' French phases, units and subtotals are longer than their columns, and widening each column to
+ * its longest one made the cost table wider than the page in French only (ruling 37h). A name with no space, such
+ * as a phase as metered in English, stays on one line, as on develop.
+ */
+const wrapping = (text: string): React.JSX.Element => <span style={{ whiteSpace: 'normal' }}>{text}</span>;
+
 interface TestComparisonProps {
   preSelectedTestRunIds?: string[];
 }
@@ -2144,38 +2152,28 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
 
               finalItems.push(totalRow);
 
-              // The table does not wrap, so each column is as wide as the phases, units, subtotals and amounts it
-              // shows in the UI's language, on one line: a French phase such as « Classification selon les règles
-              // de politique » is twice as wide as Context's 180 px. Service/Api widens for its subtotal and total
-              // rows only, since the services and APIs read the same in every language.
+              // The table does not wrap. Its phases, units and subtotals, longer in French than their columns, wrap in
+              // them (`wrapping`); widened to one line, they made the table wider than the page in French. The
+              // amounts cannot wrap, so each run's column is as wide as its longest amount on one line. Service/Api's
+              // services and APIs read the same in every language and keep develop's single line.
               const zeroCost = formatUsDollars(0, { fractionDigits: 4 });
-              const contextHeader = intl.formatMessage(messages.columnContext);
-              const serviceApiHeader = intl.formatMessage(messages.columnServiceApi);
-              const unitHeader = intl.formatMessage(messages.columnUnit);
               const costColumns: TableProps.ColumnDefinition<CostComparisonRow>[] = [
                 {
                   id: 'context',
-                  header: contextHeader,
-                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
-                  width: textColumnWidth(
-                    contextHeader,
-                    tableItems.map((item) => phaseLabel(item.context, intl)),
-                    180,
-                  ),
+                  header: intl.formatMessage(messages.columnContext),
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : wrapping(phaseLabel(item.context, intl))),
+                  width: 180,
                 },
                 {
                   id: 'serviceApi',
-                  header: serviceApiHeader,
-                  width: textColumnWidth(
-                    serviceApiHeader,
-                    finalItems.filter((item) => item.isSubtotal || item.isTotal).map((item) => item.serviceApi),
-                    300,
-                  ),
+                  header: intl.formatMessage(messages.columnServiceApi),
+                  width: 300,
                   cell: (item: CostComparisonRow) => (
                     <span
                       style={{
                         fontWeight: item.isSubtotal || item.isTotal ? 'bold' : 'normal',
                         color: item.isTotal ? colorTextLinkDefault : 'inherit',
+                        whiteSpace: item.isSubtotal || item.isTotal ? 'normal' : undefined,
                       }}
                     >
                       {item.serviceApi}
@@ -2184,13 +2182,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 },
                 {
                   id: 'unit',
-                  header: unitHeader,
-                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
-                  width: textColumnWidth(
-                    unitHeader,
-                    tableItems.map((item) => pricingUnitLabel(item.unit, intl)),
-                    200,
-                  ),
+                  header: intl.formatMessage(messages.columnUnit),
+                  cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : wrapping(pricingUnitLabel(item.unit, intl))),
+                  width: 200,
                 },
                 ...Object.keys(completeTestRuns).map((testRunId) => ({
                   id: testRunId,
@@ -2291,19 +2285,14 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 return a.serviceApi.localeCompare(b.serviceApi);
               });
 
-              // As in the cost table, each column is as wide as the phases, units and counts it shows, on one line.
-              const contextHeader = intl.formatMessage(messages.columnContext);
-              const unitHeader = intl.formatMessage(messages.columnUnit);
+              // As in the cost table, the phases and units wrap in their columns and each run's column is as wide as
+              // its longest count on one line.
               const usageColumns: TableProps.ColumnDefinition<Record<string, string>>[] = [
                 {
                   id: 'context',
-                  header: contextHeader,
-                  cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
-                  width: textColumnWidth(
-                    contextHeader,
-                    tableItems.map((item) => phaseLabel(item.context, intl)),
-                    180,
-                  ),
+                  header: intl.formatMessage(messages.columnContext),
+                  cell: (item: Record<string, string>) => wrapping(phaseLabel(item.context, intl)),
+                  width: 180,
                 },
                 {
                   id: 'serviceApi',
@@ -2313,13 +2302,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 },
                 {
                   id: 'unit',
-                  header: unitHeader,
-                  cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
-                  width: textColumnWidth(
-                    unitHeader,
-                    tableItems.map((item) => pricingUnitLabel(item.unit, intl)),
-                    200,
-                  ),
+                  header: intl.formatMessage(messages.columnUnit),
+                  cell: (item: Record<string, string>) => wrapping(pricingUnitLabel(item.unit, intl)),
+                  width: 200,
                 },
                 ...Object.keys(completeTestRuns).map((testRunId) => ({
                   id: testRunId,

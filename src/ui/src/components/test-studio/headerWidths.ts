@@ -6,9 +6,9 @@
  * `width` and `minWidth`, never from its header, so a header longer than its column is cut to « No… » (with
  * `wrapLines` off) or broken inside a word, « Identifia / nt » (with it on). French headers are the longest the
  * Test Studio tables show. A cell's text is cut the same way in a table that does not wrap, such as a French
- * phase in the cost table of the page comparing test runs. A resizable `Table` reads its columns' widths once,
- * when it mounts, so a table that takes these widths is keyed by `columnWidthsKey`: it mounts again when one of
- * them changes, after a language switch too, and the widths follow whichever language is shown.
+ * metric name in the accuracy table of the page comparing test runs. A resizable `Table` reads its columns'
+ * widths once, when it mounts, so a table that takes these widths is keyed by `columnWidthsKey`: it mounts again
+ * when one of them changes, after a language switch too, and the widths follow whichever language is shown.
  *
  * shortcut: the text's width is estimated from its length at Cloudscape's 14 px bold header font (about 7 px a
  * character, counted as 8 for margin) plus the cell's padding, sort icon and resize handle; measure the rendered
@@ -36,7 +36,7 @@ const BODY_CELL_PX = 40;
 
 /**
  * A width that shows, on one line, a column's header and each of its cells' texts as the UI writes them in its
- * language (a phase, a unit, an amount), and never less than `width`: for a table whose lines do not wrap. A
+ * language (a metric name, an amount), and never less than `width`: for a table whose lines do not wrap. A
  * cell's text is estimated as a header's is, which is generous for a cell's lighter font, plus the cell's padding.
  * `header` is `undefined` when the header is data that reads the same in every language, such as a run's ID.
  */

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The cost and usage tables of the page comparing test runs, which do not wrap, across a language switch: each
- * column is as wide as every phase, unit, subtotal, amount and count it shows on one line, in English and then in
- * French (Canada), whose phases are the longest (« Classification selon les règles de politique » in a 180 px
- * column). The French catalog arrives after the switch, as it does in the browser, so the widths must follow the
- * language shown. The widths are the ones the tables hold (`style.width`), not only the ones the code asks for.
+ * The cost and usage tables of the page comparing test runs, which do not wrap, across a language switch, in English
+ * and then in French (Canada), whose phases are the longest (« Classification selon les règles de politique » in a
+ * 180 px column): every cell shows its whole text, on one line or wrapping in its column (the phases, units and
+ * subtotals), each run's column is as wide as its longest amount or count, and the columns fit together in the
+ * 1,136 px the page gives the table at 1,600 px with the navigation open (ruling 37h: the harness measure). The French
+ * catalog arrives after the switch, as it does in the browser, so the widths must follow the language shown. The
+ * widths are the ones the tables hold (`style.width`), not only the ones the code asks for.
  */
 
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -56,16 +58,29 @@ const contextTables = (context: string): HTMLElement[] =>
 /** A one-line cell text's width as the tables estimate it: 8 px a character, plus the cell's 40 px of padding. */
 const oneLine = (text: string): number => text.length * 8 + 40;
 
-/** Every cell of both tables fits its column on one line, and `longest`, which a Context cell shows, is there. */
+/** The width the page gives either table at 1,600 px with the navigation open (the harness's measure, ruling 37h). */
+const PAGE_BOX = 1136;
+
+/** The cell's text wraps in its column: it sits in an element whose white-space is normal. */
+const wraps = (cell: Element): boolean =>
+  [...cell.querySelectorAll<HTMLElement>('span')].some((span) => span.style.whiteSpace === 'normal');
+
+/**
+ * Every cell of both tables shows its whole text, on one line or wrapping, the columns fit the page together, and
+ * `longest`, which a Context cell shows, is there.
+ */
 const expectCellsToFit = (context: string, longest: string): void => {
   const tables = contextTables(context);
   expect(tables).toHaveLength(2);
   expect(tables[0].textContent).toContain(longest);
   for (const table of tables) {
     const widths = [...table.querySelectorAll<HTMLElement>('thead th')].map((th) => parseFloat(th.style.width));
+    const total = widths.reduce((sum, width) => sum + width, 0);
+    expect(total, `the columns of the table that starts « ${context} » (${widths.join(' + ')})`).toBeLessThanOrEqual(PAGE_BOX);
     for (const row of table.querySelectorAll('tbody tr')) {
       row.querySelectorAll('td').forEach((cell, column) => {
         const text = (cell.textContent ?? '').trim();
+        if (wraps(cell)) return;
         expect(widths[column], `« ${text} » (${widths[column]}px)`).toBeGreaterThanOrEqual(oneLine(text));
       });
     }
@@ -80,7 +95,7 @@ afterEach(() => {
 });
 
 describe('the cost and usage tables across a language switch', () => {
-  it('fit every phase, unit, subtotal, amount and count in English, and in French after a switch', async () => {
+  it('show every phase, unit, subtotal, amount and count and fit the page, in English and in French after a switch', async () => {
     graphql.mockResolvedValue({
       data: { compareTestRuns: { configs: [], metrics: JSON.stringify({ 'run-a': run(), 'run-b': run() }) } },
     });
