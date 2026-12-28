@@ -4,9 +4,9 @@
 """Test bootstrap for the ConfBench Test Set extension.
 
 Puts the source roots on sys.path the way Lambda does at runtime:
-  * shared/python  -> the layer's importable content (`import variants`)
-  * ingest/        -> the planner and worker
-  * feature-api/   -> the API handler (`import handler`)
+  * ingest/        -> the planner, the worker and the variant catalog (`import variants`)
+  * feature-api/   -> the API handler (`import handler`) and its byte-identical copy of
+                      the catalog, which tests/test_variants.py holds equal
 
 NOTE: `ui-deployer/` is deliberately NOT on the path. Both it and feature-api/
 define a top-level `handler` module, so including both makes `import handler`
@@ -25,7 +25,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent
 
-for _sub in ("shared/python", "ingest", "feature-api"):
+for _sub in ("ingest", "feature-api"):
     _path = str(_ROOT / _sub)
     if _path not in sys.path:
         sys.path.insert(0, _path)

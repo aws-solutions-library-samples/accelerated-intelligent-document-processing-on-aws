@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.2 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 1.4 |
+| **Last Updated** | 2026-12-25 |
+| **Applies to release** | v0.7.1 |
 | **Feature** | `feature-platform/seller-entitlement-service/` — activation endpoint deployed in an AWS Marketplace **seller** account |
 | **Classification** | Internal |
 
@@ -165,9 +165,9 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Likelihood** | Low |
 | **Severity** | Critical (root of trust) |
 | **Affected Components** | `TokenSigningKey`, `ActivateFunctionRole` |
-| **Mitigations** | **Asymmetric** key (`RSA_2048`, `SIGN_VERIFY`): verifiers hold only the public key, so the ability to *verify* is not the ability to *mint* — this is what makes it safe to embed the public key in public-read extension artifacts. The function's grant is **`kms:Sign` only** on that one key — no `PutKeyPolicy`, no `ScheduleKeyDeletion`, and deliberately not even `GetPublicKey` (the operator fetches that with their own credentials). The key policy grants no wildcard principal. `DeletionPolicy: Retain` + `UpdateReplacePolicy: Retain` so a stack delete cannot silently destroy the root of trust. Tokens carry a **`kid`**, so a compromised key can be rotated by standing up a second key and trusting both during the overlap. Static tests assert the key spec, the sign-only grant, the absence of a wildcard principal, and the retain policies. |
+| **Mitigations** | **Asymmetric** key (`RSA_2048`, `SIGN_VERIFY`): verifiers hold only the public key, so the ability to *verify* is not the ability to *mint* — this is what makes it safe to embed the public key in publicly readable extension artifacts. The public key is embedded in the extension, never fetched: the activation pointer an extension reads to find the endpoint (`activation.json`, written by `idp-feature-cli seller-service publish-endpoint`) carries the endpoint and no key material, so a substituted pointer can redirect activation only to a service whose tokens do not verify, and the buyer-side grace period absorbs the refusal. The pointer is made publicly readable through one bucket-policy statement naming that object alone, with no object ACL; a bucket whose Block Public Access blocks public policies is refused before anything is written, and `--private` removes the statement again. The function's grant is **`kms:Sign` only** on that one key — no `PutKeyPolicy`, no `ScheduleKeyDeletion`, and deliberately not even `GetPublicKey` (the operator fetches that with their own credentials). The key policy grants no wildcard principal. `DeletionPolicy: Retain` + `UpdateReplacePolicy: Retain` so a stack delete cannot silently destroy the root of trust. Tokens carry a **`kid`**, so a compromised key can be rotated by standing up a second key and trusting both during the overlap. Static tests assert the key spec, the sign-only grant, the absence of a wildcard principal, and the retain policies. |
 | **Status** | **Mitigated.** Residual: KMS cannot auto-rotate a `SIGN_VERIFY` key, so rotation is a manual, `kid`-coordinated procedure that has **not been rehearsed**. Recommend documenting and testing it before the listing converts to paid. |
-| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_is_asymmetric`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_kms_grant_is_sign_only_on_the_one_key`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_policy_does_not_grant_a_wildcard_principal`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_survives_stack_deletion`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_token_carries_a_key_id_so_rotation_is_possible`; UNVERIFIED: the citations have not been matched to each listed mitigation |
+| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_is_asymmetric`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_kms_grant_is_sign_only_on_the_one_key`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_policy_does_not_grant_a_wildcard_principal`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_signing_key_survives_stack_deletion`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_token_carries_a_key_id_so_rotation_is_possible`; `lib/idp_feature_sdk/tests/test_seller_service.py::test_pointer_is_published_public_for_every_feature_without_an_acl`; `lib/idp_feature_sdk/tests/test_seller_service.py::test_a_bucket_that_blocks_public_policies_is_refused_before_any_write`; `lib/idp_feature_sdk/tests/test_seller_service.py::test_a_private_republish_makes_a_public_pointer_private_again`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
 ### SELL.T06: Token Misuse — Replay, Sharing, and Verifier Weakness
 
@@ -268,7 +268,7 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Fail-closed here, grace-period there** | Service denies on error; extension caches last-good token | SELL.T08 |
 | **Update-only roster grant** | Function cannot read or delete the customer list | SELL.T09 |
 | **Roster fail-open** | Bookkeeping failure never causes a refusal | SELL.T08 |
-| **Attribution** | Verified account in the API access log and the roster; allow-listed activations in the Lambda log at the default `LogLevel` | SELL.T04, SELL.T10 |
+| **Attribution** | Verified account in the API access log and the roster; allow-listed activations in the Lambda log at the default `LogLevel`. The function's role is denied `logs:CreateLogGroup` on its own encrypted log group, so a deleted group is not recreated by Lambda without retention or key (#2736) | SELL.T04, SELL.T10 |
 | **Static template tests** | `test_template_security.py`: auth, IAM, key spec, encryption, concurrency, caching, log-group encryption; mutation-verified | SELL.T02, T03, T05, T09 |
 | **Live activation test** | Unsigned→403, oracle equality, malformed→400, oversized→413, signature verifies | SELL.T02, T06, T07 |
 

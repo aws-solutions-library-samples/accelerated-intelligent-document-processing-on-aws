@@ -46,11 +46,85 @@ class TestTheAvailabilityProbe:
         assert "endpoint" in cbd.textract_insights_unavailable(client)
 
     def test_a_permissions_denial_is_raised_not_skipped(self, cbd):
-        """The CI role missing a grant is a defect; reporting it as a skip would
-        hide every Textract Insights regression behind a green mark."""
+        """An AccessDenied that is neither the service's access-list answer nor
+        an IAM refusal (those raise TextractInsightsRefusedByIam, tested below) is
+        re-raised as it came; reporting it as a skip would hide every Textract
+        Insights regression behind a green mark."""
         client = MagicMock()
         client.list_blueprints.side_effect = _denied("User is not authorized")
         with pytest.raises(ClientError):
+            cbd.textract_insights_unavailable(client)
+
+    # The shape IAM returns when the role's own policies refuse the call, which a
+    # weekly regional run received from a pipeline stack deployed before the
+    # grant existed. The account id is a placeholder.
+    IAM_REFUSAL = (
+        "User: arn:aws:sts::123456789012:assumed-role/genaiic-sdlc-codepipeline-"
+        "CodeBuildRole-EXAMPLE/AWSCodeBuild-0000 is not authorized to perform: "
+        "textract:ListBlueprints on resource: arn:aws:textract:eu-central-1:aws:"
+        "blueprint/* because no identity-based policy allows the "
+        "textract:ListBlueprints action"
+    )
+
+    def test_an_iam_refusal_fails_and_names_the_stale_regional_stack(self, cbd):
+        """A refusal by the role's own policy still fails the step, and says
+        which stack to redeploy, rather than surfacing a bare AccessDenied."""
+        client = MagicMock()
+        client.meta.region_name = "eu-central-1"
+        client.list_blueprints.side_effect = _denied(self.IAM_REFUSAL)
+        with pytest.raises(cbd.TextractInsightsRefusedByIam) as raised:
+            cbd.textract_insights_unavailable(client)
+        message = str(raised.value)
+        assert "genaiic-sdlc-codepipeline stack in eu-central-1" in message
+        assert "redeploy" in message
+        assert "codepipeline-s3.yml" in message
+        assert self.IAM_REFUSAL in message
+        assert isinstance(raised.value.__cause__, ClientError)
+
+    # Denials a redeploy of the pipeline stack cannot fix. Same prefix as the
+    # missing-grant shape, different reason.
+    OTHER_IAM_DENIALS = [
+        "with an explicit deny in an identity-based policy",
+        "with an explicit deny in a service control policy",
+        "with an explicit deny in a resource control policy",
+        "because no permissions boundary allows the textract:ListBlueprints action",
+        "because no session policy allows the textract:ListBlueprints action",
+    ]
+
+    @pytest.mark.parametrize("reason", OTHER_IAM_DENIALS)
+    def test_another_iam_denial_fails_without_blaming_the_stack(self, cbd, reason):
+        """Only a missing grant points at the stale stack; any other deny fails
+        with a message that does not send the reader to redeploy it."""
+        denial = (
+            "User: arn:aws:sts::123456789012:assumed-role/Example/session is not "
+            "authorized to perform: textract:ListBlueprints on resource: "
+            f"arn:aws:textract:eu-central-1:aws:blueprint/* {reason}"
+        )
+        client = MagicMock()
+        client.meta.region_name = "eu-central-1"
+        client.list_blueprints.side_effect = _denied(denial)
+        with pytest.raises(cbd.TextractInsightsRefusedByIam) as raised:
+            cbd.textract_insights_unavailable(client)
+        message = str(raised.value)
+        assert "predates" not in message
+        assert "does not change" in message
+        assert denial in message
+
+    @pytest.mark.parametrize(
+        "message",
+        [IAM_REFUSAL.replace("eu-central-1", "ca-central-1")]
+        + [
+            "User: x is not authorized to perform: textract:ListBlueprints " + r
+            for r in OTHER_IAM_DENIALS
+        ],
+    )
+    def test_an_iam_refusal_is_not_a_skip(self, cbd, message):
+        """Whether the service is available is unknown behind any IAM refusal,
+        so none may be reported as the service's own access-list answer."""
+        client = MagicMock()
+        client.meta.region_name = "ca-central-1"
+        client.list_blueprints.side_effect = _denied(message)
+        with pytest.raises(RuntimeError):
             cbd.textract_insights_unavailable(client)
 
     @pytest.mark.parametrize(

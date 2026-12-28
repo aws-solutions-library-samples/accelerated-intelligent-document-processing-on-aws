@@ -320,6 +320,44 @@ class TestFailsClosed:
         assert document.config_overrides == {"extraction.model": HAIKU}
 
 
+class TestAHookOnlyProfile:
+    """The next step of a hook-only run must not call a model without its hook."""
+
+    HOOK = "arn:aws:lambda:us-east-1:111122223333:function:GENAIIDP-model"
+
+    def _hook_only(self, overrides):
+        config = _config(_table(actions=_override(overrides)))
+        config.model_routing.require_lambda_hook = True
+        config.extraction.model = "LambdaHook"
+        config.extraction.model_lambda_hook_arn = self.HOOK
+        return config
+
+    def test_an_override_to_a_bedrock_model_stops_the_document(self):
+        """A save refuses it; a revision that holds one is not followed."""
+        document = _document(config_overrides={"extraction.temperature": 0.1})
+
+        with pytest.raises(RoutingTableError) as raised:
+            _at_hook(
+                self._hook_only({"extraction.model": SONNET}),
+                document=document,
+                table_id="escalate",
+            )
+
+        assert "hook-only" in str(raised.value)
+        assert "extraction.model" in str(raised.value)
+        assert document.config_overrides == {"extraction.temperature": 0.1}
+
+    def test_an_override_that_keeps_the_hook_goes_on(self):
+        document = _document()
+
+        decision = _at_hook(
+            self._hook_only({"extraction.temperature": 0.5}), document=document
+        )
+
+        assert decision.decision == "continue"
+        assert document.config_overrides == {"extraction.temperature": 0.5}
+
+
 class TestTheValuesStayOut:
     def test_the_log_names_the_keys_and_not_the_values(self, caplog):
         caplog.set_level(logging.DEBUG)

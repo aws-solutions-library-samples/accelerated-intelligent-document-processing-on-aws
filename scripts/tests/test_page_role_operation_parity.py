@@ -577,6 +577,33 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         ("Author", "Reviewer", "Viewer"),
     ): ("Cancel is offered only to an Admin holding a simulated subscription."),
     (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "getExtensionTerraformConfiguration",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "FeaturePage mounts the dialog only after an Admin action: the install prompt "
+        "and the update handler (Admin only, isAdmin from the groups prop) on a "
+        "Terraform host, or Uninstall, offered when isAdmin and the deployer is "
+        "terraform."
+    ),
+    (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "getExtensionTerraformRun",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "Read only inside the dialog, which FeaturePage mounts only after an Admin "
+        "action (install, update or Uninstall, each gated on isAdmin from the groups "
+        "prop)."
+    ),
+    (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "startExtensionTerraformRun",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "Sent only from the dialog's confirmation, and FeaturePage mounts the dialog "
+        "only after an Admin action (isAdmin from the groups prop)."
+    ),
+    (
         "components/genaiidp-layout/GenAIIDPLayout.tsx::GenAIIDPLayout",
         "abortWorkflow",
         ("Reviewer", "Viewer"),

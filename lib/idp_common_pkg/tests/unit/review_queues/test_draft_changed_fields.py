@@ -135,7 +135,8 @@ class TestTwoSaves:
 
         _save(service, _draft(Lines=[{"Qty": 2}, {"Qty": 7}]), 1)
 
-        assert _changed(service) == ["Lines[0].Qty", "Lines[1].Qty"]
+        # The row added is one path naming the row.
+        assert _changed(service) == ["Lines[0].Qty", "Lines[1]"]
 
     def test_every_save_reads_the_section_result_and_never_a_draft(self, service, s3):
         _save(service, _draft(Total=12), None)

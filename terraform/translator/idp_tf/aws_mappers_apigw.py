@@ -42,7 +42,7 @@ How the entries of ``translate.py`` for these types are carried over:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import hcl
@@ -112,6 +112,46 @@ def _label(text: str) -> str:
 
 
 # ----------------------------------------------------------------- REST API
+#: The shorthand a REST API resource policy may name its own API by. API Gateway
+#: stores it expanded to ``arn:<partition>:execute-api:<region>:<account>:<api id>/``,
+#: so a policy written with it differs from what the provider reads back, and every
+#: plan after the apply wanted to update the policy again (measured on the workflows
+#: stack's IAM-authorized API after a live upgrade). The API id cannot be named in
+#: the API's own policy, so it is written as ``*``, which API Gateway stores as given
+#: (measured) and which, in a policy attached to one API, names that API.
+EXECUTE_API_SHORTHAND = "execute-api:/"
+EXECUTE_API_EXPANDED = (
+    "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/"
+)
+
+
+def expand_execute_api_shorthand(x: Any) -> Any:
+    """``x`` with every literal string that starts with :data:`EXECUTE_API_SHORTHAND`
+    rewritten as an ``Fn::Sub`` of the full ARN with a wildcard API id."""
+    if isinstance(x, str) and x.startswith(EXECUTE_API_SHORTHAND):
+        rest = x[len(EXECUTE_API_SHORTHAND) :]
+        return {"Fn::Sub": EXECUTE_API_EXPANDED + rest.replace("${", "${!")}
+    if isinstance(x, dict) and set(x) == {"Fn::Sub"}:
+        # A template already: expand at its head, and keep its variables as they are.
+        sub = x["Fn::Sub"]
+        if isinstance(sub, str) and sub.startswith(EXECUTE_API_SHORTHAND):
+            return {"Fn::Sub": EXECUTE_API_EXPANDED + sub[len(EXECUTE_API_SHORTHAND) :]}
+        if (
+            isinstance(sub, list)
+            and sub
+            and isinstance(sub[0], str)
+            and sub[0].startswith(EXECUTE_API_SHORTHAND)
+        ):
+            head = EXECUTE_API_EXPANDED + sub[0][len(EXECUTE_API_SHORTHAND) :]
+            return {"Fn::Sub": [head, *sub[1:]]}
+        return x
+    if isinstance(x, list):
+        return [expand_execute_api_shorthand(v) for v in x]
+    if isinstance(x, dict):
+        return {k: expand_execute_api_shorthand(v) for k, v in x.items()}
+    return x
+
+
 @dataclass
 class RestApiMapper(SpecMapper):
     """``aws_api_gateway_rest_api``. ``Policy`` is a JSON document that the
@@ -149,6 +189,7 @@ class RestApiMapper(SpecMapper):
                 )
             lines.insert(0, f"name = {tr.expr(title)}")
         if policy is not None:
+            policy = expand_execute_api_shorthand(policy)
             lines.append(f"policy = {_json_doc(tr, policy)}")
         head, tail = tr.meta_lines(plan, res)
         life = Lifecycle()
@@ -762,6 +803,157 @@ GATEWAY_RESPONSE = TemplatesSpecMapper(
 )
 
 
+# ----------------------------------------------------------- HTTP API (v2)
+#: ``x-amazon-apigateway-cors`` keys -> ``cors_configuration`` arguments.
+HTTP_API_CORS = {
+    "allowCredentials": "allow_credentials",
+    "allowHeaders": "allow_headers",
+    "allowMethods": "allow_methods",
+    "allowOrigins": "allow_origins",
+    "exposeHeaders": "expose_headers",
+    "maxAge": "max_age",
+}
+
+
+@dataclass
+class HttpApiMapper(SpecMapper):
+    """``aws_apigatewayv2_api`` for an HTTP API defined by an OpenAPI ``Body``,
+    the shape SAM writes for ``AWS::Serverless::HttpApi`` (the extensions'
+    feature APIs). No template here sets anything but ``Body``; any other
+    property is refused by the spec.
+
+    CloudFormation imports the body and names the API after its ``info.title``;
+    the provider requires ``name`` and ``protocol_type`` and imports the body the
+    same way, so the title is the name and the protocol is ``HTTP``. Importing a
+    body also applies its ``x-amazon-apigateway-cors`` and its tags
+    (``x-amazon-apigateway-tag-value``), and the provider reads both back, so
+    both are also written as arguments: written only in the body, every plan
+    would remove them and every apply re-import them.
+
+    The provider sends the resource's tags, the root's provider ``default_tags``
+    included, only with ``CreateApi``, and then re-imports the body
+    (``ReimportApi``), which leaves the API with the body's tags alone. So an
+    API the first apply created lacks every default tag, and the next plan from
+    the same configuration adds them: the extension Terraform runner's
+    ``idp:extension-runner`` tag, which its role's writes require, among them.
+    The body therefore carries the provider's default tags too
+    (``data "aws_default_tags"``), so the re-import keeps them."""
+
+    def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        where = plan.logical_id
+        props = dict(plan.props)
+        body = props.get("Body")
+        if not isinstance(body, dict) or is_intrinsic(body):
+            raise TranslationError(f"{where}: an HTTP API needs a literal Body")
+        if "openapi" not in body:
+            raise TranslationError(f"{where}: Body is not an OpenAPI 3 document")
+        title = (body.get("info") or {}).get("title")
+        if title is None:
+            raise TranslationError(f"{where}: Body has no info.title to name it")
+        lines = render_spec(tr, self.spec, props, where)
+        lines = [ln for ln in lines if not ln.startswith("body = ")]
+        lines.insert(0, f"name = {tr.expr(title)}")
+        lines.insert(1, 'protocol_type = "HTTP"')
+        version = (body.get("info") or {}).get("version")
+        if version is not None:
+            # The import sets the API's version from info.version, and the
+            # provider reads it back (measured: a re-plan wanted it removed).
+            lines.insert(2, f"version = {tr.expr(version)}")
+        cors = body.get("x-amazon-apigateway-cors")
+        if cors is not None:
+            if not isinstance(cors, dict) or is_intrinsic(cors):
+                raise TranslationError(f"{where}: x-amazon-apigateway-cors is literal")
+            unknown = sorted(set(cors) - set(HTTP_API_CORS))
+            if unknown:
+                raise TranslationError(
+                    f"{where}: x-amazon-apigateway-cors keys {unknown} not supported"
+                )
+            lines.append(
+                hcl.block(
+                    "cors_configuration",
+                    [f"{HTTP_API_CORS[k]} = {tr.expr(v)}" for k, v in cors.items()],
+                ).rstrip()
+            )
+        tags = []
+        for tag in body.get("tags") or []:
+            if not isinstance(tag, dict) or not isinstance(tag.get("name"), str):
+                raise TranslationError(f"{where}: Body tags must be literal")
+            if "x-amazon-apigateway-tag-value" in tag:
+                tags.append(
+                    (tag["name"], tr.expr(tag["x-amazon-apigateway-tag-value"]))
+                )
+        if tags:
+            lines.append(f"tags = {hcl.obj(tags, quote_keys=True)}")
+        defaults = f"data.aws_default_tags.{plan.name}.tags"
+        named = hcl.lst([hcl.string(name) for name, _ in tags])
+        body_tags = tr.expr(body.get("tags") or [], json_ctx=True)
+        lines.insert(
+            3 if version is not None else 2,
+            "body = jsonencode(merge("
+            f"{tr.expr(body, json_ctx=True)}, "
+            "{\n"
+            f"  tags = concat({body_tags}, [\n"
+            f"    for k, v in {defaults} :\n"
+            '    { name = k, "x-amazon-apigateway-tag-value" = v }\n'
+            f"    if !contains({named}, k)\n"
+            "  ])\n"
+            "}))",
+        )
+        head, tail = tr.meta_lines(plan, res)
+        return f'data "aws_default_tags" "{plan.name}" {{}}\n\n' + hcl.block(
+            f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail
+        )
+
+
+HTTP_API = HttpApiMapper(
+    tf_type="aws_apigatewayv2_api",
+    # Ref is the API id; GetAtt ApiEndpoint the default endpoint URL.
+    ref_attr="id",
+    attrs={"ApiEndpoint": "api_endpoint", "ApiId": "id"},
+    spec={"Body": ("json", "body")},
+)
+
+
+@dataclass
+class HttpApiStageMapper(SpecMapper):
+    """``aws_apigatewayv2_stage``. Its access-log destination, when it is a log
+    group's ``GetAtt Arn``, names the bare ARN, as a REST stage's does
+    (:func:`_stage_props`): the provider documents the destination as the log
+    group's ARN, which its ``aws_cloudwatch_log_group.arn`` gives without
+    CloudFormation's ``:*``."""
+
+    def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        props = dict(plan.props)
+        if "AccessLogSettings" in props:
+            props["AccessLogSettings"] = tr._bare_log_group_arn(
+                props["AccessLogSettings"]
+            )
+        return super().emit(tr, replace(plan, props=props), res)
+
+
+HTTP_API_STAGE = HttpApiStageMapper(
+    tf_type="aws_apigatewayv2_stage",
+    # Ref is the stage name, which is the provider's id.
+    ref_attr="id",
+    attrs={},
+    spec={
+        "ApiId": ("attr", "api_id"),
+        "StageName": ("attr", "name"),
+        "AutoDeploy": ("attr", "auto_deploy"),
+        "Description": ("attr", "description"),
+        "Tags": ("map", "tags"),
+        "AccessLogSettings": (
+            "block",
+            "access_log_settings",
+            {
+                "DestinationArn": ("attr", "destination_arn"),
+                "Format": ("attr", "format"),
+            },
+        ),
+    },
+)
+
+
 MAPPERS: dict[str, Any] = {
     "AWS::ApiGateway::Account": ACCOUNT,
     "AWS::ApiGateway::Authorizer": AUTHORIZER,
@@ -771,4 +963,6 @@ MAPPERS: dict[str, Any] = {
     "AWS::ApiGateway::Resource": RESOURCE,
     "AWS::ApiGateway::RestApi": REST_API,
     "AWS::ApiGateway::Stage": StageMapper(),
+    "AWS::ApiGatewayV2::Api": HTTP_API,
+    "AWS::ApiGatewayV2::Stage": HTTP_API_STAGE,
 }

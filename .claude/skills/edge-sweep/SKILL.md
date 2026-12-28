@@ -52,6 +52,30 @@ when a judgement needs more, say under **Not checked** what you could not see.
 When `metadata.json` says the edge was not touched, this is the full sweep: the
 diff is empty, and you review the edge as it stands.
 
+`diff.patch` is cut at the sweep's `--max-diff-bytes`. When it was, `metadata.json`
+says `"diffTruncated": true` and the prompt says so too. Name the cut under **Not
+checked**, and scope every finding to the part you read. The report marks the edge
+as truncated whatever your text says.
+
+## Finding the project's conventions
+
+No project instructions load by themselves, so read the ones that bear on the
+edge's sides yourself, in this order:
+
+1. **Start from `.claude/rules/`.** Its `README.md` lists one short rule file per
+   area (Lambda and library code, the web UI, infrastructure, API authorization,
+   the SDK and CLI, agents, configuration and models, the Feature Platform, and
+   more), with the paths each applies to. Each rule file is a few dozen lines, and
+   each names the skill or `CLAUDE.md` section it summarizes. Read the files whose
+   paths cover the edge's sides, and follow their links for detail.
+2. **Read `CLAUDE.md` in ranges, never whole.** It is far longer than one `Read`
+   returns, and a `Read` with no range gives the first part only, with nothing to
+   say where it stopped. `Grep` it for the headings and terms the edge's sides use,
+   then `Read` the sections they fall in with an `offset` and a `limit`.
+3. **Read every other long file the same way**, a skill, a template or a test
+   module included: `Grep` first, then `Read` the range. A claim about a part of a
+   file you did not read goes under **Not checked**.
+
 ## The three questions, and nothing else
 
 Answer these three for this one edge. Do not review code quality, style, test

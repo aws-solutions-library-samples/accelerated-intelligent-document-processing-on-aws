@@ -1,6 +1,7 @@
 
 ---
 title: "Quick Start"
+description: "Cold-start configuration authoring for new deployments (chat widget + `idp-cli bootstrap`)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -63,7 +64,8 @@ https://github.com/user-attachments/assets/7096c812-08be-4716-ad37-7ae4f3797fa7
 ## Web UI
 
 Quick Start is for **Admins**: it creates, and can activate, a configuration profile,
-which only an Admin may create (see [Role-based access control](rbac.md#permission-matrix)).
+which through Quick Start only an Admin may do (see [Role-based access control](rbac.md#permission-matrix)).
+An Author may create a profile within their scope from the Configuration Profiles page instead.
 Other roles are not offered it, and the chat routes refuse a Quick Start message
 from them.
 
@@ -78,7 +80,10 @@ When `EnableQuickStartWidget=true` (the default), an Admin can open Quick Start 
 - **The guided tour** — its last step points at the Quick Start button, and
   **Finish** opens it.
 
-Quick Start opens as a floating panel over the page you are on. **Minimize** keeps
+Quick Start opens as a floating panel. Pinned to a right corner (where it opens) on a
+window wide enough to leave a usable page beside it, it keeps that room, and the page
+reflows beside the panel rather than under it; pinned to a left corner, or on a narrower
+window, it floats over the page you are on, and can be moved, resized or minimized. **Minimize** keeps
 the conversation and leaves a round launcher in the corner to reopen it; **Close**
 ends the conversation.
 
@@ -111,6 +116,11 @@ ends the conversation.
    deployed with — it becomes active straight away. Otherwise the agent asks
    before making it the active profile, because the active profile is what every
    new document on the stack is processed with.
+
+   While `default` is [hook-only](lambda-hook-inference.md#hook-only-profiles),
+   attaching several files or a zip is refused, even when the active profile is
+   not hook-only, because the new `quickstart-…` profile has nothing stored yet and
+   so follows `default`. A single attached document is not refused when it starts.
 5. **Save and choose processing options.** When you approve the schema, the agent
    saves it as a new configuration profile. For that profile it then decides three
    things from your description and any examples, and tells you in one sentence
@@ -118,7 +128,7 @@ ends the conversation.
 
    | What the agent decides | Its choices | The setting it writes |
    |---|---|---|
-   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced — known document shape*: `disabled`, `llm_determined` or `page` |
+   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced - known document shape*: `disabled`, `llm_determined` or `page` |
    | Whether a document can hold a long table | yes (a bank statement, a transaction log, an invoice with pages of line items) · no | **Extraction mode** under Extraction: `advanced` or `simple` |
    | Whether to summarize each document | off unless you ask for summaries | **Enabled** under *Summarization (Optional)*: `true` or `false` |
 
@@ -161,6 +171,27 @@ You can review or switch configurations at any time from
 **Configuration › View/Edit Configuration** (see
 [Configuration Profiles](configuration-profiles.md)).
 
+### In French (Canada) or Korean
+
+Quick Start answers in the language the web UI is in (see
+[Interface language](web-ui.md#interface-language)), and names screens, menu items,
+settings and extensions as that language shows them. In French (Canada), for
+example, it points to **Configuration › Afficher/modifier la configuration**, to
+**Studio de test › Jeux de tests** for a generated test set, and to the
+**Générateur de jeux de tests** extension. Where the UI still shows a label in English,
+because its text is not yet in the message catalog or because an extension's catalog
+entry has no name in that language, Quick Start uses the English label too. Names
+that come from your work, such as profile, document class, field and sample names,
+are kept as they are. If you ask it to use another
+language, it does.
+
+The panel sends the UI's language with each message. The agent uses it only when it
+is exactly one of the languages the UI ships translated; any other value is treated
+as English, and in English the agent's instructions are unchanged. The labels the
+agent is given are read from the UI's own message catalogs and from the extension
+catalog's translations when the release is built, so they match what the screens
+show.
+
 ### Turning Quick Start off
 
 Set `EnableQuickStartWidget=false` at deploy time to turn Quick Start off in the
@@ -170,6 +201,14 @@ and its mention, the guided tour's last step, and the floating panel, and both c
 routes refuse a Quick Start message, so it cannot be reached by calling the API
 directly either. `idp-cli bootstrap` does not go through the chat routes and still
 works.
+
+Quick Start is also off while the active configuration profile is hook-only
+(`model_routing.require_lambda_hook: true`), because its agent calls Bedrock
+directly and cannot use a LambdaHook. The UI hides it in the same places, and both
+chat routes refuse a Quick Start message with a reply saying the active profile is
+hook-only. Activating a profile that is not hook-only brings it back. `idp-cli
+bootstrap --model-lambda-hook-arn` still works, since it sends its model calls to
+the hook. See [Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
 
 ---
 
@@ -238,8 +277,12 @@ upload your own documents instead.
 - **In a deployed stack**, install the **Test Set Generator** extension from the
   **Extensions** page (Feature Platform). The Quick Start agent discovers it at
   runtime and offers generation only when it's present.
-- **Locally**, install the generator alongside the library:
-  `pip install -e "lib/idp_common_pkg[synthesis]"`.
+- **Locally**, `pip install -e "lib/idp_common_pkg[synthesis]"` installs what
+  schema authoring and config and test-set creation need, but not the generator.
+  Local document generation also needs the separate `seed-data` package, which the
+  library does not install because it needs a numpy and a Pillow that conflict with
+  the library's pins (the extension installs it in its own container). When it is
+  missing, the CLI and the agent say so and suggest `pip install seed-data`.
 
 Generation is slow (minutes) and costs money — roughly a few dollars and several
 minutes per document at the default quality threshold, more at higher thresholds
@@ -273,4 +316,5 @@ minutes per document at the default quality threshold, more at higher thresholds
   model on Amazon Bedrock; request access before use (see
   [AWS Service Requirements](../README.md)).
 - **Synthetic generation** additionally requires the Test Set Generator extension
-  (deployed stack) or `idp_common[synthesis]` (local), as above.
+  (deployed stack) or, locally, the separate `seed-data` package alongside
+  `idp_common[synthesis]`, as above.

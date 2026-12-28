@@ -617,3 +617,206 @@ def test_marketplace_incomplete_catalog_entry_raises(
     )
     with pytest.raises(RuntimeError, match="incomplete"):
         mod.handler(event, None)
+
+
+def test_an_installed_extension_left_out_of_the_catalog_is_not_found(
+    monkeypatch, mock_stack, load_lambda
+):
+    """A publish that left an extension out (its images were not built) drops its
+    catalog entry, while a stack may still have it installed from an earlier
+    release. Its update link must answer "not in this catalog" (404), not fail
+    with a 500 or build a URL to a template that was not published.
+    """
+    bucket = mock_stack["bucket"]
+    table = mock_stack["table_name"]
+    _put_catalog(bucket, [_oss_entry("pii-anonymizer", "0.3.3", bucket)])
+    boto3.resource("dynamodb", region_name="us-east-1").Table(table).put_item(
+        Item={
+            "featureId": "decision-model-decider",
+            "displayName": "Decider",
+            "installedVersion": "0.1.2",
+            "stackName": "host-feature-decision-model-decider",
+            "stackRegion": "us-east-1",
+            "uiBundlePath": "features/decision-model-decider/v0.1.2/",
+            "installedAt": "2026-01-01T00:00:00Z",
+        }
+    )
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    event = make_appsync_event(
+        "getFeatureLaunchUrl", {"featureId": "decision-model-decider"}, groups=["Admin"]
+    )
+    with pytest.raises(mod.ResourceNotFound, match="decision-model-decider"):
+        mod.handler(event, None)
+
+
+# The host value source an install is given (idp_feature_sdk.host_values). Driven
+# through the handler from the catalog entry, which is what the handler reads: it
+# has no manifest.json in hand (manifest is None on both branches).
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ({"hostValueSources": ["exports", "ssm"]}, "ssm"),
+        # An extension published before the switch: its template has no
+        # HostValueSource, and passing one would be a hard CloudFormation refusal.
+        ({}, None),
+        ({"hostValueSources": ["exports"]}, None),
+        ({"hostValueSources": "ssm"}, None),
+    ],
+)
+def test_the_host_tells_an_extension_that_accepts_it_to_read_ssm(
+    monkeypatch, mock_stack, load_lambda, extra, expected
+):
+    bucket = mock_stack["bucket"]
+    entry = {**_oss_entry("docs-by-status", "1.2.3", bucket), **extra}
+    _put_catalog(bucket, [entry])
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    event = make_appsync_event(
+        "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+    )
+    result = mod.handler(event, None)
+    params = json.loads(result["parameters"])
+    assert params.get("HostValueSource") == expected
+    frag_query = parse_qs(urlparse(result["launchUrl"]).fragment.split("?", 1)[1])
+    assert frag_query.get("param_HostValueSource", [None])[0] == expected
+
+
+def test_a_default_parameter_cannot_point_the_source_back(
+    monkeypatch, mock_stack, load_lambda
+):
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    params = mod._parameters_for_feature(
+        "x",
+        "1.0.0",
+        {"defaultParameters": {"HostValueSource": "exports"}},
+        "bkt",
+        catalog_entry={"hostValueSources": ["exports", "ssm"]},
+    )
+    assert params["HostValueSource"] == "ssm"
+
+
+def test_a_terraform_host_builds_no_console_link_and_calls_no_cloudformation(
+    monkeypatch, mock_stack, load_lambda
+):
+    """On a Terraform host the extension installs as a Terraform module: the
+    resolver says so and returns no CloudFormation console URL, and it does not
+    call DescribeStacks even for an installed extension (the account may deny
+    cloudformation:*)."""
+    import boto3 as _boto3
+
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    _boto3.resource("dynamodb", region_name="us-east-1").Table(
+        mock_stack["table_name"]
+    ).put_item(
+        Item={
+            "featureId": "docs-by-status",
+            "installedVersion": "1.0.0",
+            "stackName": "idp-main-feature-docs-by-status",
+        }
+    )
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    monkeypatch.setenv("TERRAFORM_RUNNER_ENABLED", "true")
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+
+    def _no_cloudformation(**_kwargs):
+        raise AssertionError("a Terraform host must not call CloudFormation")
+
+    monkeypatch.setattr(mod._cfn, "describe_stacks", _no_cloudformation)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert result["deploymentTool"] == "terraform"
+    assert result["terraformRunnerEnabled"] is True
+    assert result["launchUrl"] == ""
+    assert result["stackName"] == "idp-main-feature-docs-by-status"
+
+
+def test_a_cloudformation_host_says_so(monkeypatch, mock_stack, load_lambda):
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    monkeypatch.delenv("HOST_DEPLOYMENT_TOOL", raising=False)
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert result["deploymentTool"] == "cloudformation"
+    assert result["terraformRunnerEnabled"] is False
+    assert "quickcreate" in result["launchUrl"]
+
+
+def test_a_cloudformation_host_gives_the_cli_command_with_every_value(
+    monkeypatch, mock_stack, load_lambda
+):
+    """#2889 Step 1: beside the console link, the idp-feature-cli command."""
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    monkeypatch.delenv("HOST_DEPLOYMENT_TOOL", raising=False)
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    command = result["cliCommand"]
+    assert command.startswith("idp-feature-cli deploy \\\n")
+    assert "--terraform" not in command
+    assert f"--template-url {result['templateUrl']}" in command
+    assert f"--host-stack-name {mod._MAIN_STACK_NAME}" in command
+    assert f"--stack-name {result['stackName']}" in command
+    assert "<" not in command and result["terraformUnavailable"] is None
+
+
+@pytest.mark.parametrize(
+    "entry_extra, unavailable",
+    [
+        ({}, True),
+        ({"hostValueSources": ["exports"]}, True),
+        ({"hostValueSources": ["exports", "ssm"]}, False),
+    ],
+)
+def test_a_terraform_host_says_when_a_release_has_no_module(
+    monkeypatch, mock_stack, load_lambda, entry_extra, unavailable
+):
+    """#2886: the page shows 'not yet available for Terraform deployments'
+    instead of an install that fails with AccessDenied."""
+    bucket = mock_stack["bucket"]
+    entry = {**_oss_entry("docs-by-status", "2.0.0", bucket), **entry_extra}
+    if not entry_extra:
+        entry.pop("hostValueSources", None)
+    _put_catalog(bucket, [entry])
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert bool(result["terraformUnavailable"]) is unavailable
+    if unavailable:
+        assert "not yet available for Terraform" in result["terraformUnavailable"]
+
+
+def test_the_unavailable_rule_is_the_sdks(monkeypatch, mock_stack, load_lambda):
+    """The resolver cannot import the SDK; its rule and message are the SDK's."""
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    for entry in (
+        {"featureId": "x"},
+        {"featureId": "x", "hostValueSources": ["exports"]},
+        {"featureId": "x", "hostValueSources": ["ssm"]},
+        {"featureId": "x", "hostValueSources": "ssm"},
+    ):
+        assert mod._terraform_unavailable(
+            "x", entry
+        ) == TerraformOperation.host_extension_terraform_unavailable(entry)

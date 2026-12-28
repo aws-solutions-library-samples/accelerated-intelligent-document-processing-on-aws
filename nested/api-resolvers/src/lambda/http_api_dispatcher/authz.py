@@ -76,6 +76,8 @@ import logging
 import os
 from typing import Any, Dict, List, Union
 
+from idp_common.cognito_groups import groups_from_claim
+
 logger = logging.getLogger()
 
 _MANIFEST_PATH = os.path.join(os.path.dirname(__file__), "api_rbac_manifest.json")
@@ -253,10 +255,7 @@ def caller_groups(event: Dict[str, Any]) -> List[str]:
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return [g for g in groups if isinstance(g, str)]
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def enforce(field: str, event: Dict[str, Any]) -> None:

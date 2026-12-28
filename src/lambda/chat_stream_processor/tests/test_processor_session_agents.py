@@ -58,7 +58,7 @@ def chat(world, monkeypatch):  # noqa: F811
 
     world.processor.set_sink(sink)
 
-    async def answer(_client, _orchestrator, _prompt, _session_id):
+    async def answer(_client, _orchestrator, _prompt, _session_id, turn=None):
         if world.data_agent_answers:
             # What the orchestrator's Analytics tool does before handing its
             # result on.

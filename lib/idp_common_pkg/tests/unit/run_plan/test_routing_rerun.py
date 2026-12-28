@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from idp_common.config.models import IDPConfig
 from idp_common.models import Document, Status
 from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunKind
 from idp_common.run_plan.routing_rerun import (
@@ -437,7 +438,8 @@ class TestTheSender:
         assert refused.value.code == "REVISION_HAS_PREPROCESSING_HOOK"
         assert "preprocessing hook" in refused.value.message
         assert documents.updated == [] and queue.sent == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        # It stays on the row too, until the tracker has failed the document.
+        assert documents.removed == []
         # The audit of why the document was routed survives the refusal.
         (entry,) = history.entries
         assert (entry.event, entry.source_id) == (
@@ -573,6 +575,54 @@ class TestTheCheckWithOverrides:
         assert why.startswith("The override 'extraction.temperature' is not valid")
 
 
+class _HookOnly(_Manager):
+    """A manager whose named (profile, revision) pairs are hook-only."""
+
+    def __init__(self, *pairs, **more):
+        super().__init__(**more)
+        self._pairs = pairs
+
+    def get_merged_configuration(self, version, revision=None):
+        config = super().get_merged_configuration(version, revision)
+        if (version, revision) not in self._pairs:
+            return config
+        return IDPConfig.model_validate(
+            {"model_routing": {"require_lambda_hook": True}}
+        )
+
+
+class TestAHookOnlyProfileWithOverrides:
+    """A Bedrock model is refused at the revision the run will be pinned to."""
+
+    @pytest.mark.parametrize(
+        ("profile", "pin"), [("", ("tenant-a", 3)), ("careful", ("careful", 9))]
+    )
+    def test_the_routing_step_refuses_it(self, profile, pin):
+        manager = _HookOnly(pin, published={"tenant-a": 5, "careful": 9})
+
+        why = rerun_check(_document(), manager)("extraction", profile, ESCALATION)
+
+        assert why.startswith("The profile the run uses is hook-only")
+        assert f"extraction.model is '{LARGE_MODEL}'" in why
+
+    def test_another_revision_being_hook_only_does_not_matter(self):
+        manager = _HookOnly(("tenant-a", 5), published={"tenant-a": 5})
+
+        assert rerun_check(_document(), manager)("extraction", "", ESCALATION) == ""
+
+    def test_the_sender_refuses_it_and_queues_nothing(self):
+        queue, documents = _Queue(), _rows()
+
+        with pytest.raises(RerunRefused) as refused:
+            _sender(documents, queue, _HookOnly(("tenant-a", 3))).send(
+                KEY, _escalation(), execution_arn=ARN, run_id="run-9", at_ms=STOP_MS
+            )
+
+        assert refused.value.code == "OVERRIDES_REFUSED"
+        assert queue.sent == []
+        assert documents.updated == []
+
+
 class TestTheSenderWithOverrides:
     def test_overrides_alone_keep_the_profile_revision_and_source(self):
         queue, history = _Queue(), _History()
@@ -651,7 +701,7 @@ class TestTheSenderWithOverrides:
         assert refused.value.code == "OVERRIDES_REFUSED"
         assert "is not a setting an override can change" in refused.value.message
         assert documents.updated == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        assert documents.removed == []
         assert queue.sent == []
         # The routing record, with the overrides, goes into the history.
         (entry,) = history.entries
@@ -685,7 +735,7 @@ class TestTheSenderWithOverrides:
         assert refused.value.code == "PLAN_REFUSED"
         assert "The run cannot be queued" in refused.value.message
         assert documents.updated == [] and queue.sent == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        assert documents.removed == []
 
     def test_the_log_names_the_override_keys_only(self, caplog):
         import logging

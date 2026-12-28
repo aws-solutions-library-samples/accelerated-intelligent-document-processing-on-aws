@@ -269,8 +269,9 @@ def _definition_options(command):
 def _show(queue) -> None:
     err_console.print(
         f"  id: [cyan]{escape(queue.id)}[/cyan]  name: {escape(queue.name or '')}  "
-        f"priority: {queue.priority}  enabled: {queue.enabled}  "
-        f"version: {queue.version}"
+        f"priority: {escape(str(queue.priority))}  "
+        f"enabled: {escape(str(queue.enabled))}  "
+        f"version: {escape(str(queue.version))}"
     )
     lists = (
         ("Accepted reasons", queue.accepted_reasons),
@@ -279,7 +280,7 @@ def _show(queue) -> None:
         ("Release reasons", queue.release_reasons),
     )
     for title, entries in lists:
-        err_console.print(f"  {title}: {escape(_reasons_text(entries))}")
+        err_console.print(f"  {escape(title)}: {escape(_reasons_text(entries))}")
 
 
 def _reasons_text(entries) -> str:
@@ -352,11 +353,11 @@ def list_queues(
         table.add_row(
             escape(queue.id) + (" (default)" if queue.is_default_queue else ""),
             escape(queue.name or ""),
-            str(queue.priority),
+            escape(str(queue.priority)),
             "yes" if queue.enabled else "no",
             str(len(queue.eligible_annotators or [])),
-            str(queue.time_limit_minutes),
-            str(queue.version),
+            escape(str(queue.time_limit_minutes)),
+            escape(str(queue.version)),
         )
     err_console.print(table)
     if page.next_token:
@@ -461,7 +462,7 @@ def delete_queue(stack_name: str, region: Optional[str], queue_id: str, yes: boo
         _fail(str(e))
     err_console.print(
         f"[green]✓ Deleted the review queue '{escape(queue_id)}'[/green]; "
-        f"{moved} document(s) moved to the Default queue"
+        f"{escape(str(moved))} document(s) moved to the Default queue"
     )
 
 

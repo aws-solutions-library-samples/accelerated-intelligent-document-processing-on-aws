@@ -97,7 +97,12 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     if point == "preprocessing":
         return run_preprocessing(event, _clients(), function_arn)
     if point == "postOcr":
-        return run_post_ocr(event, _clients(), _buckets())
+        return run_post_ocr(
+            event,
+            _clients(),
+            _buckets(),
+            remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
+        )
     if point == "postprocessing":
         return run_postprocessing(event, _clients(), _buckets())
     raise ValueError(f"the PII tokenizer does not run at hook point {point!r}")

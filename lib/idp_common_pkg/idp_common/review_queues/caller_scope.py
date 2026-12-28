@@ -22,14 +22,17 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     caller_email_from_claims,
     caller_sub_from_claims,
     resolve_allowed_config_versions,
 )
 from idp_common.notifications import recipient_key_from_claims
+
+from .models import UserInfo
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +56,40 @@ class ReviewIdentity:
     allowed_versions: Optional[list[str]]
 
 
+def user_scope_lookup(
+    *,
+    cache: Any,
+    dynamodb: Any = None,
+    users_table_name: Optional[str] = None,
+) -> Callable[[UserInfo], Optional[list[str]]]:
+    """A ``scope_lookup`` for the review service: another user's scope.
+
+    Used when an Admin assigns an item to someone, so the assignee is held to the
+    same configuration-profile scope their own calls are. The lookup receives the
+    address as the user directory stores it and the ``sub``, never the lowercased
+    key. It raises whenever the scope cannot be evaluated; the service refuses the
+    assignment then. Without ``dynamodb`` a resource is built on first use.
+    """
+    state: dict[str, Any] = {"ddb": dynamodb}
+
+    def lookup(info: UserInfo) -> Optional[list[str]]:
+        if state["ddb"] is None:
+            import boto3
+
+            state["ddb"] = boto3.resource("dynamodb")
+        return resolve_allowed_config_versions(
+            info.issued_email,
+            users_table_name=users_table_name or os.environ.get("USERS_TABLE_NAME", ""),
+            dynamodb=state["ddb"],
+            caller_sub=info.sub,
+            cache=cache,
+        )
+
+    return lookup
+
+
 def _groups(claims: Mapping[str, Any]) -> frozenset[str]:
-    groups = claims.get("cognito:groups") or []
-    return frozenset([groups] if isinstance(groups, str) else list(groups))
+    return frozenset(groups_from_claim(claims.get("cognito:groups")))
 
 
 def review_identity_from_claims(

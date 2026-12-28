@@ -1,5 +1,6 @@
 ---
 title: "Test Set - ConfBench"
+description: "Deploys the ConfBench benchmark into Test Studio on demand"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -46,7 +47,9 @@ https://github.com/user-attachments/assets/0b164e6d-c694-4127-8be9-45ec7fd41bee
 
 ## Why this is an extension, not a pre-deployed test set
 
-The accelerator pre-deploys four benchmark datasets on every stack deployment.
+The accelerator pre-deploys four benchmark datasets on every stack deployment, each of
+which can be turned off with its stack parameter (see
+[Choosing which test sets a stack deploys](../test-studio.md#choosing-which-test-sets-a-stack-deploys)).
 ConfBench is deliberately not one of them:
 
 | Dataset | Size |

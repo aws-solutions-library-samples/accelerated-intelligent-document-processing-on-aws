@@ -1,5 +1,6 @@
 ---
 title: "Workflows design"
+description: "The design decisions behind workflows, which run a business process as a case over document processing, DMN decisions and human judgment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -84,30 +85,25 @@ routing table on `builtin`, the default, imports nothing new. Workflow decision 
 `KieEngine.evaluate_model`, which evaluates whole models rather than one table.
 
 **Build path.** Neither CI image (`python:3.13-bookworm`) nor the publishing environment
-has a JDK, and the publisher must not need one. So the engine stack builds the engine
-jar in its own CodeBuild project during deployment, as the unified pattern builds its
-container images. The publisher uploads the source as a content-addressed zip. A custom
-resource starts the build only when no jar exists for that content hash, then returns the
-jar's S3 key, and the function's `Code` names that key. The function is packaged as a zip
-rather than an image because SnapStart does not support container images. Locally, `make
--C nested/workflows dmn-engine` runs Maven and the engine's JUnit suite in a
-`maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK. With
-`DeployInVPC` on, the build and the engine function run in the stack's VPC subnets, and
-the build fetches the engine's dependencies from Maven Central (see
-[VPC Secured Mode](./vpc-secured-mode.md#environments-without-internet-access)).
+has a JDK, and the publisher must not need one. So the publisher builds the engine jar
+with Maven inside the pinned Maven container, running the engine's JUnit suite as it
+does, and packages the jar into an arm64 container image on the AWS Lambda java21 base,
+as it does every function's image. The root stack's image bootstrap copies the image
+into the stack's repository, and the function pulls it by digest. SnapStart applies to
+an image on that base, so the function keeps it. Locally, `make -C nested/workflows
+dmn-engine` runs Maven and the engine's JUnit suite in a `maven:3-amazoncorretto-21`
+container, so a developer needs Docker but no JDK.
 
 **Operations.** The engine stack is created on every deployment except a headless one,
 which has no review queues and no workflows to call it. Its function is named
 `<StackName>-dmn-engine` and logs to `/<engine stack>/lambda/DmnEngineFunction`. The
 workflows stack receives the `live` alias's ARN as a parameter and exports it as
 `<StackName>-DmnEngineFunctionArn`, and the main stack reports it as its
-`DmnEngineFunctionArn` output. The bucket holding the jars, `EngineArtifactBucket`, is
-declared in the main stack and passed to the engine stack by name and ARN,
-so CloudFormation names it after the main stack as it does every other bucket of the
-deployment. It writes its S3 server access logs to the main stack's `LoggingBucket`,
-under `workflows-engine-artifact-bucket-logs/`, as the main stack's own buckets do. The engine function is traced with X-Ray when
-`EnableXRayTracing` is `true` (the default), and the published version records the
-tracing setting, so changing it publishes a new version. Two alarms, on the function's
+`DmnEngineFunctionArn` output. With `DeployInVPC` on, the
+function runs in the stack's VPC subnets. It is traced with X-Ray when
+`EnableXRayTracing` is `true` (the default). The published version records the image
+digest, the tracing setting, the log level and the security group, so changing one of
+them publishes a new version. Two alarms, on the function's
 Lambda `Errors` and `Throttles`, notify the main stack's `AlertsTopic`. The engine
 answers a refused or invalid model in its response, so a Lambda error means an
 unhandled exception, a timeout or running out of memory. The workflows IAM API's stage
@@ -1542,7 +1538,7 @@ through the API, not by CloudFormation, so deleting the stack does not delete th
 
 The workflows stack adds:
 
-* `WorkflowStepsFunction` (Python 3.12, on the base layer's x86_64), with its own
+* `WorkflowStepsFunction` (a Python 3.12 container image, arm64), with its own
   KMS-encrypted log group `/<StackName>/lambda/WorkflowStepsFunction`. Its role reads
   the definitions table, writes the cases and policies tables, uses the stack's key and
   invokes the DMN engine's `live` alias;
@@ -1606,7 +1602,7 @@ clients of the Cognito route.
   authorized against the state machine whose execution issued it, and the listener's
   identical grant resumed a live case on a deployed stack.
 
-* for triggers, `WorkflowTriggerFunction` (Python 3.12, on the base layer's x86_64,
+* for triggers, `WorkflowTriggerFunction` (a Python 3.12 container image, arm64,
   60-second timeout), with its own KMS-encrypted log group
   `/<StackName>/lambda/WorkflowTriggerFunction`, and `WorkflowIntakeRule`, the
   EventBridge rule that sends it the InputBucket's `Object Created` events under

@@ -1055,8 +1055,30 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
     if why or st != 200 or w_st != 200 or work is None or key not in work:
         detail = (
             why
-            or f"claimer preview {st}, My Work {w_st}, item listed: {bool(work and key in work)}"
+            or f"claimer preview {st}, Home > Tasks {w_st}, item listed: {bool(work and key in work)}"
         )
+        reason = None if seeded.get("scoped") else ctx.get("unscoped_denied")
+        if reason and not why:
+            # The seeded Annotators carry no allowedConfigVersions (the seed could
+            # not give them one: ``seeded["scoped"]`` is false), and this stack
+            # refuses an unscoped non-admin every profile, so the claimer cannot
+            # reach its own item, whether the refusal arrives as a 403 or as a
+            # listing the item is filtered out of. Any completed answer is read that
+            # way, because the result is a skip and never a pass; a call that did
+            # not complete is still an ERROR.
+            record(
+                results,
+                "getReviewItem",
+                "review-claimer(positive control)",
+                "SKIP",
+                False,
+                f"{SEC_REVIEW_IDOR}: skipped: {reason} - the unscoped claimer is "
+                f"refused its own item ({detail}), so the leak checks would prove "
+                "nothing and none were run",
+                outcome="SKIP",
+            )
+            print(f"  Claimer getReviewItem -> {st} (SKIP: {reason})")
+            return
         record(
             results,
             "getReviewItem",
@@ -1075,7 +1097,7 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
         "review-claimer(positive control)",
         st,
         True,
-        f"{SEC_REVIEW_IDOR}: the claimer sees the item and it is in their My Work",
+        f"{SEC_REVIEW_IDOR}: the claimer sees the item and it is in their Home > Tasks",
     )
     print(f"  Claimer getReviewItem -> {st} (OK)")
 
@@ -1107,7 +1129,7 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
             record, results, field, "member-B(acts on A's claim)", (st, body), 403
         )
 
-    # 4. B's own My Work doesn't hold A's item.
+    # 4. B's own Home > Tasks doesn't hold A's item.
     st, body = call_body(api, "listMyReviewWork", {"limit": 100}, toks["B"])
     why = _inconclusive_response(st, body)
     keys_b = _review_page_keys(body)
@@ -1115,12 +1137,12 @@ def _run_review_idor_checks(ctx, record, results, seeded, call_body):
     record(
         results,
         "listMyReviewWork",
-        "member-B(My Work)",
+        "member-B(Home > Tasks)",
         st,
         ok,
         f"{SEC_REVIEW_IDOR}: INCONCLUSIVE — {why}"
         if why
-        else f"{SEC_REVIEW_IDOR}: B's My Work must not hold A's claim; got {st}",
+        else f"{SEC_REVIEW_IDOR}: B's Home > Tasks must not hold A's claim; got {st}",
         outcome="ERROR" if why else None,
     )
 

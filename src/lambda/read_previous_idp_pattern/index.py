@@ -1,41 +1,50 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
+"""ReadPreviousIDPPatternFunction: reads the stack's previous IDPPattern setting.
+
+A read only. Under the custom-resource contract (``idp_common.cfn.custom_resource``)
+a Delete removes nothing in any stack status, because it never wrote anything.
+"""
 
 import json
 import logging
+import os
 
 import boto3
-import cfnresponse
-from log_sanitizer import sanitize_event_for_logging
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def handler(event, context):
+    logger.info(json.dumps(sanitize_event_for_logging(event)))
+    return custom_resource.run(event, context, create=read_pattern, remove_created=None)
+
+
+def read_pattern(request):
     """
     Reads the current IDPPattern from SSM SettingsParameter before
-    UpdateSettingsValues overwrites it with "Unified".
+    UpdateSettingsValuesG2 overwrites it with "Unified".
     This detects Pattern-1 → Unified upgrades so BDA can be auto-enabled.
+    Never fails: an unreadable parameter answers an empty IDPPattern.
     """
-    logger.info(json.dumps(sanitize_event_for_logging(event)))
     response_data = {"IDPPattern": ""}
-
     try:
-        if event["RequestType"] in ("Create", "Update"):
-            ssm_name = event["ResourceProperties"].get("SettingsParameterName", "")
-            if ssm_name:
-                ssm = boto3.client("ssm")
-                try:
-                    param = ssm.get_parameter(Name=ssm_name)
-                    settings = json.loads(param["Parameter"]["Value"])
-                    response_data["IDPPattern"] = settings.get("IDPPattern", "")
-                    logger.info(f"Previous IDPPattern: {response_data['IDPPattern']}")
-                except ssm.exceptions.ParameterNotFound:
-                    logger.info("Settings parameter not found (new stack)")
-                except Exception as e:
-                    logger.warning(f"Error reading settings: {e}")
+        ssm_name = request.properties.get("SettingsParameterName", "")
+        if ssm_name:
+            ssm = boto3.client("ssm")
+            try:
+                param = ssm.get_parameter(Name=ssm_name)
+                settings = json.loads(param["Parameter"]["Value"])
+                response_data["IDPPattern"] = settings.get("IDPPattern", "")
+                logger.info(f"Previous IDPPattern: {response_data['IDPPattern']}")
+            except ssm.exceptions.ParameterNotFound:
+                logger.info("Settings parameter not found (new stack)")
+            except Exception as e:
+                logger.warning(f"Error reading settings: {e}")
     except Exception as e:
         logger.error(f"Error: {e}")
-
-    cfnresponse.send(event, context, cfnresponse.SUCCESS, response_data)
+    return custom_resource.Created(data=response_data)

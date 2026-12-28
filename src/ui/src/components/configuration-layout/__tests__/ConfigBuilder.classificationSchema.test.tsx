@@ -21,12 +21,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
 
 import ConfigBuilder, { enumOptionLabel } from '../ConfigBuilder';
+
+// ConfigBuilder formats its text with react-intl, so it renders under an English provider.
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 // vitest runs from src/ui.
 const TEMPLATE = path.resolve(process.cwd(), '../../patterns/unified/template.yaml');
@@ -57,9 +66,9 @@ const expandAll = (node: unknown): unknown => {
 
 const classificationSchema = (() => {
   const doc = yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-    Resources: { UpdateSchemaConfig: { Properties: { Schema: { properties: { classification: Record<string, unknown> } } } } };
+    Resources: { UpdateSchemaConfigG2: { Properties: { Schema: { properties: { classification: Record<string, unknown> } } } } };
   };
-  const cls = doc.Resources.UpdateSchemaConfig.Properties.Schema.properties.classification;
+  const cls = doc.Resources.UpdateSchemaConfigG2.Properties.Schema.properties.classification;
   return expandAll({ ...cls, dependsOn: undefined }) as Record<string, unknown>;
 })();
 
@@ -134,9 +143,9 @@ describe('the shipped classification schema', () => {
 describe('enum labels across the whole shipped schema', () => {
   const fullSchema = (
     yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-      Resources: { UpdateSchemaConfig: { Properties: { Schema: Record<string, unknown> } } };
+      Resources: { UpdateSchemaConfigG2: { Properties: { Schema: Record<string, unknown> } } };
     }
-  ).Resources.UpdateSchemaConfig.Properties.Schema;
+  ).Resources.UpdateSchemaConfigG2.Properties.Schema;
 
   const labelled: { path: string; node: Record<string, unknown> }[] = [];
   const walk = (node: unknown, at: string): void => {

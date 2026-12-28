@@ -16,6 +16,8 @@ import {
   parsePricingData,
   parseStepFunctionPayload,
   parseBedrockModelsQuota,
+  averageWeightedScoreOf,
+  hasFieldMetricEntries,
 } from '../awsjson-parsers';
 
 // ---------------------------------------------------------------------------
@@ -262,5 +264,37 @@ describe('per-parser smoke tests', () => {
 
   it('parseBedrockModelsQuota: returns null for null', () => {
     expect(parseBedrockModelsQuota(null)).toBeNull();
+  });
+});
+
+describe('averageWeightedScoreOf', () => {
+  it('prefers the resolver’s mean, which survives a run whose per-document scores were not stored', () => {
+    expect(averageWeightedScoreOf({ avgWeightedOverallScore: 0.8, weightedOverallScores: '{}' })).toBe(0.8);
+    expect(averageWeightedScoreOf({ avgWeightedOverallScore: 0.8, weightedOverallScores: '{"a.pdf": 0.2}' })).toBe(0.8);
+  });
+
+  it('recomputes from the finite per-document scores when the mean is absent or not a finite number', () => {
+    for (const avgWeightedOverallScore of [undefined, null, Number.NaN, '0.8']) {
+      expect(
+        averageWeightedScoreOf({ avgWeightedOverallScore, weightedOverallScores: '{"a.pdf": 0.5, "b.pdf": 1.0, "c.pdf": null}' }),
+      ).toBe(0.75);
+    }
+  });
+
+  it('is null with neither', () => {
+    expect(averageWeightedScoreOf({})).toBeNull();
+    expect(averageWeightedScoreOf({ weightedOverallScores: '{}' })).toBeNull();
+  });
+});
+
+describe('hasFieldMetricEntries', () => {
+  it('is false for field metrics left out of the reply, which arrive as an empty map', () => {
+    expect(hasFieldMetricEntries({ fieldMetrics: {} })).toBe(false);
+    expect(hasFieldMetricEntries({})).toBe(false);
+    expect(hasFieldMetricEntries({ fieldMetrics: null })).toBe(false);
+  });
+
+  it('is true for a run with any field metric', () => {
+    expect(hasFieldMetricEntries({ fieldMetrics: { 'Invoice.Total': { accuracy: 1 } } })).toBe(true);
   });
 });

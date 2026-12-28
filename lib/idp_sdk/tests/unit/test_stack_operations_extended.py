@@ -125,9 +125,19 @@ class FakeDeployer:
         self.calls["delete_stack"] = kwargs
         return self.delete_result
 
+    def _cleanup_additional_resources(self, identifier):
+        self.calls["_cleanup_additional_resources"] = identifier
+
     def cleanup_retained_resources(self, identifier):
         self.calls["cleanup_retained_resources"] = identifier
         return self.cleanup_result
+
+    def take_delete_notes(self):
+        self.calls["take_delete_notes"] = True
+        return []
+
+    def release_lambda_enis(self, stack_name, result):
+        self.calls["release_lambda_enis"] = stack_name
 
     # -- reads -------------------------------------------------------------
     def _stack_exists(self, name):
@@ -598,6 +608,7 @@ class TestDelete:
             "stack_name": STACK_NAME,
             "empty_buckets": True,
             "wait": False,
+            "defer_eni_release": True,
         }
 
     def test_an_initiated_delete_counts_as_a_successful_initiation(
@@ -914,6 +925,53 @@ class TestMonitor:
         assert result.success is True
         assert result.status == "DELETE_COMPLETE"
         assert result.outputs == {}
+        # Never listed, so there is no id to clean up after.
+        assert "_cleanup_additional_resources" not in deployer.calls
+
+    def test_a_watched_delete_cleans_up_after_the_stack_as_a_waited_one_does(
+        self, deployer, aws_credentials, fake_clock
+    ):
+        """``idp-cli delete --wait`` after a delete that did not wait watches it
+        here; the cleanup a waited delete runs (the retained Knowledge Base roles
+        among it, #2964) runs too, for the id the stack had while it was listed."""
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1"  # arn-partition-ok: test fixture
+        deployer.cfn = FakeCfn(
+            [
+                {
+                    "Stacks": [
+                        {"StackStatus": "DELETE_IN_PROGRESS", "StackId": stack_id}
+                    ]
+                },
+                _client_error("Stack with id s does not exist"),
+            ]
+        )
+
+        result = _client().stack.monitor(operation="DELETE")
+
+        assert result.success is True
+        assert deployer.calls["_cleanup_additional_resources"] == stack_id
+
+    def test_a_delete_watched_only_to_observe_cleans_up_nothing(
+        self, deployer, aws_credentials, fake_clock
+    ):
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1"  # arn-partition-ok: test fixture
+        deployer.cfn = FakeCfn(
+            [
+                {
+                    "Stacks": [
+                        {"StackStatus": "DELETE_IN_PROGRESS", "StackId": stack_id}
+                    ]
+                },
+                _client_error("Stack with id s does not exist"),
+            ]
+        )
+
+        result = _client().stack.monitor(
+            operation="DELETE", clean_up_after_delete=False
+        )
+
+        assert result.success is True
+        assert "_cleanup_additional_resources" not in deployer.calls
 
     def test_a_delete_reporting_no_stacks_is_also_a_success(
         self, deployer, aws_credentials, fake_clock

@@ -18,10 +18,14 @@ run (``addopts = -m "not integration"`` in pytest.ini) and only execute with::
 
 A test that hits an access/availability error (no model access, wrong region)
 is skipped rather than failed, so the suite stays green where the models are
-not enabled.
+not enabled. With ``IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1`` it fails instead:
+the nightly GitLab job sets it, because the CI account has these models enabled,
+so there an access error is a missing grant on the job's role, not an account
+without the model, and a skip would report it as green.
 """
 
 import io
+import os
 
 import pytest
 
@@ -43,6 +47,8 @@ _AVAILABILITY_MARKERS = (
 
 def _skip_if_unavailable(exc: Exception) -> None:
     msg = str(exc)
+    if os.environ.get("IDP_INTEGRATION_REQUIRE_MODEL_ACCESS") == "1":
+        raise exc
     if any(marker.lower() in msg.lower() for marker in _AVAILABILITY_MARKERS):
         pytest.skip(
             f"OpenAI Responses model not available in this account/region: {msg}"

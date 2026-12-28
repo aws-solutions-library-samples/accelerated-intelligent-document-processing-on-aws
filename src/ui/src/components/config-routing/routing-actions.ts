@@ -13,6 +13,7 @@
 // No action means no review at the Review Routing step, and nothing at a hook point.
 // What is checked here is what the editor can tell; the server checks a saved outcome
 // again.
+import { HOOK_ONLY_POLICY, hookOnlyFieldRule } from '../../utils/hook-only-policy';
 import { PIPELINE_STEPS, REVIEW_ROUTING_STAGE, isHookStage, nextStepIndex } from './routing-stages';
 import { ACTION_OVERRIDE, ACTION_REVIEW_QUEUE, ACTION_RUN_FROM, type OutcomeKind, type RoutingAction } from './routing-types';
 
@@ -101,7 +102,7 @@ export const outcomeOf = (actions: readonly RoutingAction[]): OutcomeDraft => {
 };
 
 /** Why an override's value cannot be stored, as a message key. */
-export type OverrideValueProblem = 'required' | 'ratio' | 'number' | 'count' | 'boolean';
+export type OverrideValueProblem = 'required' | 'ratio' | 'number' | 'count' | 'boolean' | 'hookOnly';
 
 /** An override's value as stored, or why it cannot be. A key outside the allowlist keeps its text. */
 export const parseOverrideValue = (key: string, text: string): { value: unknown } | { problem: OverrideValueProblem } => {
@@ -178,6 +179,23 @@ export const overrideKeysFor = (draft: Pick<OutcomeDraft, 'kind' | 'startAt'>, s
   return OVERRIDE_KEYS.filter((entry) => PIPELINE_STEPS.indexOf(entry.step) >= first);
 };
 
+/** What the editor knows of the profile whose routing is edited. */
+export interface EditedProfile {
+  /** Every model call of the profile goes through a LambdaHook. */
+  hookOnly?: boolean;
+  name?: string;
+}
+
+/**
+ * True when an override of `key` can only be LambdaHook: a model setting, in a run under
+ * a hook-only profile. A run under another profile follows that profile's rule, which
+ * the server checks.
+ */
+export const overrideIsHookOnly = (draft: Pick<OutcomeDraft, 'kind' | 'profile'>, key: string, edited: EditedProfile): boolean =>
+  Boolean(edited.hookOnly) &&
+  (draft.kind === 'override' || !draft.profile || draft.profile === edited.name) &&
+  hookOnlyFieldRule(key)?.kind === 'hookable';
+
 /** What is wrong with one override row, as message keys. */
 export interface OverrideRowProblems {
   key?: 'required' | 'notAllowed' | 'duplicate';
@@ -196,7 +214,8 @@ export interface OutcomeProblems {
   rows: OverrideRowProblems[];
 }
 
-const rowProblems = (rows: readonly OverrideRow[], allowed: readonly OverrideKey[]): OverrideRowProblems[] => {
+const rowProblems = (draft: OutcomeDraft, allowed: readonly OverrideKey[], edited: EditedProfile): OverrideRowProblems[] => {
+  const rows = draft.overrides;
   const seen = new Map<string, number>();
   rows.forEach((row) => seen.set(row.key, (seen.get(row.key) ?? 0) + 1));
   return rows.map((row) => {
@@ -206,11 +225,17 @@ const rowProblems = (rows: readonly OverrideRow[], allowed: readonly OverrideKey
     else if ((seen.get(row.key) ?? 0) > 1) problems.key = 'duplicate';
     const parsed = parseOverrideValue(row.key, row.value);
     if ('problem' in parsed) problems.value = parsed.problem;
+    else if (parsed.value !== HOOK_ONLY_POLICY.lambdaHookModel && overrideIsHookOnly(draft, row.key, edited)) problems.value = 'hookOnly';
     return problems;
   });
 };
 
-export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUTING_STAGE, blueprintMode = false): OutcomeProblems => {
+export const outcomeProblems = (
+  draft: OutcomeDraft,
+  stage: string = REVIEW_ROUTING_STAGE,
+  blueprintMode = false,
+  edited: EditedProfile = {},
+): OutcomeProblems => {
   const problems: OutcomeProblems = { rows: [] };
   if (!outcomeKindsFor(stage).includes(draft.kind)) problems.kind = 'notHere';
   if (draft.kind === 'queue' && !draft.queue) problems.queue = 'required';
@@ -221,7 +246,7 @@ export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUT
     if (!draft.profile && draft.overrides.length === 0) problems.target = 'profileOrOverrides';
   }
   if (draft.kind === 'override' && draft.overrides.length === 0) problems.overrides = 'required';
-  if (draft.kind === 'run_from' || draft.kind === 'override') problems.rows = rowProblems(draft.overrides, overrideKeysFor(draft, stage));
+  if (draft.kind === 'run_from' || draft.kind === 'override') problems.rows = rowProblems(draft, overrideKeysFor(draft, stage), edited);
   return problems;
 };
 

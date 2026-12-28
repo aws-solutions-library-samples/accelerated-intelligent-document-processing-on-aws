@@ -12,6 +12,7 @@ from botocore.config import Config
 
 from idp_common import s3_targets, testrun_documents
 from idp_common.api_adapter import caller_error_text
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
@@ -44,6 +45,7 @@ from idp_common.document_scope import (
     CONFIG_VERSION_ATTRIBUTES,
     DOCUMENT_PK_PREFIX,
     DOCUMENT_SK,
+    TEST_RUN_BASELINE_REFUSAL,
     config_version_of_item,
     is_absent,
     tracked_config_version,
@@ -152,9 +154,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 
@@ -175,12 +177,6 @@ _OWNER_ROW_ATTRIBUTES = (
     *CONFIG_VERSION_ATTRIBUTES,
     *testrun_documents.MARKER_ATTRIBUTES,
     "HITLStatus",
-)
-
-# The same refusal, word for word, that copyToBaseline gives for such a document.
-_TEST_RUN_BASELINE_REFUSAL = (
-    "A Test Studio run's document cannot be used as an evaluation "
-    "baseline; edit the test set's ground truth instead"
 )
 
 
@@ -284,7 +280,8 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
             "Rejecting an Evaluation Baseline upload: the owning document is a "
             "Test Studio run's"
         )
-        raise ValueError(_TEST_RUN_BASELINE_REFUSAL)
+        # The same refusal, word for word, that copyToBaseline gives.
+        raise ValueError(TEST_RUN_BASELINE_REFUSAL)
 
 
 _PLACEMENT_REFUSAL = "Unauthorized: that location is reserved and cannot be written to."
@@ -678,6 +675,92 @@ def resolve_destination(
     return assignment
 
 
+def assert_named_configuration_exists(version, revision=None, exists_cache=None):
+    """Refuse an upload that names a profile, or a revision of one, that does not exist.
+
+    The name is stamped on the object as ``config-version`` and the document is
+    processed under it, so a name that does not exist fails the document in the
+    workflow, after it has replaced whatever the key held. ``reprocessDocument``
+    refuses a profile that does not exist; this is that refusal for the upload
+    routes. Called after ``resolve_destination``, so a scoped caller learns
+    nothing here about a profile outside their scope, which that check has already
+    refused. A revision is checked only where revision history is kept.
+    """
+    if not version:
+        return
+    manager = _configuration_manager()
+    if not _profile_exists(manager, exists_cache)(version):
+        raise ValueError(
+            f"Configuration Profile {version!r} does not exist. Select an "
+            "existing profile."
+        )
+    if revision is None:
+        return
+    try:
+        number = int(revision)
+    except (TypeError, ValueError):
+        raise ValueError("revision must be a whole number") from None
+    revisions = manager.revisions
+    if revisions.enabled and revisions.get_entry(version, number) is None:
+        raise ValueError(
+            f"Revision {number} of Configuration Profile {version!r} does not "
+            "exist. Select an existing revision."
+        )
+
+
+def assert_revision_may_run(event, version, revision):
+    """Refuse a caller who is not an Admin a revision they may not choose to run.
+
+    The revision stamped on the upload is the one the document runs, and choosing
+    it is decided as restoring it is (``ConfigurationManager.revision_run_refusal``):
+    a profile's published revision is open to anyone who may use the profile,
+    another revision to an Author only for a profile they may write, and another
+    revision of ``default`` or of a stack-managed profile to an Admin only. A
+    revision is stamped only with a profile, so one without a profile is not
+    checked. Called after ``assert_named_configuration_exists``.
+    """
+    if revision is None or not version or _caller_in_groups(event, ("Admin",)):
+        return
+    refusal = _configuration_manager().revision_run_refusal(version, revision)
+    if refusal:
+        raise PermissionError(refusal)
+
+
+def assert_replaceable_document(event, object_key):
+    """Refuse a new upload to the key of a tracked document the caller may not replace.
+
+    An upload to an existing document's key replaces its file and processes it
+    again, so it is held to what ``reprocessDocument`` holds a document to: the
+    document's own profile must be inside the caller's scope, refused with the
+    message an out-of-scope document artifact gets so the answer does not name
+    the document's profile, and a document in a review queue is refused
+    (``QUEUE_MANAGED``) for every role, since its reviewer's claim would be left
+    on a run that no longer exists. A key with no tracking row is a new document
+    and passes.
+
+    Fails closed: with no tracking table, whether the key is a tracked document
+    cannot be answered, so the upload is refused.
+    """
+    if _tracking_table is None:
+        logger.warning(
+            "Rejecting an upload to the Input bucket: TRACKING_TABLE is not "
+            "configured, so whether the key is a tracked document cannot be checked"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+    row = _owner_row(object_key)
+    if not row:
+        return
+    scope = _allowed_config_versions(event)
+    if scope is not None and not scope_allows(scope, config_version_of_item(row)):
+        logger.warning(
+            "Rejecting an upload over a tracked document whose configuration "
+            "profile is outside the caller's scope"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+    # Raises ValueError (QUEUE_MANAGED) -> 400.
+    assert_not_in_review(row)
+
+
 def _requested_attributes(raw):
     """The caller's document attributes, validated, or ``{}`` when none were sent.
 
@@ -913,6 +996,9 @@ def _handle_upload_document(event):
             resolve_destination(
                 event, object_key, version, revision, attributes=attributes
             )
+            assert_named_configuration_exists(version, revision)
+            assert_revision_may_run(event, version, revision)
+            assert_replaceable_document(event, object_key)
             # Note what this deliberately does NOT do: it does not rewrite `version`
             # to the resolved profile. The metadata keeps recording what was
             # REQUESTED, and queue_sender records what happened and why
@@ -1101,7 +1187,9 @@ def _handle_upload_sample_document(event):
         exists_cache: dict = {}
         revision_cache: dict = {}
 
-        object_keys = []
+        # Every target is checked before any file is copied, so a refusal leaves
+        # nothing of the sample behind.
+        targets = []
         for source_key in source_keys:
             base_name = os.path.basename(source_key)
             target_key = f"{prefix}/{base_name}" if prefix else base_name
@@ -1126,6 +1214,15 @@ def _handle_upload_sample_document(event):
                 exists_cache=exists_cache,
                 revision_cache=revision_cache,
             )
+            assert_named_configuration_exists(version, revision, exists_cache)
+            assert_replaceable_document(event, target_key)
+            targets.append((source_key, target_key))
+        # Once for the request (it depends on the caller, the profile and the
+        # revision only), after the per-file checks and before any file is copied.
+        assert_revision_may_run(event, version, revision)
+
+        object_keys = []
+        for source_key, target_key in targets:
             s3_client.copy_object(
                 CopySource={"Bucket": config_bucket, "Key": source_key},
                 Bucket=input_bucket,

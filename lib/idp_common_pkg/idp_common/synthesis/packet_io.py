@@ -158,7 +158,12 @@ def upload_packet_to_test_set(
     """
     import boto3
 
-    client = s3_client or boto3.client("s3")
+    from idp_common import deployment_env
+
+    # The Region a caller's deployment scope binds (the SDK and CLI bootstrap bind
+    # the stack's), else boto3's own resolution, as in a Lambda. boto3 cannot see
+    # a scope, so it is passed explicitly.
+    client = s3_client or boto3.client("s3", region_name=deployment_env.bound_region())
 
     # Mark this test set as synthetic. The API's get_test_sets auto-discovers
     # test-set folders in S3 and defaults them to 'uploaded'; this marker lets

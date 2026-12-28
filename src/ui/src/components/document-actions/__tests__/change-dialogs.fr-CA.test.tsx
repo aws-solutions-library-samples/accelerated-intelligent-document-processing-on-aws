@@ -49,6 +49,8 @@ vi.mock('../../../api/presign-batch', () => ({ presignBatch: (...a: unknown[]) =
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => state.versions }));
 vi.mock('../../../hooks/use-configuration', () => ({ default: () => state.config }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => state.role }));
+// The active profile's hook-only answer is its own request; these tests count the page's.
+vi.mock('../../../hooks/use-active-profile-hook-only', () => ({ default: () => false }));
 vi.mock('../../../hooks/use-pricing', () => ({ default: () => state.pricing }));
 vi.mock('../../../hooks/use-polling', () => ({ default: () => undefined }));
 vi.mock('../../../hooks/use-classification-comparison', () => ({ default: () => null }));

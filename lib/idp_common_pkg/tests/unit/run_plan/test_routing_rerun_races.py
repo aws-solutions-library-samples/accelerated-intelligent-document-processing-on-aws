@@ -272,7 +272,8 @@ class TestADroppedRecord:
         with pytest.raises(RerunRefused):
             _send(rows, queue, history, manager=manager)
 
-        assert RECORD_ATTRIBUTE not in _row(rows)
+        # On the row as well: the tracker drops it once the document is failed.
+        assert _row(rows)[RECORD_ATTRIBUTE]["token"] == rerun_token(RUN_1)
         (entry,) = history.entries
         assert entry.details["reason"] == "REVISION_HAS_PREPROCESSING_HOOK"
         assert entry.details["routed_by"] == ROUTED_BY

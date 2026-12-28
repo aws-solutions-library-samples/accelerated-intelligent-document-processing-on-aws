@@ -31,6 +31,10 @@ from typing import Any
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO = Path(__file__).resolve().parents[2]
 MAIN_TEMPLATE = REPO / "template.yaml"
 
@@ -45,12 +49,13 @@ CONCURRENCY_PARAM = "MaxConcurrentWorkflows"
 CEILING_FLOOR = 1000
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags.
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags.
 
-    Subclasses ``SafeLoader``, so the ``python/object`` constructors that make
-    ``yaml.load`` dangerous are never registered, and the multi-constructor below
-    only ever returns plain scalars, lists and dicts.
+    Subclasses ``CSafeLoader``, or ``SafeLoader`` where PyYAML has no libyaml, so
+    the ``python/object`` constructors that make ``yaml.load`` dangerous are never
+    registered, and the multi-constructor below only ever returns plain scalars,
+    lists and dicts.
     """
 
 

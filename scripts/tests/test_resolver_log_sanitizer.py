@@ -86,10 +86,15 @@ from functools import lru_cache
 from pathlib import Path
 
 import gate_premises
+import idp_common_carriers
 import pytest
 import repo_files
 
 pytestmark = pytest.mark.unit
+
+#: Stands in for an IDPCommon layer reference on a container-image function whose
+#: requirements.txt names lib/idp_common_pkg (see _serverless_functions).
+IMAGE_IDP_COMMON_MARKER = "image:lib/idp_common_pkg"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL = REPO_ROOT / "lib/idp_common_pkg/idp_common/utils/log_sanitizer.py"
@@ -427,6 +432,14 @@ def _serverless_functions() -> tuple[tuple[Path, tuple[str, ...]], ...]:
             code_dir = (template.parent / match.group(1)).resolve()
             layers = tuple(re.findall(r"!Ref (IDPCommon\w*Layer(?:Arn)?)\b", block))
             functions.append((code_dir, layers))
+    # A container image has no CodeUri and no layers: its code is
+    # Metadata.IdpImage.source, and it carries idp_common when its requirements.txt
+    # names lib/idp_common_pkg, read with the image build's own parser. The marker
+    # stands in for the layer reference, so everything below reads one shape.
+    for _template, _logical_id, source in idp_common_carriers.image_function_sources():
+        extras = idp_common_carriers.idp_common_extras(source)
+        marker = () if extras is None else (IMAGE_IDP_COMMON_MARKER,)
+        functions.append(((REPO_ROOT / source).resolve(), marker))
     return tuple(functions)
 
 

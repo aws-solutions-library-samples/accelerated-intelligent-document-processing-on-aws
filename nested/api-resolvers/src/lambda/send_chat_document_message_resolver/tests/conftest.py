@@ -1,6 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Test configuration for send_chat_document_message_resolver."""
+"""Test configuration for send_chat_document_message_resolver.
+
+The resolver's document check is stubbed for every test here unless the test
+requests ``real_document_access`` (``_document_access`` below). A test that is
+about which documents a turn may name must request it; ``test_document_access.py``
+does.
+"""
 
 from __future__ import annotations
 
@@ -42,3 +48,25 @@ def _offered_chat_models():
         return_value=list(OFFERED_MODELS),
     ) as offered:
         yield offered
+
+
+@pytest.fixture
+def real_document_access():
+    """Request this to run the resolver's document check unstubbed."""
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _document_access(request):
+    """Stub the document check, which ``test_document_access.py`` exercises.
+
+    The suites written before the check name documents no tracking table holds;
+    a test that requests ``real_document_access`` gets the check as it ships.
+    """
+    from unittest.mock import patch
+
+    if "real_document_access" in request.fixturenames:
+        yield None
+        return
+    with patch("idp_common.document_scope.authorize_document_read") as stub:
+        yield stub

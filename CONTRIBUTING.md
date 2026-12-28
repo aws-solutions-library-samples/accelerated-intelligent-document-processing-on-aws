@@ -104,16 +104,23 @@ builds anything. It requires:
 | `uv` | any | must be on `PATH` — it is a hard requirement of the publish flow and is easy to miss |
 | Node.js | **26.0.0** | `engines` in `package.json` and `src/ui/package.json` |
 | npm | **11.0.0** | `engines` in root `package.json` (the UI's own floor is lower, 10.0.0, so the root value is the one to meet) |
+| Docker | any, with a reachable daemon | `check_prerequisites()` runs `docker info` and exits if it fails |
+| docker buildx | any | `check_prerequisites()` runs `docker buildx version`; `make setup` installs it for your user when it is missing. The client version does not matter: the floor is on BuildKit, below |
+| BuildKit | **0.13.0**, in a docker-container builder named `idp-publish` | `check_prerequisites()` creates the builder if it is missing and reads its BuildKit version |
 
 Two things the table above does not make obvious:
 
-- **Docker is not required on your workstation.** Lambda code is packaged as
-  source and uploaded to S3; AWS CodeBuild builds the container images during
-  stack deployment. See
+- **Docker, buildx and Node are checked before anything is built.** The publish
+  stops naming the first missing piece. `make check-build-tools` reports all of
+  them with the install command for your host, and `make setup`, `make
+  setup-venv` and `make setup-build-tools` install the buildx plugin for your user
+  and create the `idp-publish` builder (`scripts/setup_build_tools.sh`). Nothing
+  there runs `sudo`: Docker itself is yours to install. The publish builds every
+  Lambda container image and the web UI on this machine; a deployed stack builds
+  nothing. See
   [deployment.md](docs/deployment.md#option-3-build-and-deploy-from-source-code).
-- **Node.js is not version-checked by the publish script**, but the publish flow
-  runs `npm ci` and `npm run build` over `src/ui`, so an older Node will fail
-  there instead. Treat 26+ as required.
+- **Node.js 26 or later is version-checked by the publish script**, which also
+  runs `npm ci` and `npm run build` over `src/ui`.
 
 Both CI systems build on **Python 3.13** (`python:3.13-bookworm`) and Node 26,
 so 3.12 is the floor rather than the tested version. Per-platform setup walkthroughs:
@@ -580,11 +587,9 @@ nor quarantined, so a new suite cannot be silently skipped.
 One registered root is easy to overlook because the thing it tests is not Python:
 `patterns/unified/tests` holds structural assertions about the Step Functions
 definition in `patterns/unified/statemachine/workflow.asl.json` — retry policies
-and failure routing that no Python test can see. It is registered only in
-`scripts/run_all_tests.py`, so `make test` runs it and `make test-list` lists it,
-but neither CI configuration file names it; whether a CI job reaches it depends
-on which `make` target that job calls, and `make -n test-packages-cicd` will tell
-you. If you edit the state machine definition, run that root.
+and failure routing that no Python test can see. It is registered in
+`scripts/run_all_tests.py`, so `make test` runs it, and both CIs run it through
+`make test-packages-cicd`. If you edit the state machine definition, run that root.
 
 **Run the suites through `make`, and a run measures the checkout you started it
 from.** Every pytest invocation in both Makefiles goes through one wrapper that
@@ -703,14 +708,17 @@ the `cfn-lint` pin drifts between the `Makefile` and either config.
 
 | Workflow | Job | What it runs |
 |---|---|---|
-| `developer-tests.yml` | `developer_tests` | `make lint-cicd`, `scripts/check_first_party_deps.py`, `make api-test-static`, `scripts/sdlc/validate_service_role_permissions.py`, `make typecheck`, `make test-cicd -C lib/idp_common_pkg`, `make test-packages-cicd`, and the UI `npx vitest run` |
+| `developer-tests.yml` | several parallel jobs (see below) | `make lint-cicd`, `scripts/check_first_party_deps.py`, `make api-test-static`, `scripts/sdlc/validate_service_role_permissions.py`, `make typecheck`, `make test-cicd -C lib/idp_common_pkg`, `make coverage-all-cicd` and the coverage ratchet, `make test-packages-cicd`, the UI `npx vitest run`, `make terraform-check`, `make dmn-engine-test` and `make images-smoke` |
 | `security-checks.yml` | `srt_security_review` | `make srt-setup` then `make srt-scan` |
 | `security-checks.yml` | `dep_audit` | `scripts/security/dep_audit.py` |
 | `build-docs.yml` | `build` | Builds the Starlight site — only when the PR touches `docs/**`, `docs-site/**` or `images/**` |
 | `generate-dep-manifest.yml` | `generate-manifests` | `make dep-manifest` — only when the PR touches a dependency manifest input |
 
+`developer-tests.yml` runs one job per group of gates, in parallel; read its `jobs:`
+for the current list rather than a copy here.
+
 **GitLab CI** (`.gitlab-ci.yml`) runs the same set in its `fast_checks` stage —
-`static_checks`, `unit_tests`, `package_tests`, `ui_tests`, `srt_security_review` and `dep_audit` — plus two jobs that need
+`static_checks`, `unit_tests`, `coverage_trees`, `package_tests`, `ui_tests`, `srt_security_review`, `dep_audit` and others (read the stage's jobs in the file for the current list) — plus two jobs that need
 real AWS credentials and therefore cannot run on GitHub: `deployment_validation`
 and `integration_tests`, the latter deploying a stack and driving fourteen
 end-to-end steps through it. **A change merged through a GitHub pull request has
@@ -852,7 +860,7 @@ documented in [docs/deployment.md](docs/deployment.md) and
 | `make ui-build` | Lint, typecheck, and production Vite build |
 | `make ui-i18n-extract` | Re-extract the UI's English message catalog into `src/ui/src/i18n/en.json` (the writer for `check-ui-i18n-catalog`; commit the result) |
 | `make ui-i18n-coverage` | Report translation coverage per locale catalog: missing, stale (English changed since translation) and invalid entries; advisory, never fails (`UI_I18N_COVERAGE_ARGS=--json` for JSON) |
-| `make ui-i18n-todo LOCALE=fr-CA` | Print, as JSON, the entries of a translation catalog that the change editing the English leaves missing or stale, with their English, description and glossary terms |
+| `make ui-i18n-todo LOCALE=fr-CA` | Print, as JSON, the entries of a translation catalog (`fr-CA` or `ko`) that the change editing the English leaves missing or stale, with their English, description and glossary terms |
 | `make ui-i18n-ingest LOCALE=fr-CA FILE=<list>` | Write that list, given a `"message"` per entry, through the UI build's parity check, with each entry's `sourceHash` |
 | `make ui-i18n-drop-stale LOCALE=fr-CA` | Delete the stale and dead entries of a translation catalog, so the English shows until they are translated again |
 | `make docs-setup` | One-time docs site setup |

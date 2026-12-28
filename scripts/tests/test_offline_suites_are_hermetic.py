@@ -3,11 +3,11 @@
 
 """Assert the offline test suites do not depend on an ambient AWS environment.
 
-``make test-packages-cicd`` and ``make test-cicd -C lib/idp_common_pkg`` are the two
-recipes both CIs use to run this repository's offline suites, and every suite they
-run is offline by contract: no AWS call, no credentials, no region. Nothing checked
-that contract, and both ways it broke are invisible on the machine where the code is
-written, because a developer machine has AWS sources a CI runner does not.
+``make test-packages-cicd``, ``make test-cicd -C lib/idp_common_pkg`` and ``make
+coverage-all-cicd`` are what both CIs use to run this repository's offline suites, and
+every suite they run is offline by contract: no AWS call, no credentials, no region.
+Nothing checked that contract, and both ways it broke are invisible on the machine where
+the code is written, because a developer machine has AWS sources a CI runner does not.
 
 A Lambda handler builds its boto3 client at module scope — which is correct, because
 the runtime always sets ``AWS_REGION`` and a warm invocation then reuses the client —
@@ -27,8 +27,10 @@ and the suite that imports the handler inherits the handler's requirements:
 
 The control that replaces the pins is ``HERMETIC_AWS`` in ``make/hermetic_aws.mk``,
 included by both Makefiles so there is one definition rather than a copy per
-consumer. It strips the AWS environment from every pytest invocation in both
-recipes, so the local run is the CI run and a suite that needs a region or
+consumer, and ``scripts/hermetic_aws_env.py``, which expresses it for the two callers
+that start pytest from Python. ``test-packages-cicd`` is one of those: it runs
+``scripts/run_all_tests.py --ci``. The AWS environment is stripped from every pytest
+invocation, so the local run is the CI run and a suite that needs a region or
 credentials fails for everyone, immediately. This file is what keeps that control
 honest, and everything it asserts is DERIVED from those makefiles at test time
 rather than restated here:
@@ -44,23 +46,21 @@ rather than restated here:
   Measurement cannot cover everything, and the gaps are named rather than assumed
   away: several sources are invisible to a probe on the very machine that has them,
   so they are held to a floor list instead — see ``REQUIRED_UNSET_FLOOR``;
-* every *runnable line* in both recipes is checked to go through the wrapper, so a
-  line added later without it fails here rather than in six months on a runner. The
-  check is not a search for the word "pytest": ``$(PYTHON) -m $(PYTEST_MOD)`` runs
-  pytest and contains no such word, so a substring match would skip the line and drop
-  its per-suite probe silently. The parsed invocation count is also required to equal
-  the runnable line count, so a parse that quietly saw one line out of 34 fails;
-* every invocation ``test-packages-cicd`` names is then collected under that
-  stripped environment, which is what actually catches the defect class in a new
-  suite.
+* the ``test-packages-cicd`` recipe is checked to be the runner and nothing else, and
+  the environment the runner gives **every** suite is captured and inspected, for
+  ``make test`` and for ``--ci``. The ``idp_common`` recipes start pytest themselves, so
+  each of their lines that runs an interpreter is checked to go through the wrapper;
+* every suite the package job runs, and every Lambda directory a fan-out coverage tree
+  measures, is then collected under that stripped environment, which is what actually
+  catches the defect class in a new suite.
 
 Scope of the collection probe, stated plainly because it is not total. Collecting a
 suite executes its ``conftest.py`` and imports its test modules, so it catches a
 client built at import time — which is the shape all three known instances had, and
 the only shape that can take a whole suite out with a collection error. A client
 built inside a test body (``test_file_copier`` imports its handler from a helper
-called per test) is *not* caught here; it is caught by the recipe running the suite
-under the same wrapper, which costs nothing extra because the suite has to run
+called per test) is *not* caught here; it is caught when the job runs the suite in
+the same environment, which costs nothing extra because the suite has to run
 anyway. Collecting all of them takes a few seconds; running all of them twice would
 take minutes, which is the only reason the probe stops at collection.
 """
@@ -73,6 +73,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 import pytest
@@ -85,8 +86,8 @@ sys.path.pop(0)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = REPO_ROOT / "Makefile"
 RECIPE_TARGET = "test-packages-cicd"
-# The wrapper lives in its own file because two Makefiles include it: this one's
-# recipe and lib/idp_common_pkg's unit targets, which CI invokes separately as
+# The wrapper lives in its own file because two Makefiles include it: this one, and
+# lib/idp_common_pkg's, whose unit targets CI invokes separately as
 # `make test-cicd -C lib/idp_common_pkg`. One definition, two consumers.
 WRAPPER_MAKEFILE = REPO_ROOT / "make" / "hermetic_aws.mk"
 LIBRARY_MAKEFILE = REPO_ROOT / "lib" / "idp_common_pkg" / "Makefile"
@@ -96,13 +97,6 @@ LIBRARY_HERMETIC_TARGETS = ("test-unit", "test-unit-cicd")
 LIBRARY_NON_HERMETIC_TARGET = "test-integration"
 WRAPPER_VAR = "HERMETIC_AWS"
 PYTEST_VAR = "PYTEST_HERMETIC"
-
-# pytest options in the recipe that take their value as a separate argument. Their
-# values (`-m "not integration"`, `-p no:cacheprovider`) must not be mistaken for
-# test paths. If the recipe starts using another such option the consequence is a
-# loud, obvious failure — its value is reported below as a path that does not
-# exist — rather than a silently weakened check.
-OPTIONS_TAKING_A_VALUE = {"-m", "-k", "-p", "-o", "-n", "--deselect", "--ignore"}
 
 # Probing with S3 would not work: botocore keeps a legacy global default for it and
 # resolves us-east-1 with no region configured at all, so an S3 client cannot show
@@ -328,11 +322,6 @@ def _sanitized_env() -> dict[str, str]:
     return env
 
 
-def _recipe_body() -> list[str]:
-    """The tab-indented lines of the test-packages-cicd recipe, continuations joined."""
-    return _recipe_lines(MAKEFILE, RECIPE_TARGET)
-
-
 def _runnable(lines: list[str]) -> list[str]:
     """Recipe lines that run something, with progress echoes and comments dropped.
 
@@ -344,99 +333,6 @@ def _runnable(lines: list[str]) -> list[str]:
         for ln in lines
         if not ln.lstrip("@").startswith("#") and not ln.startswith("@echo")
     ]
-
-
-def _command_lines() -> list[str]:
-    return _runnable(_recipe_body())
-
-
-def _make_variable_defaults() -> dict[str, str]:
-    """``NAME``→value for the simple variable assignments in the root ``Makefile``.
-
-    Only needed for variables that appear INSIDE a recipe's pytest arguments, which
-    today is ``$(PYTEST_XDIST)``. Resolving them rather than ignoring them is what
-    keeps :func:`_target_paths` honest: an unexpanded ``$(NAME)`` does not start
-    with ``-``, so it would be collected as a test path and probed as one, and a
-    variable whose value genuinely did name a path would be silently skipped if the
-    token were merely dropped instead.
-    """
-    pattern = re.compile(r"^([A-Z][A-Z0-9_]*)\s*(?:\?=|:=|=)\s*(.*)$")
-    defaults: dict[str, str] = {}
-    for line in MAKEFILE.read_text(encoding="utf-8").splitlines():
-        match = pattern.match(line)
-        if match:
-            defaults.setdefault(match.group(1), match.group(2).strip())
-    return defaults
-
-
-def _expand_make_vars(text: str) -> str:
-    """Substitute ``$(NAME)`` for its root-``Makefile`` default, except the wrapper.
-
-    ``$(PYTEST_HERMETIC)`` is deliberately left alone: it is the marker
-    :func:`_pytest_invocations` splits on, and this test supplies the wrapper and
-    interpreter itself rather than reading them from the recipe.
-    """
-    defaults = _make_variable_defaults()
-
-    def replace(match: re.Match[str]) -> str:
-        name = match.group(1)
-        if name == PYTEST_VAR:
-            return match.group(0)
-        assert name in defaults, (
-            f"recipe line references $({name}), which is not assigned in "
-            f"{MAKEFILE.relative_to(REPO_ROOT)}. Either it is a typo, or it is "
-            "defined somewhere this parser does not read — in which case the "
-            "pytest arguments below cannot be read correctly."
-        )
-        return defaults[name]
-
-    return re.sub(r"\$\(([A-Z][A-Z0-9_]*)\)", replace, text)
-
-
-def _pytest_invocations() -> list[tuple[str, list[str]]]:
-    """Every pytest run in the recipe, as (directory relative to the repo root, args).
-
-    ``$(PYTEST_HERMETIC)`` expands to the wrapper plus ``python -m pytest``; this
-    test supplies those itself, so only the arguments after it are extracted. Any
-    OTHER make variable in the argument list is expanded first — see
-    :func:`_expand_make_vars`.
-    """
-    invocations: list[tuple[str, list[str]]] = []
-    for line in _command_lines():
-        if f"$({PYTEST_VAR})" not in line:
-            continue
-        workdir = "."
-        command = line
-        if command.startswith("cd "):
-            head, _, tail = command.partition("&&")
-            workdir = head[len("cd ") :].strip()
-            command = tail.strip()
-        _, _, args = command.partition(f"$({PYTEST_VAR})")
-        invocations.append((workdir, shlex.split(_expand_make_vars(args))))
-    return invocations
-
-
-def _target_paths(args: list[str]) -> list[str]:
-    """The test paths in a pytest argument list, with option values excluded."""
-    paths: list[str] = []
-    skip_next = False
-    for arg in args:
-        if skip_next:
-            skip_next = False
-            continue
-        if arg.startswith("-"):
-            skip_next = arg in OPTIONS_TAKING_A_VALUE
-            continue
-        paths.append(arg)
-    return paths
-
-
-def _invocation_id(workdir: str, args: list[str]) -> str:
-    where = workdir if workdir != "." else ""
-    return " ".join(filter(None, [where, *_target_paths(args)])) or workdir
-
-
-_INVOCATIONS = _pytest_invocations()
 
 
 def test_wrapper_definition_is_parseable_and_not_empty():
@@ -596,81 +492,18 @@ def test_wrapper_really_leaves_no_resolvable_credentials():
     )
 
 
-def test_recipe_parse_is_not_vacuous():
-    """A broken parse would leave nothing to probe, and pass for the wrong reason."""
-    assert _INVOCATIONS, (
-        f"no $({PYTEST_VAR}) invocations were found in the {RECIPE_TARGET} recipe. "
-        "Either the recipe stopped using the wrapper or this parse is broken; "
-        "either way the per-suite probe below runs against nothing."
-    )
-    # Non-emptiness is too weak on its own: a parse that silently dropped 33 of 34
-    # lines would satisfy it, and the parametrized probe would then cover one suite
-    # while reading as if it covered them all. Every runnable line must become
-    # exactly one probed invocation.
-    runnable = _command_lines()
-    assert len(_INVOCATIONS) == len(runnable), (
-        f"{RECIPE_TARGET} has {len(runnable)} runnable lines but only "
-        f"{len(_INVOCATIONS)} were parsed into probes. The per-suite probe below "
-        "would silently skip the difference. Lines the parse cannot see:\n  "
-        + "\n  ".join(ln for ln in runnable if f"$({PYTEST_VAR})" not in ln)
-    )
-    missing: list[str] = []
-    for workdir, args in _INVOCATIONS:
-        base = REPO_ROOT / workdir
-        if not base.is_dir():
-            missing.append(workdir)
-            continue
-        missing.extend(
-            str(Path(workdir) / target)
-            for target in _target_paths(args)
-            if not (base / target).exists()
-        )
-    assert not missing, (
-        f"{RECIPE_TARGET} names paths that do not exist:\n  " + "\n  ".join(missing)
-    )
+def test_the_package_recipe_is_the_test_runner_and_nothing_else():
+    """A pytest line added beside the runner would escape every check on the runner.
 
-
-def test_no_recipe_line_supplies_its_own_aws_environment():
-    """The recipe must not hand a suite a region, only take one away.
-
-    Pinning ``AWS_DEFAULT_REGION=`` on a recipe line is how #988 was worked around,
-    and it makes CI pass while leaving the suite dependent on its caller: anyone
-    running pytest in that directory, or ``make test`` through
-    ``scripts/run_all_tests.py``, still gets ``NoRegionError``. The region belongs
-    in the suite's own ``conftest.py``.
+    It would also escape ``--ci``'s CPU limit and the CI-coverage check, which reads the
+    suites from the runner. And an ``AWS_DEFAULT_REGION=`` in front of the command would
+    be how #988 was worked around once: CI passes, and the suite still depends on its
+    caller. The region belongs in the suite's own ``conftest.py``.
     """
-    offenders = [ln for ln in _command_lines() if re.search(r"\bAWS_[A-Z_]+=", ln)]
-    # The wrapper's own assignments arrive through $(PYTEST_HERMETIC), not as text
-    # on these lines, so anything matched here was written by hand.
-    assert not offenders, (
-        "these lines set an AWS_* variable for the suite they run:\n  "
-        + "\n  ".join(offenders)
-        + "\n\nPut the value in that suite's conftest.py instead, so the suite is "
-        "self-contained and `pytest` run directly in its directory behaves the "
-        "same way CI does."
-    )
-
-
-def test_every_recipe_line_goes_through_the_wrapper():
-    """EVERY runnable line, not every line that mentions pytest.
-
-    Matching on the word "pytest" is not enough, because the word need not appear:
-    ``$(PYTHON) -m $(PYTEST_MOD)`` runs pytest and contains no ``pytest``, so a
-    substring search skips the line entirely — and ``_pytest_invocations`` skips it
-    too, quietly dropping one of the parametrized per-suite probes below. Every
-    runnable line in this recipe runs a test suite, so the honest invariant is that
-    all of them go through the wrapper. If a genuinely non-pytest command is ever
-    needed here, add it as an ``@echo``/``@#`` line or update this test deliberately.
-    """
-    unwrapped = [ln for ln in _command_lines() if f"$({PYTEST_VAR})" not in ln]
-    assert not unwrapped, (
-        f"these {RECIPE_TARGET} lines do not go through $({PYTEST_VAR}):\n  "
-        + "\n  ".join(unwrapped)
-        + f"\n\nUse $({PYTEST_VAR}) instead of $(PYTHON) -m pytest. It is the same "
-        "interpreter with the ambient AWS region, credentials and profile removed, "
-        "which is what a CI runner gives the suite. Without it the suite is tested "
-        "under an environment no runner has, and a module-scope boto3 client can "
-        "reach CI undetected (#988)."
+    lines = _runnable(_recipe_lines(MAKEFILE, RECIPE_TARGET))
+    assert lines == ["$(PYTHON) scripts/run_all_tests.py --ci"], (
+        f"{RECIPE_TARGET} runs:\n  " + "\n  ".join(lines) + "\n\nRegister a suite in "
+        "RUN_ROOTS in scripts/run_all_tests.py instead of adding a line here."
     )
 
 
@@ -806,21 +639,58 @@ def test_the_integration_recipe_really_resolves_the_machine_s_region():
     )
 
 
-@pytest.mark.parametrize(
-    ("workdir", "args"),
-    _INVOCATIONS,
-    ids=[_invocation_id(w, a) for w, a in _INVOCATIONS],
-)
-def test_suite_collects_without_an_aws_region(workdir: str, args: list[str]):
+def _coverage_all():
+    """`scripts/coverage_all.py`, imported by path (it is a script, not a package)."""
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "coverage_all.py"
+    spec = importlib.util.spec_from_file_location("coverage_all_probe", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_all_tests():
+    """`scripts/run_all_tests.py`, imported by path (it is a script, not a package)."""
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "run_all_tests.py"
+    spec = importlib.util.spec_from_file_location("run_all_tests_probe", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _suites_to_collect() -> list[str]:
+    """The package job's suites and the Lambda directories the fan-out trees measure.
+
+    The other coverage trees are left out for their size: collecting ``scripts/tests``
+    alone takes minutes. ``coverage_all.py`` runs them in this same environment.
+    """
+    registry = _coverage_all()._ccd
+    runner = _run_all_tests()
+    return sorted(
+        {
+            *runner.ci_roots(runner.RUN_ROOTS),
+            *(root for tree in registry.TREES for root in registry.fanout_roots(tree)),
+        }
+    )
+
+
+@pytest.mark.parametrize("root", _suites_to_collect())
+def test_suite_collects_without_an_aws_region(root: str):
     """Collect each suite with the AWS environment stripped.
 
     Collection runs the suite's ``conftest.py`` and imports its test modules, so a
     boto3 client constructed at import time — by the test module, by the handler it
     imports, or by any library on that import path — fails here, naming the suite.
     """
+    options = ["--collect-only", "-q", "-p", "no:cacheprovider"]
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", *args],
-        cwd=REPO_ROOT / workdir,
+        [sys.executable, "-m", "pytest", *options, root],
+        cwd=REPO_ROOT,
         env=_sanitized_env(),
         capture_output=True,
         text=True,
@@ -849,21 +719,20 @@ def test_suite_collects_without_an_aws_region(workdir: str, args: list[str]):
             "conftest, say in it which module needs the region and why."
         )
     pytest.fail(
-        f"`pytest --collect-only {' '.join(args)}` in {workdir} exited "
+        f"`pytest --collect-only {root}` exited "
         f"{result.returncode} with no AWS region, credentials or profile in the "
         f"environment — the environment a CI runner has.{hint}\n\n{output}"
     )
 
 
 # ---------------------------------------------------------------------------
-# The coverage producer: the one pytest invocation that is not a `make` recipe
+# The coverage producer: a pytest caller that is not a `make` recipe
 # ---------------------------------------------------------------------------
 #
 # `scripts/coverage_all.py` runs each tree's suite from Python, so no amount of
-# checking `make` recipes reaches it, and the checks above stop at
-# `test-packages-cicd`. It therefore sat outside the control's universe rather than
-# being carved out of it — the shape this repository keeps rediscovering — and the
-# cost was not a suite that fails on a runner but something quieter: the figures it
+# checking `make` recipes reaches it. It therefore sat outside the control's universe
+# rather than being carved out of it — the shape this repository keeps rediscovering —
+# and the cost was not a suite that fails on a runner but something quieter: the figures it
 # produces are a ratchet's **input**, and `check_coverage_debt.py --write` records
 # them permanently.
 #
@@ -875,18 +744,6 @@ def test_suite_collects_without_an_aws_region(workdir: str, args: list[str]):
 # run. Measured on `idp_feature_sdk`, 461 tests and 0 skips in every cell:
 # `pack.py` at 99.44% or 100.00% from one run to the next at a fixed `-n 4`, and
 # 100.00% at every worker count once the AWS environment is neutralised. #1377.
-
-
-def _coverage_all():
-    """`scripts/coverage_all.py`, imported by path (it is a script, not a package)."""
-    import importlib.util
-
-    path = REPO_ROOT / "scripts" / "coverage_all.py"
-    spec = importlib.util.spec_from_file_location("coverage_all_probe", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_the_coverage_producer_neutralises_everything_the_wrapper_does():
@@ -1039,18 +896,6 @@ def test_every_coverage_tree_is_measured_through_the_neutralisation(monkeypatch)
 # stripped, because those suites exist to call real AWS.
 
 
-def _run_all_tests():
-    """`scripts/run_all_tests.py`, imported by path (it is a script, not a package)."""
-    import importlib.util
-
-    path = REPO_ROOT / "scripts" / "run_all_tests.py"
-    spec = importlib.util.spec_from_file_location("run_all_tests_probe", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_the_two_python_pytest_callers_share_one_definition():
     """One list of credential sources, not one per caller.
 
@@ -1120,7 +965,9 @@ def test_the_test_runner_really_leaves_no_resolvable_credentials():
     )
 
 
-def _captured_root_environments(monkeypatch, integration: bool) -> dict[str, dict]:
+def _captured_root_environments(
+    monkeypatch, integration: bool, ci: bool = False
+) -> dict[str, dict]:
     """Run `run_gate` over every registered root with the subprocess intercepted.
 
     Returns root → the environment pytest would have been given. Nothing is executed
@@ -1129,22 +976,17 @@ def _captured_root_environments(monkeypatch, integration: bool) -> dict[str, dic
     """
     module = _run_all_tests()
     seen: dict[str, dict[str, str]] = {}
-    real_run = subprocess.run
+    real_popen = subprocess.Popen
 
-    class _Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def _capture(cmd, cwd=None, env=None, **kwargs):
+    def _capture(cmd, *args, **kwargs):
         # Only the pytest invocations. `run_gate` also shells out to `git rev-parse`
         # for the summary it writes, and swallowing that would both add a phantom
         # entry here and make the probe's own count assertion wrong.
         if not (isinstance(cmd, (list, tuple)) and "pytest" in cmd):
-            return real_run(cmd, cwd=cwd, env=env, **kwargs)
+            return real_popen(cmd, *args, **kwargs)
         # The root is the last argument of the pytest command line the runner builds.
-        seen[str(cmd[-1])] = dict(env or {})
-        return _Result()
+        seen[str(cmd[-1])] = dict(kwargs.get("env") or {})
+        return types.SimpleNamespace(returncode=0, poll=lambda: 0)
 
     # The pollution has to be visible in `os.environ`, because that is what the
     # runner builds its child environment from — and a probe built from the ambient
@@ -1160,10 +1002,12 @@ def _captured_root_environments(monkeypatch, integration: bool) -> dict[str, dic
     polluted["PYTHONPATH"] = "/nonexistent/ambient-pythonpath"
     monkeypatch.setattr(os, "environ", polluted)
     monkeypatch.setattr(module, "REPORT_DIR", Path(tempfile.mkdtemp()) / "reports")
-    monkeypatch.setattr(module.subprocess, "run", _capture)
+    monkeypatch.setattr(module.subprocess, "Popen", _capture)
     roots = [r for r in module.RUN_ROOTS if (REPO_ROOT / r).exists()]
     assert roots, "no registered test root exists on disk; this probe is vacuous"
-    module.run_gate(roots, integration=integration)
+    if ci:
+        roots = module.ci_roots(roots)
+    module.run_gate(roots, integration=integration, ci=ci)
     assert len(seen) == len(roots), (
         f"expected one intercepted invocation per registered root, captured "
         f"{len(seen)} of {len(roots)}. A parse or a registry change has made this "
@@ -1172,16 +1016,17 @@ def _captured_root_environments(monkeypatch, integration: bool) -> dict[str, dic
     return seen
 
 
-def test_every_test_root_runs_through_the_neutralisation(monkeypatch):
+@pytest.mark.parametrize("ci", [False, True])
+def test_every_test_root_runs_through_the_neutralisation(monkeypatch, ci: bool):
     """The function existing is not the function being called, for every root.
 
     This is the half that catches a control present and not consulted. It intercepts
-    the `subprocess.run` the runner makes and inspects the environment pytest would
-    actually have received, per root. A runner that neutralises some roots and not
+    the processes the runner starts, for `make test` and for the package job, and
+    inspects the environment pytest would actually have received, per root. A runner that neutralises some roots and not
     others fails here naming them.
     """
     unset, assigned = _hermetic_spec()
-    seen = _captured_root_environments(monkeypatch, integration=False)
+    seen = _captured_root_environments(monkeypatch, integration=False, ci=ci)
     for root, env in sorted(seen.items()):
         leaked = sorted(name for name in unset if name in env)
         assert not leaked, (

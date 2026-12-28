@@ -22,13 +22,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
 
 import ConfigBuilder from '../ConfigBuilder';
 import { FORCED_TOOL_SETTING } from '../PromptPreview';
+
+// ConfigBuilder formats its text with react-intl, so it renders under an English provider.
+const render = (ui: React.ReactElement) =>
+  rtlRender(
+    <IntlProvider locale="en" defaultLocale="en">
+      {ui}
+    </IntlProvider>,
+  );
 
 // vitest runs from src/ui.
 const TEMPLATE = path.resolve(process.cwd(), '../../patterns/unified/template.yaml');
@@ -61,9 +70,9 @@ const expandAll = (node: unknown): unknown => {
 // through the schema as shipped rather than by assumption.
 const extractionSchema = (() => {
   const doc = yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-    Resources: { UpdateSchemaConfig: { Properties: { Schema: { properties: { extraction: Record<string, unknown> } } } } };
+    Resources: { UpdateSchemaConfigG2: { Properties: { Schema: { properties: { extraction: Record<string, unknown> } } } } };
   };
-  return expandAll(doc.Resources.UpdateSchemaConfig.Properties.Schema.properties.extraction) as Record<string, unknown>;
+  return expandAll(doc.Resources.UpdateSchemaConfigG2.Properties.Schema.properties.extraction) as Record<string, unknown>;
 })();
 
 const PANEL = 'Multi-instance Section Detection';
@@ -86,7 +95,7 @@ describe('the shipped extraction schema: Multi-instance Section Detection', () =
     expect(visible(PANEL)).toBe(true);
   });
 
-  it('is shown in Advanced mode, which runs detection on its unsharded call', () => {
+  it('is shown in Advanced mode, which runs detection on single-agent and sharded sections', () => {
     renderExtraction({ mode: 'advanced', agentic: { enabled: true }, multi_instance_detection: { enabled: false } });
     expect(visible(PANEL)).toBe(true);
   });

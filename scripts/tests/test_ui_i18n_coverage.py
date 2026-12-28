@@ -339,3 +339,26 @@ def test_the_real_repository_reports_and_exits_zero(capsys):
             "dead",
             "coveragePercent",
         }
+
+
+def test_the_report_states_the_hardcoded_text_its_figures_cannot_see(
+    tmp_path, monkeypatch, capsys
+):
+    """A screen of hardcoded text reads as translated in the figures (#3061), so the
+    report names the string-debt baseline's count beside them."""
+    _tree(tmp_path)
+    _point_at(monkeypatch, tmp_path)
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / "ui_string_debt.json").write_text(
+        json.dumps({"stringDebt": {"src/ui/src/a.tsx": 3, "src/ui/src/b.tsx": 4}}),
+        encoding="utf-8",
+    )
+    _fake_run(monkeypatch, stdout=FINDINGS_TEXT)
+    assert MODULE.main([]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(FINDINGS_TEXT)
+    assert "Not counted above: up to 7 hardcoded user-facing strings in 2 files" in out
+
+    _fake_run(monkeypatch, stdout="{}\n")
+    assert MODULE.main(["--json"]) == 0
+    assert capsys.readouterr().out == "{}\n"

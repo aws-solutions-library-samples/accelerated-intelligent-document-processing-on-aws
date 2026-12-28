@@ -8,12 +8,14 @@ import {
   X_AWS_IDP_EXAMPLES,
   X_AWS_IDP_DOCUMENT_NAME_REGEX,
   X_AWS_IDP_PAGE_CONTENT_REGEX,
+  LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
   X_AWS_IDP_EXTRACTION_MODEL,
   X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
   X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT,
   X_AWS_IDP_EXTRACTION_TASK_PROMPT,
   X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
   X_AWS_IDP_EXCLUSION_REASON,
+  X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
   X_AWS_IDP_INSTANCE_ARRAY,
   X_AWS_IDP_MULTI_INSTANCE,
   X_AWS_IDP_ALLOW_INTEGRATED_LISTS,
@@ -94,6 +96,16 @@ interface UseSchemaDesignerReturn {
   getSelectedAttribute: () => JsonSchemaProperty | undefined;
   clearAllClasses: () => void;
 }
+
+/**
+ * A loaded class's page-content pattern under the current key, reading the
+ * legacy misspelling when the current key is absent, so a save renames it
+ * instead of dropping a pattern rule validation reads.
+ */
+const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown> => {
+  const pattern = schema[X_AWS_IDP_PAGE_CONTENT_REGEX] || schema[LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX];
+  return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
+};
 
 /**
  * Extract a human-readable name from a JSON Schema $id field.
@@ -280,7 +292,7 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
         ...(schema[X_AWS_IDP_POLICY_GROUP] ? { [X_AWS_IDP_POLICY_GROUP]: schema[X_AWS_IDP_POLICY_GROUP] } : {}),
         // Preserve the record of which upload supplied and superseded which rule
         ...(schema[X_AWS_IDP_POLICY_UPLOADS] ? { [X_AWS_IDP_POLICY_UPLOADS]: schema[X_AWS_IDP_POLICY_UPLOADS] } : {}),
-        ...(schema[X_AWS_IDP_PAGE_CONTENT_REGEX] ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: schema[X_AWS_IDP_PAGE_CONTENT_REGEX] } : {}),
+        ...pageContentRegexOf(schema),
         // Preserve extraction model override if it exists in the schema
         ...(schema[X_AWS_IDP_EXTRACTION_MODEL] ? { [X_AWS_IDP_EXTRACTION_MODEL]: schema[X_AWS_IDP_EXTRACTION_MODEL] } : {}),
         // Preserve escalation model override if it exists in the schema
@@ -299,6 +311,9 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
           ? { [X_AWS_IDP_EXCLUDE_FROM_PROCESSING]: schema[X_AWS_IDP_EXCLUDE_FROM_PROCESSING] }
           : {}),
         ...(schema[X_AWS_IDP_EXCLUSION_REASON] ? { [X_AWS_IDP_EXCLUSION_REASON]: schema[X_AWS_IDP_EXCLUSION_REASON] } : {}),
+        ...(schema[X_AWS_IDP_DECISION_MODEL_DESCRIPTION]
+          ? { [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: schema[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] }
+          : {}),
         ...(schema[X_AWS_IDP_INSTANCE_ARRAY] ? { [X_AWS_IDP_INSTANCE_ARRAY]: schema[X_AWS_IDP_INSTANCE_ARRAY] } : {}),
         ...(schema[X_AWS_IDP_MULTI_INSTANCE] ? { [X_AWS_IDP_MULTI_INSTANCE]: schema[X_AWS_IDP_MULTI_INSTANCE] } : {}),
         ...(schema[X_AWS_IDP_ALLOW_INTEGRATED_LISTS]
@@ -372,7 +387,7 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
     ...(jsonSchema[X_AWS_IDP_DOCUMENT_NAME_REGEX] ? { [X_AWS_IDP_DOCUMENT_NAME_REGEX]: jsonSchema[X_AWS_IDP_DOCUMENT_NAME_REGEX] } : {}),
     ...(jsonSchema[X_AWS_IDP_POLICY_GROUP] ? { [X_AWS_IDP_POLICY_GROUP]: jsonSchema[X_AWS_IDP_POLICY_GROUP] } : {}),
     ...(jsonSchema[X_AWS_IDP_POLICY_UPLOADS] ? { [X_AWS_IDP_POLICY_UPLOADS]: jsonSchema[X_AWS_IDP_POLICY_UPLOADS] } : {}),
-    ...(jsonSchema[X_AWS_IDP_PAGE_CONTENT_REGEX] ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: jsonSchema[X_AWS_IDP_PAGE_CONTENT_REGEX] } : {}),
+    ...pageContentRegexOf(jsonSchema),
     // Preserve extraction model override if it exists in the schema
     ...(jsonSchema[X_AWS_IDP_EXTRACTION_MODEL] ? { [X_AWS_IDP_EXTRACTION_MODEL]: jsonSchema[X_AWS_IDP_EXTRACTION_MODEL] } : {}),
     // Preserve escalation model override if it exists in the schema
@@ -391,6 +406,9 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
       ? { [X_AWS_IDP_EXCLUDE_FROM_PROCESSING]: jsonSchema[X_AWS_IDP_EXCLUDE_FROM_PROCESSING] }
       : {}),
     ...(jsonSchema[X_AWS_IDP_EXCLUSION_REASON] ? { [X_AWS_IDP_EXCLUSION_REASON]: jsonSchema[X_AWS_IDP_EXCLUSION_REASON] } : {}),
+    ...(jsonSchema[X_AWS_IDP_DECISION_MODEL_DESCRIPTION]
+      ? { [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: jsonSchema[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] }
+      : {}),
     ...(jsonSchema[X_AWS_IDP_INSTANCE_ARRAY] ? { [X_AWS_IDP_INSTANCE_ARRAY]: jsonSchema[X_AWS_IDP_INSTANCE_ARRAY] } : {}),
     ...(jsonSchema[X_AWS_IDP_MULTI_INSTANCE] ? { [X_AWS_IDP_MULTI_INSTANCE]: jsonSchema[X_AWS_IDP_MULTI_INSTANCE] } : {}),
     ...(jsonSchema[X_AWS_IDP_ALLOW_INTEGRATED_LISTS]
@@ -899,6 +917,9 @@ export const useSchemaDesigner = (
             ? { [X_AWS_IDP_EXCLUDE_FROM_PROCESSING]: docTypeClass[X_AWS_IDP_EXCLUDE_FROM_PROCESSING] }
             : {}),
           ...(docTypeClass[X_AWS_IDP_EXCLUSION_REASON] ? { [X_AWS_IDP_EXCLUSION_REASON]: docTypeClass[X_AWS_IDP_EXCLUSION_REASON] } : {}),
+          ...(docTypeClass[X_AWS_IDP_DECISION_MODEL_DESCRIPTION]
+            ? { [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: docTypeClass[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] }
+            : {}),
           ...(docTypeClass[X_AWS_IDP_INSTANCE_ARRAY] ? { [X_AWS_IDP_INSTANCE_ARRAY]: docTypeClass[X_AWS_IDP_INSTANCE_ARRAY] } : {}),
           ...(docTypeClass[X_AWS_IDP_MULTI_INSTANCE] ? { [X_AWS_IDP_MULTI_INSTANCE]: docTypeClass[X_AWS_IDP_MULTI_INSTANCE] } : {}),
           ...(docTypeClass[X_AWS_IDP_ALLOW_INTEGRATED_LISTS]

@@ -226,6 +226,7 @@ def author_class_schema(
     region: Optional[str] = None,
     max_retries: int = 3,
     bedrock_client: Optional[Any] = None,
+    model_lambda_hook_arn: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Author an IDP document-class schema from a prompt.
 
@@ -235,6 +236,8 @@ def author_class_schema(
     ``bedrock_client`` may be injected for testing; otherwise a
     ``BedrockClient`` is constructed. The model defaults to a capable text model
     suitable for schema design when ``model_id`` is not given.
+    ``model_lambda_hook_arn`` is the Lambda function the call goes to when
+    ``model_id`` is ``LambdaHook``.
     """
     from idp_common import bedrock
     from idp_common.regional_models import SONNET_4_6_MODEL_ID, regional_default
@@ -269,6 +272,7 @@ def author_class_schema(
                 content=content,
                 temperature=0.0,
                 context="SchemaAuthor",
+                model_lambda_hook_arn=model_lambda_hook_arn,
             )
             text = client.extract_text_from_response(response)
             schema = json.loads(_extract_json(text))

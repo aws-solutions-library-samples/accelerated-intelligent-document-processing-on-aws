@@ -356,8 +356,8 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
   }, [queue, queueFilter, statusFilter]);
 
   const sortedQueue = useMemo(
-    () => (annotatorSort ? sortByAnnotator(filteredQueue, annotatorSort.descending) : filteredQueue),
-    [filteredQueue, annotatorSort],
+    () => (annotatorSort ? sortByAnnotator(filteredQueue, annotatorSort.descending, locale) : filteredQueue),
+    [filteredQueue, annotatorSort, locale],
   );
   const queuePageCount = Math.max(1, Math.ceil(sortedQueue.length / QUEUE_ROWS_PER_PAGE));
   const pagedQueue = useMemo(() => {

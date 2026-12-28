@@ -21,6 +21,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
 import { valueSourceLabel } from '../common/labels';
+import { colorBackgroundInputDisabled, colorTextBodyDefault } from '@cloudscape-design/design-tokens';
 
 const messages = defineMessages<{
   sectionInferenceResult: NoMessageValues;
@@ -530,8 +531,8 @@ const JSONEditorTab = ({
               {isReadOnly && (
                 <style>{`
                   .json-editor-readonly textarea {
-                    color: #16191f !important;
-                    background-color: #e9ebed !important;
+                    color: ${colorTextBodyDefault} !important;
+                    background-color: ${colorBackgroundInputDisabled} !important;
                   }
                 `}</style>
               )}

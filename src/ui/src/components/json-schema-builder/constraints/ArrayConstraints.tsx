@@ -1,6 +1,7 @@
 import React from 'react';
 import { Header, FormField, Input, Checkbox, ExpandableSection, SpaceBetween } from '@cloudscape-design/components';
 import ContainsSchemaBuilder from './ContainsSchemaBuilder';
+import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -26,6 +27,7 @@ interface ArrayConstraintsProps {
 }
 
 const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayConstraintsProps): React.JSX.Element | null => {
+  const readOnly = useSchemaBuilderReadOnly();
   if (attribute.type !== 'array') return null;
 
   const handleContainsSchemaChange = (schema: Record<string, unknown> | null): void => {
@@ -56,6 +58,7 @@ const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayC
         }
       >
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.minItems?.toString() || ''}
           onChange={({ detail }) => onUpdate({ minItems: detail.value ? parseInt(detail.value, 10) : undefined })}
@@ -65,6 +68,7 @@ const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayC
 
       <FormField label="Max Items" description="Maximum number of items allowed in the array. Leave empty for unlimited.">
         <Input
+          readOnly={readOnly}
           type="number"
           value={attribute.maxItems?.toString() || ''}
           onChange={({ detail }) => onUpdate({ maxItems: detail.value ? parseInt(detail.value, 10) : undefined })}
@@ -72,7 +76,11 @@ const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayC
         />
       </FormField>
 
-      <Checkbox checked={attribute.uniqueItems || false} onChange={({ detail }) => onUpdate({ uniqueItems: detail.checked || undefined })}>
+      <Checkbox
+        readOnly={readOnly}
+        checked={attribute.uniqueItems || false}
+        onChange={({ detail }) => onUpdate({ uniqueItems: detail.checked || undefined })}
+      >
         Unique Items (all array elements must be unique, no duplicates allowed)
       </Checkbox>
 
@@ -91,6 +99,7 @@ const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayC
                 description="Minimum number of items that must match the contains schema. Leave empty for at least 1."
               >
                 <Input
+                  readOnly={readOnly}
                   type="number"
                   value={attribute.minContains?.toString() || ''}
                   onChange={({ detail }) =>
@@ -107,6 +116,7 @@ const ArrayConstraints = ({ attribute, onUpdate, availableClasses = [] }: ArrayC
                 description="Maximum number of items that can match the contains schema. Leave empty for unlimited."
               >
                 <Input
+                  readOnly={readOnly}
                   type="number"
                   value={attribute.maxContains?.toString() || ''}
                   onChange={({ detail }) =>

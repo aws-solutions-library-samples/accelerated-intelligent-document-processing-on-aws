@@ -100,6 +100,10 @@ export default tseslint.config(
       'react/function-component-definition': ['error', { namedComponents: 'arrow-function' }],
       'react/require-default-props': 'off',
       'react/no-array-index-key': 'warn',
+      // A hook called after an early return, in a callback or in a function React does
+      // not recognise as a component runs on some renders and not others, which crashes
+      // the component or hands one hook's state to another.
+      'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'off',
 
       // Import rules. `virtual:` is the Vite virtual-module scheme (the i18n catalogs,
@@ -183,6 +187,28 @@ export default tseslint.config(
       'formatjs/no-offset': 'error',
       'formatjs/prefer-pound-in-plural': 'error',
       'formatjs/no-complex-selectors': ['error', { limit: 20 }],
+    },
+  },
+
+  // Tables sort through src/hooks/use-locale-collection.ts, which collates a column's text in
+  // the UI's language; useCollection on its own collates in the browser's. The wrapper is the
+  // one file that may import it; tests may too, since they reproduce what the hook does.
+  {
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/hooks/use-locale-collection.ts', 'src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test-utils/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@cloudscape-design/collection-hooks',
+              importNames: ['useCollection'],
+              message: 'Use useLocaleCollection from src/hooks/use-locale-collection, which sorts text in the UI language.',
+            },
+          ],
+        },
+      ],
     },
   },
 

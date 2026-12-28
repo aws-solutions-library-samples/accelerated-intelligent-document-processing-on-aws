@@ -1,0 +1,53 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# The lease table of a personal test-account pool, deployed once into the
+# developer's main dev account (the one their devbox role lives in):
+#
+#   aws cloudformation deploy --stack-name test-account-pool-leases \
+#     --template-file scripts/test_pool/lease_table.yml
+#
+# scripts/test_pool/lease.py reads and writes it. Two kinds of item share it:
+#   * pk = ACCOUNT#<account id> - one per pool account: email, title, CI role ARN.
+#   * pk = LEASE#<account id>   - present while the account is leased: holder,
+#     purpose, lease id, expires_at. `ttl` carries the same epoch second, so
+#     DynamoDB eventually removes an expired lease, but TTL deletion is lazy, and
+#     lease.py treats any lease whose expires_at has passed as free whether or not
+#     it has been removed yet.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lease table for a personal IDP test-account pool.
+
+Parameters:
+  TableName:
+    Type: String
+    Default: test-account-pool-leases
+    Description: Name of the lease table. Does not start with idp-, so no harness reaper selects it.
+    AllowedPattern: "^[A-Za-z0-9_.-]{3,255}$"
+
+Resources:
+  LeaseTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+Outputs:
+  LeaseTableName:
+    Value: !Ref LeaseTable
+  LeaseTableArn:
+    Value: !GetAtt LeaseTable.Arn

@@ -231,6 +231,8 @@ except IDPResourceNotFoundError as e:
 |--------|----------------|-------------|
 | **Batch** | | |
 | `batch.process()` | Yes | Submit documents for processing (directory, manifest, S3, or test set) |
+| `batch.process_test_set()` | Yes | Start a test run of a stored test set, reporting each step |
+| `batch.detect_test_sets()` | Yes | Have the stack register newly uploaded test set folders |
 | `batch.get_status()` | Yes | Get processing status for all documents in a batch |
 | `batch.get_document_ids()` | Yes | Get all document IDs in a batch |
 | `batch.get_results()` | Yes | Get extracted metadata for all documents in a batch (paginated) |

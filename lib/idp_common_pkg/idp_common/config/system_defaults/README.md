@@ -162,14 +162,15 @@ The rules the loader enforces:
 - The path is relative to this directory, must stay inside `prompts/` (after
   symlinks are followed) and must end in `.txt`. Those are the files the package
   ships: `pyproject.toml` `package-data` and `MANIFEST.in` both include
-  `prompts/**/*.txt`, and the Lambda layer is built from that wheel.
+  `prompts/**/*.txt`, and every Lambda image that uses `idp_common` installs it
+  from the wheel the publish builds from the checkout.
 - A `{_file: ...}` mapping must hold no other key.
 
 The files are `.txt` rather than `.md` on purpose. GitHub renders a `.md` file as
 Markdown, which drops the prompts' `<tags>` and turns `<<CACHEPOINT>>` into `<>`,
 so a help-text link to the default prompt would show a different prompt from the
-one that is sent. The publisher's layer-rebuild checksum also skips `.md` files, so
-a `.md` prompt edit would not rebuild the layer.
+one that is sent. The package data also names only `prompts/**/*.txt` under
+`prompts/`, so a `.md` prompt would not be in the wheel the images install.
 
 When you change a default prompt on purpose, update its SHA-256 in
 `tests/unit/config/test_default_prompt_files.py`, which pins every prompt's text.
@@ -229,6 +230,31 @@ there, and those are left out so the reset cannot also switch Review Routing, ch
 policy rule validation on or off, or replace a profile's routing rules with the
 built-in table. The header comment lists the sections the file
 copies, switches off and leaves out.
+
+A Blueprint-mode template (`pattern="pattern-1"`) also writes
+`use_aws_blueprints: true`. `pattern_for_config(config)` is the one reading of that
+flag into a pattern, and the readers that are not given a pattern use it: the SDK's
+`config.validate` (so `idp-cli config-validate`) and `config.upload` validation, the
+`deploy --custom-config` merge, the stack's
+`UpdateConfiguration` custom resource (through its `detect_pattern_from_config`
+wrapper), and
+`get_minimal_config` below. `validate_config` itself merges over the pattern its
+caller passes. The flag also lands in the stored profile, which is what the pipeline
+branches on, so without it the template was stored as Pipeline mode. A Pipeline-mode
+template leaves the flag out, so uploading it over a Blueprint-mode profile keeps that
+profile's mode.
+
+`get_minimal_config(config, pattern=None)` is the reverse direction, what
+`idp-cli config-download --format minimal` writes: the values of `config` that differ
+from the defaults its mode selects (or `pattern` names). It always keeps the keys that
+say which defaults the rest is a diff against: `use_aws_blueprints` as a bool (a
+source holding only `use_bda` is written with the current name), `blueprint_service`
+in Blueprint mode, and every value the two roots hold differently, derived from the
+two files (today `notes` besides the flag). Without them a Blueprint-mode file
+uploaded over the stack's Pipeline-mode default profile became a Pipeline-mode
+profile ([#2905](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2905)).
+Any other value equal to the defaults takes the value of whatever the file is merged
+over, so the full configuration is the exact copy.
 
 ## Example: Minimal User Config
 

@@ -71,8 +71,12 @@ grep above is the reliable answer for a given pair: a release whose `## Template
 block carries three URLs is one of those.
 
 > These are the **published** artifacts. To instead test an upgrade to
-> **local code**, build with `python3 publish.py <bucket-base> <prefix>
-> <region>` and use the resulting `idp-main.yaml` S3 URL as the TO template.
+> **local code**, publish it with `idp-cli publish --source-dir <absolute checkout>
+> --region <region>` and use the `idp-main.yaml` S3 URL it prints as the TO
+> template. The publish builds every container image and the web UI on the
+> publishing host, so it needs Docker with buildx and Node.js
+> (`make check-build-tools`; see
+> [docs/deployment.md](../../../docs/deployment.md#dependencies)).
 
 ## 2. Inspect required parameters before deploying
 
@@ -122,7 +126,12 @@ Poll status while waiting:
 AWS_PROFILE=default aws cloudformation describe-stacks --stack-name "$STACK" \
   --region "$REGION" --query 'Stacks[0].StackStatus' --output text
 ```
-Base create takes ~20-40 min (CodeBuild builds the UI, containers push to ECR).
+Base create time depends on the FROM release. A release whose functions were zip
+files (0.6.x and earlier) builds its web UI, and any container images it has, in CodeBuild
+projects of its own stack during the create, which takes about 20-40 min. A release
+whose functions are all container images builds nothing during the create: its
+`ImageBootstrap` copies the images from the artifacts bucket into the stack's own
+ECR repository.
 
 ## 4. Smoke-test the FROM stack (baseline) — REQUIRED
 
@@ -178,7 +187,7 @@ AWS_PROFILE=default aws cloudformation wait stack-update-complete \
 
 ## 6. Monitor the config custom resource during the update
 
-The highest-risk step in an X→Y upgrade is the `UpdateDefaultConfig` custom
+The highest-risk step in an X→Y upgrade is the `UpdateDefaultConfigG2` (before 0.7.0, `UpdateDefaultConfig`) custom
 resource in the nested **PATTERNSTACK** (`patterns/unified/template.yaml`). It
 re-validates `config_library/pricing.yaml`, `model_config_limits.yaml`, and
 runs the v0.5→v0.6 config migration **on both update AND rollback** — a
@@ -210,6 +219,40 @@ revision in the v0.6.12 configuration editor, after the rollback. The stack-mana
 `default` profile is rebuilt by the rollback and keeps working. See
 [docs/migration-v0612-to-v0613.md](../../../docs/migration-v0612-to-v0613.md#rolling-back-to-v0612).
 
+## 6b. Upgrades from a zip-function release into the image release
+
+From a release whose functions were zip files (0.5.16 to 0.6.x) into one whose
+functions are images, every custom resource is renamed or removed (most gain a `G2`
+suffix), and the old ones'
+Deletes run the old release's code. `UpgradeNeutraliser` (root stack, last in the
+update phase) shims those old functions so the Deletes are answered without acting.
+Run the pre-flight before the update, and watch the neutraliser during it:
+```bash
+idp-cli upgrade check --stack-name "$STACK" --region "$REGION" --template-url "<TO_URL>"
+# The neutraliser's reason is "shimmed N" on the way forward, "restored N" on a rollback:
+AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$STACK" \
+  --region "$REGION" \
+  --query "StackEvents[?LogicalResourceId=='UpgradeNeutraliser'].[Timestamp,ResourceStatus,ResourceStatusReason]" \
+  --output table
+```
+During cleanup each old function's own log shows `UPGRADE SHIM skipped Delete
+<LogicalId>` (or `passing Delete` for the few on the pass-through list). After the
+update, and after any rollback, `idp-cli upgrade check --stack-name "$STACK"` must
+report no function carrying the shim; if one does, `idp-cli upgrade restore-shims`
+removes it. Record every function's handler, layers and `CodeSha256` before the
+update and compare after a rollback: they must be identical. Compare the stack's state
+too (configuration versions, tracking rows, bucket contents, the knowledge base, MCP
+credentials): none of it may change.
+
+The upgrade is supported from 0.5.16 (`SUPPORTED_FROM` in
+`lib/idp_sdk/idp_sdk/_core/upgrade.py`); `upgrade check` refuses an older FROM
+release, so pick 0.5.16 or later. If the FROM stack has extensions installed, update
+each extension stack to the TO release's extension template **before** the main
+stack: an update of the main stack first is refused at `ImageBootstrapPreflight`
+within a few minutes, naming the extension stacks, and rolls back with nothing
+changed. The order and the exceptions are in
+[docs/deployment.md](../../../docs/deployment.md#a-stack-with-extensions-installed-update-the-extensions-first).
+
 ## 7. Diagnose a failure
 
 If the update or rollback fails, the parent's failed-resource list is mostly
@@ -221,10 +264,11 @@ AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$STAC
   --query "StackEvents[?contains(ResourceStatus,'FAILED')].[Timestamp,LogicalResourceId,ResourceStatusReason]" \
   --output table | head -40
 
-# Drill into the nested PATTERNSTACK (usual culprit)
-PS=$(AWS_PROFILE=default aws cloudformation describe-stack-resources --stack-name "$STACK" \
+# Drill into the nested PATTERNSTACK (usual culprit). list-stack-resources, not
+# describe-stack-resources, which stops at 100 resources and the root has more.
+PS=$(AWS_PROFILE=default aws cloudformation list-stack-resources --stack-name "$STACK" \
   --region "$REGION" \
-  --query "StackResources[?LogicalResourceId=='PATTERNSTACK'].PhysicalResourceId" --output text)
+  --query "StackResourceSummaries[?LogicalResourceId=='PATTERNSTACK'].PhysicalResourceId" --output text)
 AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$PS" \
   --region "$REGION" \
   --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" \
@@ -309,6 +353,8 @@ and delete them manually if doing a full cleanup.
 3. [ ] Required params confirmed from the FROM template
 4. [ ] Base FROM stack CREATE_COMPLETE
 5. [ ] **Baseline**: `lending_package.pdf` processed on FROM stack, output saved
+   - [ ] From a zip-function FROM release: `idp-cli upgrade check` passes against
+         the TO template, and any installed extension stack is updated first (§6b)
 6. [ ] `update-stack` to TO template, all params reused (drop params removed in TO)
 7. [ ] `UpdateConfiguration` Lambda logs watched during update
 8. [ ] Final status `UPDATE_COMPLETE` (no rollback)

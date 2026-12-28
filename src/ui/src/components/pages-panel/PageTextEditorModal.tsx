@@ -11,6 +11,18 @@ import MarkdownViewer from '../document-viewer/MarkdownViewer';
 import PageImageViewer from '../common/PageImageViewer';
 import { getFileContents, uploadDocument } from '../../graphql/generated';
 import { displayImageUri } from '../common/page-image-uri';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundContainerContent,
+  colorBackgroundItemSelected,
+  colorBorderDividerSecondary,
+  colorBorderItemSelected,
+  colorTextEmpty,
+  colorTextStatusError,
+  colorTextStatusInactive,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('PageTextEditorModal');
@@ -380,10 +392,10 @@ interface Unfinished {
  * Lines without confidence are drawn neutral.
  */
 const confidenceColor = (confidence: number | null | undefined): string => {
-  if (confidence === null || confidence === undefined) return '#888';
-  if (confidence >= CONFIDENCE_HIGH) return '#2ca02c';
-  if (confidence >= CONFIDENCE_MEDIUM) return '#ff7f0e';
-  return '#d62728';
+  if (confidence === null || confidence === undefined) return colorTextStatusInactive;
+  if (confidence >= CONFIDENCE_HIGH) return colorTextStatusSuccess;
+  if (confidence >= CONFIDENCE_MEDIUM) return colorTextStatusWarning;
+  return colorTextStatusError;
 };
 
 /**
@@ -930,10 +942,10 @@ const PageTextEditorModal = ({
                     )}
                     <div
                       style={{
-                        border: '1px solid #e9ebed',
+                        border: `1px solid ${colorBorderDividerSecondary}`,
                         height: EDITOR_HEIGHT,
                         overflow: 'auto',
-                        backgroundColor: '#fff',
+                        backgroundColor: colorBackgroundContainerContent,
                       }}
                     >
                       {lines.length === 0 && signatures.length === 0 ? (
@@ -967,15 +979,15 @@ const PageTextEditorModal = ({
                                 alignItems: 'center',
                                 gap: '8px',
                                 padding: '4px 8px',
-                                borderBottom: '1px solid #f2f3f3',
+                                borderBottom: `1px solid ${colorBorderDividerSecondary}`,
                                 cursor: canHighlight ? 'pointer' : 'default',
-                                backgroundColor: isSelected ? '#f0f7ff' : 'transparent',
-                                borderLeft: isSelected ? '3px solid #0972d3' : '3px solid transparent',
+                                backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
+                                borderLeft: isSelected ? `3px solid ${colorBorderItemSelected}` : '3px solid transparent',
                               }}
                             >
                               <span style={{ fontSize: '13px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
                                 {line.text || (
-                                  <em style={{ color: '#888' }}>
+                                  <em style={{ color: colorTextEmpty }}>
                                     <FormattedMessage {...messages.emptyLine} />
                                   </em>
                                 )}
@@ -1023,10 +1035,10 @@ const PageTextEditorModal = ({
                                   alignItems: 'center',
                                   gap: '8px',
                                   padding: '4px 8px',
-                                  borderBottom: '1px solid #f2f3f3',
+                                  borderBottom: `1px solid ${colorBorderDividerSecondary}`,
                                   cursor: canHighlight ? 'pointer' : 'default',
-                                  backgroundColor: isSelected ? '#f0f7ff' : 'transparent',
-                                  borderLeft: isSelected ? '3px solid #0972d3' : '3px solid transparent',
+                                  backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
+                                  borderLeft: isSelected ? `3px solid ${colorBorderItemSelected}` : '3px solid transparent',
                                 }}
                               >
                                 <span style={{ fontSize: '13px' }}>
@@ -1075,7 +1087,7 @@ const PageTextEditorModal = ({
                       <FormattedMessage {...messages.markdownNote} />
                     </Box>
                     {markdownSubMode === 'raw' ? (
-                      <div style={{ border: '1px solid #e9ebed', height: EDITOR_HEIGHT }}>
+                      <div style={{ border: `1px solid ${colorBorderDividerSecondary}`, height: EDITOR_HEIGHT }}>
                         <Editor
                           key="editor-markdown"
                           height={EDITOR_HEIGHT}
@@ -1097,11 +1109,11 @@ const PageTextEditorModal = ({
                     ) : (
                       <div
                         style={{
-                          border: '1px solid #e9ebed',
+                          border: `1px solid ${colorBorderDividerSecondary}`,
                           height: EDITOR_HEIGHT,
                           overflow: 'auto',
                           padding: '16px',
-                          backgroundColor: '#fafafa',
+                          backgroundColor: colorBackgroundCellShaded,
                         }}
                         className="page-text-markdown-preview"
                       >

@@ -40,8 +40,7 @@ def handler(monkeypatch):
         "WEBUI_BUCKET": "webui",
         "FEATURE_BUCKET": "artifacts",
         "FEATURE_ARTIFACT_PREFIX": "idp/extensions/decision-model-decider",
-        "REGISTER_FEATURE_FUNCTION_ARN": "arn:aws:lambda:us-east-1:1:function:R",
-        "APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN": "arn:aws:lambda:us-east-1:1:function:A",
+        "MAIN_STACK_NAME": "host",
         "DECIDER_ENDPOINT": ALIAS_ARN,
         "AWS_DEFAULT_REGION": "us-east-1",
     }.items():
@@ -137,7 +136,7 @@ def test_the_template_hands_the_alias_arn_to_the_handler():
     assert env["DECIDER_ENDPOINT"] == {"!Ref": "DeciderFunctionAlias"}
     assert resources["DeciderFunctionAlias"]["Type"] == "AWS::Lambda::Alias"
     # A change of endpoint re-runs the custom resource, which re-applies the preset.
-    props = resources["RegisterFeatureResource"]["Properties"]
+    props = resources["RegisterFeatureResourceG2"]["Properties"]
     assert props["DeciderEndpoint"] == {"!Ref": "DeciderFunctionAlias"}
 
 

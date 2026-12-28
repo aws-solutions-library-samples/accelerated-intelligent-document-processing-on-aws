@@ -88,11 +88,6 @@ def test_both_engines_route_the_case_alike(parity, case, monkeypatch):
 
     # The kie answer is the engine's recorded answer to this case's request.
     assert len(engine.requests) == 1
-    if case.differs:
-        assert (builtin.matched_rule_id, kie.matched_rule_id) == case.rules, (
-            case.differs
-        )
-        return
     assert kie.matched_rule_id == builtin.matched_rule_id
     assert kie.default_used == builtin.default_used
     assert kie.outputs == builtin.outputs

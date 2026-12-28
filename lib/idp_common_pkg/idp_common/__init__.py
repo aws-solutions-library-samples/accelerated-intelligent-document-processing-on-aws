@@ -39,6 +39,8 @@ _LAZY_SUBMODULES = frozenset(
         "document_history",
         "workflows",
         "blueprints",
+        "cfn",
+        "section_vectors",
     }
 )
 
@@ -118,4 +120,6 @@ __all__ = [
     "Section",
     "Status",
     "blueprints",
+    "cfn",
+    "section_vectors",
 ]
